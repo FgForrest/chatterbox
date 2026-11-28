@@ -1,6 +1,6 @@
 import "./recording-levels.js";
 import { createAgendaCard } from "../lib/agenda-card.js";
-import { agendaFolder, supportsAgendas } from "../lib/agendas.js";
+import { agendaFolder, supportsAgendaRoomIds, supportsAgendas } from "../lib/agendas.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
 import { STATE } from "../lib/constants.js";
 import { localizeDocument, t } from "../lib/i18n.js";
@@ -83,7 +83,6 @@ export async function mountRecordingControls(
     let currentCaptureId = null;
     let currentRecoverablePrefix = null;
     let currentTab = null;
-    let currentPlatform = null;
     let currentState = { state: STATE.idle };
     let meetingCard;
     let unavailable = false;
@@ -296,6 +295,10 @@ export async function mountRecordingControls(
 
     // ---- Idle / manual start ------------------------------------------------
 
+    function recordingPlatform(settings, url) {
+        return detectMeetingPlatform(url, { canonicalRoom: variant === "panel" && supportsAgendaRoomIds(settings) });
+    }
+
     async function renderIdle(version = renderVersion) {
         const settings = await getSettings();
         if (version !== renderVersion) return;
@@ -312,13 +315,14 @@ export async function mountRecordingControls(
         el("picker-hint").hidden = false;
         folderCombobox.reset(popupFolderChoice ?? agendaFolderChoice ?? settings, unavailable ? { refresh: false } : undefined);
 
-        if (currentPlatform) {
-            hint.textContent = t("recordThis", currentPlatform.name);
+        const platform = recordingPlatform(settings, currentTab?.url);
+        if (platform) {
+            hint.textContent = t("recordThis", platform.name);
             const mode =
-                effectivePlatformModes(settings)[currentPlatform.id]?.mode;
+                effectivePlatformModes(settings)[platform.id]?.mode;
             if (mode === "off") {
                 autoHint.hidden = false;
-                autoHint.textContent = t("autoTip", currentPlatform.name);
+                autoHint.textContent = t("autoTip", platform.name);
             }
         } else {
             hint.textContent = t("noMeeting");
@@ -331,8 +335,8 @@ export async function mountRecordingControls(
     async function startRecording(forceDesktop = false) {
         const settings = getSettings();
         const tabId = currentTab?.id;
-        const target = meetingTarget(currentTab?.url);
-        const platformHint = currentPlatform?.id;
+        const tabUrl = currentTab?.url;
+        const target = meetingTarget(tabUrl);
         const noticeAcknowledgedAt = new Date().toISOString();
         const choice =
             variant === "panel" ? agendaChoice() : (agendaCard?.choice() ?? {});
@@ -344,7 +348,9 @@ export async function mountRecordingControls(
             t("appNameInstrumental", t("appName")),
         );
         try {
-            const startPath = recordingStartPath(await settings);
+            const currentSettings = await settings;
+            const startPath = recordingStartPath(currentSettings);
+            const platformHint = recordingPlatform(currentSettings, tabUrl)?.id;
             if (!startPath.recipient) {
                 await beforeAction();
                 await folderCombobox.saved();
@@ -644,9 +650,6 @@ export async function mountRecordingControls(
     await (async () => {
         void sendMessage({ type: "reevaluate-tabs" }).catch(() => {});
         currentTab = await activeTab();
-        currentPlatform = currentTab?.url
-            ? detectMeetingPlatform(currentTab.url)
-            : null;
         onTab(currentTab);
         const response = await sendMessage({ type: "get-state" });
         await render(response?.state ?? { state: STATE.idle });
@@ -665,7 +668,6 @@ export async function mountRecordingControls(
         tabVersion++;
         if (change.url) clearRoomRecorders();
         currentTab = tab;
-        currentPlatform = detectMeetingPlatform(tab.url);
         if (change.url) onTab(currentTab);
         if (currentState.state === STATE.idle) void render(currentState);
         void meetingCard.render();
@@ -680,7 +682,6 @@ export async function mountRecordingControls(
             clearRoomRecorders();
         }
         currentTab = tab;
-        currentPlatform = detectMeetingPlatform(currentTab?.url);
         onTab(currentTab);
         if (currentState.state === STATE.idle) await render(currentState);
         void meetingCard.render();

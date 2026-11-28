@@ -83,6 +83,7 @@ describe("recorder agenda API", () => {
                 agendaText: 1,
                 sessionAgenda: true,
                 agendaRooms: 1,
+                agendaRoomIds: 1,
                 roomRecorders: 1,
                 offlineRecording: 1,
             },

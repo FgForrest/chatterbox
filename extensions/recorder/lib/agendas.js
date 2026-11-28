@@ -6,6 +6,7 @@ import { getSettings } from "./settings.js";
 import { formatMeetingTime } from "./meeting-time.js";
 import { claimMeetingNotification } from "./meeting-notifications.js";
 import { meetCode } from "./meet-code.js";
+import { meetingRoom } from "./meeting-room.js";
 
 export const AGENDA_ALARM_PREFIX = "agenda:";
 export const AGENDA_CACHE_KEY = "recorderAgendas";
@@ -20,11 +21,26 @@ export function agendaPanelKey(tabId) {
 /** Whether the paired server explicitly supports recorder agendas. */
 export function supportsAgendas(settings) {
     return Boolean(
-        settings.dataUseAcknowledgedAt &&
+        settings?.dataUseAcknowledgedAt &&
             settings.hasApiKey &&
             settings.serverUrl &&
             settings.serverDefaults?.agendas === true,
     );
+}
+
+/** Room features are opt-in for each paired server. */
+export function supportsAgendaRooms(settings) {
+    return supportsAgendas(settings) && settings.serverDefaults?.agendaRooms === 1;
+}
+
+/** Canonical rooms require their own capability alongside the legacy room feature. */
+export function supportsAgendaRoomIds(settings) {
+    return supportsAgendaRooms(settings) && settings.serverDefaults?.agendaRoomIds === 1;
+}
+
+/** The meeting identity used by the agenda panel and the worker. */
+export function agendaRoom(settings, url) {
+    return supportsAgendaRoomIds(settings) ? meetingRoom(url) : meetCode(url);
 }
 
 function supportsAgendaPath(settings, path) {
@@ -88,20 +104,22 @@ export function saveAgendaEdit(id, path, body) {
 }
 
 /** Call an agenda route only after capability detection. */
-export async function agendaRequest(path = "", init = {}, options) {
-    const settings = await getSettings();
-    if (!supportsAgendaPath(settings, path)) throw new Error(t("agendaUnsupported"));
+export async function agendaRequest(path = "", init = {}, options, expectedRoomSettings) {
+    const settings = expectedRoomSettings ?? await getSettings();
+    const supported = (value) => supportsAgendaPath(value, path) &&
+        (!expectedRoomSettings || supportsAgendaRoomIds(value) === supportsAgendaRoomIds(expectedRoomSettings));
+    if (!supported(settings)) throw new Error(t("agendaUnsupported"));
     const response = await pairingRequest(
         `/api/v1/recorder/agendas${path}`,
         init,
-        (value) => supportsAgendaPath(value, path),
+        supported,
         settings,
         { validate: agendaResponseValidator(path), ...options },
     );
     const body = await response.json();
     const current = await getSettings();
     if (
-        !supportsAgendaPath(current, path) ||
+        !supported(current) ||
         current.serverUrl !== settings.serverUrl ||
         current.connectionId !== settings.connectionId
     )
@@ -122,7 +140,7 @@ export function currentAgendas(rows, now = Date.now()) {
     });
 }
 
-/** Match server-side, sending only a Meet room code, never a tab URL. */
+/** Match server-side using the paired server's room format. */
 export async function matchAgendas(tabUrl, now = Date.now(), init = {}) {
     return (await matchAgendaRoom(tabUrl, now, init)).data;
 }
@@ -132,16 +150,12 @@ export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, optio
     const settings = await getSettings();
     if (!supportsAgendas(settings)) return { data: [], restricted: false, invitations: [] };
     const query = new URLSearchParams({ at: new Date(now).toISOString() });
-    if (tabUrl) {
-        const url = new URL(tabUrl);
-        if (url.hostname === "meet.google.com") {
-            const code = meetCode(url);
-            if (!code) return { data: [], restricted: false, invitations: [] };
-            query.set("meetCode", code.toLowerCase());
-        }
-    }
-    const body = await agendaRequest(`/match?${query}`, init, options);
-    const rooms = settings.serverDefaults?.agendaRooms === 1 && Boolean(tabUrl && meetCode(tabUrl));
+    const url = tabUrl ? new URL(tabUrl) : null;
+    const identity = url ? agendaRoom(settings, url) : null;
+    if (identity) query.set(supportsAgendaRoomIds(settings) ? "room" : "meetCode", identity);
+    else if (url?.hostname === "meet.google.com") return { data: [], restricted: false, invitations: [] };
+    const body = await agendaRequest(`/match?${query}`, init, options, url ? settings : undefined);
+    const rooms = supportsAgendaRooms(settings) && Boolean(identity);
     const data = body.data;
     return {
         data: rooms ? data.filter(row => row.roomBound === true || currentAgendas([row], now).length) : currentAgendas(data, now),

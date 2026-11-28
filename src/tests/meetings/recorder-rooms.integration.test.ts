@@ -110,20 +110,20 @@ import {
     removeRecorderPresence,
 } from "@/db/queries/recorder-rooms";
 import { encryptCalendarSnapshot } from "@/lib/meetings/calendar-snapshot";
-import { recorderRoomKey } from "@/lib/meetings/room-key";
+import { recorderRoomKey, recorderRoomKeyFor } from "@/lib/meetings/room-key";
 import { setRecordingSessionAgenda } from "@/lib/recording-sessions/store";
 
 const code = "abc-defg-hij";
 const key = recorderRoomKey(code) as string;
 const databaseUrl = getTestDatabaseUrl();
 const suite = databaseUrl ? describe : describe.skip;
-const request = (path: string, body?: unknown) =>
+const request = (path: string, body?: unknown, method = "POST") =>
     new Request(
         `https://example.com/api/v1/recorder/agendas/${path}`,
         body === undefined
             ? {}
             : {
-                  method: "POST",
+                  method,
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify(body),
               },
@@ -217,8 +217,13 @@ suite("recorder room boundaries (PostgreSQL)", () => {
         agendaId: string | null = "agenda",
         roomCode: unknown = code,
     ) {
+        const response = await startSession({ agendaId, meetCode: roomCode });
+        expect(response.status).toBe(201);
+        return response.json();
+    }
+    async function startSession(fields: Record<string, unknown>) {
         state.userId = "owner";
-        const response = await createSession(
+        return createSession(
             new Request("https://example.com/api/v1/recording-sessions", {
                 method: "POST",
                 body: JSON.stringify({
@@ -226,19 +231,18 @@ suite("recorder room boundaries (PostgreSQL)", () => {
                     mimeType: "audio/webm",
                     channelLayout: ["system"],
                     startedAt: new Date().toISOString(),
-                    agendaId,
-                    meetCode: roomCode,
+                    ...fields,
                 }),
             }),
         );
-        expect(response.status).toBe(201);
-        return response.json();
     }
     async function ownerPeople(userId = "owner") {
         state.userId = userId;
         return people(request("agenda/people"), context());
     }
-    async function linkCalendar() {
+    async function linkCalendar(
+        fields: { room?: string | null; meetingCode?: string | null } = {},
+    ) {
         const start = new Date(Date.now() - 60000),
             end = new Date(Date.now() + 3600000);
         await db.update(meetingAgendas).set({
@@ -254,9 +258,159 @@ suite("recorder room boundaries (PostgreSQL)", () => {
                 end: end.toISOString(),
                 attendees: [],
                 meetingCode: code,
+                ...fields,
             }),
         });
     }
+    it.each([
+        [{ room: "zoom:01234567890" }, recorderRoomKeyFor("zoom:01234567890")],
+        [{ meetCode: code }, key],
+        [{ room: `meet:${code}`, meetCode: code.toUpperCase() }, key],
+    ])("shares one key across match, presence and session creation for %j", async (fields, expectedKey) => {
+        const query = new URLSearchParams(fields as Record<string, string>);
+        const path = `match?${query}`;
+        expect(
+            (
+                await presence(
+                    request("presence", { ...fields, agendaId: "agenda" }),
+                    context(),
+                )
+            ).status,
+        ).toBe(200);
+        const [panelRow] = await db
+            .select()
+            .from(recorderRoomPresence)
+            .where(eq(recorderRoomPresence.userId, "owner"));
+        expect(panelRow.roomKey).toBe(expectedKey);
+
+        state.userId = "reader";
+        const matched = await match(request(path), context());
+        expect(matched.status).toBe(200);
+        expect(await matched.json()).toMatchObject({
+            data: [{ id: "agenda", roomBound: true, chosenBy: [] }],
+        });
+
+        state.userId = "owner";
+        expect(
+            (await leave(request("presence", fields, "DELETE"), context()))
+                .status,
+        ).toBe(200);
+        state.userId = "reader";
+        expect(
+            await (await match(request(path), context())).json(),
+        ).toMatchObject({ data: [] });
+
+        expect(
+            (await startSession({ ...fields, agendaId: "agenda" })).status,
+        ).toBe(201);
+        const [sessionRow] = await db
+            .select()
+            .from(recordingSessions)
+            .where(eq(recordingSessions.userId, "owner"));
+        expect(sessionRow.metadata.roomKey).toBe(expectedKey);
+        state.userId = "reader";
+        expect(
+            await (await match(request(path), context())).json(),
+        ).toMatchObject({
+            data: [
+                {
+                    id: "agenda",
+                    roomBound: true,
+                    chosenBy: [{ name: "Jitka Dvořáková", self: false }],
+                },
+            ],
+        });
+    });
+    it.each([
+        { room: "zoom:01234567890", meetCode: code },
+        { room: "https://zoom.us/j/01234567890" },
+        { room: `meet:${code}`, meetCode: "" },
+    ])("refuses conflicting or invalid declarations on all agenda room routes %j", async (fields) => {
+        const query = new URLSearchParams(fields as Record<string, string>);
+        expect((await match(request(`match?${query}`), context())).status).toBe(
+            400,
+        );
+        expect(
+            (await presence(request("presence", fields), context())).status,
+        ).toBe(400);
+        expect(
+            (await leave(request("presence", fields, "DELETE"), context()))
+                .status,
+        ).toBe(400);
+        expect((await startSession(fields)).status).toBe(400);
+    });
+    it("uses the same key for new Meet matches and a released Meet-only heartbeat", async () => {
+        expect((await panel("owner", "agenda")).status).toBe(200);
+        state.userId = "reader";
+        expect(
+            await (
+                await match(request(`match?room=meet:${code}`), context())
+            ).json(),
+        ).toMatchObject({
+            data: [{ id: "agenda", roomBound: true }],
+        });
+    });
+    it("matches a non-Meet Calendar room and uses it for owner invitations", async () => {
+        const room = "zoom:01234567890";
+        await linkCalendar({ room, meetingCode: null });
+        const roomMatch = `match?room=${room}`;
+        state.userId = "reader";
+        expect(
+            await (await match(request(roomMatch), context())).json(),
+        ).toMatchObject({
+            data: [{ id: "agenda", roomBound: false }],
+        });
+        expect(
+            await (
+                await match(request("match?room=zoom:987654321"), context())
+            ).json(),
+        ).toMatchObject({ data: [] });
+        state.userId = "receiver";
+        expect(
+            (await presence(request("presence", { room }), context())).status,
+        ).toBe(200);
+        expect(await (await ownerPeople()).json()).toMatchObject({
+            data: [{ id: "receiver" }],
+        });
+        expect(
+            (
+                await presence(
+                    request("presence", { room, agendaId: "agenda" }),
+                    context(),
+                )
+            ).status,
+        ).toBe(200);
+        expect(
+            (
+                await invite(
+                    request("agenda/people", { receiverIds: ["receiver"] }),
+                    context(),
+                )
+            ).status,
+        ).toBe(200);
+        state.userId = "receiver";
+        expect(
+            await (await match(request(roomMatch), context())).json(),
+        ).toMatchObject({
+            data: [],
+            restricted: true,
+            invitations: [{ agendaId: "agenda" }],
+        });
+    });
+    it("falls back to time for ambiguous rooms while honoring a released Meet-only match", async () => {
+        await linkCalendar({ room: null });
+        expect((await matching("reader")).data).toMatchObject([
+            { id: "agenda" },
+        ]);
+        expect(
+            await (
+                await match(request("match?room=zoom:01234567890"), context())
+            ).json(),
+        ).toMatchObject({
+            data: [{ id: "agenda", roomBound: false }],
+        });
+        expect((await matching("reader", "xyz-abcd-efg")).data).toEqual([]);
+    });
     async function invitation() {
         await linkCalendar();
         await live();

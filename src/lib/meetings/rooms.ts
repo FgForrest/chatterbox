@@ -6,11 +6,13 @@ import {
     refreshRecorderPresence,
 } from "@/db/queries/recorder-rooms";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { calendarEventRoom } from "@/lib/integrations/google/calendar-room";
 import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
 import { matchRecorderAgendas } from "@/lib/meetings/calendar";
 import { readMeetingCalendarSnapshot } from "@/lib/meetings/calendar-snapshot";
 import { agendaRecordingBy } from "@/lib/meetings/recording-by";
-import { recorderRoomKey } from "@/lib/meetings/room-key";
+import { parseRecorderRoom } from "@/lib/meetings/room-code";
+import { recorderRoomKeyFor } from "@/lib/meetings/room-key";
 import { listMeetings } from "@/lib/meetings/service";
 import { isOrgScopeVisible } from "@/lib/org/config";
 import {
@@ -23,25 +25,25 @@ import {
 export async function matchRecorderRoom(
     userId: string,
     at: Date,
-    meetCode?: string,
+    { room, meetCode }: { room?: string; meetCode?: string },
     scheduleRefresh?: (refresh: () => Promise<void>) => void,
 ) {
+    const key = recorderRoomKeyFor(parseRecorderRoom(room, meetCode));
     const calendar = await matchRecorderAgendas(
         userId,
         at,
-        meetCode,
+        room === undefined ? meetCode : { room },
         scheduleRefresh,
     );
-    const key = recorderRoomKey(meetCode);
     if (!key) return { data: calendar, restricted: false, invitations: [] };
     const viewer = await meetingViewer(userId);
-    const [room, invited] = await Promise.all([
+    const [binding, invited] = await Promise.all([
         queryRecorderRoom(viewer, key),
         isOrgScopeVisible() ? queryRoomInvitationIds(viewer, key) : [],
     ]);
-    const rows = room.ids.length
+    const rows = binding.ids.length
         ? await listMeetings(userId, {
-              ids: room.ids,
+              ids: binding.ids,
               includePast: true,
               excludeAbsorbed: true,
           })
@@ -72,7 +74,7 @@ export async function matchRecorderRoom(
         data: await Promise.all(
             data.map(async (row) => ({
                 ...row,
-                roomBound: room.ids.includes(row.id),
+                roomBound: binding.ids.includes(row.id),
                 chosenBy: (
                     await agendaRecordingBy(userId, row.id, key)
                 ).recordingBy.map((person) => ({
@@ -81,7 +83,7 @@ export async function matchRecorderRoom(
                 })),
             })),
         ),
-        restricted: room.restricted,
+        restricted: binding.restricted,
         invitations,
     };
 }
@@ -89,12 +91,9 @@ export async function matchRecorderRoom(
 /** Presence is a caller's explicit open-panel declaration, never an arbitrary agenda binding. */
 export async function recorderPanelPresence(
     userId: string,
-    meetCode: string,
+    key: string,
     agendaId: string | null,
 ) {
-    const key = recorderRoomKey(meetCode);
-    if (!key)
-        throw new AppError(ErrorCode.INVALID_INPUT, "Invalid room code", 400);
     const access = agendaId
         ? await requireMeetingAccess(userId, agendaId)
         : null;
@@ -119,7 +118,7 @@ async function requireAgendaOwner(userId: string, id: string) {
 export async function recorderAgendaPeople(userId: string, id: string) {
     const access = await requireAgendaOwner(userId, id);
     const event = await readMeetingCalendarSnapshot(access.agenda);
-    const calendarKey = recorderRoomKey(event?.meetingCode);
+    const calendarKey = recorderRoomKeyFor(calendarEventRoom(event));
     if (!calendarKey) return [];
     const keys = [calendarKey];
     const people = await queryRoomPeople(access.viewer, access.agenda.id, keys);

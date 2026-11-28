@@ -7,12 +7,15 @@ import {
     agendaRequest,
     canChooseRecordingAgenda,
     saveAgendaEdit,
+    agendaRoom,
+    supportsAgendaRoomIds,
+    supportsAgendaRooms,
     supportsAgendas,
 } from "../lib/agendas.js";
 import { localizeDocument, t } from "../lib/i18n.js";
 import { renderLinkedText } from "../lib/linkify.js";
 import { meetCode } from "../lib/meet-code.js";
-import { panelRoomHeartbeat, supportsAgendaRooms } from "../lib/agenda-rooms.js";
+import { panelRoomHeartbeat } from "../lib/agenda-rooms.js";
 import { mountRoomCards } from "../lib/room-cards.js";
 import { formatMeetingTime } from "../lib/meeting-time.js";
 
@@ -73,7 +76,7 @@ const roomCards = mountRoomCards(el("room-cards"), {
 });
 
 function renderRoom() {
-    const enabled = Boolean(settings) && supportsAgendaRooms(settings) && Boolean(meetCode(currentTab?.url));
+    const enabled = supportsAgendaRooms(settings) && Boolean(agendaRoom(settings, currentTab?.url));
     heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId());
     const people = enabled && detail?.own && !afterStop() ? roomPeople : [];
     const restricted = enabled && !detail && !choosing && room.restricted;
@@ -92,17 +95,17 @@ function renderRoom() {
 }
 
 async function refreshRoom() {
-    if (!settings || !supportsAgendaRooms(settings) || !meetCode(currentTab?.url)) {
+    const code = agendaRoom(settings, currentTab?.url);
+    if (!supportsAgendaRooms(settings) || !code) {
         room = { data: [], restricted: false, invitations: [] };
         roomPeople = [];
         return;
     }
     const tabId = currentTab.id;
-    const code = meetCode(currentTab.url);
     const serverUrl = settings.serverUrl;
     const connectionId = settings.connectionId;
     function stillCurrent() {
-        return currentTab?.id === tabId && meetCode(currentTab.url) === code &&
+        return currentTab?.id === tabId && agendaRoom(settings, currentTab.url) === code &&
             supportsAgendaRooms(settings) && settings.serverUrl === serverUrl && settings.connectionId === connectionId;
     }
     const result = await chrome.runtime.sendMessage({ type: "room-agendas", tabId });
@@ -120,17 +123,17 @@ async function refreshRoom() {
 }
 
 async function refreshRoomPeople(id) {
-    if (!supportsAgendaRooms(settings) || !meetCode(currentTab?.url) || !id) {
+    const code = agendaRoom(settings, currentTab?.url);
+    if (!supportsAgendaRooms(settings) || !code || !id) {
         roomPeople = [];
         return;
     }
     const tabId = currentTab.id;
-    const code = meetCode(currentTab.url);
     const serverUrl = settings.serverUrl;
     const connectionId = settings.connectionId;
     try {
         const response = await agendaRequest(`/${encodeURIComponent(id)}/people`);
-        if (currentTab?.id !== tabId || meetCode(currentTab.url) !== code ||
+        if (currentTab?.id !== tabId || agendaRoom(settings, currentTab.url) !== code ||
             currentAgendaId() !== id || settings.serverUrl !== serverUrl || settings.connectionId !== connectionId) return;
         roomPeople = response.data ?? [];
     } catch (error) {
@@ -296,10 +299,9 @@ function afterStop() {
     );
 }
 function onMeeting() {
-    return (
-        Boolean(detectMeetingPlatform(currentTab?.url)) &&
-        (!context.roomCode || meetCode(currentTab?.url) === context.roomCode)
-    );
+    const url = currentTab?.url;
+    if (context.roomCode && meetCode(url) !== context.roomCode) return false;
+    return supportsAgendaRoomIds(settings) ? Boolean(agendaRoom(settings, url)) : Boolean(detectMeetingPlatform(url));
 }
 function editable() {
     return Boolean(
@@ -1131,7 +1133,8 @@ controls = await mountRecordingControls(el("recorder-controls"), {
               ? { agendaId: detail.id }
               : {},
     onTab: (tab) => {
-        const changedRoom = currentTab && meetCode(currentTab.url) !== meetCode(tab?.url);
+        const roomId = agendaRoom(settings, tab?.url);
+        const changedRoom = currentTab && agendaRoom(settings, currentTab.url) !== roomId;
         currentTab = tab;
         if (settings) {
             if (changedRoom) {
@@ -1148,7 +1151,7 @@ controls = await mountRecordingControls(el("recorder-controls"), {
                 }
             }
             heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId());
-            if (!meetCode(tab?.url)) { room = { data: [], restricted: false, invitations: [] }; roomPeople = []; }
+            if (!roomId) { room = { data: [], restricted: false, invitations: [] }; roomPeople = []; }
         }
         render();
         if (changedRoom) void restore(true);

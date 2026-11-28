@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { decrypt, encrypt } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { recorderRoomKey, recorderRoomKeyFor } from "@/lib/meetings/room-key";
 import vector from "@/tests/fixtures/recorder-sealed-vectors.json";
 
 const mocks = vi.hoisted(() => ({
@@ -24,7 +25,12 @@ const mocks = vi.hoisted(() => ({
     requireMeetingAccess: vi.fn(),
 }));
 vi.mock("@/db", () => ({ db: mocks.db }));
-vi.mock("@/lib/env", () => ({ env: { ENCRYPTION_KEY: "01".repeat(32) } }));
+vi.mock("@/lib/env", () => ({
+    env: {
+        ENCRYPTION_KEY: "01".repeat(32),
+        BETTER_AUTH_SECRET: "sealed-room-test-secret",
+    },
+}));
 vi.mock("@/lib/org/config", () => ({ assertNotOrgAccount: vi.fn() }));
 vi.mock("@/lib/meetings/access", () => ({
     meetingViewer: vi.fn(),
@@ -116,12 +122,14 @@ function selected(
 }
 
 function inserted(rows: object[]) {
+    const values = vi.fn(() => ({
+        onConflictDoNothing: () => ({ returning: async () => rows }),
+        returning: async () => rows,
+    }));
     mocks.insert.mockReturnValueOnce({
-        values: () => ({
-            onConflictDoNothing: () => ({ returning: async () => rows }),
-            returning: async () => rows,
-        }),
+        values,
     });
+    return values;
 }
 
 const writeCapture = vi.fn();
@@ -183,12 +191,33 @@ beforeEach(() => {
     writeCapture.mockReturnValue({ where: async () => [] });
 });
 
-it("stores an encrypted derived key and echoes only protocol and kid", async () => {
+it.each([
+    {
+        fields: { room: "zoom:01234567890" },
+        key: recorderRoomKeyFor("zoom:01234567890"),
+    },
+    {
+        fields: { meetCode: "abc-defg-hij" },
+        key: recorderRoomKey("abc-defg-hij"),
+    },
+    {
+        fields: { room: "meet:abc-defg-hij", meetCode: "ABC-DEFG-HIJ" },
+        key: recorderRoomKey("abc-defg-hij"),
+    },
+])("stores the room hash and an encrypted derived key for $fields", async ({
+    fields,
+    key,
+}) => {
     inserted([capture]);
     selected(recorderOfflineKeys, [savedRecipient], [owner.userId, vector.kid]);
-    inserted([session]);
-    const response = await create(request(input));
+    const sessionValues = inserted([session]);
+    const response = await create(request({ ...input, ...fields }));
     expect(response.status).toBe(201);
+    expect(sessionValues).toHaveBeenCalledWith(
+        expect.objectContaining({
+            metadata: { channelLayout: ["mic"], roomKey: key },
+        }),
+    );
     expect((await response.json()).encryption).toEqual({
         protocol: 2,
         kid: vector.kid,
@@ -202,6 +231,14 @@ it("stores an encrypted derived key and echoes only protocol and kid", async () 
             "base64",
         ).toString("base64url"),
     ).toBe(vector.derivedKey);
+});
+
+it.each([
+    { room: "zoom:01234567890", meetCode: "abc-defg-hij" },
+    { room: "zoom:bad" },
+])("refuses invalid or conflicting sealed room inputs %j", async (fields) => {
+    expect((await create(request({ ...input, ...fields }))).status).toBe(400);
+    expect(mocks.db.transaction).not.toHaveBeenCalled();
 });
 
 it("refuses a foreign recipient before doing ECDH", async () => {

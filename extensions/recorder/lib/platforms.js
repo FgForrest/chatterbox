@@ -16,6 +16,7 @@
  */
 
 import { meetCode } from "./meet-code.js";
+import { meetingRoom } from "./meeting-room.js";
 
 function hostIs(url, host) {
     return url.hostname === host || url.hostname.endsWith(`.${host}`);
@@ -94,7 +95,13 @@ export const MEETING_PROMPT_ORIGINS = PLATFORMS.flatMap((platform) => platform.p
 export const PLATFORM_IDS = PLATFORMS.map((platform) => platform.id);
 
 /** The platform whose meeting room this URL is inside, or null. */
-export function detectMeetingPlatform(urlString) {
+export function detectMeetingPlatform(urlString, { canonicalRoom = false } = {}) {
+    if (canonicalRoom) {
+        const room = meetingRoom(urlString);
+        if (!room) return null;
+        const platform = room.split(":", 1)[0];
+        return platformById(platform === "meet" ? "google-meet" : platform === "slack" ? "slack-huddle" : platform);
+    }
     let url;
     try {
         url = new URL(urlString);

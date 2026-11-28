@@ -5,10 +5,15 @@ import fixtures from "../fixtures/meeting-room-urls.json";
 
 it.each(fixtures.positive)("canonicalizes %s", (url, room) => {
     expect(meetingRoom(url)).toBe(room);
+    const [platform] = room.split(":");
+    expect(detectMeetingPlatform(url, { canonicalRoom: true })?.id).toBe(
+        { meet: "google-meet", slack: "slack-huddle" }[platform] ?? platform,
+    );
 });
 
 it.each(fixtures.negative)("rejects %s", (url) => {
     expect(meetingRoom(url)).toBeNull();
+    expect(detectMeetingPlatform(url, { canonicalRoom: true })).toBeNull();
 });
 
 it("rejects oversized room IDs and keeps the Zoom prompt on web client rooms", () => {

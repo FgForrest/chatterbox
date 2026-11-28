@@ -256,6 +256,7 @@ export async function refreshServerConfig({ previousDefaults = null } = {}) {
                 agendaText: config.features?.agendaText === 1 ? 1 : 0,
                 sessionAgenda: config.features?.sessionAgenda === true,
                 agendaRooms: config.features?.agendaRooms === 1 ? 1 : 0,
+                agendaRoomIds: config.features?.agendaRoomIds === 1 ? 1 : 0,
                 roomRecorders: config.features?.roomRecorders === 1 ? 1 : 0,
                 encryptedRecordingProtocol: config.encrypted_recording_protocol,
                 ...offline,

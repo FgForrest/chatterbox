@@ -7,7 +7,10 @@ import { bindAgendaTextInput } from "@/lib/meetings/text-sync";
 import { panelRoomHeartbeat } from "../../../extensions/recorder/lib/agenda-rooms.js";
 import {
     agendaPanelKey,
+    agendaRoom,
     canChooseRecordingAgenda,
+    supportsAgendaRoomIds,
+    supportsAgendaRooms,
 } from "../../../extensions/recorder/lib/agendas.js";
 import { localizeDocument, t } from "../../../extensions/recorder/lib/i18n.js";
 import { renderLinkedText } from "../../../extensions/recorder/lib/linkify.js";
@@ -226,6 +229,8 @@ async function start(doc = document, tabId = 7) {
         "meetCode",
         "renderLinkedText",
         "panelRoomHeartbeat",
+        "agendaRoom",
+        "supportsAgendaRoomIds",
         "supportsAgendaRooms",
         "mountRoomCards",
         "isConnectionError",
@@ -264,7 +269,9 @@ async function start(doc = document, tabId = 7) {
         meetCode,
         renderLinkedText,
         panelRoomHeartbeat,
-        (value) => value?.serverDefaults?.agendaRooms === 1,
+        agendaRoom,
+        supportsAgendaRoomIds,
+        supportsAgendaRooms,
         () => {
             cards = { render: vi.fn(), destroy: vi.fn() };
             return cards;
@@ -1315,6 +1322,34 @@ describe("#403 room states in the panel", () => {
         settings.dataUseAcknowledgedAt = "now";
         settings.hasApiKey = true;
     }
+    it("refreshes and sends presence in the Zoom room on a canonical-room server", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        tab.url = "https://zoom.us/j/01234567890?pwd=example";
+        chrome.runtime.sendMessage.mockImplementation(async (message) =>
+            message.type === "room-agendas"
+                ? { ok: true, data: [{ id: "agenda-one", roomBound: true }] }
+                : { ok: true },
+        );
+        await start();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            type: "room-agendas",
+            tabId: 7,
+        });
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            type: "room-presence",
+            tabId: 7,
+            roomCode: "zoom:01234567890",
+            agendaId: null,
+        });
+        expect(el("title").textContent).toBe(data.title);
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(
+            chrome.runtime.sendMessage.mock.calls.filter(
+                ([message]) => message.type === "room-presence",
+            ),
+        ).toHaveLength(2);
+    });
     it("shows only the restricted heading when a room has no visible agenda", async () => {
         enable();
         session[agendaPanelKey(7)] = { tabId: 7, agendaIds: [], choose: false };

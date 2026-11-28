@@ -1783,6 +1783,48 @@ describe("#403 room routing and panel-only presence", () => {
         else expect(body).not.toHaveProperty("meetCode");
         expect(body).not.toHaveProperty("url");
     });
+    it.each([
+        ["https://zoom.us/wc/01234567890/join?pwd=example", "zoom:01234567890"],
+        [
+            "https://teams.microsoft.com/v2/#/meet/12345678901?p=example",
+            "teams:12345678901",
+        ],
+    ])("sends the canonical room from %s in presence and session requests", async (url, room) => {
+        enable();
+        h.local.serverDefaults.agendaRoomIds = 1;
+        h.tabs.get(7).url = url;
+        h.listeners.panelOpened({ tabId: 7 });
+        const beat = {
+            type: "room-presence",
+            tabId: 7,
+            roomCode: room,
+            agendaId: null,
+        };
+        expect(await message(beat, panel)).toMatchObject({ ok: true });
+        expect(
+            h.request.mock.calls.find(([, path]) =>
+                path.endsWith("/presence"),
+            )?.[2].body,
+        ).toBe(JSON.stringify({ room, agendaId: null }));
+        await start();
+        const body = h.createSession.mock.calls[0][1];
+        expect(body.room).toBe(room);
+        expect(body).not.toHaveProperty("meetCode");
+        expect(JSON.stringify(body)).not.toContain(url);
+    });
+    it("keeps non-Meet presence and session rooms disabled with the legacy capability", async () => {
+        enable();
+        h.tabs.get(7).url = "https://zoom.us/wc/01234567890/join?pwd=example";
+        h.listeners.panelOpened({ tabId: 7 });
+        await message(
+            { type: "room-presence", tabId: 7, roomCode: "zoom:01234567890" },
+            panel,
+        );
+        expect(h.request).not.toHaveBeenCalled();
+        await start();
+        expect(h.createSession.mock.calls[0][1]).not.toHaveProperty("room");
+        expect(h.createSession.mock.calls[0][1]).not.toHaveProperty("meetCode");
+    });
     it("reports only an open panel in the current room, and stops after close or navigation", async () => {
         enable();
         const input = {
@@ -1795,6 +1837,11 @@ describe("#403 room routing and panel-only presence", () => {
         expect(h.request).not.toHaveBeenCalled();
         h.listeners.panelOpened({ tabId: 7 });
         expect(await message(input, panel)).toMatchObject({ ok: true });
+        expect(
+            h.request.mock.calls.find(([, path]) =>
+                path.endsWith("/presence"),
+            )?.[2].body,
+        ).toBe('{"meetCode":"abc-defg-hij","agendaId":"agenda-one"}');
         expect(h.request.mock.calls[0].slice(0, 3)).toEqual([
             expect.anything(),
             "/api/v1/recorder/agendas/presence",

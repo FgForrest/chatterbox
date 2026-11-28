@@ -163,6 +163,32 @@ describe("released-server compatibility", () => {
 });
 
 describe("matching and folders", () => {
+    it.each([
+        [
+            1,
+            "https://zoom.us/wc/01234567890/join?pwd=example",
+            "&room=zoom%3A01234567890",
+        ],
+        [
+            1,
+            "https://teams.microsoft.com/v2/#/meet/12345678901?p=example",
+            "&room=teams%3A12345678901",
+        ],
+        [0, "https://zoom.us/wc/01234567890/join?pwd=example", ""],
+        [0, "https://teams.microsoft.com/v2/#/meet/12345678901?p=example", ""],
+        [
+            0,
+            "https://meet.google.com/meet/ABC-DEFG-HIJ?authuser=1",
+            "&meetCode=abc-defg-hij",
+        ],
+    ])("uses the negotiated query for %s and %s", async (agendaRoomIds, url, query) => {
+        Object.assign(local.serverDefaults, { agendaRooms: 1 });
+        if (agendaRoomIds) local.serverDefaults.agendaRoomIds = agendaRoomIds;
+        await matchAgendaRoom(url, now);
+        expect(fetch.mock.calls[0][0]).toBe(
+            `${local.serverUrl}/api/v1/recorder/agendas/match?at=${encodeURIComponent(new Date(now).toISOString())}${query}`,
+        );
+    });
     it("sends only the Meet code and time to the paired server", async () => {
         expect(
             await matchAgendas(
@@ -404,11 +430,15 @@ describe("configuration capability negotiation", () => {
         fetch.mockResolvedValueOnce(
             Response.json({
                 encrypted_recording_protocol: 1,
-                features: { agendas: true },
+                features: { agendas: true, agendaRooms: 1, agendaRoomIds: 1 },
             }),
         );
         await refreshServerConfig();
         expect(local.serverDefaults.agendas).toBe(true);
+        expect(local.serverDefaults).toMatchObject({
+            agendaRooms: 1,
+            agendaRoomIds: 1,
+        });
         expect(fetch.mock.calls[0][0]).toBe(
             "https://recorder.example.com/api/v1/recorder/config",
         );
@@ -417,6 +447,21 @@ describe("configuration capability negotiation", () => {
                 "/api/v1/recorder/agendas?",
             ),
         );
+        await refreshAgendas();
+    });
+    it("clears canonical-room support when the paired server advertises only Meet rooms", async () => {
+        local.serverDefaults.agendaRoomIds = 1;
+        fetch.mockResolvedValueOnce(
+            Response.json({
+                encrypted_recording_protocol: 1,
+                features: { agendas: true, agendaRooms: 1 },
+            }),
+        );
+        await refreshServerConfig();
+        expect(local.serverDefaults).toMatchObject({
+            agendaRooms: 1,
+            agendaRoomIds: 0,
+        });
         await refreshAgendas();
     });
     it("a released config removes stale support without attempting any new endpoint", async () => {

@@ -1,15 +1,10 @@
-import { meetCode } from "./meet-code.js";
-import { supportsAgendas } from "./agendas.js";
+import { agendaRoom, supportsAgendaRoomIds, supportsAgendaRooms } from "./agendas.js";
 
-/** Room features are opt-in for each paired server. */
-export function supportsAgendaRooms(settings) {
-    return supportsAgendas(settings) && settings.serverDefaults?.agendaRooms === 1;
-}
-
-/** A recording declares only a validated code, never its source URL. */
+/** A recording declares only a validated identity in the paired server's format. */
 export function sessionRoom(settings, tab) {
-    const code = supportsAgendaRooms(settings) ? meetCode(tab?.url) : null;
-    return code ? { meetCode: code } : {};
+    const room = supportsAgendaRooms(settings) ? agendaRoom(settings, tab?.url) : null;
+    if (!room) return {};
+    return supportsAgendaRoomIds(settings) ? { room } : { meetCode: room };
 }
 
 /** Keep presence tied to the panel document, with retry timing supplied by the server. */
@@ -40,7 +35,7 @@ export function panelRoomHeartbeat(send) {
     }
     return {
         update(settings, tab, agendaId) {
-            const code = supportsAgendaRooms(settings) ? meetCode(tab?.url) : null;
+            const code = supportsAgendaRooms(settings) ? agendaRoom(settings, tab?.url) : null;
             const next = code ? { tabId: tab.id, roomCode: code, agendaId: agendaId ?? null } : null;
             const key = code ? JSON.stringify([settings.serverUrl, settings.connectionId, code, next]) : null;
             if (key === signature) return;

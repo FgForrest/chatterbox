@@ -1,5 +1,5 @@
 import { AppError, ErrorCode } from "@/lib/errors";
-import { normalizeRecorderMeetCode } from "@/lib/meetings/room-code";
+import { parseRecorderRoom } from "@/lib/meetings/room-code";
 import {
     ACCEPTED_SESSION_MIME_TYPES,
     MAX_CHANNEL_LABEL_LENGTH,
@@ -25,7 +25,7 @@ export interface RecordingSessionMetadata {
 }
 
 export interface CreateRecordingSessionInput {
-    meetCode?: string;
+    room: string | null;
     clientRecordingId: string;
     mimeType: string;
     metadata: RecordingSessionMetadata;
@@ -215,9 +215,8 @@ export function parseCreateRecordingSessionBody(
         metadata.timezoneOffsetMinutes = timezoneOffsetMinutes;
     }
 
-    const meetCode = normalizeRecorderMeetCode(raw.meetCode);
     return {
-        ...(meetCode ? { meetCode } : {}),
+        room: parseRecorderRoom(raw.room, raw.meetCode),
         clientRecordingId: raw.clientRecordingId,
         mimeType,
         metadata,

@@ -376,6 +376,28 @@ for filing later. Finalized recordings appear in archives as usual. Resuming
 an unfinished upload after a restore requires the original database and
 encryption secret.
 
+### Recorder agenda rooms
+
+`GET /api/v1/recorder/config` advertises `features.agendaRoomIds: 1` alongside
+`features.agendaRooms: 1`. The new flag enables the optional canonical `room`
+parameter in these requests.
+
+| Request | Where to send `room` |
+| --- | --- |
+| `GET /api/v1/recorder/agendas/match` | Query parameter alongside `at` |
+| `POST /api/v1/recorder/agendas/presence` | JSON body alongside the optional `agendaId` |
+| `DELETE /api/v1/recorder/agendas/presence` | JSON body |
+| `POST /api/v1/recording-sessions` and `POST /api/v1/recording-sessions/sealed` | JSON body |
+
+Use `<platform>:<id>`, for example `zoom:01234567890`. The supported prefixes
+are `meet`, `zoom`, `teams`, `webex`, `slack`, `whereby`, and `jitsi`.
+The format is the same as for live room recorders below. A legacy `meetCode`
+such as `abc-defg-hij` continues to work and uses the same room key as
+`meet:abc-defg-hij`. If you send both fields, they must identify the same
+Meet room. An invalid `room` or conflicting fields return `400 INVALID_INPUT`.
+Presence requires a room identifier. Agenda sharing from the panel requires a
+self-hosted server in Organization mode.
+
 ### Live room recorders
 
 `features.roomRecorders: 1` is available in self-hosted Organization mode.

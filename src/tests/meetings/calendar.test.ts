@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import fixtures from "../fixtures/meeting-room-urls.json";
 
 vi.mock("@/lib/env", () => ({
     env: {
@@ -55,6 +56,64 @@ beforeEach(() => {
 });
 
 describe("upcoming Calendar events", () => {
+    it("extracts one distinct room across video, location and invitation links while preserving the Meet code", async () => {
+        const urls = new Map(
+            fixtures.positive.map(([url, room]) => [room, url]),
+        );
+        const zoom = "zoom:01234567890";
+        const teams = "teams:19:meeting_AcMe_01@thread.v2";
+        const webex = "webex:acme/team.room";
+        const meet = "meet:abc-defg-hij";
+        const video = { entryPointType: "video", uri: urls.get(zoom) };
+        const events = [
+            {
+                conferenceData: {
+                    entryPoints: [
+                        video,
+                        { entryPointType: "phone", uri: urls.get(teams) },
+                    ],
+                },
+            },
+            {
+                description: `Join <a href="${urls.get(teams)}&amp;source=calendar">in Teams</a>`,
+            },
+            { location: `Room and online (${urls.get(webex)})` },
+            {
+                hangoutLink: urls.get(meet),
+                description: `Join ${urls.get(meet)}`,
+            },
+            {
+                hangoutLink: urls.get(meet),
+                conferenceData: { entryPoints: [video] },
+            },
+        ];
+        const fetchImpl = vi.fn(async (_input: URL | RequestInfo) =>
+            Response.json({
+                items: events.map((fields, i) => ({
+                    ...event,
+                    ...fields,
+                    id: `event-${i}`,
+                })),
+            }),
+        );
+        const rows = await listUpcomingCalendarEvents("owner", from, to, {
+            fetchImpl,
+        });
+        expect(
+            rows.map(({ room, meetingCode }) => [room, meetingCode]),
+        ).toEqual([
+            [zoom, null],
+            [teams, null],
+            [webex, null],
+            [meet, "abc-defg-hij"],
+            [null, "abc-defg-hij"],
+        ]);
+        expect(
+            new URL(String(fetchImpl.mock.calls[0][0])).searchParams.get(
+                "fields",
+            ),
+        ).toContain("description,location");
+    });
     it("keeps invitations with omitted attendees but still excludes an explicit self-decline", async () => {
         const omitted = {
             ...event,

@@ -171,6 +171,8 @@ async function start() {
         formatMeetingTime,
         detectMeetingPlatform,
         meetCode,
+        agendaRoom: (_settings, url) => meetCode(url),
+        supportsAgendaRoomIds: () => false,
         renderLinkedText,
         panelRoomHeartbeat: () => ({ update() {}, stop() {} }),
         supportsAgendaRooms: () => false,

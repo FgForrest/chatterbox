@@ -43,6 +43,7 @@ export const GET = apiHandler(async (request: Request) => {
             agendaText: 1,
             sessionAgenda: true,
             agendaRooms: 1,
+            agendaRoomIds: 1,
             offlineRecording: 1,
             ...(isOrgScopeVisible() ? { roomRecorders: 1 } : {}),
         },

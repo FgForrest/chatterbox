@@ -380,8 +380,17 @@ async function startAfterAmbiguousCreate() {
     return h.session.recordingState.captureId;
 }
 
-it("aborts the session an ambiguous sealed create may have committed before discarding the buffer", async () => {
+it.each([
+    ["https://meet.google.com/abc-defg-hij", { meetCode: "abc-defg-hij" }],
+    [
+        "https://zoom.us/wc/01234567890/join?pwd=example",
+        { room: "zoom:01234567890" },
+    ],
+])("replays an ambiguous create without the room from %s after stop and discard", async (url, identity) => {
+    if ("room" in identity) h.local.serverDefaults.agendaRoomIds = 1;
+    h.tabs.get(7).url = url;
     const captureId = await startAfterAmbiguousCreate();
+    expect(h.metas.get(captureId).createIntent).not.toHaveProperty("room");
     await stop();
 
     expect(
@@ -398,11 +407,12 @@ it("aborts the session an ambiguous sealed create may have committed before disc
     const [[, original], [, replay]] = h.createSealedSession.mock.calls;
     expect(original).toMatchObject({
         liveAgendaId: "cached-agenda",
-        meetCode: "abc-defg-hij",
+        ...identity,
     });
     expect(replay).toMatchObject({ encryption: sealing });
     expect(replay).not.toHaveProperty("liveAgendaId");
     expect(replay).not.toHaveProperty("meetCode");
+    expect(replay).not.toHaveProperty("room");
 });
 
 it("discards the audio offline and aborts the ambiguous sealed create on reconnect", async () => {
