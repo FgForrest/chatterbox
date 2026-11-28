@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
         SELF_HOST_MODE: "shared",
         IS_HOSTED: false,
         BETTER_AUTH_SECRET: "room-recorder-secret",
+        RATE_LIMIT_TRUST_PROXY_HEADERS: true,
     },
     gate: vi.fn(),
     query: vi.fn(),
@@ -46,7 +47,6 @@ vi.mock("@/lib/recorder/config", () => ({
 vi.mock("@/lib/rate-limit", async (original) => ({
     ...(await original<typeof rateLimit>()),
     consumeRateLimitBucket: mocks.bucket,
-    getClientIp: () => "192.0.2.5",
 }));
 
 const room = "meet:abc-defg-hij";
@@ -57,6 +57,7 @@ const leasePath = "/api/v1/recording-sessions/session/lease";
 function request(path: string, body: unknown) {
     return new Request(`https://app.example.test${path}`, {
         method: "POST",
+        headers: { "x-forwarded-for": "192.0.2.5" },
         body: JSON.stringify(body),
     });
 }
@@ -65,6 +66,7 @@ beforeEach(() => {
     vi.resetAllMocks();
     mocks.env.IS_HOSTED = false;
     mocks.env.SELF_HOST_MODE = "shared";
+    mocks.env.RATE_LIMIT_TRUST_PROXY_HEADERS = true;
     mocks.gate.mockResolvedValue({
         authn: { user: { id: scope.userId }, apiKeyId: scope.apiKeyId },
     });
@@ -138,6 +140,32 @@ it("keeps the offline config in all modes and binds its identity to the account 
     expect(hosted.features).toHaveProperty("offlineRecording", 1);
 });
 
+it("returns the recorder config without offline capability when key provisioning fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.getOfflineKey.mockRejectedValueOnce(
+        new Error("sensitive key material"),
+    );
+    try {
+        const response = await config(
+            new Request("https://app.example.test/api/v1/recorder/config"),
+        );
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body).toMatchObject({
+            encrypted_recording_protocol: 1,
+            account: { id: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) },
+            features: { agendas: true, roomRecorders: 1 },
+        });
+        expect(body).not.toHaveProperty("offlineKey");
+        expect(body.features).not.toHaveProperty("offlineRecording");
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+            "[recorder] Could not provision the offline recording key",
+        );
+    } finally {
+        warn.mockRestore();
+    }
+});
+
 it("scopes lookup to the authenticated caller and uses the same envelope on a match and a miss", async () => {
     expect(await (await lookup(request(lookupPath, { room }))).json()).toEqual({
         data: [],
@@ -187,11 +215,20 @@ it.each([
     expect(response.status).toBe(429);
     expect(response.headers.get("Retry-After")).toBeTruthy();
     expect(await response.json()).toMatchObject({ code: "RATE_LIMITED" });
-    expect(mocks.bucket.mock.calls.map(([identity]) => identity)).toEqual([
-        "recorder-rooms:user:viewer",
-        "recorder-rooms:ip:192.0.2.5",
+    expect(mocks.bucket.mock.calls).toEqual([
+        ["recorder-rooms:user:viewer", { limit: 48, windowMs: 60_000 }],
+        ["recorder-rooms:ip:192.0.2.5", { limit: 480, windowMs: 60_000 }],
     ]);
     expect(mocks.query).not.toHaveBeenCalled();
+});
+
+it("uses only the account budget when proxy headers are untrusted", async () => {
+    mocks.env.RATE_LIMIT_TRUST_PROXY_HEADERS = false;
+    expect((await lookup(request(lookupPath, { room }))).status).toBe(200);
+    expect(mocks.bucket).toHaveBeenCalledExactlyOnceWith(
+        "recorder-rooms:user:viewer",
+        { limit: 48, windowMs: 60_000 },
+    );
 });
 
 it("uses the recorder auth gate before touching lookup or lease data", async () => {
@@ -289,7 +326,7 @@ it.each([
 describe.each(["renew", "end"])("the %s transition", (action) => {
     it.each([
         [null, 404, "NOT_FOUND"],
-        [{ apiKeyId: "other-key" }, 403, "FORBIDDEN"],
+        [{ apiKeyId: "other-key" }, 403, "RECORDER_KEY_MISMATCH"],
         [
             { apiKeyId: scope.apiKeyId, status: "completing" },
             409,

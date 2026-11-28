@@ -2,7 +2,7 @@ import { postRecordingLease } from "./api.js";
 import { serverSessionFor, updateCapture } from "./capture-state.js";
 import { readLocalMeta } from "./chunk-store.js";
 import { meetingRoom } from "./meeting-room.js";
-import { sameRoomPairing, supportsRoomRecorders } from "./room-recorders.js";
+import { roomRecorderClock, sameRoomPairing, supportsRoomRecorders } from "./room-recorders.js";
 import { getSettings } from "./settings.js";
 
 const RENEW_MS = 20_000;
@@ -12,7 +12,7 @@ function canRenew(meta, sessionId) {
     const current = lease && (!lease.sessionId || lease.sessionId === sessionId) ? lease : null;
     return meta && !meta.stoppedAt && !meta.stopRequestedAt && !meta.lease?.ended &&
         !current?.refused && meta.serverSessionId === sessionId &&
-        Date.now() >= (current?.attemptedAt ?? -Infinity) + RENEW_MS;
+        roomRecorderClock() >= (current?.attemptedAt ?? -Infinity) + RENEW_MS;
 }
 
 /** Renew on confirmed chunks from a live tab capture and end independently of audio upload. */
@@ -44,7 +44,7 @@ export function createCaptureLeases({ liveCapture, ping, authFor }) {
         const saved = await updateCapture(captureId, (current) => {
             if (attempt.cancelled || !canRenew(current, state.sessionId)) return null;
             revision = (current.lease?.revision ?? 0) + 1;
-            return { lease: { sessionId: state.sessionId, revision, attemptedAt: Date.now() } };
+            return { lease: { sessionId: state.sessionId, revision, attemptedAt: roomRecorderClock() } };
         });
         if (!saved || revision === undefined) return;
         const [latestTab, current, paired] = await Promise.all([
@@ -63,7 +63,7 @@ export function createCaptureLeases({ liveCapture, ping, authFor }) {
                 ? { lease: { ...latest.lease, inRoom: false } }
                 : null);
         } catch (error) {
-            if (error?.code === "RECORDING_LEASE_REFUSED") {
+            if (error?.code === "RECORDING_LEASE_REFUSED" || error?.code === "RECORDER_KEY_MISMATCH") {
                 await updateCapture(captureId, (latest) => ownsLease(latest)
                     ? { lease: { ...latest.lease, refused: true } } : null);
             }

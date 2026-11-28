@@ -175,8 +175,9 @@ export async function storePairing({
             !meta?.pairing?.accountId || !meta.stoppedAt ||
             (meta.protocol !== 2 && meta.createOutcome === "unknown"));
         const current = await getSettings();
-        const sameKey = current.hasApiKey && current.serverUrl === cleanUrl &&
-            (await readToken().catch(() => null)) === String(apiKey);
+        const currentKey = current.hasApiKey && current.serverUrl === cleanUrl
+            ? await readToken().catch(() => null) : null;
+        const sameKey = currentKey === String(apiKey);
         if (pending.length > 0) {
             if (!allowPendingRecovery) throw new Error(
                 "Finish or discard pending encrypted recordings before changing the recorder key",
@@ -190,7 +191,9 @@ export async function storePairing({
             }
             const unknown = local.filter(({ meta }) => meta.createOutcome === "unknown");
             if (!sameKey && unknown.length) {
-                const sessions = await listRecordingSessions({ serverUrl: cleanUrl, apiKey: String(apiKey) });
+                const sessions = currentKey
+                    ? await listRecordingSessions({ serverUrl: cleanUrl, apiKey: currentKey }).catch(() => [])
+                    : [];
                 if (unknown.some(({ meta }) => !sessionForIntent(sessions, meta.createIntent))) {
                     throw new Error("Finish or discard pending encrypted recordings before changing the recorder key");
                 }

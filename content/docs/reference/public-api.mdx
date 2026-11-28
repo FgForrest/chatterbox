@@ -368,8 +368,9 @@ that returns an open replacement restores its chunk key and active binding.
 session from any of its session IDs. A successful response includes
 `capture_discarded: true` and a `capture_outcome` of `"discarded"` for a
 cancellation or `"completed"` if the recording was already saved. The request
-can be retried and returns `409` while the session is finalizing. Sealed replay
-and capture cancellation require the original recorder key. A different key
+can be retried after a `409 CONFLICT` if the session is finalizing or the
+active session keeps changing during cancellation. Sealed replay and capture
+cancellation require the original recorder key. A different key
 for the same account returns `403 RECORDER_KEY_MISMATCH`. When a selected
 folder is unavailable at completion, Chatterbox saves the sealed recording
 for filing later. Finalized recordings appear in archives as usual. Resuming
@@ -385,7 +386,8 @@ room string such as `meet:abc-defg-hij` or `zoom:12345678901`. A higher revision
 moves or clears the room (`room: null`). The same revision can refresh the
 same room. Send a higher revision to
 `POST /api/v1/recording-sessions/{id}/lease/end` to end the lease permanently.
-A refused transition returns `409 RECORDING_LEASE_REFUSED`.
+Both endpoints return `403 RECORDER_KEY_MISMATCH` for a different recorder key
+on the owner's account. A refused transition returns `409 RECORDING_LEASE_REFUSED`.
 
 `POST /api/v1/recorder/rooms/recorders` accepts one room in `{room}` and returns
 `{data: [{name}], live_until, freshForMs}`. It lists other eligible Organization members
@@ -395,8 +397,8 @@ is the remaining time until that expiry in milliseconds, measured by the server.
 The extension counts elapsed lookup time against that lifetime and caps it at
 30 seconds. A member who knows the exact room identifier can make this lookup.
 An empty result returns `{data: [], live_until: null, freshForMs: 0}`.
-The lookup allows 48 requests per minute per account and 480 per minute per IP,
-subject to the general API limits.
+The lookup allows 48 requests per minute per account and 480 per minute per IP
+when the server can determine the client IP. General API limits also apply.
 
 There are no other public write endpoints. To push finished audio in through
 the UI instead, use the upload button in the dashboard.

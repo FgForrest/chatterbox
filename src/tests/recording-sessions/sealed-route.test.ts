@@ -370,6 +370,22 @@ it("re-derives the original key during recovery after rollback clears an expired
     ).toBe(vector.derivedKey);
 });
 
+it("returns 404 from recovery with a different recorder key", async () => {
+    const foreignKey = "foreign-key";
+    mocks.gate.mockResolvedValueOnce({
+        authn: { user: { id: owner.userId }, apiKeyId: foreignKey },
+    });
+    selected(recordingSessions, [], [session.id, owner.userId, foreignKey]);
+    const response = await recover(request({}, "session/recover"), {
+        params: Promise.resolve({ id: session.id }),
+    });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: "NOT_FOUND" });
+    expect(mocks.select).toHaveBeenCalledOnce();
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+});
+
 it("runs the regular recorder gate before accepting a sealed request", async () => {
     const error = new AppError(
         ErrorCode.ACCOUNT_LOCKED,
@@ -501,6 +517,49 @@ function discardRequest() {
         { params: Promise.resolve({ id: session.id }) },
     );
 }
+
+it("gives up after five attempts when the discard target keeps changing", async () => {
+    const scope = [capture.id, owner.userId, owner.apiKeyId];
+    selected(
+        recordingSessions,
+        [session],
+        [session.id, owner.userId],
+        mocks.db.select,
+    );
+    let candidate = session;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+        const replacement = { ...session, id: `replacement-${attempt}` };
+        selected(
+            recordingCaptureKeys,
+            [{ ...capture, activeSessionId: candidate.id }],
+            scope,
+        );
+        selected(recordingSessions, [candidate], [...scope, candidate.id]);
+        selected(
+            recordingCaptureKeys,
+            [{ ...capture, activeSessionId: replacement.id }],
+            scope,
+        );
+        selected(recordingSessions, [replacement], [...scope, replacement.id]);
+        candidate = replacement;
+    }
+    const completed = { ...candidate, status: "completed" };
+    for (let lookup = 0; lookup < 2; lookup++) {
+        selected(
+            recordingCaptureKeys,
+            [{ ...capture, status: "completed" }],
+            scope,
+        );
+        selected(recordingSessions, [completed], scope);
+    }
+
+    const response = await discardRequest();
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "CONFLICT" });
+    expect(mocks.db.transaction).toHaveBeenCalledTimes(5);
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.db.delete).not.toHaveBeenCalled();
+});
 
 it("returns a distinct outcome when the sealed capture was already published", async () => {
     const completed = {

@@ -26,7 +26,12 @@ export const GET = apiHandler(async (request: Request) => {
     const gate = await gateRecordingSessionRequest(request);
     if (gate.response) return gate.response;
     const userId = gate.authn.user.id;
-    const offlineKey = await getOrCreateRecorderOfflineKey(userId);
+    const offlineKey = await getOrCreateRecorderOfflineKey(userId).catch(() => {
+        console.warn(
+            "[recorder] Could not provision the offline recording key",
+        );
+        return null;
+    });
 
     return NextResponse.json({
         ...serializeRecorderServerConfig(getRecorderServerConfig()),
@@ -35,7 +40,7 @@ export const GET = apiHandler(async (request: Request) => {
                 .update(`chatterbox-recorder-account-v1\0${userId}`)
                 .digest("base64url"),
         },
-        offlineKey,
+        ...(offlineKey ? { offlineKey } : {}),
         features: {
             agendas: true,
             nextMeeting: true,
@@ -43,7 +48,7 @@ export const GET = apiHandler(async (request: Request) => {
             agendaText: 1,
             sessionAgenda: true,
             agendaRooms: 1,
-            offlineRecording: 1,
+            ...(offlineKey ? { offlineRecording: 1 } : {}),
             ...(isOrgScopeVisible() ? { roomRecorders: 1 } : {}),
         },
     });

@@ -35,6 +35,7 @@ export type RecordingSessionChunkRow =
     typeof recordingSessionChunks.$inferSelect;
 export type RecordingSessionStatus = RecordingSessionRow["status"];
 const CAPTURE_KEY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_DISCARD_ATTEMPTS = 5;
 type CaptureKeyRow = typeof recordingCaptureKeys.$inferSelect;
 
 type NewSession = {
@@ -617,7 +618,7 @@ export async function discardSealedRecordingCapture(input: {
         eq(recordingCaptureKeys.apiKeyId, apiKeyId),
         isNotNull(recordingCaptureKeys.offlineKid),
     );
-    for (;;) {
+    for (let attempt = 0; attempt < MAX_DISCARD_ATTEMPTS; attempt++) {
         const result = await db.transaction(async (tx) => {
             const [snapshot] = await tx
                 .select()
@@ -699,6 +700,11 @@ export async function discardSealedRecordingCapture(input: {
         });
         if (result) return result;
     }
+    throw new AppError(
+        ErrorCode.CONFLICT,
+        "The active recording session changed during cancellation. Try again.",
+        409,
+    );
 }
 
 const sealedSessionPointer = sql`case when ${recordingCaptureKeys.offlineKid} is not null then ${recordingCaptureKeys.activeSessionId} else null end`;

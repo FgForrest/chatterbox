@@ -302,7 +302,7 @@ describe("capture leases", () => {
         expect(h.metas.get(captureId).lease).toEqual({
             sessionId,
             revision: 1,
-            attemptedAt: now,
+            attemptedAt: monotonicNow(),
         });
         await navigate("https://zoom.us/j/123456789?pwd=example");
         for (const [index, elapsed] of [
@@ -332,7 +332,7 @@ describe("capture leases", () => {
         expect(h.metas.get(captureId).lease).toEqual({
             sessionId,
             revision: 4,
-            attemptedAt: now,
+            attemptedAt: monotonicNow(),
         });
     });
 
@@ -340,13 +340,33 @@ describe("capture leases", () => {
         live();
         h.metas.get(captureId).lease = {
             revision: 8,
-            attemptedAt: now - 15_000,
+            attemptedAt: monotonicNow() - 15_000,
         };
         await chunk();
         expect(leases()).toEqual([]);
         now += 5_000;
         await chunk(1);
         expect(leases()).toEqual([[sessionId, 9, "meet:abc-defg-hij"]]);
+    });
+
+    it("throttles renewals through forward and backward wall-clock jumps", async () => {
+        let elapsed = 0;
+        vi.mocked(performance.now).mockImplementation(() => elapsed);
+        live();
+        await chunk();
+
+        now += 60 * 60_000;
+        elapsed = 19_999;
+        await chunk(1);
+        expect(leases()).toEqual([[sessionId, 1, "meet:abc-defg-hij"]]);
+
+        now = wallStart - 60 * 60_000;
+        elapsed++;
+        await chunk(2);
+        expect(leases()).toEqual([
+            [sessionId, 1, "meet:abc-defg-hij"],
+            [sessionId, 2, "meet:abc-defg-hij"],
+        ]);
     });
 
     it("reads the current tab after a delayed host confirmation", async () => {
@@ -407,14 +427,15 @@ describe("capture leases", () => {
         expect(leases()).toEqual([]);
     });
 
-    it("waits for the next eligible chunk after a network error and stops after refusal", async () => {
+    it.each([
+        { code: "RECORDING_LEASE_REFUSED", status: 409 },
+        { code: "RECORDER_KEY_MISMATCH", status: 403 },
+    ])("waits for the next eligible chunk after a network error and stops after $code", async (refusal) => {
         live();
         h.postRecordingLease
             .mockRejectedValueOnce(new TypeError("Failed to fetch"))
             .mockRejectedValueOnce(
-                Object.assign(new Error("Refused"), {
-                    code: "RECORDING_LEASE_REFUSED",
-                }),
+                Object.assign(new Error("Refused"), refusal),
             );
         await chunk();
         now += 19_999;

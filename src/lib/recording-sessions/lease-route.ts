@@ -87,7 +87,7 @@ export function recordingSessionLeaseRoute(action: "renew" | "end") {
                 );
             if (session.apiKeyId !== input.apiKeyId)
                 throw new AppError(
-                    ErrorCode.FORBIDDEN,
+                    ErrorCode.RECORDER_KEY_MISMATCH,
                     "Recorder key mismatch",
                     403,
                 );

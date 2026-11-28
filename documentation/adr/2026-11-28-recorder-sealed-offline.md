@@ -1,7 +1,7 @@
 ---
 title: The recorder starts offline by sealing audio to a per-user server key
 date: 2026-11-28
-updated: 2026-11-28 20:13
+updated: 2026-11-28 21:08
 status: accepted
 kind: feature
 issues: [463]
@@ -130,6 +130,8 @@ Keycloak recorder suite covers sealed create under withdrawn access.
 - Finalized recordings follow ordinary backup and restore. Application archives exclude offline
   recipient keys and browser buffers. A restore from an older backup that lacks the original
   recipient key refuses the pending sealed audio, which stays in the browser.
+- The server does not set `retiredAt` on recorder offline keys yet. Key rotation is a follow-up.
+  It will issue a new key ID and keep retired keys for decryption.
 - #422 still tracks the sweeper claim race, the Complete route's gap between changing session
   state and enqueueing finalization, credential rebind for already-attached sessions, and the
   agenda draft and link races during Stop or agenda switching.
