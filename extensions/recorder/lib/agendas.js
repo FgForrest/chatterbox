@@ -12,6 +12,7 @@ export const AGENDA_ALARM_PREFIX = "agenda:";
 export const AGENDA_CACHE_KEY = "recorderAgendas";
 export const AGENDA_PANEL_KEY = "recorderAgendaPanel";
 export const AGENDA_SELECTION_KEY = "recorderAgendaSelection";
+export const ROOM_MATCH_UNACKNOWLEDGED = "room-match-unacknowledged";
 
 /** Storage context for a tab or the fallback window. */
 export function agendaPanelKey(tabId) {
@@ -41,6 +42,13 @@ export function supportsAgendaRoomIds(settings) {
 /** The meeting identity used by the agenda panel and the worker. */
 export function agendaRoom(settings, url) {
     return supportsAgendaRoomIds(settings) ? meetingRoom(url) : meetCode(url);
+}
+
+/** The pairing and negotiated format of an agenda match. */
+export function agendaMatchScope(settings) {
+    const format = supportsAgendaRoomIds(settings) ? "room" :
+        supportsAgendaRooms(settings) ? "meetCode" : supportsAgendas(settings) ? "time" : null;
+    return JSON.stringify([settings?.serverUrl, settings?.connectionId, format]);
 }
 
 function supportsAgendaPath(settings, path) {
@@ -107,10 +115,12 @@ export function saveAgendaEdit(id, path, body) {
 export async function agendaRequest(path = "", init = {}, options, expectedRoomSettings) {
     const settings = expectedRoomSettings ?? await getSettings();
     const supported = (value) => supportsAgendaPath(value, path) &&
-        (!expectedRoomSettings || supportsAgendaRoomIds(value) === supportsAgendaRoomIds(expectedRoomSettings));
+        (!expectedRoomSettings || agendaMatchScope(value) === agendaMatchScope(expectedRoomSettings));
     if (!supported(settings)) throw new Error(t("agendaUnsupported"));
+    const peoplePath = /^\/[^/]+\/people$/.test(path) && supportsAgendaRoomIds(settings)
+        ? `${path}?roomIds=1` : path;
     const response = await pairingRequest(
-        `/api/v1/recorder/agendas${path}`,
+        `/api/v1/recorder/agendas${peoplePath}`,
         init,
         supported,
         settings,
@@ -146,15 +156,18 @@ export async function matchAgendas(tabUrl, now = Date.now(), init = {}) {
 }
 
 /** Additive room metadata is consumed only when this server advertised support. */
-export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, options) {
-    const settings = await getSettings();
+export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, options, expectedSettings) {
+    const settings = expectedSettings ?? await getSettings();
     if (!supportsAgendas(settings)) return { data: [], restricted: false, invitations: [] };
     const query = new URLSearchParams({ at: new Date(now).toISOString() });
     const url = tabUrl ? new URL(tabUrl) : null;
     const identity = url ? agendaRoom(settings, url) : null;
-    if (identity) query.set(supportsAgendaRoomIds(settings) ? "room" : "meetCode", identity);
+    const canonical = supportsAgendaRoomIds(settings) && Boolean(identity);
+    if (identity) query.set(canonical ? "room" : "meetCode", identity);
     else if (url?.hostname === "meet.google.com") return { data: [], restricted: false, invitations: [] };
-    const body = await agendaRequest(`/match?${query}`, init, options, url ? settings : undefined);
+    const body = await agendaRequest(`/match?${query}`, init, options, settings);
+    if (canonical && body.matchedBy !== "room")
+        throw Object.assign(new Error(t("agendaFailed")), { code: ROOM_MATCH_UNACKNOWLEDGED });
     const rooms = supportsAgendaRooms(settings) && Boolean(identity);
     const data = body.data;
     return {
@@ -358,7 +371,7 @@ export async function remindAgenda(id) {
 /** Open from the original user gesture; use the same page in a window on refusal. */
 export function openAgendaPanel(context = {}, agendaIds = []) {
     const key = agendaPanelKey(context.tabId);
-    const panelContext = { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId };
+    const panelContext = context.selection ?? { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId };
     let opened;
     let enabled;
     try {
@@ -394,7 +407,7 @@ export function openAgendaPanel(context = {}, agendaIds = []) {
 
 /** Show the agenda in a separate window after Chrome refuses a side panel. */
 export async function openAgendaWindow(context = {}, agendaIds = [], key = agendaPanelKey()) {
-    await chrome.storage.session.set({ [key]: { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId } });
+    await chrome.storage.session.set({ [key]: context.selection ?? { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId } });
     const anchor = await chrome.windows
         .getLastFocused({ windowTypes: ["normal"] })
         .catch(() => null);

@@ -53,6 +53,12 @@
             "jitsi:team_room"
         ]
     ],
+    "invalidCanonical": [
+        "jitsi:help",
+        "whereby:whereby.com/settings",
+        "whereby:support.whereby.com/daily",
+        "webex:help/daily"
+    ],
     "negative": [
         "",
         "/abc-defg-hij",

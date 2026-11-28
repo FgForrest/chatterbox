@@ -8,6 +8,7 @@ import {
     canChooseRecordingAgenda,
     saveAgendaEdit,
     agendaRoom,
+    agendaMatchScope,
     supportsAgendaRoomIds,
     supportsAgendaRooms,
     supportsAgendas,
@@ -77,7 +78,7 @@ const roomCards = mountRoomCards(el("room-cards"), {
 
 function renderRoom() {
     const enabled = supportsAgendaRooms(settings) && Boolean(agendaRoom(settings, currentTab?.url));
-    heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId());
+    updateRoomHeartbeat();
     const people = enabled && detail?.own && !afterStop() ? roomPeople : [];
     const restricted = enabled && !detail && !choosing && room.restricted;
     roomCards.render({ agendaId: detail?.id, people, restricted,
@@ -102,14 +103,11 @@ async function refreshRoom() {
         return;
     }
     const tabId = currentTab.id;
-    const serverUrl = settings.serverUrl;
-    const connectionId = settings.connectionId;
-    function stillCurrent() {
-        return currentTab?.id === tabId && agendaRoom(settings, currentTab.url) === code &&
-            supportsAgendaRooms(settings) && settings.serverUrl === serverUrl && settings.connectionId === connectionId;
-    }
-    const result = await chrome.runtime.sendMessage({ type: "room-agendas", tabId });
-    if (!stillCurrent()) return;
+    const matchScope = agendaMatchScope(settings);
+    const result = await chrome.runtime.sendMessage({ type: "room-agendas", tabId, matchScope });
+    const latest = await getSettings();
+    if (result?.staleMatch || currentTab?.id !== tabId ||
+        agendaMatchScope(latest) !== matchScope || agendaRoom(latest, currentTab.url) !== code) return;
     if (!result?.ok) throw new Error(t("agendaFailed"));
     room = result;
     const selected = room.data?.length === 1 ? room.data[0] : null;
@@ -728,6 +726,15 @@ function presenceAgendaId() {
     return !choosing && ["join", "panel"].includes(context.agendaSource) ? currentAgendaId() : null;
 }
 
+function updateRoomHeartbeat() {
+    heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId(), context.agendaSource);
+}
+
+function clearJoinSelection() {
+    context = { ...context, roomCode: undefined, agendaIds: [], agendaSource: undefined, choose: false };
+    choosing = automaticChooser = false;
+}
+
 function hasAgendaChoice() {
     return Boolean(detail || currentAgendaId());
 }
@@ -943,7 +950,12 @@ async function restore(poll = false) {
     }
     loading = true;
     try {
-        settings = await getSettings();
+        const latest = await getSettings();
+        if (agendaMatchScope(latest) !== agendaMatchScope(settings)) {
+            room = { data: [], restricted: false, invitations: [] };
+            roomPeople = [];
+        }
+        settings = latest;
         if (!supportsAgendas(settings)) {
             generation += 1;
             clearLive();
@@ -960,6 +972,14 @@ async function restore(poll = false) {
         ]);
         context = stored[panelKey] ?? {};
         state = stored.recordingState ?? {};
+        if (context.agendaSource === "join" && currentTab) {
+            const code = meetCode(currentTab.url);
+            if (!code || (context.roomCode && context.roomCode !== code)) clearJoinSelection();
+        }
+        if (context.matchScope && context.matchScope !== agendaMatchScope(settings)) {
+            context = { ...context, agendaIds: [], choose: false };
+            choosing = automaticChooser = false;
+        }
         if (context.error) {
             showError(undefined, true);
             return;
@@ -1039,10 +1059,12 @@ el("retry").addEventListener("click", async () => {
         draftLost = false;
         el("agenda-error").hidden = true;
         if (context.error) {
+            const matchScope = agendaMatchScope(settings);
             const result = await chrome.runtime.sendMessage({
                 type: "match-agendas",
                 tabId: context.tabId,
             });
+            if (agendaMatchScope(await getSettings()) !== matchScope) return;
             if (!result?.ok) {
                 showError(undefined, true);
                 return;
@@ -1053,6 +1075,7 @@ el("retry").addEventListener("click", async () => {
             await chrome.storage.session.set({
                 [panelKey]: {
                     ...context,
+                    matchScope,
                     error: false,
                     agendaIds: selected ? [selected.id] : [],
                     choose: !selected,
@@ -1142,7 +1165,9 @@ controls = await mountRecordingControls(el("recorder-controls"), {
                 if (!hasPendingDraft()) clearLive();
                 room = { data: [], restricted: false, invitations: [] };
                 roomPeople = [];
-                if (context.roomAutomatic) {
+                const joined = context.agendaSource === "join";
+                if (joined) clearJoinSelection();
+                if (joined || context.roomAutomatic) {
                     context.agendaIds = [];
                     if (!hasPendingDraft()) {
                         detail = null;
@@ -1150,7 +1175,7 @@ controls = await mountRecordingControls(el("recorder-controls"), {
                     }
                 }
             }
-            heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId());
+            updateRoomHeartbeat();
             if (!roomId) { room = { data: [], restricted: false, invitations: [] }; roomPeople = []; }
         }
         render();

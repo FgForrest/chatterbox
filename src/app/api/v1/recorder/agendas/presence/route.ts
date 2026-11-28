@@ -3,6 +3,7 @@ import { removeRecorderPresence } from "@/db/queries/recorder-rooms";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { parseRecorderRoom } from "@/lib/meetings/room-code";
 import { recorderRoomKeyFor } from "@/lib/meetings/room-key";
+import { enforceAgendaRoomRateLimit } from "@/lib/meetings/room-rate-limit";
 import { recorderPanelPresence } from "@/lib/meetings/rooms";
 import { meetingRoute } from "@/lib/meetings/route";
 
@@ -20,11 +21,13 @@ function presenceRoomKey(body: z.infer<typeof input>) {
 }
 
 export const POST = meetingRoute(async ({ userId, request }) => {
+    await enforceAgendaRoomRateLimit("presence", userId, request);
     const body = input.parse(await request.json());
     return recorderPanelPresence(userId, presenceRoomKey(body), body.agendaId);
 }, true);
 
 export const DELETE = meetingRoute(async ({ userId, request }) => {
+    await enforceAgendaRoomRateLimit("presence", userId, request);
     const body = input.parse(await request.json());
     await removeRecorderPresence(userId, presenceRoomKey(body));
 }, true);

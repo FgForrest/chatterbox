@@ -1,6 +1,7 @@
 import { t } from "./i18n.js";
 import { detectMeetingPlatform } from "./platforms.js";
 import { meetCode } from "./meet-code.js";
+import { meetingRoom } from "./meeting-room.js";
 
 /** Stable meeting identity without join-state paths, queries or passwords. */
 export function meetingTarget(urlString) {
@@ -27,14 +28,17 @@ export function meetingTarget(urlString) {
             }
         }
     } else if (platform) meetingId = `${url.host}${url.pathname}`;
-    return { origin: url.origin, platformId: platform?.id ?? null, meetingId };
+    return { origin: url.origin, platformId: platform?.id ?? null, meetingId, room: meetingRoom(url) };
 }
 
 /** Compare URLs or stored meeting identities, using origin for an ordinary tab. */
 export function sameMeetingTarget(before, after) {
     const first = typeof before === "string" ? meetingTarget(before) : before;
     const second = typeof after === "string" ? meetingTarget(after) : after;
-    if (!first || !second || first.platformId !== second.platformId) return false;
+    if (!first || !second) return false;
+    if (first.room !== undefined && second.room !== undefined && (first.room || second.room))
+        return first.room === second.room;
+    if (first.platformId !== second.platformId) return false;
     if (!first.platformId) return first.origin === second.origin;
     return Boolean(first.meetingId && first.meetingId === second.meetingId);
 }

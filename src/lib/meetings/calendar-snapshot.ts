@@ -1,4 +1,4 @@
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { publishAgendaEventInTx } from "@/db/queries/agenda-events";
 import { meetingAgendas } from "@/db/schema";
@@ -44,19 +44,35 @@ export function calendarSnapshotWithEditors(
 /** A conditional database claim permits one refresh per agenda and TTL across app processes. */
 export async function readMeetingCalendarSnapshot(
     agenda: typeof meetingAgendas.$inferSelect,
+    { requireRoom = false } = {},
 ): Promise<MeetingCalendarSnapshot | null> {
     if (!agenda.calendarEventId) return null;
     const cached = cachedMeetingCalendarSnapshot(agenda);
     const now = new Date();
     const staleBefore = new Date(now.getTime() - TTL_MS);
+    const needsClassification = requireRoom && cached?.room === undefined;
+    const hasAttempted =
+        agenda.calendarSnapshot &&
+        typeof agenda.calendarSnapshot === "object" &&
+        "roomRefreshAttempted" in agenda.calendarSnapshot &&
+        agenda.calendarSnapshot.roomRefreshAttempted === true;
     if (
         agenda.recordingItemId ||
-        (agenda.calendarRefreshedAt && agenda.calendarRefreshedAt > staleBefore)
+        ((!needsClassification || hasAttempted) &&
+            agenda.calendarRefreshedAt &&
+            agenda.calendarRefreshedAt > staleBefore)
     )
         return cached;
     const [claimed] = await db
         .update(meetingAgendas)
-        .set({ calendarRefreshedAt: now })
+        .set({
+            calendarRefreshedAt: now,
+            ...(needsClassification
+                ? {
+                      calendarSnapshot: sql`coalesce(${meetingAgendas.calendarSnapshot}, '{}'::jsonb) || '{"roomRefreshAttempted": true}'::jsonb`,
+                  }
+                : {}),
+        })
         .where(
             and(
                 eq(meetingAgendas.id, agenda.id),
@@ -65,7 +81,18 @@ export async function readMeetingCalendarSnapshot(
                 eq(meetingAgendas.calendarEventId, agenda.calendarEventId),
                 or(
                     isNull(meetingAgendas.calendarRefreshedAt),
-                    lt(meetingAgendas.calendarRefreshedAt, staleBefore),
+                    lte(meetingAgendas.calendarRefreshedAt, staleBefore),
+                    needsClassification &&
+                        !hasAttempted &&
+                        agenda.calendarRefreshedAt
+                        ? and(
+                              eq(
+                                  meetingAgendas.calendarRefreshedAt,
+                                  agenda.calendarRefreshedAt,
+                              ),
+                              sql`(${meetingAgendas.calendarSnapshot}->>'roomRefreshAttempted') is distinct from 'true'`,
+                          )
+                        : undefined,
                 ),
             ),
         )

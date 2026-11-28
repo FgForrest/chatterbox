@@ -1,7 +1,7 @@
 ---
 title: Recorder agendas and live recorder names share a meeting room identity
 date: 2026-11-28
-updated: 2026-11-28 20:51
+updated: 2026-11-28 21:22
 status: accepted
 kind: feature
 issues: [462]
@@ -49,6 +49,10 @@ Use the tab's validated room identity as the lookup key. Scope all reads and wri
 Organization mode and authenticate them with the recorder credential. Project active colleagues'
 display names once per person. Keep the reader's own account outside that projection.
 
+Limit cross-account agenda discovery to active self-host Organization members. This covers
+restricted-agenda indicators, room invitations, presence and session bindings from colleagues.
+Other accounts match their own room bindings.
+
 ## Key technical details
 
 - The server advertises `features.roomRecorders: 1` to enable the calls. The extension
@@ -57,11 +61,14 @@ display names once per person. Keep the reader's own account outside that projec
 - The server advertises `features.agendaRoomIds: 1` alongside `features.agendaRooms: 1`.
   Recorder 0.9.11 checks the latter for equality with `1`. The separate flag lets 0.10.0
   send a canonical `room` for matching, presence and session creation. Meet keeps its
-  existing hash. Legacy `meetCode` requests retain their original Calendar matching.
+  existing hash. Canonical match responses include `matchedBy: "room"`. A worker with cached
+  capability data discards responses without this field and refreshes configuration so the next
+  match can use the legacy format after a rollback. Legacy `meetCode` requests and unversioned
+  people lookups retain their original Calendar matching.
 - Calendar uses the extension URL parser for video entries, the hangout link, location
   and description. A single distinct room is stored in the existing encrypted snapshot.
   Exact matches take precedence over timed matches without a known room. Ambiguous events
-  can match by time. Person-sharing invitations still require an authorized agenda owner,
+  can match by time after classification. Person-sharing invitations still require an authorized agenda owner,
   a Calendar room and the recipient's panel presence in that room.
 - A host-confirmed tab capture refreshes its capture lease every 20 seconds while it has a server
   session. Leases expire after 60 seconds. Persisted revisions order renewals, moves, clears
@@ -71,6 +78,8 @@ display names once per person. Keep the reader's own account outside that projec
   lifetime on the server clock. The worker counts elapsed lookup time against that lifetime, caps
   the cache at 30 seconds, and scopes results to the tab, room and current pairing. Stop uses a best-effort end call, and server completion and
   discard clear presence as part of the session transition.
+- Agenda match and presence each allow 48 requests per minute per account and 480 per known
+  client IP. Presence shares its limit across POST and DELETE.
 
 ## Verification
 

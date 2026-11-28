@@ -13,6 +13,8 @@
 import {
     AGENDA_ALARM_PREFIX,
     AGENDA_SELECTION_KEY,
+    ROOM_MATCH_UNACKNOWLEDGED,
+    agendaMatchScope,
     agendaRoom,
     agendaCompletion,
     agendaFolder,
@@ -22,7 +24,6 @@ import {
     clearAgendaReminders,
     clearAgendas,
     currentAgendas,
-    matchAgendas,
     matchAgendaRoom,
     openAgendaPanel as openAgendaPanelNow,
     openAgendaWindow,
@@ -92,6 +93,7 @@ import {
 } from "./lib/constants.js";
 import { t } from "./lib/i18n.js";
 import { microphoneError, microphonePermission } from "./lib/microphone.js";
+import { meetingRoom as canonicalMeetingRoom } from "./lib/meeting-room.js";
 import { meetingTarget, sameMeetingTarget } from "./lib/meeting-target.js";
 import {
     hasMeetingPromptAccess,
@@ -209,7 +211,7 @@ async function routeAgendaTab(tab, settings, state, matches) {
     await agendaRoutesLoaded;
     const target = agendaTabTarget(settings, tab.url);
     let binding = await joinedMeeting(tab, settings);
-    let rows = supportsAgendas(settings) && !binding ? matches ?? await bannerAgendas(tab) : [];
+    let rows = supportsAgendas(settings) && !binding ? matches ?? await bannerAgendas(tab, settings) : [];
     const freshTab = await chrome.tabs.get(tab.id).catch(() => null);
     if (!freshTab || agendaTabTarget(settings, freshTab.url) !== target) return agendaTabs.has(tab.id);
     if (!binding) {
@@ -221,18 +223,27 @@ async function routeAgendaTab(tab, settings, state, matches) {
     const agendaSource = binding?.agendaId ? "join" : recordingAgenda ? "recording" : "automatic";
     const inRoom = supportsAgendaRooms(settings) && Boolean(agendaRoom(settings, tab.url));
     const room = inRoom ? (await chrome.storage.session.get(`agenda-match:${tab.id}`))[`agenda-match:${tab.id}`] : null;
-    const roomState = room?.serverUrl === settings.serverUrl && room.connectionId === settings.connectionId && room.target === target && (Date.now() - room.at < 60000 || await serverUnavailable(settings)) && (room.restricted || room.invitations?.length);
-    if (id || rows.length || roomState) {
-        const route = { agendaIds: id ? [id] : rows.map((row) => row.id), choose: !id && !roomState, tabId: tab.id, agendaSource, ...(inRoom ? { roomAutomatic: agendaSource === "automatic" } : {}) };
-        agendaTabs.set(tab.id, route);
-        await chrome.storage.session.set({ [`agenda-route:${tab.id}`]: route });
-        await safe(chrome.action.setPopup({ tabId: tab.id, popup: "" }));
-        return true;
-    }
-    const previous = agendaTabs.delete(tab.id);
-    if (previous) await safe(chrome.action.setPopup({ tabId: tab.id, popup: POPUP_URL }));
-    await chrome.storage.session.remove(`agenda-route:${tab.id}`);
-    return false;
+    const roomState = matchesAgendaCache(room, settings, target) && (Date.now() - room.at < 60000 || await serverUnavailable(settings)) && (room.restricted || room.invitations?.length);
+    return withPairingBinding(async () => {
+        if (!await currentAgendaMatchSettings(settings)) return agendaTabs.has(tab.id);
+        if (id || rows.length || roomState) {
+            const route = {
+                agendaIds: id ? [id] : rows.map((row) => row.id), choose: !id && !roomState,
+                tabId: tab.id, agendaSource,
+                ...(binding ? { roomCode: binding.roomCode } : {}),
+                ...(inRoom ? { roomAutomatic: agendaSource === "automatic" } : {}),
+                ...(agendaSource === "automatic" ? { matchScope: agendaMatchScope(settings) } : {}),
+            };
+            agendaTabs.set(tab.id, route);
+            await chrome.storage.session.set({ [`agenda-route:${tab.id}`]: route });
+            await safe(chrome.action.setPopup({ tabId: tab.id, popup: "" }));
+            return true;
+        }
+        const previous = agendaTabs.delete(tab.id);
+        if (previous) await safe(chrome.action.setPopup({ tabId: tab.id, popup: POPUP_URL }));
+        await chrome.storage.session.remove(`agenda-route:${tab.id}`);
+        return false;
+    });
 }
 
 const STATE_KEY = "recordingState";
@@ -751,7 +762,8 @@ async function requireStartTab(tabId, target) {
     if (tabId == null) return null;
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error(t("meetingTabClosed"));
-    if (target !== undefined && !sameMeetingTarget(target, tab.url)) throw new Error(t("recordingRequestExpired"));
+    if (target !== undefined && (!sameMeetingTarget(target, tab.url) ||
+        (tab.pendingUrl && !sameMeetingTarget(target, tab.pendingUrl)))) throw new Error(t("recordingRequestExpired"));
     return tab;
 }
 
@@ -935,7 +947,6 @@ async function startCapturedRecording({
         ...(settings.serverDefaults?.sessionAgenda === true && selectedAgenda?.permissions?.edit !== false && selectedAgenda ? { agendaId: selectedAgenda.id } : {}),
     };
     const tab = await requireStartTab(tabId, target);
-    const body = { ...sessionBody, ...sessionRoom(settings, tab) };
     const { folderId: _startFolder, agendaId: liveAgendaId, ...sealedIntent } = sessionBody;
     target ??= meetingTarget(tab?.url);
     let folderId = "folderId" in selectedFolder ? selectedFolder.folderId : settings.folderId ?? null;
@@ -957,7 +968,6 @@ async function startCapturedRecording({
     const source = {
         captureMode, captureWindowId, pickerRequestId,
         tabId: tabId ?? null, meetingTarget: target, platformHint: platformHint ?? null,
-        agendaRoomId: body.room ?? null,
         autoStarted: auto, withoutMicrophone,
     };
     const storageWarning = recipient ? await lowCaptureStorage() : false;
@@ -1000,17 +1010,17 @@ async function startCapturedRecording({
                 if (stopRequests.has(captureId)) return null;
                 let opened;
                 try {
-                    opened = await sendCreateIntent(captureId, auth, body);
+                    opened = await sendCreateIntent(captureId, auth, sessionBody, tabId, target);
                 } catch (error) {
                     if (!(folderId && error?.status === 400 && error?.field === "folderId")) throw error;
                     folderId = null;
                     folderLabel = null;
                     folderScope = null;
                     if (!selectedFolder.folderId) await saveSettings({ folderId, folderLabel, folderScope });
-                    const fallbackBody = { ...body };
+                    const fallbackBody = { ...sessionBody };
                     delete fallbackBody.folderId;
                     if (stopRequests.has(captureId)) return null;
-                    opened = await sendCreateIntent(captureId, auth, fallbackBody);
+                    opened = await sendCreateIntent(captureId, auth, fallbackBody, tabId, target);
                 }
                 await updateLocalMeta(captureId, folder(), owner);
                 if (stopRequests.has(captureId)) return null;
@@ -1060,11 +1070,11 @@ async function startCapturedRecording({
             }
             await requireStartTab(tabId, target);
             const streamId = await getTabMediaStreamId(tabId);
-            if (!recipient) await requireStartTab(tabId, target);
-            if (!recipient && !canStartCapture(await getState(), owner)) {
+            if (!canStartCapture(await getState(), owner)) {
                 await closeUnusedOffscreen();
                 return { cancelled: true };
             }
+            await requireStartTab(tabId, target);
             if (!streamId) {
                 await closeOffscreen();
                 await withCapture(captureId, () => cleanFailedStart(captureId, auth));
@@ -1087,8 +1097,8 @@ async function startCapturedRecording({
             if (current.captureWindowId !== captureWindowId) {
                 throw new Error(t("couldNotCapture"));
             }
-            await requireStartTab(tabId, target);
             if (!canStartCapture(await getState(), owner)) return { cancelled: true };
+            await requireStartTab(tabId, target);
             response = await messageDesktop("start", pickerRequestId, {
                 captureId,
                 clientRecordingId,
@@ -1282,7 +1292,7 @@ function updateLocalMeta(captureId, patch, owner) {
     return updateCapture(captureId, patch, owner ? async () => sameCapture(await getState(), owner) : undefined);
 }
 
-async function sendCreateIntent(captureId, auth, body) {
+async function sendCreateIntent(captureId, auth, body, tabId, target) {
     const intent = {
         clientRecordingId: body.clientRecordingId,
         startedAt: body.startedAt,
@@ -1291,12 +1301,15 @@ async function sendCreateIntent(captureId, auth, body) {
         mimeType: body.mimeType,
         channelLayout: body.channelLayout,
     };
+    const settings = await getSettings();
+    if (!sameConnection(auth, settings)) throw new Error(t("connectFirst"));
+    const tab = await requireStartTab(tabId, target);
     if (!(await updateCapture(captureId, { createIntent: intent, createOutcome: "unknown" }))) {
         throw new Error(t("recoveryUnavailable"));
     }
     let session;
     try {
-        session = await createSession(auth, body);
+        session = await createSession(auth, { ...body, ...sessionRoom(settings, tab) });
     } catch (error) {
         if (error?.kind === "server" && ![409, 500, 502, 503, 504].includes(error.status)) {
             await updateCapture(captureId, { createOutcome: "refused" });
@@ -1386,9 +1399,11 @@ async function openSealedCaptureOnce(captureId, meta, settings) {
     if (captureDiscards.has(captureId)) return null;
     const live = captureIdOf(active) === captureId && isLiveCapture(active) &&
         !active.captureStopping && !capture.stoppedAt && !capture.stopRequestedAt && !stopRequests.has(captureId);
-    const sameRoom = supportsAgendaRoomIds(latest)
-        ? active.agendaRoomId && active.agendaRoomId === agendaRoom(latest, tab?.url)
-        : sameMeetingTarget(active.meetingTarget, tab?.url);
+    const startRoom = active.meetingTarget?.room ?? active.agendaRoomId ??
+        (active.meetingTarget?.platformId === "google-meet" && active.meetingTarget.meetingId
+            ? `meet:${active.meetingTarget.meetingId}` : null);
+    const sameRoom = startRoom && startRoom === canonicalMeetingRoom(tab?.url) &&
+        (!tab.pendingUrl || startRoom === canonicalMeetingRoom(tab.pendingUrl));
     const body = {
         ...meta.createIntent,
         encryption: meta.sealing,
@@ -2057,28 +2072,67 @@ function agendaTabTarget(settings, url) {
     return JSON.stringify(room ?? meetingTarget(url));
 }
 
+function matchesAgendaCache(cached, settings, target) {
+    return sameConnection(cached, settings) && cached.target === target &&
+        (cached.scope === undefined ? !supportsAgendaRoomIds(settings) : cached.scope === agendaMatchScope(settings));
+}
+
+async function currentAgendaMatchSettings(settings) {
+    return agendaMatchScope(await getSettings()) === agendaMatchScope(settings);
+}
+
 async function cachedBannerAgendas(tab, settings) {
     const cached = (await chrome.storage.session.get(`agenda-match:${tab.id}`))[`agenda-match:${tab.id}`];
-    if (!sameConnection(cached, settings) || cached.target !== agendaTabTarget(settings, tab.url)) return [];
-    if (await serverUnavailable(settings)) return cached.agendas;
+    if (!matchesAgendaCache(cached, settings, agendaTabTarget(settings, tab.url))) return [];
+    const disconnected = await serverUnavailable(settings);
+    if (!await currentAgendaMatchSettings(settings)) return [];
+    if (disconnected) return cached.agendas;
     return cached.agendas.filter(row => (supportsAgendaRooms(settings) && row.roomBound) || currentAgendas([row]).length);
 }
 
-async function bannerAgendas(tab, { strict = false } = {}) {
+async function fetchAgendaMatch(tab, settings, { timeoutMs, allowClosed = false } = {}) {
+    const key = `agenda-match:${tab.id}`;
+    const target = agendaTabTarget(settings, tab.url);
+    const scope = agendaMatchScope(settings);
+    let room;
+    try {
+        room = await matchAgendaRoom(tab.url, Date.now(), {}, { timeoutMs }, settings);
+    } catch (error) {
+        if (error.code !== ROOM_MATCH_UNACKNOWLEDGED) throw error;
+        const downgraded = await withPairingBinding(async () => {
+            const latest = await getSettings();
+            if (agendaMatchScope(latest) !== scope) return false;
+            await chrome.storage.local.set({
+                [STORAGE_KEYS.serverDefaults]: { ...latest.serverDefaults, agendaRoomIds: 0 },
+            });
+            return true;
+        });
+        if (downgraded) await refreshServerConfig().catch(() => {});
+        return null;
+    }
+    return withPairingBinding(async () => {
+        const freshTab = await chrome.tabs.get(tab.id).catch(() => null);
+        if (!await currentAgendaMatchSettings(settings)) return null;
+        if (!freshTab) return allowClosed ? room : null;
+        if (agendaTabTarget(settings, freshTab.url) !== target) return null;
+        await chrome.storage.session.set({ [key]: {
+            target, scope, serverUrl: settings.serverUrl, connectionId: settings.connectionId,
+            at: Date.now(), agendas: room.data, restricted: room.restricted, invitations: room.invitations,
+        } });
+        return room;
+    });
+}
+
+async function bannerAgendas(tab, settings, { strict = false } = {}) {
     const key = `agenda-match:${tab.id}`;
     const cached = (await chrome.storage.session.get(key))[key];
-    const settings = await getSettings();
-    const target = agendaTabTarget(settings, tab.url);
     if (!strict && (await serverUnavailable(settings) ||
-        (sameConnection(cached, settings) && cached.target === target && Date.now() - cached.at < 60000))) {
+        (matchesAgendaCache(cached, settings, agendaTabTarget(settings, tab.url)) && Date.now() - cached.at < 60000))) {
         return cachedBannerAgendas(tab, settings);
     }
     try {
-        const room = await matchAgendaRoom(tab.url, Date.now(), {}, { timeoutMs: strict ? 10000 : 1000 });
-        const freshTab = await chrome.tabs.get(tab.id).catch(() => null);
-        if (freshTab && agendaTabTarget(settings, freshTab.url) === target)
-            await chrome.storage.session.set({ [key]: { target, serverUrl: settings.serverUrl, connectionId: settings.connectionId, at: Date.now(), agendas: room.data, restricted: room.restricted, invitations: room.invitations } });
-        return room.data;
+        const room = await fetchAgendaMatch(tab, settings, { timeoutMs: strict ? 10000 : 1000, allowClosed: strict });
+        return room?.data ?? [];
     } catch (error) {
         if (strict) throw error;
         return isConnectionError(error) ? cachedBannerAgendas(tab, settings) : [];
@@ -2098,7 +2152,7 @@ async function prepareRecordingAgenda(tabId, shownAgendaId, localOnly = false) {
     const shown = shownAgendaId !== undefined ? shownAgendaId :
         settings.agendaBanner && entry?.promptVisible ? entry.shownAgendaId : undefined;
     const cached = tab ? (await chrome.storage.session.get(`agenda-match:${tab.id}`))[`agenda-match:${tab.id}`] : null;
-    const matches = cached?.target === target && cached.serverUrl === settings.serverUrl && cached.connectionId === settings.connectionId
+    const matches = matchesAgendaCache(cached, settings, target)
         ? currentAgendas(cached.agendas) : [];
     let agenda = shown ? matches.find((row) => row.id === shown) : null;
     if (!agenda && shown && !localOnly && !(await serverUnavailable(settings))) {
@@ -2147,6 +2201,11 @@ async function handleAgendaMessageNow(message, sender, requestedState = null) {
             if (await serverUnavailable(settings)) return { ok: true, retryAfterMs: 30000 };
             const panelTab = new URL(sender.url).searchParams.get("tab");
             if ((panelTab !== null && !openPanels.has(Number(panelTab))) || message.roomCode !== identity) return { ok: true };
+            if (message.agendaSource === "join" && message.agendaId) {
+                const current = await chrome.tabs.get(tab.id).catch(() => null);
+                if (agendaRoom(settings, current?.url) !== identity ||
+                    (await joinedMeeting(current, settings))?.agendaId !== message.agendaId) return { ok: true };
+            }
             const result = await agendaRequest("/presence", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -2154,21 +2213,26 @@ async function handleAgendaMessageNow(message, sender, requestedState = null) {
             }, undefined, settings);
             return { ok: true, ...result };
         }
-        const room = await matchAgendaRoom(tab.url);
-        const latestTab = await chrome.tabs.get(tab.id).catch(() => null);
-        if (agendaRoom(settings, latestTab?.url) !== identity) return { ok: true, data: [], restricted: false, invitations: [] };
-        await chrome.storage.session.set({ [`agenda-match:${tab.id}`]: { target: agendaTabTarget(settings, tab.url), serverUrl: settings.serverUrl, connectionId: settings.connectionId, at: Date.now(), agendas: room.data, restricted: room.restricted, invitations: room.invitations } });
+        const scope = agendaMatchScope(settings);
+        const empty = { ok: true, data: [], restricted: false, invitations: [] };
+        if (message.matchScope !== undefined && message.matchScope !== scope) return { ...empty, staleMatch: true };
+        const room = await fetchAgendaMatch(tab, settings);
+        if (!room) return { ...empty, staleMatch: true };
         await routeAgendaTab(tab, settings, await getState(), room.data);
+        const latestTab = await chrome.tabs.get(tab.id).catch(() => null);
+        if (agendaRoom(settings, latestTab?.url) !== identity ||
+            !await currentAgendaMatchSettings(settings)) return { ...empty, staleMatch: true };
         return { ok: true, ...room };
     }
     if (message.type === "match-agendas") {
         void refreshAgendas({ force: true }).catch(() => {});
         const binding = await joinedMeeting(tab, settings);
-        const agendas = binding ? (binding.agendaId ? [await agendaRequest(`/${encodeURIComponent(binding.agendaId)}`)] : []) : tab ? await bannerAgendas(tab, { strict: true }) : await matchAgendas();
+        const agendas = binding ? (binding.agendaId ? [await agendaRequest(`/${encodeURIComponent(binding.agendaId)}`, {}, undefined, settings)] : []) : tab ? await bannerAgendas(tab, settings, { strict: true }) : (await matchAgendaRoom(undefined, Date.now(), {}, undefined, settings)).data;
         const selected = (await chrome.storage.session.get(AGENDA_SELECTION_KEY))[AGENDA_SELECTION_KEY];
         const target = agendaTabTarget(settings, tab?.url);
         const hasSelection = selected?.serverUrl === settings.serverUrl && selected.connectionId === settings.connectionId && selected.explicit &&
             (selected.target === target || selected.target === "null") && Date.now() - selected.at < 15 * 60000;
+        if (!await currentAgendaMatchSettings(settings)) throw new Error(t("agendaUnsupported"));
         return { ok: true, agendas, ...(binding ? { selectedAgenda: agendas[0] ?? null } : hasSelection ? { selectedAgenda: selected.agenda } : {}) };
     }
     const edit = message.type === "edit-agenda" ? message.edit : null;
@@ -2250,11 +2314,19 @@ async function resolvePanelAgenda(message, sender, meeting, opened) {
     const tabId = meeting ? panelTabId : message.matchTabId ?? panelTabId;
     const tab = tabId != null ? await chrome.tabs.get(tabId).catch(() => null) : null;
     const binding = await joinedMeeting(tab, settings);
-    const matches = binding?.agendaId || message.agendaId ? [] : tab ? await bannerAgendas(tab, { strict: true }) : await matchAgendas();
+    const matches = binding?.agendaId || message.agendaId ? [] : tab ? await bannerAgendas(tab, settings, { strict: true }) : (await matchAgendaRoom(undefined, Date.now(), {}, undefined, settings)).data;
     const id = message.choose ? null : message.agendaId || binding?.agendaId || (state.tabId === tabId ? state.agendaId : null) || (matches.length === 1 ? matches[0].id : null);
     const key = await opened;
     const agendaSource = id && binding?.agendaId === id ? "join" : id && state.tabId === tabId && state.agendaId === id ? "recording" : "automatic";
-    await chrome.storage.session.set({ [key]: { agendaIds: id ? [id] : matches.map((row) => row.id), choose: !id, tabId, agendaSource, roomAutomatic: agendaSource === "automatic" } });
+    await withPairingBinding(async () => {
+        if (!await currentAgendaMatchSettings(settings)) throw new Error(t("agendaUnsupported"));
+        await chrome.storage.session.set({ [key]: {
+            agendaIds: id ? [id] : matches.map((row) => row.id), choose: !id, tabId,
+            agendaSource, roomAutomatic: agendaSource === "automatic",
+            ...(agendaSource === "join" ? { roomCode: binding.roomCode } : {}),
+            ...(agendaSource === "automatic" ? { matchScope: agendaMatchScope(settings) } : {}),
+        } });
+    });
     if (panelTabId != null && key === agendaPanelKey(panelTabId) && !(await chrome.tabs.get(panelTabId).catch(() => null))) await chrome.storage.session.remove(key);
 }
 
@@ -2526,7 +2598,7 @@ async function renderMeetingBanner(tabId, cachedOnly, isCurrent) {
     const binding = await joinedMeeting(tab, settings);
     const agendas = enabled && supportsAgendas(settings) && settings.agendaBanner
         ? binding ? (binding.agendaId ? [{ id: binding.agendaId, title: (await cachedNextMeeting())?.data?.title ?? t("agendaTitle") }] : [])
-            : cachedOnly ? await cachedBannerAgendas(tab, settings) : await bannerAgendas(tab) : [];
+            : cachedOnly ? await cachedBannerAgendas(tab, settings) : await bannerAgendas(tab, settings) : [];
     const state = await getState();
     const entry = (await getArmed())[tabId];
     const agendaRoute = tab ? await routeAgendaTab(tab, settings, state, cachedOnly || !enabled || !settings.agendaBanner ? await cachedBannerAgendas(tab, settings) : agendas) : false;
@@ -3066,8 +3138,7 @@ chrome.action.onClicked.addListener((tab) => {
                     await chrome.storage.session.set({ [agendaPanelKey(tab.id)]: restored });
                 }
                 else {
-                    const key = await openAgendaPanel({ tabId: tab.id }, restored.agendaIds);
-                    await chrome.storage.session.set({ [key]: restored });
+                    await openAgendaPanel({ tabId: tab.id, selection: restored });
                 }
             } else {
                 await closeAgendaPanel(tab.id).catch(() => {});
@@ -3079,8 +3150,7 @@ chrome.action.onClicked.addListener((tab) => {
     const route = agendaTabs.get(tab.id);
     if (route) {
         if (openPanels.has(tab.id)) { void closeAgendaPanel(tab.id).catch(() => {}); return; }
-        const opened = openAgendaPanel({ tabId: tab.id }, route.agendaIds);
-        void opened.then((key) => chrome.storage.session.set({ [key]: route })).catch(() => {});
+        void openAgendaPanel({ tabId: tab.id, selection: route }).catch(() => {});
         return;
     }
     void handleToolbarClick(tab, startPath).catch(() => {});
@@ -3115,7 +3185,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
                 if (!entry.promptVisible) continue;
                 const tab = await chrome.tabs.get(Number(tabId)).catch(() => null);
                 if (tab && sameMeetingTarget(entry.meetingTarget, tab.url) &&
-                    (await bannerAgendas(tab)).some((agenda) => agenda.id === id)) return;
+                    (await bannerAgendas(tab, settings)).some((agenda) => agenda.id === id)) return;
             }
         }
         await remindAgenda(id).catch(() => {});
@@ -3326,8 +3396,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const tab = await publishJoinedMeeting({ ...meeting, serverUrl: cached.serverUrl, connectionId: cached.connectionId }, message.tabId, publishJoinRoute);
             if (message.fallback === true && meeting.agendaId) {
                 await chrome.tabs.update(tab.id, { active: true });
-                const key = await openAgendaWindow({ tabId: tab.id }, [meeting.agendaId]);
-                await chrome.storage.session.set({ [key]: agendaTabs.get(tab.id) });
+                await openAgendaWindow({ tabId: tab.id, selection: agendaTabs.get(tab.id) });
             }
             return tab;
         })()

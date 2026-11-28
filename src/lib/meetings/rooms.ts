@@ -1,4 +1,5 @@
 import {
+    isActiveRecorderRoomMember,
     notifySharedAgenda,
     queryRecorderRoom,
     queryRoomInvitationIds,
@@ -6,13 +7,12 @@ import {
     refreshRecorderPresence,
 } from "@/db/queries/recorder-rooms";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { calendarEventRoom } from "@/lib/integrations/google/calendar-room";
 import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
 import { matchRecorderAgendas } from "@/lib/meetings/calendar";
 import { readMeetingCalendarSnapshot } from "@/lib/meetings/calendar-snapshot";
 import { agendaRecordingBy } from "@/lib/meetings/recording-by";
 import { parseRecorderRoom } from "@/lib/meetings/room-code";
-import { recorderRoomKeyFor } from "@/lib/meetings/room-key";
+import { recorderRoomKey, recorderRoomKeyFor } from "@/lib/meetings/room-key";
 import { listMeetings } from "@/lib/meetings/service";
 import { isOrgScopeVisible } from "@/lib/org/config";
 import {
@@ -36,10 +36,13 @@ export async function matchRecorderRoom(
         scheduleRefresh,
     );
     if (!key) return { data: calendar, restricted: false, invitations: [] };
-    const viewer = await meetingViewer(userId);
+    const [viewer, peers] = await Promise.all([
+        meetingViewer(userId),
+        isOrgScopeVisible() && isActiveRecorderRoomMember(userId),
+    ]);
     const [binding, invited] = await Promise.all([
-        queryRecorderRoom(viewer, key),
-        isOrgScopeVisible() ? queryRoomInvitationIds(viewer, key) : [],
+        queryRecorderRoom(viewer, key, { peers }),
+        peers ? queryRoomInvitationIds(viewer, key) : [],
     ]);
     const rows = binding.ids.length
         ? await listMeetings(userId, {
@@ -76,7 +79,7 @@ export async function matchRecorderRoom(
                 ...row,
                 roomBound: binding.ids.includes(row.id),
                 chosenBy: (
-                    await agendaRecordingBy(userId, row.id, key)
+                    await agendaRecordingBy(userId, row.id, { key, peers })
                 ).recordingBy.map((person) => ({
                     name: person.name,
                     self: person.self,
@@ -108,17 +111,26 @@ async function requireAgendaOwner(userId: string, id: string) {
     if (
         access.agenda.userId !== userId ||
         !access.agenda.meetingItemId ||
-        access.agenda.recordingItemId
+        access.agenda.recordingItemId ||
+        !(await isActiveRecorderRoomMember(userId))
     )
         throw new AppError(ErrorCode.NOT_FOUND, "Agenda not found", 404);
     return access;
 }
 
 /** The author alone sees panel users in the room from the agenda's own Calendar event. */
-export async function recorderAgendaPeople(userId: string, id: string) {
+export async function recorderAgendaPeople(
+    userId: string,
+    id: string,
+    canonical: boolean,
+) {
     const access = await requireAgendaOwner(userId, id);
-    const event = await readMeetingCalendarSnapshot(access.agenda);
-    const calendarKey = recorderRoomKeyFor(calendarEventRoom(event));
+    const event = await readMeetingCalendarSnapshot(access.agenda, {
+        requireRoom: canonical,
+    });
+    const calendarKey = canonical
+        ? recorderRoomKeyFor(event?.room)
+        : recorderRoomKey(event?.meetingCode);
     if (!calendarKey) return [];
     const keys = [calendarKey];
     const people = await queryRoomPeople(access.viewer, access.agenda.id, keys);
@@ -142,12 +154,13 @@ export async function inviteRecorderAgendaPeople(
     userId: string,
     id: string,
     receiverIds: string[],
+    canonical: boolean,
 ) {
     const access = await requireAgendaOwner(userId, id);
-    const people = await recorderAgendaPeople(userId, id);
+    const people = await recorderAgendaPeople(userId, id, canonical);
     if (receiverIds.some((id) => !people.some((person) => person.id === id)))
         throw new AppError(ErrorCode.NOT_FOUND, "Person not found", 404);
     await inviteToItem(userId, access.item.id, receiverIds);
     await notifySharedAgenda(userId, access.item.id);
-    return recorderAgendaPeople(userId, id);
+    return recorderAgendaPeople(userId, id, canonical);
 }

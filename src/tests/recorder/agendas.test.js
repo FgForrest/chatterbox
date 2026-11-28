@@ -164,6 +164,19 @@ describe("released-server compatibility", () => {
 
 describe("matching and folders", () => {
     it.each([
+        "GET",
+        "POST",
+    ])("negotiates the people lookup on %s only when configured", async (method) => {
+        local.serverDefaults.agendaRooms = 1;
+        await agendaRequest("/agenda-one/people", { method });
+        local.serverDefaults.agendaRoomIds = 1;
+        await agendaRequest("/agenda-one/people", { method });
+        expect(fetch.mock.calls.map(([url]) => new URL(url).search)).toEqual([
+            "",
+            "?roomIds=1",
+        ]);
+    });
+    it.each([
         [
             1,
             "https://zoom.us/wc/01234567890/join?pwd=example",
@@ -184,6 +197,10 @@ describe("matching and folders", () => {
     ])("uses the negotiated query for %s and %s", async (agendaRoomIds, url, query) => {
         Object.assign(local.serverDefaults, { agendaRooms: 1 });
         if (agendaRoomIds) local.serverDefaults.agendaRoomIds = agendaRoomIds;
+        if (agendaRoomIds)
+            fetch.mockResolvedValueOnce(
+                Response.json({ data: [meeting], matchedBy: "room" }),
+            );
         await matchAgendaRoom(url, now);
         expect(fetch.mock.calls[0][0]).toBe(
             `${local.serverUrl}/api/v1/recorder/agendas/match?at=${encodeURIComponent(new Date(now).toISOString())}${query}`,

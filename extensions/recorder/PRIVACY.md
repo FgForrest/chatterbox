@@ -55,6 +55,9 @@ existing recording behavior and receive no agenda calls.
 To match a supported meeting, the background worker sends only the canonical room
 identifier derived from the tab URL and the current time to your paired server.
 The identifier includes the platform and its room ID, for example `zoom:01234567890`.
+The worker sends it in the match query and may keep it in extension session
+storage for room matching and for the current capture. The server may keep the
+identifier in the agenda's encrypted Calendar snapshot.
 On older servers the worker sends a room code for Meet and uses time for other platforms. Calendar
 meeting join links are received only through the scoped Calendar feature described below. No page content or additional audio
 is collected. The isolated banner displays server-provided agenda information and sends
@@ -74,18 +77,19 @@ recorder panel sends that identifier and includes an agenda ID only for a choice
 made explicitly in that panel or through Join.
 Automatically discovered or followed agendas send no agenda ID. Presence is sent on opening, on selection
 changes and every minute. The worker derives the identifier from that tab and omits
-the full URL. The server stores only an HMAC-SHA256 keyed hash of the identifier, using a key
+the full URL. Session and presence records store an HMAC-SHA256 keyed hash of the identifier, using a key
 derived from its existing server secret. Presence expires from matching and people
 lists within about three minutes after the last update. Closing the panel or leaving the meeting
 stops updates; presence may remain visible until it expires. A separate write timestamp preserves
 the twenty-second per-user refresh cap; hourly housekeeping removes stale rows.
 
-The agenda's owner can see the names of eligible people on the same server who have
+In self-hosted Organization mode, the agenda's owner can see the names of active members who have
 the recorder panel open in the same meeting and cannot see the agenda, only when the agenda
-is tied to that meeting’s own Google Calendar event. The event, read through the owner’s
-connected Google account, must identify a single supported room.
+is tied to that meeting’s own Google Calendar event, read through the owner’s
+connected Google account. With canonical room support, that event must identify a
+single supported room. Legacy lookups use the event's original Meet code.
 Only the owner receives that list and can send invitations
-from the panel. A caller without access learns only that a restricted agenda exists,
+from the panel. An active member without access learns only that a restricted agenda exists,
 without its title, ID, owner or list of people recording that agenda. An invitation discloses its
 agenda title, planned time and sharer's name to its receiver. Accepting uses the chosen
 private folder and the same access and filing rules as the web app; declining grants

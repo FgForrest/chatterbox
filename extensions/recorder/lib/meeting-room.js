@@ -2,14 +2,14 @@ import { meetCode } from "./meet-code.js";
 
 const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const roomSlug = /^[a-z0-9][a-z0-9_-]*$/;
-const wherebyRoutes = new Set([
+export const wherebyRoutes = new Set([
     "about", "account", "admin", "business", "dashboard", "developer", "developers",
     "embed", "help", "home", "join", "login", "logout", "meet", "meeting", "pricing",
     "privacy", "rooms", "settings", "signin", "signup", "start", "terms", "user",
 ]);
-const wherebyServiceHosts = new Set(["api", "docs", "status", "support", "www"]);
-const webexServiceHosts = new Set(["developer", "help", "signin", "status", "www"]);
-const jitsiRoutes = new Set([
+export const wherebyServiceHosts = new Set(["api", "docs", "status", "support", "www"]);
+export const webexServiceHosts = new Set(["developer", "help", "signin", "status", "www"]);
+export const jitsiRoutes = new Set([
     "about", "auth", "config", "help", "index", "interface_config", "join",
     "login", "logout", "manifest", "privacy", "settings", "static", "terms",
 ]);

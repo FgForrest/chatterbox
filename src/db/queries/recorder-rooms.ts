@@ -1,8 +1,23 @@
-import { and, desc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import {
+    type AnyColumn,
+    and,
+    desc,
+    eq,
+    gt,
+    inArray,
+    isNull,
+    lte,
+    ne,
+    or,
+    sql,
+} from "drizzle-orm";
 import { db } from "@/db";
 import { bumpAgendaIfPresentInTx } from "@/db/queries/agenda-events";
 import { meetingVisibility } from "@/db/queries/meetings";
-import { activeShareRecipientCondition } from "@/db/queries/share-recipients";
+import {
+    activeShareRecipientCondition,
+    activeShareRecipientExistsCondition,
+} from "@/db/queries/share-recipients";
 import {
     chatterItems,
     itemShares,
@@ -15,6 +30,15 @@ import type { MeetingViewer } from "@/lib/meetings/access";
 
 export const ROOM_PRESENCE_TTL_MS = 180_000;
 export const ROOM_WRITE_INTERVAL_MS = 20_000;
+
+/** Check whether the caller can participate in room discovery for Organization members. */
+export async function isActiveRecorderRoomMember(userId: string) {
+    const [member] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, userId), activeShareRecipientCondition()));
+    return Boolean(member);
+}
 
 /** List bounded names once per other eligible member with a live capture in the exact room. */
 export async function queryRoomRecorders(userId: string, roomKey: string) {
@@ -65,15 +89,28 @@ function freshSession(at: Date) {
     );
 }
 
-function roomBinding(roomKey: string, at: Date) {
+function roomBinding(
+    userId: string,
+    roomKey: string,
+    peers: boolean,
+    at: Date,
+) {
+    function eligibleWriter(writer: AnyColumn) {
+        return or(
+            eq(writer, userId),
+            peers ? activeShareRecipientExistsCondition(writer) : undefined,
+        );
+    }
     return sql`(
         exists (select 1 from ${recordingSessions}
             where ${recordingSessions.metadata}->>'roomKey' = ${roomKey}
             and ${recordingSessions.metadata}->>'liveAgendaId' = ${meetingAgendas.id}
+            and ${eligibleWriter(recordingSessions.userId)}
             and ${freshSession(at)})
         or exists (select 1 from ${recorderRoomPresence}
             where ${recorderRoomPresence.roomKey} = ${roomKey}
             and ${recorderRoomPresence.agendaId} = ${meetingAgendas.id}
+            and ${eligibleWriter(recorderRoomPresence.userId)}
             and ${recorderRoomPresence.seenAt} > ${new Date(at.getTime() - ROOM_PRESENCE_TTL_MS).toISOString()}::timestamp)
     )`;
 }
@@ -82,7 +119,7 @@ function roomBinding(roomKey: string, at: Date) {
 export async function queryRecorderRoom(
     viewer: MeetingViewer,
     roomKey: string,
-    at = new Date(),
+    { peers, at = new Date() }: { peers: boolean; at?: Date },
 ) {
     const visible = meetingVisibility(
         viewer.userId,
@@ -105,7 +142,8 @@ export async function queryRecorderRoom(
             and(
                 isNull(meetingAgendas.recordingItemId),
                 isNull(chatterItems.deletedAt),
-                roomBinding(roomKey, at),
+                peers ? undefined : eq(meetingAgendas.userId, viewer.userId),
+                roomBinding(viewer.userId, roomKey, peers, at),
             ),
         );
     return {
@@ -147,7 +185,8 @@ export async function queryRoomInvitationIds(
                 isNull(itemShares.folderShareId),
                 isNull(meetingAgendas.recordingItemId),
                 isNull(chatterItems.deletedAt),
-                roomBinding(roomKey, at),
+                activeShareRecipientCondition(),
+                roomBinding(viewer.userId, roomKey, true, at),
             ),
         );
 }

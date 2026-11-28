@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
     db: null as Record<PropertyKey, unknown> | null,
     userId: "owner",
     sharing: true,
+    calendarEvent: vi.fn(),
 }));
 vi.mock("@/db", () => ({
     db: new Proxy(
@@ -68,6 +69,13 @@ vi.mock("@/lib/authz/curator", () => ({
 vi.mock("@/lib/integrations/google/connection", () => ({
     getGoogleConnectionStatus: async () => null,
 }));
+vi.mock(
+    "@/lib/integrations/google/calendar-events",
+    async (importOriginal) => ({
+        ...(await importOriginal<Record<string, unknown>>()),
+        getCalendarEvent: state.calendarEvent,
+    }),
+);
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: async () =>
         state.userId
@@ -146,6 +154,9 @@ suite("recorder room boundaries (PostgreSQL)", () => {
     beforeEach(async () => {
         state.userId = "owner";
         state.sharing = true;
+        state.calendarEvent
+            .mockReset()
+            .mockRejectedValue(new Error("Calendar unavailable"));
         await db.delete(users);
         for (const [id, name] of [
             ["owner", "Jitka Dvořáková"],
@@ -350,6 +361,109 @@ suite("recorder room boundaries (PostgreSQL)", () => {
             data: [{ id: "agenda", roomBound: true }],
         });
     });
+    it("acknowledges canonical matches while keeping the released response shape", async () => {
+        const canonical = await (
+            await match(request("match?room=zoom:123"), context())
+        ).json();
+        expect(canonical).toMatchObject({ matchedBy: "room", data: [] });
+        expect(await matching("owner")).not.toHaveProperty("matchedBy");
+    });
+    it("keeps cross-account room discovery inside the Organization", async () => {
+        expect((await panel("owner", "agenda")).status).toBe(200);
+        expect((await matching("reader")).data).toMatchObject([
+            { id: "agenda", roomBound: true },
+        ]);
+        expect((await matching("outsider")).restricted).toBe(true);
+        state.sharing = false;
+        expect(await matching("outsider")).toEqual({
+            data: [],
+            restricted: false,
+            invitations: [],
+        });
+        expect((await matching("reader")).data).toEqual([]);
+        expect((await matching("owner")).data).toMatchObject([
+            { id: "agenda", roomBound: true },
+        ]);
+    });
+    it("ignores room presence written by another account outside Organization mode", async () => {
+        await refreshRecorderPresence("reader", key, "agenda");
+        state.sharing = false;
+        expect((await matching("owner")).data).toEqual([]);
+    });
+    it("excludes suspended members' room bindings and limits suspended viewers to their own", async () => {
+        await panel("owner", "agenda");
+        await db
+            .update(users)
+            .set({ suspendedAt: new Date() })
+            .where(eq(users.id, "outsider"));
+        expect(await matching("outsider")).toEqual({
+            data: [],
+            restricted: false,
+            invitations: [],
+        });
+        await db
+            .update(users)
+            .set({ suspendedAt: new Date() })
+            .where(eq(users.id, "owner"));
+        expect((await matching("reader")).data).toEqual([]);
+    });
+    it("lists people by the original Meet conference for released clients on ambiguous events", async () => {
+        await linkCalendar({ room: null });
+        await panel("receiver");
+        expect(await (await ownerPeople()).json()).toMatchObject({
+            data: [{ id: "receiver" }],
+        });
+        expect(
+            await (
+                await people(request("agenda/people?roomIds=1"), context())
+            ).json(),
+        ).toEqual({ data: [] });
+    });
+    it("invites people by the original Meet conference for released clients on ambiguous events", async () => {
+        await linkCalendar({ room: null });
+        await panel("receiver");
+        state.userId = "owner";
+        const body = { receiverIds: ["receiver"] };
+        expect(
+            (await invite(request("agenda/people?roomIds=1", body), context()))
+                .status,
+        ).toBe(404);
+        const response = await invite(
+            request("agenda/people", body),
+            context(),
+        );
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+            data: [{ id: "receiver", pending: true }],
+        });
+    });
+    it("refreshes even a recent pre-upgrade snapshot for its exact room", async () => {
+        await linkCalendar({ meetingCode: null });
+        const room = "zoom:123";
+        state.calendarEvent.mockResolvedValue({
+            id: "event",
+            title: "Acme planning",
+            start: new Date(Date.now() - 60000).toISOString(),
+            end: new Date(Date.now() + 3600000).toISOString(),
+            attendees: [],
+            meetingCode: null,
+            room,
+        });
+        const result = await match(request(`match?room=${room}`), context());
+        expect(state.calendarEvent).toHaveBeenCalledOnce();
+        expect(await result.json()).toMatchObject({ data: [{ id: "agenda" }] });
+    });
+    it("withholds a still-unclassified Calendar agenda from canonical time fallback", async () => {
+        await linkCalendar({ meetingCode: null });
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const result = await match(
+                request("match?room=zoom:987"),
+                context(),
+            );
+            expect(await result.json()).toMatchObject({ data: [] });
+        }
+        expect(state.calendarEvent).toHaveBeenCalledOnce();
+    });
     it("matches a non-Meet Calendar room and uses it for owner invitations", async () => {
         const room = "zoom:01234567890";
         await linkCalendar({ room, meetingCode: null });
@@ -369,7 +483,12 @@ suite("recorder room boundaries (PostgreSQL)", () => {
         expect(
             (await presence(request("presence", { room }), context())).status,
         ).toBe(200);
-        expect(await (await ownerPeople()).json()).toMatchObject({
+        state.userId = "owner";
+        expect(
+            await (
+                await people(request("agenda/people?roomIds=1"), context())
+            ).json(),
+        ).toMatchObject({
             data: [{ id: "receiver" }],
         });
         expect(
@@ -383,7 +502,9 @@ suite("recorder room boundaries (PostgreSQL)", () => {
         expect(
             (
                 await invite(
-                    request("agenda/people", { receiverIds: ["receiver"] }),
+                    request("agenda/people?roomIds=1", {
+                        receiverIds: ["receiver"],
+                    }),
                     context(),
                 )
             ).status,
@@ -992,27 +1113,31 @@ suite("recorder room boundaries (PostgreSQL)", () => {
         const at = new Date();
         const viewer = { userId: "reader", orgUserId: null, curator: false };
         await refreshRecorderPresence("reader", key, null, at);
-        expect((await queryRecorderRoom(viewer, key, at)).ids).toEqual([
-            "agenda",
-        ]);
+        expect(
+            (await queryRecorderRoom(viewer, key, { peers: true, at })).ids,
+        ).toEqual(["agenda"]);
         await db
             .update(recordingSessions)
             .set({ metadata: { roomKey: key, liveAgendaId: "agenda-b" } });
         for (const minutes of [1, 4, 8]) {
             const later = new Date(at.getTime() + minutes * 60000);
             await refreshRecorderPresence("reader", key, null, later);
-            expect((await queryRecorderRoom(viewer, key, later)).ids).toEqual([
-                "agenda-b",
-            ]);
+            expect(
+                (
+                    await queryRecorderRoom(viewer, key, {
+                        peers: true,
+                        at: later,
+                    })
+                ).ids,
+            ).toEqual(["agenda-b"]);
         }
         await db.update(recordingSessions).set({ metadata: { roomKey: key } });
         expect(
             (
-                await queryRecorderRoom(
-                    viewer,
-                    key,
-                    new Date(at.getTime() + 9 * 60000),
-                )
+                await queryRecorderRoom(viewer, key, {
+                    peers: true,
+                    at: new Date(at.getTime() + 9 * 60000),
+                })
             ).ids,
         ).toEqual([]);
     });
@@ -1056,7 +1181,12 @@ suite("recorder room boundaries (PostgreSQL)", () => {
             ),
         ).toEqual({ retryAfterMs: 5000 });
         expect(
-            (await queryRecorderRoom(viewer, key, duringThrottle)).ids.sort(),
+            (
+                await queryRecorderRoom(viewer, key, {
+                    peers: true,
+                    at: duringThrottle,
+                })
+            ).ids.sort(),
         ).toEqual(["agenda", "switch-agenda"]);
         const afterThrottle = new Date(at.getTime() + 20001);
         expect(
@@ -1068,7 +1198,12 @@ suite("recorder room boundaries (PostgreSQL)", () => {
             ),
         ).toEqual({ retryAfterMs: 0 });
         expect(
-            (await queryRecorderRoom(viewer, key, afterThrottle)).ids,
+            (
+                await queryRecorderRoom(viewer, key, {
+                    peers: true,
+                    at: afterThrottle,
+                })
+            ).ids,
         ).toEqual(["switch-agenda"]);
     });
 });

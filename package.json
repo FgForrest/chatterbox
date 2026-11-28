@@ -72,6 +72,7 @@
         "fumadocs-core": "^16.8.10",
         "fumadocs-mdx": "^15.0.4",
         "fumadocs-ui": "^16.8.10",
+        "htmlparser2": "10.1.0",
         "jose": "^6.2.3",
         "lucide-react": "^0.554.0",
         "mailauth": "6.0.0",

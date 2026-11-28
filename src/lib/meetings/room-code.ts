@@ -1,5 +1,11 @@
 import { AppError, ErrorCode } from "@/lib/errors";
 import { extractMeetCode } from "@/lib/integrations/google/meet-code";
+import {
+    jitsiRoutes,
+    webexServiceHosts,
+    wherebyRoutes,
+    wherebyServiceHosts,
+} from "../../../extensions/recorder/lib/meeting-room.js";
 
 const roomPatterns = new Map([
     ["meet", /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/],
@@ -32,7 +38,15 @@ export function isRecorderRoom(room: unknown): room is string {
     if (separator <= 0) return false;
     const platform = room.slice(0, separator);
     const id = room.slice(separator + 1);
-    return id.length <= 256 && roomPatterns.get(platform)?.test(id) === true;
+    if (id.length > 256 || !roomPatterns.get(platform)?.test(id)) return false;
+    if (platform === "jitsi") return !jitsiRoutes.has(id);
+    if (platform === "webex") return !webexServiceHosts.has(id.split("/")[0]);
+    if (platform === "whereby") {
+        const [host, slug] = id.split("/");
+        const site = host.slice(0, -".whereby.com".length);
+        return !wherebyRoutes.has(slug) && !wherebyServiceHosts.has(site);
+    }
+    return true;
 }
 
 /** Validate a canonical room declaration while preserving optional legacy Meet codes. */

@@ -56,6 +56,9 @@ a nabídku v liště lze vypnout samostatně. Serverům bez podpory agend nepos�
 Při párování podporované schůzky proces na pozadí odesílá na propojený server
 pouze kanonický identifikátor místnosti odvozený z adresy karty a aktuální čas.
 Identifikátor obsahuje platformu a její ID místnosti, například `zoom:01234567890`.
+Proces jej posílá v parametru dotazu a může ho uchovat v dočasném úložišti
+relace rozšíření pro párování místnosti a probíhající nahrávání. Server může
+identifikátor uchovat v šifrovaném snímku události Kalendáře u agendy.
 U starších serverů proces odesílá kód místnosti Meetu a ostatní platformy páruje podle času.
 Odkazy pro připojení ke schůzce přicházejí pouze prostřednictvím níže popsané funkce Kalendáře. Rozšíření nesbírá obsah
 stránek ani další zvuk. Izolovaná lišta zobrazuje údaje agendy ze serveru a posílá
@@ -75,18 +78,21 @@ Panel jej odesílá při otevření, změně výběru a každou minutu. ID agend
 výběru v tomto panelu nebo přes Připojit. Automaticky nalezenou či sledovanou agendu
 nesděluje jako vlastní výběr.
 Proces na pozadí odvozuje identifikátor z dané karty a celou adresu vynechává.
-Server ukládá pouze HMAC-SHA256 otisk identifikátoru s klíčem odvozeným ze svého stávajícího tajemství.
+V relacích nahrávání a údajích o přítomnosti server ukládá HMAC-SHA256 otisk
+identifikátoru s klíčem odvozeným ze svého stávajícího tajemství.
 Zavření panelu nebo odchod ze schůzky zastaví hlášení. Přítomnost může zůstat viditelná
 a ovlivňovat párování i seznam lidí, než přibližně do tří minut od posledního hlášení vyprší.
 Zastaralé řádky odstraňuje hodinový úklid. Samostatný čas zápisu zachová
 dvacetisekundový limit obnovování pro uživatele.
 
-Vlastník agendy vidí jména způsobilých lidí ze stejného serveru, kteří mají na stejné
+Ve vlastním nasazení v režimu Organizace vidí vlastník agendy jména aktivních členů, kteří mají na stejné
 schůzce otevřený panel nahrávání a agendu nevidí, pouze pokud je agenda navázaná na
-vlastní událost této schůzky v Google Kalendáři. Událost načtená přes připojený
-účet Google vlastníka musí odkazovat na jedinou podporovanou místnost.
-Seznam dostává jen vlastník a jen on z panelu posílá pozvánky. Člověk bez přístupu
-zjistí jen to, že existuje nesdílená agenda, bez jejího názvu, ID, vlastníka či seznamu lidí,
+vlastní událost této schůzky v Google Kalendáři, načtenou přes připojený účet
+Google vlastníka. Při použití kanonických identifikátorů musí událost
+odkazovat na jedinou podporovanou místnost. Původní vyhledávání používá kód
+Meetu z události.
+Seznam dostává jen vlastník a jen on z panelu posílá pozvánky. Aktivní člen bez přístupu
+zjistí jen to, že existuje agenda s omezeným přístupem, bez jejího názvu, ID, vlastníka či seznamu lidí,
 kteří ji nahrávají. Pozvánka svému příjemci zpřístupní název agendy, plánovaný čas a jméno
 sdílejícího. Přijetí použije vybranou vlastní soukromou složku a stejná pravidla
 přístupu a zařazení jako web; odmítnutí přístup neudělí. Údaje pozvánek a lidí zůstávají

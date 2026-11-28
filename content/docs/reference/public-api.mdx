@@ -395,8 +395,24 @@ The format is the same as for live room recorders below. A legacy `meetCode`
 such as `abc-defg-hij` continues to work and uses the same room key as
 `meet:abc-defg-hij`. If you send both fields, they must identify the same
 Meet room. An invalid `room` or conflicting fields return `400 INVALID_INPUT`.
-Presence requires a room identifier. Agenda sharing from the panel requires a
-self-hosted server in Organization mode.
+Successful match responses for requests with `room` include
+`"matchedBy": "room"`. This confirms that the server used the canonical room
+matching rules, which can still return timed agendas when there is no exact match.
+If the field is missing, discard that response and refresh recorder config before
+using the legacy request format.
+
+Presence requires a room identifier. Active members of a self-hosted Organization
+can discover other active members' room bindings and receive room invitations.
+Other callers can match their own room bindings. For both methods of
+`/api/v1/recorder/agendas/{id}/people`, send `?roomIds=1` when the server
+advertises canonical support. Requests without it use the Calendar event's legacy
+Meet code for the people lookup.
+
+Match and presence each allow 48 requests per minute per account across recorder
+keys and 480 per minute per known client IP, in addition to the general API
+limits. Presence shares one budget across POST and DELETE. The canonical
+identifier is sent in the match query and can be retained in encrypted Calendar
+snapshots. Session and presence room keys use a keyed hash.
 
 ### Live room recorders
 

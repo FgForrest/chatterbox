@@ -15,7 +15,6 @@ import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertCategorizableFolders } from "@/lib/folders/folders";
 import { listUpcomingCalendarEvents } from "@/lib/integrations/google/calendar-events";
-import { calendarEventRoom } from "@/lib/integrations/google/calendar-room";
 import {
     GOOGLE_CALENDAR_EVENTS_READONLY_SCOPE,
     GOOGLE_CALENDAR_EVENTS_WRITE_SCOPE,
@@ -228,7 +227,11 @@ export async function matchRecorderAgendas(
     const byId = new Map(agendas.map((row) => [row.agenda.id, row.agenda]));
     scheduleRefresh?.(async () => {
         await Promise.all(
-            agendas.map(({ agenda }) => readMeetingCalendarSnapshot(agenda)),
+            agendas.map(({ agenda }) =>
+                readMeetingCalendarSnapshot(agenda, {
+                    requireRoom: Boolean(room),
+                }),
+            ),
         );
     });
     const matches = await Promise.all(
@@ -245,14 +248,14 @@ export async function matchRecorderAgendas(
             let event = agenda ? cachedMeetingCalendarSnapshot(agenda) : null;
             if (
                 agenda &&
-                (room
-                    ? event?.room === undefined && !calendarEventRoom(event)
-                    : !event?.meetingCode)
+                (room ? event?.room === undefined : !event?.meetingCode)
             ) {
                 let timeout: ReturnType<typeof setTimeout> | undefined;
                 try {
                     event = await Promise.race([
-                        readMeetingCalendarSnapshot(agenda),
+                        readMeetingCalendarSnapshot(agenda, {
+                            requireRoom: Boolean(room),
+                        }),
                         new Promise<typeof event>((resolve) => {
                             timeout = setTimeout(() => resolve(event), 700);
                         }),
@@ -265,7 +268,8 @@ export async function matchRecorderAgendas(
                 return event?.meetingCode === code
                     ? { row, exact: true }
                     : null;
-            const eventRoom = calendarEventRoom(event);
+            if (row.calendarEventId && event?.room === undefined) return null;
+            const eventRoom = event?.room ?? null;
             return !eventRoom || eventRoom === room
                 ? { row, exact: eventRoom !== null }
                 : null;

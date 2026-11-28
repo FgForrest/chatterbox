@@ -34,9 +34,12 @@ export function panelRoomHeartbeat(send) {
         }
     }
     return {
-        update(settings, tab, agendaId) {
+        update(settings, tab, agendaId, agendaSource) {
             const code = supportsAgendaRooms(settings) ? agendaRoom(settings, tab?.url) : null;
-            const next = code ? { tabId: tab.id, roomCode: code, agendaId: agendaId ?? null } : null;
+            const next = code ? {
+                tabId: tab.id, roomCode: code, agendaId: agendaId ?? null,
+                ...(agendaId && agendaSource === "join" ? { agendaSource } : {}),
+            } : null;
             const key = code ? JSON.stringify([settings.serverUrl, settings.connectionId, code, next]) : null;
             if (key === signature) return;
             signature = key;

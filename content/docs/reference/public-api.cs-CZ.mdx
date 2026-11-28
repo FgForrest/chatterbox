@@ -418,9 +418,27 @@ předpony jsou `meet`, `zoom`, `teams`, `webex`, `slack`, `whereby` a `jitsi`.
 Formát je stejný jako u oznámení o probíhajícím nahrávání níže. Původní
 `meetCode`, například `abc-defg-hij`, dál funguje a používá stejný klíč jako
 `meet:abc-defg-hij`. Pokud odešlete obě pole, musí označovat stejnou místnost
-Meet. Neplatné `room` nebo neshoda polí vrátí `400 INVALID_INPUT`. Hlášení
-přítomnosti vyžaduje identifikátor místnosti. Sdílení agendy z panelu vyžaduje
-vlastní nasazení v režimu Organizace.
+Meet. Neplatné `room` nebo neshoda polí vrátí `400 INVALID_INPUT`.
+Úspěšná odpověď na dotaz s parametrem `room` obsahuje
+`"matchedBy": "room"`. Pole potvrzuje, že server použil pravidla pro
+kanonické identifikátory. Pokud nenajde přesnou shodu, může vrátit agendy
+odpovídající časem. Pokud pole chybí, odpověď zahoďte a před použitím
+původního formátu dotazu obnovte konfiguraci rekordéru.
+
+Hlášení přítomnosti vyžaduje identifikátor místnosti. Aktivní členové
+Organizace ve vlastním nasazení mohou najít vazby ostatních aktivních členů
+na místnosti a dostávat pozvánky z místností. Ostatní uživatelé mohou vyhledat
+vlastní vazby. U obou metod `/api/v1/recorder/agendas/{id}/people` přidejte
+`?roomIds=1`, pokud server oznamuje podporu kanonických identifikátorů.
+Bez tohoto parametru se lidé hledají podle původního kódu Meetu z události Kalendáře.
+
+Pro vyhledávání shod i pro hlášení přítomnosti platí samostatný limit 48
+požadavků za minutu na účet napříč klíči rekordéru a 480 požadavků za minutu
+na známou IP adresu klienta. Tyto limity doplňují obecné limity API. Metody
+POST a DELETE pro hlášení přítomnosti čerpají stejný limit. Kanonický
+identifikátor se posílá v parametru dotazu a může zůstat v šifrovaném snímku
+události Kalendáře. Klíče místností v relacích nahrávání a údajích o
+přítomnosti používají otisk s tajným klíčem.
 
 ### Kdo právě nahrává v místnosti
 

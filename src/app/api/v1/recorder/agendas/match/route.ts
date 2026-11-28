@@ -1,18 +1,21 @@
 import { after } from "next/server";
 import { z } from "zod";
+import { enforceAgendaRoomRateLimit } from "@/lib/meetings/room-rate-limit";
 import { matchRecorderRoom } from "@/lib/meetings/rooms";
 import { meetingDate, meetingRoute } from "@/lib/meetings/route";
-export const GET = meetingRoute(async ({ userId, url }) => {
+export const GET = meetingRoute(async ({ userId, url, request }) => {
+    await enforceAgendaRoomRateLimit("match", userId, request);
     const room = url.searchParams.get("room") ?? undefined;
     const meetCode = z
         .string()
         .max(64)
         .optional()
         .parse(url.searchParams.get("meetCode") ?? undefined);
-    return matchRecorderRoom(
+    const result = await matchRecorderRoom(
         userId,
         meetingDate(url.searchParams.get("at"), new Date()),
         { room, meetCode },
         (refresh) => after(refresh),
     );
+    return room === undefined ? result : { ...result, matchedBy: "room" };
 }, true);

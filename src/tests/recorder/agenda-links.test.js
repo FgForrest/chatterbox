@@ -6,6 +6,7 @@ import * as Y from "yjs";
 import { bindAgendaTextInput } from "@/lib/meetings/text-sync";
 import { createAgendaCard } from "../../../extensions/recorder/lib/agenda-card.js";
 import {
+    agendaMatchScope,
     agendaPanelKey,
     canChooseRecordingAgenda,
 } from "../../../extensions/recorder/lib/agendas.js";
@@ -172,6 +173,7 @@ async function start() {
         detectMeetingPlatform,
         meetCode,
         agendaRoom: (_settings, url) => meetCode(url),
+        agendaMatchScope,
         supportsAgendaRoomIds: () => false,
         renderLinkedText,
         panelRoomHeartbeat: () => ({ update() {}, stop() {} }),

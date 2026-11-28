@@ -6,6 +6,7 @@ import * as Y from "yjs";
 import { bindAgendaTextInput } from "@/lib/meetings/text-sync";
 import { panelRoomHeartbeat } from "../../../extensions/recorder/lib/agenda-rooms.js";
 import {
+    agendaMatchScope,
     agendaPanelKey,
     agendaRoom,
     canChooseRecordingAgenda,
@@ -230,6 +231,7 @@ async function start(doc = document, tabId = 7) {
         "renderLinkedText",
         "panelRoomHeartbeat",
         "agendaRoom",
+        "agendaMatchScope",
         "supportsAgendaRoomIds",
         "supportsAgendaRooms",
         "mountRoomCards",
@@ -270,6 +272,7 @@ async function start(doc = document, tabId = 7) {
         renderLinkedText,
         panelRoomHeartbeat,
         agendaRoom,
+        agendaMatchScope,
         supportsAgendaRoomIds,
         supportsAgendaRooms,
         () => {
@@ -1322,6 +1325,29 @@ describe("#403 room states in the panel", () => {
         settings.dataUseAcknowledgedAt = "now";
         settings.hasApiKey = true;
     }
+    it("discards a room response when the negotiated format changes in flight", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        session[agendaPanelKey(7)] = { agendaIds: [], tabId: 7 };
+        chrome.runtime.sendMessage.mockImplementation(async (message) => {
+            if (message.type !== "room-agendas")
+                return { ok: true, retryAfterMs: 20000 };
+            settings = {
+                ...settings,
+                serverDefaults: {
+                    ...settings.serverDefaults,
+                    agendaRoomIds: 0,
+                },
+            };
+            return {
+                ok: true,
+                data: [{ id: "stale-agenda", roomBound: true }],
+            };
+        });
+        await start();
+        expect(request).not.toHaveBeenCalledWith("/stale-agenda");
+        expect(controlOptions.agendaChoice()).toEqual({});
+    });
     it("refreshes and sends presence in the Zoom room on a canonical-room server", async () => {
         enable();
         settings.serverDefaults.agendaRoomIds = 1;
@@ -1335,6 +1361,7 @@ describe("#403 room states in the panel", () => {
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
             type: "room-agendas",
             tabId: 7,
+            matchScope: agendaMatchScope(settings),
         });
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
             type: "room-presence",
@@ -1449,6 +1476,39 @@ describe("#403 selection provenance", () => {
         settings.dataUseAcknowledgedAt = "now";
         settings.hasApiKey = true;
     }
+    it("clears the Join selection before the first heartbeat in the new room", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds: ["agenda-one"],
+            agendaSource: "join",
+            roomCode: "abc-defg-hij",
+        };
+        chrome.runtime.sendMessage.mockImplementation(async (message) =>
+            message.type === "room-agendas"
+                ? { ok: true, data: [] }
+                : { ok: true, retryAfterMs: 20000 },
+        );
+        await start();
+        expect(controlOptions.agendaChoice()).toEqual({
+            agendaId: "agenda-one",
+        });
+        controlOptions.onTab({ id: 7, url: "https://zoom.us/j/123456789" });
+        await vi.advanceTimersByTimeAsync(0);
+        const zoomBeats = chrome.runtime.sendMessage.mock.calls
+            .map(([message]) => message)
+            .filter(
+                (message) =>
+                    message.type === "room-presence" &&
+                    message.roomCode === "zoom:123456789",
+            );
+        expect(zoomBeats.length).toBeGreaterThan(0);
+        expect(zoomBeats.every((message) => message.agendaId === null)).toBe(
+            true,
+        );
+        expect(controlOptions.agendaChoice()).toEqual({});
+    });
     it.each([
         { rows: [] },
         { rows: [{ id: "agenda-two" }] },
