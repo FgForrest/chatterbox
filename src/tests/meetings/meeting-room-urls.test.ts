@@ -53,3 +53,20 @@ it("uses the explicit link target when its label repeats the URL", () => {
         }),
     ).toBe("webex:example/daily.");
 });
+
+it("keeps punctuation in a standalone location URL", () => {
+    expect(
+        extractCalendarRoom({
+            location: " https://example.webex.com/meet/daily. ",
+        }),
+    ).toBe("webex:example/daily.");
+});
+
+it("keeps a distinct room URL in the nested label of a recognized link", () => {
+    expect(
+        extractCalendarRoom({
+            description:
+                '<a href="https://example.webex.com/meet/daily.">https://example.webex.com/meet/daily. <span>or https://zoom.us/j/123456789.</span></a>',
+        }),
+    ).toBeNull();
+});

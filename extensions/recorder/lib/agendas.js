@@ -36,12 +36,20 @@ export function supportsAgendaRooms(settings) {
 
 /** Canonical rooms require their own capability alongside the legacy room feature. */
 export function supportsAgendaRoomIds(settings) {
-    return supportsAgendaRooms(settings) && settings.serverDefaults?.agendaRoomIds === 1;
+    return supportsAgendaRooms(settings) && settings.serverDefaults.agendaRoomIds === 1 &&
+        settings.serverDefaults.agendaRoomProbeAt == null;
 }
 
 /** The meeting identity used by the agenda panel and the worker. */
 export function agendaRoom(settings, url) {
     return supportsAgendaRoomIds(settings) ? meetingRoom(url) : meetCode(url);
+}
+
+/** Whether this tab can match a room or recover canonical matching after a rollback. */
+export function canMatchAgendaRoom(settings, url) {
+    return supportsAgendaRooms(settings) && Boolean(
+        agendaRoom(settings, url) || (settings.serverDefaults.agendaRoomProbeAt != null && meetingRoom(url)),
+    );
 }
 
 /** The pairing and negotiated format of an agenda match. */
@@ -156,17 +164,18 @@ export async function matchAgendas(tabUrl, now = Date.now(), init = {}) {
 }
 
 /** Additive room metadata is consumed only when this server advertised support. */
-export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, options, expectedSettings) {
+export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, { probeCanonical = false, ...options } = {}, expectedSettings) {
     const settings = expectedSettings ?? await getSettings();
     if (!supportsAgendas(settings)) return { data: [], restricted: false, invitations: [] };
     const query = new URLSearchParams({ at: new Date(now).toISOString() });
     const url = tabUrl ? new URL(tabUrl) : null;
-    const identity = url ? agendaRoom(settings, url) : null;
-    const canonical = supportsAgendaRoomIds(settings) && Boolean(identity);
+    const useCanonical = probeCanonical || supportsAgendaRoomIds(settings);
+    const identity = url ? (useCanonical ? meetingRoom(url) : meetCode(url)) : null;
+    const canonical = useCanonical && Boolean(identity);
     if (identity) query.set(canonical ? "room" : "meetCode", identity);
     else if (url?.hostname === "meet.google.com") return { data: [], restricted: false, invitations: [] };
-    const body = await agendaRequest(`/match?${query}`, init, options, settings);
-    if (canonical && body.matchedBy !== "room")
+    const body = await agendaRequest(`/match?${query}`, { ...init, cache: "no-store" }, options, settings);
+    if (canonical && (body.matchedBy !== "room" || body.room !== identity))
         throw Object.assign(new Error(t("agendaFailed")), { code: ROOM_MATCH_UNACKNOWLEDGED });
     const rooms = supportsAgendaRooms(settings) && Boolean(identity);
     const data = body.data;
@@ -178,15 +187,15 @@ export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, optio
 }
 
 /** Offer nearby manual choices alongside every current automatic time match. */
-export async function agendaChoices(now = Date.now(), agendaIds = [], { onError = () => {} } = {}) {
-    if (!supportsAgendas(await getSettings())) return [];
+export async function agendaChoices(now = Date.now(), agendaIds = [], { onError = () => {}, roomMatches, settings } = {}) {
+    if (!supportsAgendas(settings ?? await getSettings())) return [];
     const query = new URLSearchParams({
         from: new Date(now - 86400000).toISOString(),
         to: new Date(now + 86400000).toISOString(),
     });
     const [matched, listed] = await Promise.allSettled([
-        matchAgendas(undefined, now),
-        agendaRequest(`?${query}`),
+        roomMatches ?? matchAgendaRoom(undefined, now, {}, undefined, settings).then(({ data }) => data),
+        agendaRequest(`?${query}`, {}, undefined, settings),
     ]);
     if (matched.status === "rejected" && listed.status === "rejected")
         throw matched.reason;

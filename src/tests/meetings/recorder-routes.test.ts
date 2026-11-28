@@ -85,6 +85,7 @@ it.each([
     ["presence", presence, "POST"],
     ["presence", leave, "DELETE"],
 ] as const)("applies dedicated %s buckets to %s (%s)", async (scope, handler, method) => {
+    const limit = scope === "match" ? 120 : 64;
     const url = `https://example.com/api/v1/recorder/agendas/${scope}`;
     const request = () =>
         new Request(url, {
@@ -98,7 +99,7 @@ it.each([
         mocks.consumeLimit.mockResolvedValueOnce({
             allowed: false,
             resetAt: new Date(Date.now() + 60000),
-            limit: 48,
+            limit,
         });
         expect((await handler(request(), context)).status).toBe(429);
     } else {
@@ -106,7 +107,7 @@ it.each([
     }
     const account = [
         `recorder-agendas:${scope}:user:owner`,
-        { limit: 48, windowMs: 60000 },
+        { limit, windowMs: 60000 },
     ];
     expect(mocks.consumeLimit.mock.calls).toEqual([account]);
 
@@ -117,19 +118,56 @@ it.each([
         .mockResolvedValueOnce({
             allowed: false,
             resetAt: new Date(Date.now() + 60000),
-            limit: 480,
+            limit: limit * 10,
         });
     expect((await handler(request(), context)).status).toBe(429);
     expect(mocks.consumeLimit.mock.calls).toEqual([
         account,
         [
             `recorder-agendas:${scope}:ip:192.0.2.1`,
-            { limit: 480, windowMs: 60000 },
+            { limit: limit * 10, windowMs: 60000 },
         ],
     ]);
 });
 
 describe("recorder agenda API", () => {
+    it("returns an uncached acknowledgement tied to the requested room", async () => {
+        const room = "zoom:123";
+        const response = await match(
+            new Request(
+                `https://example.com/api/v1/recorder/agendas/match?room=${room}`,
+            ),
+            context,
+        );
+        expect(await response.json()).toMatchObject({
+            matchedBy: "room",
+            room,
+        });
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    it("returns uncached config and legacy matches", async () => {
+        expect(
+            (
+                await config(
+                    new Request("https://example.com/api/v1/recorder/config"),
+                )
+            ).headers.get("Cache-Control"),
+        ).toBe("no-store");
+        const legacy = await match(
+            new Request(
+                "https://example.com/api/v1/recorder/agendas/match?meetCode=abc-defg-hij",
+            ),
+            context,
+        );
+        expect(legacy.headers.get("Cache-Control")).toBe("no-store");
+        expect(await legacy.json()).toEqual({
+            data: [],
+            restricted: false,
+            invitations: [],
+        });
+    });
+
     it("adds the capability without changing existing config fields", async () => {
         expect(
             await (

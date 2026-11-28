@@ -266,7 +266,7 @@ export async function abortSession(auth, sessionId, signal, { capture = false } 
  * @param {{serverUrl: string, apiKey: string}} auth
  */
 export async function getRecorderConfig(auth, { observe = true } = {}) {
-    const response = await request(auth, "/api/v1/recorder/config", undefined, undefined, {
+    const response = await request(auth, "/api/v1/recorder/config", { cache: "no-store" }, undefined, {
         observe,
         validate: (body) => typeof body?.encrypted_recording_protocol === "number" &&
             (!("features" in body) || isObject(body.features)) &&

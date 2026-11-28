@@ -9,13 +9,18 @@ import {
     agendaMatchScope,
     agendaPanelKey,
     canChooseRecordingAgenda,
+    canMatchAgendaRoom,
 } from "../../../extensions/recorder/lib/agendas.js";
 import { localizeDocument, t } from "../../../extensions/recorder/lib/i18n.js";
 import { renderLinkedText } from "../../../extensions/recorder/lib/linkify.js";
 import { meetCode } from "../../../extensions/recorder/lib/meet-code.js";
+import { meetingTarget } from "../../../extensions/recorder/lib/meeting-target.js";
 import { formatMeetingTime } from "../../../extensions/recorder/lib/meeting-time.js";
 import { detectMeetingPlatform } from "../../../extensions/recorder/lib/platforms.js";
-import { isConnectionError } from "../../../extensions/recorder/lib/server-connection.js";
+import {
+    isConnectionError,
+    sameConnection,
+} from "../../../extensions/recorder/lib/server-connection.js";
 
 const html = readFileSync("extensions/recorder/agenda/agenda.html", "utf8");
 const source = readFileSync(
@@ -146,7 +151,8 @@ async function start() {
         location: { href: "chrome-extension://test/agenda/agenda.html?tab=7" },
         agendaPanelKey,
         canChooseRecordingAgenda,
-        agendaRequest: request,
+        agendaRequest: (path, init) =>
+            init?.method ? request(path, init) : request(path),
         saveAgendaEdit,
         agendaChoices: async () => [],
         supportsAgendas: () => true,
@@ -172,6 +178,8 @@ async function start() {
         formatMeetingTime,
         detectMeetingPlatform,
         meetCode,
+        meetingTarget,
+        canMatchAgendaRoom,
         agendaRoom: (_settings, url) => meetCode(url),
         agendaMatchScope,
         supportsAgendaRoomIds: () => false,
@@ -180,6 +188,7 @@ async function start() {
         supportsAgendaRooms: () => false,
         mountRoomCards: () => ({ render() {}, destroy() {} }),
         isConnectionError,
+        sameConnection,
     };
     await new Function(
         ...Object.keys(dependencies),

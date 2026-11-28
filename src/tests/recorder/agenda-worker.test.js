@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AGENDA_ROOM_ACCOUNT_LIMITS } from "@/lib/meetings/room-rate-limit";
 import {
+    agendaChoices,
     agendaMatchScope,
     agendaPanelKey,
 } from "../../../extensions/recorder/lib/agendas.js";
@@ -8,11 +10,16 @@ import {
     getSession,
     setSessionAgenda,
 } from "../../../extensions/recorder/lib/api.js";
+import { withPairingBinding } from "../../../extensions/recorder/lib/capture-state.js";
 import {
     deleteLocalSession,
     listChunkIndices,
     listLocalSessions,
 } from "../../../extensions/recorder/lib/chunk-store.js";
+import { meetingTarget } from "../../../extensions/recorder/lib/meeting-target.js";
+import { readToken } from "../../../extensions/recorder/lib/token-vault.js";
+
+vi.mock("@/lib/rate-limit", () => ({}));
 
 const h = vi.hoisted(() => {
     const listeners = {};
@@ -55,7 +62,12 @@ const h = vi.hoisted(() => {
                           ...(new URLSearchParams(path.split("?")[1]).has(
                               "room",
                           )
-                              ? { matchedBy: "room" }
+                              ? {
+                                    matchedBy: "room",
+                                    room: new URLSearchParams(
+                                        path.split("?")[1],
+                                    ).get("room"),
+                                }
                               : {}),
                           data: [
                               {
@@ -258,6 +270,21 @@ const message = (input, from = sender()) =>
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const defaultRequest = h.request.getMockImplementation();
+function mockPairingLock() {
+    let last = Promise.resolve();
+    Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: {
+            request(_name, change) {
+                const result = last.then(change);
+                last = result.catch(() => {});
+                return result;
+            },
+        },
+    });
+    return () => Reflect.deleteProperty(navigator, "locks");
+}
+
 beforeEach(async () => {
     await settle();
     vi.clearAllMocks();
@@ -1741,11 +1768,25 @@ describe("#403 room routing and panel-only presence", () => {
         h.local.serverDefaults.agendas = true;
         h.local.serverDefaults.agendaRooms = 1;
     }
-    it("discards an unacknowledged room match and refreshes config before the next legacy match", async () => {
+    it("immediately retries a mismatched acknowledgement and probes again only after the fallback interval", async () => {
         enable();
         h.local.serverDefaults.agendaRoomIds = 1;
-        h.request.mockResolvedValue({
+        vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        const now = Date.now();
+        const wire = () =>
+            h.request.mock.calls.flatMap(([, path]) => {
+                const query = new URLSearchParams(path.split("?")[1]);
+                return path.includes("/match?")
+                    ? [query.get("room") ?? query.get("meetCode")]
+                    : [];
+            });
+        h.config.mockResolvedValueOnce({
+            features: { agendas: true, agendaRooms: 1, agendaRoomIds: 1 },
+        });
+        h.request.mockResolvedValueOnce({
             json: async () => ({
+                matchedBy: "room",
+                room: "meet:xyz-abcd-efg",
                 data: [
                     {
                         id: "wrong-agenda",
@@ -1758,18 +1799,253 @@ describe("#403 room routing and panel-only presence", () => {
             }),
         });
         const input = { type: "room-agendas", tabId: 7 };
-        const first = await message(input, panel);
-        expect(first.data ?? []).toEqual([]);
-        expect(h.session["agenda-match:7"]?.agendas ?? []).toEqual([]);
-        expect(h.session["agenda-route:7"]).toBeUndefined();
-        expect(h.config).toHaveBeenCalledOnce();
-        expect(h.local.serverDefaults.agendaRoomIds).toBe(0);
-        await message(input, panel);
-        const paths = h.request.mock.calls
-            .map(([, path]) => path)
-            .filter((path) => path.includes("/match?"));
-        expect(paths[0]).toContain("room=meet%3Aabc-defg-hij");
-        expect(paths[1]).toContain("meetCode=abc-defg-hij");
+        try {
+            const first = await message(input, panel);
+            expect(first.data ?? []).toEqual([]);
+            expect(wire()).toEqual(["meet:abc-defg-hij", "abc-defg-hij"]);
+            await vi.waitFor(() => expect(h.config).toHaveBeenCalledOnce());
+            await settle();
+            expect(
+                h.session["agenda-match:7"].agendas.map(({ id }) => id),
+            ).toEqual(["agenda-one"]);
+            await message(input, panel);
+            expect(wire().at(-1)).toBe("abc-defg-hij");
+            await message({ type: "refresh-config" }, extension);
+            expect(h.local.serverDefaults.agendaRoomIds).toBe(0);
+            vi.mocked(Date.now).mockReturnValue(now + 60000);
+            await message(input, panel);
+            expect(wire().at(-1)).toBe("abc-defg-hij");
+            vi.mocked(Date.now).mockReturnValue(now + 5 * 60000);
+            await message(input, panel);
+            expect(wire().at(-1)).toBe("meet:abc-defg-hij");
+            await message(input, panel);
+            expect(wire().at(-1)).toBe("meet:abc-defg-hij");
+        } finally {
+            vi.mocked(Date.now).mockRestore();
+        }
+    });
+
+    it("does not dispatch a mismatch config refresh with the new token and old server", async () => {
+        const restoreLock = mockPairingLock();
+        enable();
+        h.local.serverDefaults.agendaRoomIds = 1;
+        h.local.encryptedApiKey.nonce = [1];
+        h.request.mockResolvedValueOnce({ json: async () => ({ data: [] }) });
+        let finishPairing;
+        let pairing;
+        const set = chrome.storage.local.set.getMockImplementation();
+        chrome.storage.local.set.mockImplementation(async (patch) => {
+            await set(patch);
+            if (!patch.serverDefaults || pairing) return;
+            pairing = withPairingBinding(async () => {
+                h.local.encryptedApiKey = { nonce: [2] };
+                readToken.mockResolvedValue("new-test-token");
+                await new Promise((resolve) => {
+                    finishPairing = resolve;
+                });
+                h.local.serverUrl = "https://new.example.com";
+            });
+        });
+        const result = message({ type: "room-agendas", tabId: 7 }, panel);
+        try {
+            await vi.waitFor(() =>
+                expect(finishPairing).toBeTypeOf("function"),
+            );
+            expect(h.config).not.toHaveBeenCalled();
+        } finally {
+            finishPairing?.();
+            await pairing;
+            await result;
+            chrome.storage.local.set.mockImplementation(set);
+            readToken.mockResolvedValue("private-recorder-token");
+            restoreLock();
+        }
+        expect(h.config).not.toHaveBeenCalled();
+    });
+
+    it("waits for re-pairing before taking the credentials for an ordinary config refresh", async () => {
+        const restoreLock = mockPairingLock();
+        let finishPairing;
+        const pairing = withPairingBinding(async () => {
+            h.local.encryptedApiKey = { nonce: [2] };
+            readToken.mockResolvedValue("new-test-token");
+            await new Promise((resolve) => {
+                finishPairing = resolve;
+            });
+            h.local.serverUrl = "https://new.example.com";
+        });
+        await vi.waitFor(() => expect(finishPairing).toBeTypeOf("function"));
+        const refresh = message({ type: "refresh-config" }, extension);
+        try {
+            await settle();
+            expect(h.config).not.toHaveBeenCalled();
+        } finally {
+            finishPairing();
+            await pairing;
+            await refresh;
+            readToken.mockResolvedValue("private-recorder-token");
+            restoreLock();
+        }
+        expect(h.config).toHaveBeenCalledExactlyOnceWith(
+            {
+                serverUrl: "https://new.example.com",
+                connectionId: "2",
+                apiKey: "new-test-token",
+            },
+            { observe: false },
+        );
+    });
+
+    it("shares concurrent match requests for the same tab and scope", async () => {
+        enable();
+        const input = { type: "room-agendas", tabId: 7 };
+        const replies = await Promise.all([
+            message(input, panel),
+            message(input, panel),
+            message(input, panel),
+        ]);
+        expect(replies[0].data).toHaveLength(1);
+        expect(replies).toEqual(Array(3).fill(replies[0]));
+        expect(
+            h.request.mock.calls.filter(([, path]) => path.includes("/match?")),
+        ).toHaveLength(1);
+    });
+
+    it("refuses a panel match when the tab has already moved to a different room", async () => {
+        enable();
+        const tabTarget = JSON.stringify(meetingTarget(meeting.url));
+        h.tabs.get(7).url = "https://meet.google.com/xyz-abcd-efg";
+        expect(
+            await message({ type: "room-agendas", tabId: 7, tabTarget }, panel),
+        ).toMatchObject({
+            ok: true,
+            staleMatch: true,
+            data: [],
+        });
+        expect(h.request).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        "room-agendas",
+        "room-presence",
+    ])("relays HTTP 429 Retry-After for %s", async (type) => {
+        enable();
+        h.listeners.panelOpened({ tabId: 7 });
+        h.request.mockRejectedValueOnce(
+            Object.assign(new Error("Rate limited"), {
+                status: 429,
+                retryAfterSeconds: 37,
+            }),
+        );
+        expect(
+            await message({ type, tabId: 7, roomCode: "abc-defg-hij" }, panel),
+        ).toMatchObject({
+            ok: false,
+            retryAfterMs: 37000,
+        });
+    });
+
+    it("leaves at least double the minute budget for eight polling chooser panels and a config refresh", async () => {
+        enable();
+        h.local.serverDefaults.agendaRoomIds = 1;
+        const panelTabs = Array.from({ length: 8 }, (_, index) => {
+            const tabId = 7 + index;
+            const roomCode = `zoom:${123456789 + index}`;
+            h.tabs.set(tabId, {
+                id: tabId,
+                url: `https://zoom.us/j/${123456789 + index}`,
+            });
+            h.listeners.panelOpened({ tabId });
+            return {
+                tabId,
+                roomCode,
+                sender: {
+                    ...panel,
+                    url: `chrome-extension://test/agenda/agenda.html?tab=${tabId}`,
+                },
+            };
+        });
+        for (let id = 20; id < 32; id++)
+            h.tabs.set(id, { id, url: `https://example.com/${id}` });
+        h.config.mockResolvedValueOnce({
+            features: { agendas: true, agendaRooms: 1, agendaRoomIds: 1 },
+        });
+        h.request.mockImplementation(async (auth, path, ...args) => {
+            if (path.includes("/match?")) {
+                const response = await defaultRequest(auth, path, ...args);
+                const body = await response.json();
+                return {
+                    json: async () => ({
+                        ...body,
+                        data: [
+                            ...body.data,
+                            { ...body.data[0], id: "agenda-two" },
+                        ],
+                    }),
+                };
+            }
+            return { json: async () => ({ data: [], retryAfterMs: 0 }) };
+        });
+        const clock = vi.spyOn(Date, "now");
+        const start = Date.now();
+        const poll = async ({ tabId, sender }) => {
+            const reply = await message(
+                { type: "room-agendas", tabId },
+                sender,
+            );
+            expect(reply.data).toHaveLength(2);
+            await agendaChoices(
+                Date.now(),
+                reply.data.map(({ id }) => id),
+                { roomMatches: reply.data },
+            );
+        };
+        const beat = async ({ tabId, roomCode, sender }, agendaId) => {
+            const reply = await message(
+                { type: "room-presence", tabId, roomCode, agendaId },
+                sender,
+            );
+            expect(reply.ok).toBe(true);
+            await poll({ tabId, sender });
+        };
+        try {
+            for (const second of [0, 15, 30, 45]) {
+                clock.mockReturnValue(start + second * 1000);
+                const traffic = panelTabs.map(poll);
+                if (second === 0 || second === 30 || second === 45) {
+                    traffic.push(
+                        ...panelTabs.map((tab) =>
+                            beat(tab, second === 30 ? "agenda-one" : null),
+                        ),
+                    );
+                }
+                if (second === 30) {
+                    await message({ type: "refresh-config" }, extension);
+                    traffic.push(
+                        message({ type: "reevaluate-tabs" }, extension),
+                    );
+                }
+                await Promise.all(traffic);
+            }
+            const paths = h.request.mock.calls.map(([, path]) => path);
+            const match = paths.filter((path) =>
+                path.includes("/match?"),
+            ).length;
+            const presence = paths.filter((path) =>
+                path.endsWith("/presence"),
+            ).length;
+            expect({ match, presence }).toEqual({ match: 44, presence: 24 });
+            expect(AGENDA_ROOM_ACCOUNT_LIMITS.match).toBeGreaterThanOrEqual(
+                match * 2,
+            );
+            expect(AGENDA_ROOM_ACCOUNT_LIMITS.presence).toBeGreaterThanOrEqual(
+                presence * 2,
+            );
+        } finally {
+            clock.mockRestore();
+            for (const { tabId } of panelTabs)
+                h.listeners.panelClosed({ tabId });
+        }
     });
     it.each([
         "pairing",

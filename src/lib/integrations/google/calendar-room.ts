@@ -23,35 +23,54 @@ export function extractCalendarRoom(event: RoomEventData): string | null {
         const room = typeof url === "string" ? meetingRoom(url) : null;
         if (room) rooms.add(room);
     }
-    for (const text of [event.location, event.description]) {
+    const location = event.location?.trim();
+    const locationRoom =
+        location && /^https:\/\/[^\s<>]+$/i.test(location)
+            ? meetingRoom(location)
+            : null;
+    if (locationRoom) rooms.add(locationRoom);
+    for (const text of [
+        locationRoom ? undefined : location,
+        event.description,
+    ]) {
         if (typeof text !== "string") continue;
         let prose = "";
-        let inRoomLink = false;
+        let linkRoom: string | null = null;
+        function collectTextRooms() {
+            for (const [url] of prose.matchAll(
+                /https:\/\/[^\s<>"'“”‘’)\]}]+/gi,
+            )) {
+                if (linkRoom && meetingRoom(url) === linkRoom) continue;
+                const room = meetingRoom(
+                    url.replace(/[.,;:!?…。，；：！？]+$/, ""),
+                );
+                if (room) rooms.add(room);
+            }
+            prose = "";
+        }
         new Parser({
             onopentag(name, attributes) {
                 prose += " ";
-                if (name === "a" && attributes.href) {
-                    const room = meetingRoom(attributes.href);
-                    if (room) {
-                        rooms.add(room);
-                        inRoomLink = true;
-                    }
+                if (name === "a") {
+                    collectTextRooms();
+                    linkRoom = attributes.href
+                        ? meetingRoom(attributes.href)
+                        : null;
+                    if (linkRoom) rooms.add(linkRoom);
                 }
             },
             onclosetag(name) {
-                if (name === "a") inRoomLink = false;
+                if (name === "a") {
+                    collectTextRooms();
+                    linkRoom = null;
+                }
                 prose += " ";
             },
             ontext(value) {
-                if (!inRoomLink) prose += value;
+                prose += value;
             },
         }).end(text.replace(/<(https:\/\/[^<>\s]+)>/gi, "&lt;$1&gt;"));
-        for (const [url] of prose.matchAll(/https:\/\/[^\s<>"'“”‘’)\]}]+/gi)) {
-            const room = meetingRoom(
-                url.replace(/[.,;:!?…。，；：！？]+$/, ""),
-            );
-            if (room) rooms.add(room);
-        }
+        collectTextRooms();
     }
     return rooms.size === 1 ? [...rooms][0] : null;
 }

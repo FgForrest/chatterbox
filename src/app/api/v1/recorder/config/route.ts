@@ -22,7 +22,7 @@ import { gateRecordingSessionRequest } from "@/lib/recording-sessions/route-gate
  * extension gates newer calls on (`roomRecorders` only in self-host
  * Organization mode).
  */
-export const GET = apiHandler(async (request: Request) => {
+const config = apiHandler(async (request: Request) => {
     const gate = await gateRecordingSessionRequest(request);
     if (gate.response) return gate.response;
     const userId = gate.authn.user.id;
@@ -54,3 +54,9 @@ export const GET = apiHandler(async (request: Request) => {
         },
     });
 });
+
+export const GET: typeof config = async (...args) => {
+    const response = await config(...args);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+};

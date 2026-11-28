@@ -10,18 +10,21 @@ import {
     agendaPanelKey,
     agendaRoom,
     canChooseRecordingAgenda,
+    canMatchAgendaRoom,
     supportsAgendaRoomIds,
     supportsAgendaRooms,
 } from "../../../extensions/recorder/lib/agendas.js";
 import { localizeDocument, t } from "../../../extensions/recorder/lib/i18n.js";
 import { renderLinkedText } from "../../../extensions/recorder/lib/linkify.js";
 import { meetCode } from "../../../extensions/recorder/lib/meet-code.js";
+import { meetingTarget } from "../../../extensions/recorder/lib/meeting-target.js";
 import { formatMeetingTime } from "../../../extensions/recorder/lib/meeting-time.js";
 import { detectMeetingPlatform } from "../../../extensions/recorder/lib/platforms.js";
 
 import {
     connectionError,
     isConnectionError,
+    sameConnection,
 } from "../../../extensions/recorder/lib/server-connection.js";
 
 const html = readFileSync("extensions/recorder/agenda/agenda.html", "utf8");
@@ -202,7 +205,8 @@ beforeEach(async () => {
         tabs: { create: vi.fn(async () => {}) },
     });
 });
-afterEach(() => {
+afterEach(async () => {
+    await settle();
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -232,10 +236,13 @@ async function start(doc = document, tabId = 7) {
         "panelRoomHeartbeat",
         "agendaRoom",
         "agendaMatchScope",
+        "canMatchAgendaRoom",
+        "meetingTarget",
         "supportsAgendaRoomIds",
         "supportsAgendaRooms",
         "mountRoomCards",
         "isConnectionError",
+        "sameConnection",
         "saveAgendaEdit",
         `return (async () => { ${source} })();`,
     );
@@ -246,7 +253,8 @@ async function start(doc = document, tabId = 7) {
             href: `chrome-extension://test/agenda/agenda.html${tabId == null ? "" : `?tab=${tabId}`}`,
         },
         canChooseRecordingAgenda,
-        request,
+        (path, init, ...options) =>
+            init?.method ? request(path, init, ...options) : request(path),
         matches,
         (value) => value.supported,
         localizeDocument,
@@ -273,6 +281,8 @@ async function start(doc = document, tabId = 7) {
         panelRoomHeartbeat,
         agendaRoom,
         agendaMatchScope,
+        canMatchAgendaRoom,
+        meetingTarget,
         supportsAgendaRoomIds,
         supportsAgendaRooms,
         () => {
@@ -280,6 +290,7 @@ async function start(doc = document, tabId = 7) {
             return cards;
         },
         isConnectionError,
+        sameConnection,
         saveAgendaEdit,
     );
 }
@@ -1348,6 +1359,66 @@ describe("#403 room states in the panel", () => {
         expect(request).not.toHaveBeenCalledWith("/stale-agenda");
         expect(controlOptions.agendaChoice()).toEqual({});
     });
+    it("aborts restore before loading the old selection after a stale match", async () => {
+        enable();
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type === "room-agendas") {
+                settings = { ...settings, connectionId: "new-pairing" };
+                return { ok: true, staleMatch: true, data: [] };
+            }
+            return { ok: true };
+        });
+        await start();
+        expect(request).not.toHaveBeenCalled();
+        expect(el("agenda").hidden).toBe(true);
+    });
+
+    it("discards detail when the pairing changes during the load", async () => {
+        enable();
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: [] }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        request.mockImplementationOnce(async () => {
+            settings = { ...settings, connectionId: "new-pairing" };
+            return structuredClone(data);
+        });
+        await start();
+        expect(el("agenda").hidden).toBe(true);
+    });
+
+    it("backs off all room polls until Retry-After elapses", async () => {
+        enable();
+        session[agendaPanelKey(7)].agendaIds = [];
+        let polls = 0;
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type !== "room-agendas") return { ok: true };
+            polls++;
+            return { ok: false, retryAfterMs: 45000 };
+        });
+        await start();
+        await vi.advanceTimersByTimeAsync(44999);
+        expect(polls).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(polls).toBe(2);
+    });
+
+    it("passes the current room result to the automatic chooser on each poll", async () => {
+        enable();
+        session[agendaPanelKey(7)].agendaIds = [];
+        const rows = [{ id: "agenda-one" }, { id: "agenda-two" }];
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: rows }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        await start();
+        await vi.advanceTimersByTimeAsync(30000);
+        expect(matches).toHaveBeenCalledTimes(3);
+        for (const [, , options] of matches.mock.calls)
+            expect(options.roomMatches).toEqual(rows);
+    });
     it("refreshes and sends presence in the Zoom room on a canonical-room server", async () => {
         enable();
         settings.serverDefaults.agendaRoomIds = 1;
@@ -1362,6 +1433,7 @@ describe("#403 room states in the panel", () => {
             type: "room-agendas",
             tabId: 7,
             matchScope: agendaMatchScope(settings),
+            tabTarget: JSON.stringify(meetingTarget(tab.url)),
         });
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
             type: "room-presence",
@@ -1476,6 +1548,55 @@ describe("#403 selection provenance", () => {
         settings.dataUseAcknowledgedAt = "now";
         settings.hasApiKey = true;
     }
+    it("preserves a panel selection inherited from an automatic context across format changes", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds: ["agenda-one"],
+            agendaSource: "panel",
+            roomAutomatic: false,
+            matchScope: agendaMatchScope(settings),
+        };
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: [{ id: "agenda-two" }] }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        await start();
+        chrome.runtime.sendMessage.mockClear();
+        const oldValue = settings.serverDefaults;
+        const newValue = { ...oldValue, agendaRoomIds: 0 };
+        settings = { ...settings, serverDefaults: newValue };
+        for (const change of onChanges)
+            change({ serverDefaults: { oldValue, newValue } }, "local");
+        await settle();
+        expect(controlOptions.agendaChoice()).toEqual({
+            agendaId: "agenda-one",
+        });
+        const beats = chrome.runtime.sendMessage.mock.calls
+            .map(([message]) => message)
+            .filter(({ type }) => type === "room-presence");
+        expect(beats.map(({ agendaId }) => agendaId)).toEqual(["agenda-one"]);
+    });
+
+    it("never publishes an agenda filled by a match when only an old panel source remains", async () => {
+        enable();
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds: [],
+            agendaSource: "panel",
+        };
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: [{ id: "agenda-one" }] }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        await start();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ type: "room-presence", agendaId: null }),
+        );
+    });
     it("clears the Join selection before the first heartbeat in the new room", async () => {
         enable();
         settings.serverDefaults.agendaRoomIds = 1;

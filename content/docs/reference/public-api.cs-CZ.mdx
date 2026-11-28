@@ -421,10 +421,16 @@ Formát je stejný jako u oznámení o probíhajícím nahrávání níže. Pův
 `meet:abc-defg-hij`. Pokud odešlete obě pole, musí označovat stejnou místnost
 Meet. Neplatné `room` nebo neshoda polí vrátí `400 INVALID_INPUT`.
 Úspěšná odpověď na dotaz s parametrem `room` obsahuje
-`"matchedBy": "room"`. Pole potvrzuje, že server použil pravidla pro
-kanonické identifikátory. Pokud nenajde přesnou shodu, může vrátit agendy
-odpovídající časem. Pokud pole chybí, odpověď zahoďte a před použitím
-původního formátu dotazu obnovte konfiguraci rekordéru.
+`"matchedBy": "room"` a v poli `room` vrací identifikátor z dotazu.
+Před použitím výsledku ověřte obě pole. Ověřený původní kód Meetu se počítá
+jako přesná shoda i během určování místnosti události v Kalendáři.
+Pokud server přesnou shodu nenajde, může vrátit agendy podle času.
+
+Odpovědi na dotazy na shodu i konfiguraci obsahují hlavičku
+`Cache-Control: no-store`. Pokud potvrzení chybí nebo uvádí jinou místnost,
+rozšíření odpověď zahodí, ihned zopakuje dotaz v původním formátu a obnoví
+konfiguraci. Původní formát platí pro dané spárování. Při prvním dotazu
+na shodu po pěti minutách rozšíření znovu zkusí kanonický formát.
 
 Hlášení přítomnosti vyžaduje identifikátor místnosti. Aktivní členové
 Organizace ve vlastním nasazení mohou najít vazby ostatních aktivních členů
@@ -433,10 +439,12 @@ vlastní vazby. U obou metod `/api/v1/recorder/agendas/{id}/people` přidejte
 `?roomIds=1`, pokud server oznamuje podporu kanonických identifikátorů.
 Bez tohoto parametru se lidé hledají podle původního kódu Meetu z události Kalendáře.
 
-Pro vyhledávání shod i pro hlášení přítomnosti platí samostatný limit 48
-požadavků za minutu na účet napříč klíči rekordéru a 480 požadavků za minutu
-na známou IP adresu klienta. Tyto limity doplňují obecné limity API. Metody
-POST a DELETE pro hlášení přítomnosti čerpají stejný limit. Kanonický
+Pro vyhledávání shod platí limit 120 požadavků za minutu na účet napříč
+klíči rekordéru a 1 200 za minutu na známou IP adresu klienta. Pro hlášení
+přítomnosti je limit 64 požadavků za minutu na účet a 640 za minutu na
+známou IP adresu. Metody POST a DELETE čerpají stejný limit. Platí také
+obecné limity API. Při odpovědi `429 RATE_LIMITED` vyčkejte po dobu
+uvedenou v hlavičce `Retry-After`. Kanonický
 identifikátor se posílá v parametru dotazu a může zůstat v šifrovaném snímku
 události Kalendáře. Klíče místností v relacích nahrávání a údajích o
 přítomnosti používají otisk s tajným klíčem.

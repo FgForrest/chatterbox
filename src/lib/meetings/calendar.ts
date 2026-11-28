@@ -268,7 +268,11 @@ export async function matchRecorderAgendas(
                 return event?.meetingCode === code
                     ? { row, exact: true }
                     : null;
-            if (row.calendarEventId && event?.room === undefined) return null;
+            if (row.calendarEventId && event?.room === undefined)
+                return event?.meetingCode &&
+                    room === `meet:${event.meetingCode}`
+                    ? { row, exact: true }
+                    : null;
             const eventRoom = event?.room ?? null;
             return !eventRoom || eventRoom === room
                 ? { row, exact: eventRoom !== null }

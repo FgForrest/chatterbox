@@ -21,6 +21,7 @@ import {
     agendaPanelKey,
     agendaRequest,
     canChooseRecordingAgenda,
+    canMatchAgendaRoom,
     clearAgendaReminders,
     clearAgendas,
     currentAgendas,
@@ -304,7 +305,8 @@ async function updateServerConnection({ config, ...outcome }) {
         void syncConnectionBanners().catch(() => {});
     }
     if (previous && (previous.state !== "ok" || (previous.configError && !configError))) {
-        const probe = connectionProbe ?? (config || configError ? null : probeConnection());
+        const probe = sameConnection(connectionProbe, settings) ? connectionProbe.pending :
+            config || configError ? null : probeConnection(settings);
         void Promise.resolve(probe).catch(() => {}).then(() => recoverConnection(settings)).catch(() => {});
     }
 }
@@ -350,9 +352,18 @@ async function ensureConnectionAlarm() {
     }
 }
 
-function probeConnection() {
-    connectionProbe ??= refreshServerConfig().finally(() => { connectionProbe = null; });
-    return connectionProbe;
+async function probeConnection(expectedPairing = null) {
+    const settings = expectedPairing ?? await withPairingBinding(getSettings);
+    if (sameConnection(connectionProbe, settings)) return connectionProbe.pending;
+    const probe = {
+        serverUrl: settings.serverUrl,
+        connectionId: settings.connectionId,
+        pending: refreshServerConfig({ expectedPairing: settings }).finally(() => {
+            if (connectionProbe === probe) connectionProbe = null;
+        }),
+    };
+    connectionProbe = probe;
+    return probe.pending;
 }
 
 async function recoverConnection(expected) {
@@ -1345,7 +1356,7 @@ async function markSealedUnavailable(settings) {
             },
         });
     });
-    void probeConnection().catch(() => {}).finally(() => void ensureConnectionAlarm().catch(() => {}));
+    void probeConnection(settings).catch(() => {}).finally(() => void ensureConnectionAlarm().catch(() => {}));
 }
 
 async function refuseBufferedCapture(captureId, error, view = null, { stop = true, owner } = {}) {
@@ -2090,36 +2101,85 @@ async function cachedBannerAgendas(tab, settings) {
     return cached.agendas.filter(row => (supportsAgendaRooms(settings) && row.roomBound) || currentAgendas([row]).length);
 }
 
-async function fetchAgendaMatch(tab, settings, { timeoutMs, allowClosed = false } = {}) {
-    const key = `agenda-match:${tab.id}`;
-    const target = agendaTabTarget(settings, tab.url);
+const agendaMatchesInFlight = new Map();
+const agendaRoomProbes = new Set();
+const AGENDA_ROOM_PROBE_INTERVAL_MS = 5 * 60000;
+
+async function updateAgendaRoomFallback(settings, probeAt) {
+    return withPairingBinding(async () => {
+        const latest = await getSettings();
+        if (!sameConnection(settings, latest) || !supportsAgendaRooms(latest)) return null;
+        const currentProbe = latest.serverDefaults.agendaRoomProbeAt;
+        if (currentProbe !== settings.serverDefaults.agendaRoomProbeAt) {
+            return currentProbe != null && probeAt != null ? { settings: latest, changed: false } : null;
+        }
+        const serverDefaults = { ...latest.serverDefaults };
+        if (probeAt == null) {
+            delete serverDefaults.agendaRoomProbeAt;
+            serverDefaults.agendaRoomIds = 1;
+        } else {
+            serverDefaults.agendaRoomProbeAt = probeAt;
+        }
+        await chrome.storage.local.set({ [STORAGE_KEYS.serverDefaults]: serverDefaults });
+        return { settings: { ...latest, serverDefaults }, changed: true };
+    });
+}
+
+async function fetchAgendaMatch(tab, settings, { allowClosed = false } = {}) {
     const scope = agendaMatchScope(settings);
+    const target = agendaTabTarget(settings, tab.url);
+    const key = JSON.stringify([tab.id, scope, target]);
+    let pending = agendaMatchesInFlight.get(key);
+    if (!pending) {
+        pending = loadAgendaMatch({ id: tab.id, url: tab.url }, settings, scope, target)
+            .finally(() => agendaMatchesInFlight.delete(key));
+        agendaMatchesInFlight.set(key, pending);
+    }
+    const match = await pending;
+    return match?.tabClosed && !allowClosed ? null : match;
+}
+
+async function loadAgendaMatch(tab, settings, scope, target) {
+    const key = `agenda-match:${tab.id}`;
+    const probeAt = settings.serverDefaults?.agendaRoomProbeAt;
+    const probeCanonical = probeAt != null && Date.now() >= probeAt &&
+        canMatchAgendaRoom(settings, tab.url) && !agendaRoomProbes.has(scope);
+    if (probeCanonical) agendaRoomProbes.add(scope);
     let room;
     try {
-        room = await matchAgendaRoom(tab.url, Date.now(), {}, { timeoutMs }, settings);
+        room = await matchAgendaRoom(tab.url, Date.now(), {}, { timeoutMs: 10000, probeCanonical }, settings);
+        if (probeCanonical) {
+            const supported = await updateAgendaRoomFallback(settings, null);
+            if (!supported) return null;
+            settings = supported.settings;
+        }
     } catch (error) {
-        if (error.code !== ROOM_MATCH_UNACKNOWLEDGED) throw error;
-        const downgraded = await withPairingBinding(async () => {
-            const latest = await getSettings();
-            if (agendaMatchScope(latest) !== scope) return false;
-            await chrome.storage.local.set({
-                [STORAGE_KEYS.serverDefaults]: { ...latest.serverDefaults, agendaRoomIds: 0 },
-            });
-            return true;
-        });
-        if (downgraded) await refreshServerConfig().catch(() => {});
-        return null;
+        const unacknowledged = error.code === ROOM_MATCH_UNACKNOWLEDGED;
+        if (!probeCanonical && !unacknowledged) throw error;
+        const fallback = await updateAgendaRoomFallback(settings, Date.now() + AGENDA_ROOM_PROBE_INTERVAL_MS);
+        if (!unacknowledged) throw error;
+        if (!fallback) return null;
+        if (!probeCanonical && fallback.changed) void refreshServerConfig({ expectedPairing: settings }).catch(() => {});
+        const current = await chrome.tabs.get(tab.id).catch(() => null);
+        if (current && agendaTabTarget(settings, current.url) !== target) return null;
+        if (!probeCanonical) return fetchAgendaMatch(tab, fallback.settings, { allowClosed: true });
+        settings = fallback.settings;
+        room = await matchAgendaRoom(tab.url, Date.now(), {}, { timeoutMs: 10000 }, settings);
+    } finally {
+        if (probeCanonical) agendaRoomProbes.delete(scope);
     }
     return withPairingBinding(async () => {
         const freshTab = await chrome.tabs.get(tab.id).catch(() => null);
         if (!await currentAgendaMatchSettings(settings)) return null;
-        if (!freshTab) return allowClosed ? room : null;
-        if (agendaTabTarget(settings, freshTab.url) !== target) return null;
+        const match = { room, settings, tabClosed: !freshTab };
+        if (!freshTab) return match;
+        if (agendaTabTarget(settings, freshTab.url) !== agendaTabTarget(settings, tab.url)) return null;
         await chrome.storage.session.set({ [key]: {
-            target, scope, serverUrl: settings.serverUrl, connectionId: settings.connectionId,
+            target: agendaTabTarget(settings, tab.url), scope: agendaMatchScope(settings),
+            serverUrl: settings.serverUrl, connectionId: settings.connectionId,
             at: Date.now(), agendas: room.data, restricted: room.restricted, invitations: room.invitations,
         } });
-        return room;
+        return match;
     });
 }
 
@@ -2131,8 +2191,15 @@ async function bannerAgendas(tab, settings, { strict = false } = {}) {
         return cachedBannerAgendas(tab, settings);
     }
     try {
-        const room = await fetchAgendaMatch(tab, settings, { timeoutMs: strict ? 10000 : 1000, allowClosed: strict });
-        return room?.data ?? [];
+        const pending = fetchAgendaMatch(tab, settings, { allowClosed: strict });
+        if (strict) return (await pending)?.room.data ?? [];
+        let timer;
+        try {
+            const match = await Promise.race([pending, new Promise(resolve => { timer = setTimeout(resolve, 1000); })]);
+            return match?.room.data ?? [];
+        } finally {
+            clearTimeout(timer);
+        }
     } catch (error) {
         if (strict) throw error;
         return isConnectionError(error) ? cachedBannerAgendas(tab, settings) : [];
@@ -2196,8 +2263,11 @@ async function handleAgendaMessageNow(message, sender, requestedState = null) {
     const tab = message.tabId != null ? await chrome.tabs.get(message.tabId).catch(() => null) : null;
     if (["room-presence", "room-agendas"].includes(message.type)) {
         const identity = agendaRoom(settings, tab?.url);
-        if (sender.url?.split("?")[0] !== chrome.runtime.getURL("agenda/agenda.html") || !supportsAgendaRooms(settings) || !identity) return { ok: true, data: [], restricted: false, invitations: [] };
+        const empty = { ok: true, data: [], restricted: false, invitations: [] };
+        if (sender.url?.split("?")[0] !== chrome.runtime.getURL("agenda/agenda.html")) return empty;
+        const scope = agendaMatchScope(settings);
         if (message.type === "room-presence") {
+            if (!supportsAgendaRooms(settings) || !identity) return empty;
             if (await serverUnavailable(settings)) return { ok: true, retryAfterMs: 30000 };
             const panelTab = new URL(sender.url).searchParams.get("tab");
             if ((panelTab !== null && !openPanels.has(Number(panelTab))) || message.roomCode !== identity) return { ok: true };
@@ -2213,16 +2283,18 @@ async function handleAgendaMessageNow(message, sender, requestedState = null) {
             }, undefined, settings);
             return { ok: true, ...result };
         }
-        const scope = agendaMatchScope(settings);
-        const empty = { ok: true, data: [], restricted: false, invitations: [] };
-        if (message.matchScope !== undefined && message.matchScope !== scope) return { ...empty, staleMatch: true };
-        const room = await fetchAgendaMatch(tab, settings);
-        if (!room) return { ...empty, staleMatch: true };
-        await routeAgendaTab(tab, settings, await getState(), room.data);
+        if ((message.matchScope !== undefined && message.matchScope !== scope) ||
+            (message.tabTarget !== undefined && message.tabTarget !== JSON.stringify(meetingTarget(tab?.url))))
+            return { ...empty, staleMatch: true };
+        if (!canMatchAgendaRoom(settings, tab?.url)) return empty;
+        const target = agendaTabTarget(settings, tab.url);
+        const match = await fetchAgendaMatch(tab, settings);
+        if (!match) return { ...empty, staleMatch: true };
+        await routeAgendaTab(tab, match.settings, await getState(), match.room.data);
         const latestTab = await chrome.tabs.get(tab.id).catch(() => null);
-        if (agendaRoom(settings, latestTab?.url) !== identity ||
+        if (!latestTab || agendaTabTarget(settings, latestTab.url) !== target ||
             !await currentAgendaMatchSettings(settings)) return { ...empty, staleMatch: true };
-        return { ok: true, ...room };
+        return { ok: true, ...match.room };
     }
     if (message.type === "match-agendas") {
         void refreshAgendas({ force: true }).catch(() => {});
@@ -3473,6 +3545,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 .catch(error => sendResponse({
                     ok: false,
                     error: t("agendaFailed"),
+                    ...(error?.status === 429 ? { retryAfterMs: Math.max(1000, (error.retryAfterSeconds ?? 15) * 1000) } : {}),
                     ...(message.edit ? { kind: error?.kind, status: error?.status } : {}),
                 }));
             return true;
@@ -3962,7 +4035,7 @@ async function retryUploadOnce(captureId) {
     if (meta?.discardRequested && completeMayHaveDispatched(meta)) throw new Error(t("discardUnconfirmed"));
     const auth = await captureAuth(captureId, meta, settings, { forLookup: true });
     if (meta.protocol === 2 && !meta.serverSessionId) {
-        await resetSealedRetry(captureId, state);
+        await resetSealedRetry(captureId, state, settings);
         return;
     }
     const sessionId = await reconcileCreate(captureId, meta, auth);
@@ -4050,12 +4123,12 @@ async function retryBuffer(bufferId) {
     }
 }
 
-async function resetSealedRetry(captureId, state) {
+async function resetSealedRetry(captureId, state, settings) {
     await updateCapture(captureId, { blocked: false, refusal: null, retryAttempt: 0, nextRetryAt: null });
     if (captureIdOf(state) === captureId) {
         await setUploadState(null, { blocked: false, error: null, uploadNotice: null, state: STATE.recording }, state);
     }
-    void probeConnection().catch(() => {}).finally(() => void reconcileBufferedRecordings().catch(() => {}));
+    void probeConnection(settings).catch(() => {}).finally(() => void reconcileBufferedRecordings().catch(() => {}));
 }
 
 async function retryBufferOnce(bufferId) {
@@ -4067,7 +4140,7 @@ async function retryBufferOnce(bufferId) {
     if (!settings.dataUseAcknowledgedAt) throw new Error(t("dataUseRequired"));
     if (!capturePairingMatches(meta, settings) || !settings.hasApiKey) throw new Error(t("connectFirst"));
     const state = await assertBufferRetryAllowed(bufferId);
-    if (meta.protocol === 2 && !meta.serverSessionId) return resetSealedRetry(bufferId, state);
+    if (meta.protocol === 2 && !meta.serverSessionId) return resetSealedRetry(bufferId, state, settings);
     if (captureIdOf(state) === bufferId) {
         if (state.state === STATE.completed || state.state === STATE.idle) return;
         await retryUploadOnce(bufferId);

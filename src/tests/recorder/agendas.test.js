@@ -199,7 +199,11 @@ describe("matching and folders", () => {
         if (agendaRoomIds) local.serverDefaults.agendaRoomIds = agendaRoomIds;
         if (agendaRoomIds)
             fetch.mockResolvedValueOnce(
-                Response.json({ data: [meeting], matchedBy: "room" }),
+                Response.json({
+                    data: [meeting],
+                    matchedBy: "room",
+                    room: new URLSearchParams(query).get("room"),
+                }),
             );
         await matchAgendaRoom(url, now);
         expect(fetch.mock.calls[0][0]).toBe(
