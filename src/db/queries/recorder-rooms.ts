@@ -115,7 +115,12 @@ function roomBinding(
     )`;
 }
 
-/** A room code grants only a restricted boolean; agenda IDs require the caller's live visibility. */
+/**
+ * Agendas bound to a keyed room hash by a fresh session or panel presence. A bound agenda the
+ * caller cannot see only sets `restricted`; IDs require the caller's live visibility. Without
+ * `peers`, only the caller's own agendas and bindings count; with it, bindings written by other
+ * active Organization members count too.
+ */
 export async function queryRecorderRoom(
     viewer: MeetingViewer,
     roomKey: string,

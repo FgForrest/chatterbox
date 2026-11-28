@@ -4,6 +4,7 @@ import {
     AGENDA_PANEL_KEY,
     agendaCompletion,
     agendaFolder,
+    agendaMatchScope,
     agendaPanelKey,
     agendaRequest,
     clearAgendas,
@@ -187,6 +188,11 @@ describe("matching and folders", () => {
             "https://teams.microsoft.com/v2/#/meet/12345678901?p=example",
             "&room=teams%3A12345678901",
         ],
+        [
+            1,
+            "https://meet.google.com/meet/ABC-DEFG-HIJ?authuser=1",
+            "&room=meet%3Aabc-defg-hij",
+        ],
         [0, "https://zoom.us/wc/01234567890/join?pwd=example", ""],
         [0, "https://teams.microsoft.com/v2/#/meet/12345678901?p=example", ""],
         [
@@ -194,10 +200,10 @@ describe("matching and folders", () => {
             "https://meet.google.com/meet/ABC-DEFG-HIJ?authuser=1",
             "&meetCode=abc-defg-hij",
         ],
-    ])("uses the negotiated query for %s and %s", async (agendaRoomIds, url, query) => {
+    ])("uses the negotiated query (agendaRoomIds %s) for %s", async (agendaRoomIds, url, query) => {
         Object.assign(local.serverDefaults, { agendaRooms: 1 });
-        if (agendaRoomIds) local.serverDefaults.agendaRoomIds = agendaRoomIds;
-        if (agendaRoomIds)
+        if (agendaRoomIds) {
+            local.serverDefaults.agendaRoomIds = agendaRoomIds;
             fetch.mockResolvedValueOnce(
                 Response.json({
                     data: [meeting],
@@ -205,10 +211,42 @@ describe("matching and folders", () => {
                     room: new URLSearchParams(query).get("room"),
                 }),
             );
+        }
         await matchAgendaRoom(url, now);
         expect(fetch.mock.calls[0][0]).toBe(
             `${local.serverUrl}/api/v1/recorder/agendas/match?at=${encodeURIComponent(new Date(now).toISOString())}${query}`,
         );
+    });
+    it.each([
+        ["canonical rooms", { agendaRooms: 1, agendaRoomIds: 1 }, "room"],
+        [
+            "a pending canonical probe",
+            { agendaRooms: 1, agendaRoomIds: 1, agendaRoomProbeAt: now },
+            "meetCode",
+        ],
+        ["Meet rooms", { agendaRooms: 1 }, "meetCode"],
+        ["agendas without rooms", {}, "time"],
+    ])("scopes a match to the pairing and the format of %s", (_name, features, format) => {
+        const settings = {
+            serverUrl: local.serverUrl,
+            connectionId: "1.2.3",
+            dataUseAcknowledgedAt: "now",
+            hasApiKey: true,
+            serverDefaults: { agendas: true, ...features },
+        };
+
+        expect(agendaMatchScope(settings)).toBe(
+            JSON.stringify([local.serverUrl, "1.2.3", format]),
+        );
+    });
+    it("scopes a match without agenda support to no format", () => {
+        expect(agendaMatchScope(undefined)).toBe("[null,null,null]");
+        expect(
+            agendaMatchScope({
+                serverUrl: local.serverUrl,
+                serverDefaults: { agendas: false },
+            }),
+        ).toBe(JSON.stringify([local.serverUrl, null, null]));
     });
     it("sends only the Meet code and time to the paired server", async () => {
         expect(

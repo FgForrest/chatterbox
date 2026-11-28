@@ -5,8 +5,9 @@ import { matchRecorderRoom } from "@/lib/meetings/rooms";
 import { meetingDate, meetingRoute } from "@/lib/meetings/route";
 
 const match = meetingRoute(async ({ userId, url, request }) => {
-    await enforceAgendaRoomRateLimit("match", userId, request);
     const room = url.searchParams.get("room") ?? undefined;
+    if (room !== undefined)
+        await enforceAgendaRoomRateLimit("match", userId, request);
     const meetCode = z
         .string()
         .max(64)

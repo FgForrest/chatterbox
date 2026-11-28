@@ -42,6 +42,7 @@ let automaticChooser = false;
 let restoredContext = false;
 let loading = false;
 let reloadPending = false;
+let rematchPending = false;
 let saving = false;
 let generation = 0;
 let settings;
@@ -61,6 +62,7 @@ let closed = false;
 let portRetry;
 let matchRetry;
 let room = { data: [], restricted: false, invitations: [] };
+let roomMatch;
 let roomPeople = [];
 let visibleRoomRecorders = [];
 const heartbeat = panelRoomHeartbeat(async message => {
@@ -115,23 +117,33 @@ async function currentPanelScope(scope, { allowFormatChange = false } = {}) {
         JSON.stringify(meetingTarget(currentTab?.url)) === scope.target;
 }
 
-async function refreshRoom(scope) {
+function resetRoom() {
+    room = { data: [], restricted: false, invitations: [] };
+    roomPeople = [];
+}
+
+async function refreshRoom(scope, rematch = true) {
+    const { tabId, matchScope } = scope;
+    const key = JSON.stringify([tabId, scope.target, matchScope]);
+    const hasCachedMatch = roomMatch?.room === room && roomMatch.key === key;
+    if (matchRetry && !hasCachedMatch) return false;
     if (!canMatchAgendaRoom(scope.settings, currentTab?.url)) {
-        room = { data: [], restricted: false, invitations: [] };
-        roomPeople = [];
+        resetRoom();
         return currentPanelScope(scope);
     }
-    const { tabId, matchScope } = scope;
-    const result = await chrome.runtime.sendMessage({ type: "room-agendas", tabId, matchScope, tabTarget: scope.target });
-    if (result?.staleMatch || !await currentPanelScope(scope)) return false;
-    if (result?.retryAfterMs > 0) {
-        clearTimeout(matchRetry?.timer);
-        matchRetry = { settings: scope.settings, until: Date.now() + result.retryAfterMs };
-        matchRetry.timer = setTimeout(() => { if (!closed) void restore(true); }, result.retryAfterMs);
-        return false;
-    }
-    if (!result?.ok) throw new Error(t("agendaFailed"));
-    room = result;
+    if (!matchRetry && (rematch || !hasCachedMatch)) {
+        const result = await chrome.runtime.sendMessage({ type: "room-agendas", tabId, matchScope, tabTarget: scope.target });
+        if (result?.staleMatch || !await currentPanelScope(scope)) return false;
+        if (result?.retryAfterMs > 0) {
+            clearTimeout(matchRetry?.timer);
+            matchRetry = { settings: scope.settings, until: Date.now() + result.retryAfterMs };
+            matchRetry.timer = setTimeout(() => { if (!closed) void restore(true); }, result.retryAfterMs);
+            return false;
+        }
+        if (!result?.ok) throw new Error(t("agendaFailed"));
+        room = result;
+        roomMatch = { room, key };
+    } else if (!await currentPanelScope(scope)) return false;
     const selected = room.data?.length === 1 ? room.data[0] : null;
     const explicitChoice = context.explicitNone ||
         (["join", "panel"].includes(context.agendaSource) && context.agendaIds?.length === 1);
@@ -322,7 +334,7 @@ function afterStop() {
 function onMeeting() {
     const url = currentTab?.url;
     if (context.roomCode && meetCode(url) !== context.roomCode) return false;
-    return supportsAgendaRoomIds(settings) ? Boolean(agendaRoom(settings, url)) : Boolean(detectMeetingPlatform(url));
+    return Boolean(detectMeetingPlatform(url)) || (supportsAgendaRoomIds(settings) && Boolean(agendaRoom(settings, url)));
 }
 function editable() {
     return Boolean(
@@ -840,7 +852,7 @@ async function loadDetail(id, poll, scope) {
             stopStream?.();
             streamId = id;
             stopStream = subscribeAgenda(id, {
-                invalidate: () => restore(true),
+                invalidate: () => restore(true, { rematch: false }),
                 onConnection: (connected) => {
                     streamConnected = connected;
                 },
@@ -975,25 +987,22 @@ async function choices(scope = panelScope()) {
     );
 }
 
-async function restore(poll = false) {
+async function restore(poll = false, { rematch = true } = {}) {
     if (unavailable) return;
     if (loading || saving) {
         reloadPending = true;
+        rematchPending ||= rematch;
         return;
     }
     loading = true;
     try {
         const latest = await getSettings();
-        if (agendaMatchScope(latest) !== agendaMatchScope(settings)) {
-            room = { data: [], restricted: false, invitations: [] };
-            roomPeople = [];
-        }
+        if (agendaMatchScope(latest) !== agendaMatchScope(settings)) resetRoom();
         settings = latest;
         if (matchRetry && (!sameConnection(matchRetry.settings, settings) || Date.now() >= matchRetry.until)) {
             clearTimeout(matchRetry.timer);
             matchRetry = undefined;
         }
-        if (matchRetry) return;
         if (!supportsAgendas(settings)) {
             generation += 1;
             clearLive();
@@ -1037,7 +1046,7 @@ async function restore(poll = false) {
             automaticChooser = choosing && context.roomAutomatic === true;
             restoredContext = true;
         }
-        if (!await refreshRoom(scope)) return;
+        if (!await refreshRoom(scope, rematch)) return;
         const agendaId = currentAgendaId();
         if (choosing) {
             if (!(await flushRetainedText()) || !await currentPanelScope(scope)) return;
@@ -1059,8 +1068,9 @@ async function restore(poll = false) {
     } finally {
         loading = false;
         if (reloadPending && !saving) {
-            reloadPending = false;
-            void restore(true);
+            const pendingRematch = rematchPending;
+            reloadPending = rematchPending = false;
+            void restore(true, { rematch: pendingRematch });
         }
     }
 }
@@ -1212,8 +1222,7 @@ controls = await mountRecordingControls(el("recorder-controls"), {
             if (changedRoom) {
                 generation += 1;
                 if (!hasPendingDraft()) clearLive();
-                room = { data: [], restricted: false, invitations: [] };
-                roomPeople = [];
+                resetRoom();
                 const joined = context.agendaSource === "join";
                 if (joined) clearJoinSelection();
                 if (joined || context.roomAutomatic) {
@@ -1225,7 +1234,7 @@ controls = await mountRecordingControls(el("recorder-controls"), {
                 }
             }
             updateRoomHeartbeat();
-            if (!roomId) { room = { data: [], restricted: false, invitations: [] }; roomPeople = []; }
+            if (!roomId) resetRoom();
         }
         render();
         if (changedRoom) void restore(true);

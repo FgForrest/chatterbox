@@ -1801,7 +1801,13 @@ describe("#403 room routing and panel-only presence", () => {
         const input = { type: "room-agendas", tabId: 7 };
         try {
             const first = await message(input, panel);
-            expect(first.data ?? []).toEqual([]);
+            expect(first).toEqual({
+                ok: true,
+                data: [],
+                restricted: false,
+                invitations: [],
+                staleMatch: true,
+            });
             expect(wire()).toEqual(["meet:abc-defg-hij", "abc-defg-hij"]);
             await vi.waitFor(() => expect(h.config).toHaveBeenCalledOnce());
             await settle();
@@ -2077,7 +2083,7 @@ describe("#403 room routing and panel-only presence", () => {
             }),
         });
         const result = await message({ type: "room-agendas", tabId: 7 }, panel);
-        expect(result.data ?? []).toEqual([]);
+        expect(result).toEqual({ ok: false, error: "agendaFailed" });
         expect(h.session["agenda-match:7"]).toBeUndefined();
         expect(h.session["agenda-route:7"]).toBeUndefined();
         expect(h.request).not.toHaveBeenCalled();

@@ -11,7 +11,10 @@ import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
 import { matchRecorderAgendas } from "@/lib/meetings/calendar";
 import { readMeetingCalendarSnapshot } from "@/lib/meetings/calendar-snapshot";
 import { agendaRecordingBy } from "@/lib/meetings/recording-by";
-import { parseRecorderRoom } from "@/lib/meetings/room-code";
+import {
+    calendarSnapshotRoom,
+    parseRecorderRoom,
+} from "@/lib/meetings/room-code";
 import { recorderRoomKey, recorderRoomKeyFor } from "@/lib/meetings/room-key";
 import { listMeetings } from "@/lib/meetings/service";
 import { isOrgScopeVisible } from "@/lib/org/config";
@@ -129,7 +132,7 @@ export async function recorderAgendaPeople(
         requireRoom: canonical,
     });
     const calendarKey = canonical
-        ? recorderRoomKeyFor(event?.room)
+        ? recorderRoomKeyFor(calendarSnapshotRoom(event))
         : recorderRoomKey(event?.meetingCode);
     if (!calendarKey) return [];
     const keys = [calendarKey];

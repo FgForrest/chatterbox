@@ -398,9 +398,11 @@ such as `abc-defg-hij` continues to work and uses the same room key as
 Meet room. An invalid `room` or conflicting fields return `400 INVALID_INPUT`.
 Successful match responses for requests with `room` include
 `"matchedBy": "room"` and echo the requested identifier in `room`. Verify both
-fields before using the result. A verified legacy Meet code still counts as an
-exact match while the Calendar event awaits room classification. With no exact
-match, the server can return timed agendas.
+fields before using the result. Until the server classifies a Calendar event's
+room, for example while Google Calendar is disconnected, the event's legacy Meet
+code stands for its room. A request for that Meet room is an exact match, and
+an event without a Meet code matches any room by time. With no exact match, the
+server can return timed agendas.
 
 Match and config responses carry `Cache-Control: no-store`. If the acknowledgement
 is missing or names a different room, the extension discards the response, retries
@@ -414,10 +416,12 @@ Other callers can match their own room bindings. For both methods of
 advertises canonical support. Requests without it use the Calendar event's legacy
 Meet code for the people lookup.
 
-Match allows 120 requests per minute per account across recorder keys and 1,200
-per minute per known client IP. Presence allows 64 per minute per account and 640
-per minute per known client IP, shared across POST and DELETE. General API limits
-also apply. On `429 RATE_LIMITED`, wait for the duration in `Retry-After`. The canonical
+Match requests with `room` allow 120 requests per minute per account across
+recorder keys and 1,200 per minute per known client IP. Presence requests with
+`room` allow 64 per minute per account and 640 per minute per known client IP,
+shared across POST and DELETE. These limits come on top of the general API
+limits. Requests with a legacy `meetCode` or without a room identifier use only
+the general API limits. On `429 RATE_LIMITED`, wait for the duration in `Retry-After`. The canonical
 identifier is sent in the match query and can be retained in encrypted Calendar
 snapshots. Session and presence room keys use a keyed hash.
 

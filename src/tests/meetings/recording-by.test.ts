@@ -9,6 +9,9 @@ vi.mock("@/lib/meetings/access", () => ({
     requireMeetingAccess: mocks.access,
 }));
 vi.mock("@/db", () => ({ db: { selectDistinct: mocks.selectDistinct } }));
+vi.mock("@/db/queries/share-recipients", () => ({
+    activeShareRecipientCondition: () => undefined,
+}));
 
 import { agendaRecordingBy } from "@/lib/meetings/recording-by";
 

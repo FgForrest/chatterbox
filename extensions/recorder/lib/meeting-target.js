@@ -31,7 +31,11 @@ export function meetingTarget(urlString) {
     return { origin: url.origin, platformId: platform?.id ?? null, meetingId, room: meetingRoom(url) };
 }
 
-/** Compare URLs or stored meeting identities, using origin for an ordinary tab. */
+/**
+ * Compare URLs or stored meeting identities: by canonical room when either side has one, else by
+ * platform and meeting ID, and by origin for an ordinary tab. An identity stored without a `room`
+ * field skips the room comparison.
+ */
 export function sameMeetingTarget(before, after) {
     const first = typeof before === "string" ? meetingTarget(before) : before;
     const second = typeof after === "string" ? meetingTarget(after) : after;

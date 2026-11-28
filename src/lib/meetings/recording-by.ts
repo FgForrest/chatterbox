@@ -5,7 +5,11 @@ import { activeShareRecipientCondition } from "@/db/queries/share-recipients";
 import { recordingSessions, users } from "@/db/schema";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 
-/** Disclose recording participants only after checking the agenda's current visibility. */
+/**
+ * Disclose recording participants only after checking the agenda's current visibility. With
+ * `room`, only sessions in that keyed room count: the caller's own, plus other active
+ * Organization members' when `room.peers` is set.
+ */
 export async function agendaRecordingBy(
     userId: string,
     id: string,

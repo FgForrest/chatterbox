@@ -12,6 +12,7 @@ export const AGENDA_ALARM_PREFIX = "agenda:";
 export const AGENDA_CACHE_KEY = "recorderAgendas";
 export const AGENDA_PANEL_KEY = "recorderAgendaPanel";
 export const AGENDA_SELECTION_KEY = "recorderAgendaSelection";
+/** Error code of a canonical match the server did not acknowledge; the worker then falls back to the legacy format for that pairing. */
 export const ROOM_MATCH_UNACKNOWLEDGED = "room-match-unacknowledged";
 
 /** Storage context for a tab or the fallback window. */
@@ -52,11 +53,16 @@ export function canMatchAgendaRoom(settings, url) {
     );
 }
 
+function agendaMatchFormat(settings) {
+    if (supportsAgendaRoomIds(settings)) return "room";
+    if (supportsAgendaRooms(settings)) return "meetCode";
+    if (supportsAgendas(settings)) return "time";
+    return null;
+}
+
 /** The pairing and negotiated format of an agenda match. */
 export function agendaMatchScope(settings) {
-    const format = supportsAgendaRoomIds(settings) ? "room" :
-        supportsAgendaRooms(settings) ? "meetCode" : supportsAgendas(settings) ? "time" : null;
-    return JSON.stringify([settings?.serverUrl, settings?.connectionId, format]);
+    return JSON.stringify([settings?.serverUrl, settings?.connectionId, agendaMatchFormat(settings)]);
 }
 
 function supportsAgendaPath(settings, path) {
@@ -119,7 +125,11 @@ export function saveAgendaEdit(id, path, body) {
         Number.isSafeInteger(result.version) } : undefined);
 }
 
-/** Call an agenda route only after capability detection. */
+/**
+ * Call an agenda route only after capability detection. `expectedRoomSettings` pins the call to
+ * that pairing and match scope: the answer rejects with `agendaUnsupported` when either differs
+ * once it arrives. People lookups add `?roomIds=1` on canonical-room servers.
+ */
 export async function agendaRequest(path = "", init = {}, options, expectedRoomSettings) {
     const settings = expectedRoomSettings ?? await getSettings();
     const supported = (value) => supportsAgendaPath(value, path) &&
@@ -163,7 +173,11 @@ export async function matchAgendas(tabUrl, now = Date.now(), init = {}) {
     return (await matchAgendaRoom(tabUrl, now, init)).data;
 }
 
-/** Additive room metadata is consumed only when this server advertised support. */
+/**
+ * Additive room metadata is consumed only when this server advertised support. `expectedSettings`
+ * pins the match to that pairing and scope. A canonical request whose answer lacks
+ * `matchedBy: "room"` or echoes another `room` rejects with `code: ROOM_MATCH_UNACKNOWLEDGED`.
+ */
 export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, { probeCanonical = false, ...options } = {}, expectedSettings) {
     const settings = expectedSettings ?? await getSettings();
     if (!supportsAgendas(settings)) return { data: [], restricted: false, invitations: [] };
@@ -377,10 +391,17 @@ export async function remindAgenda(id) {
     });
 }
 
-/** Open from the original user gesture; use the same page in a window on refusal. */
+function panelSelection(context, agendaIds) {
+    return context.selection ?? { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId };
+}
+
+/**
+ * Open from the original user gesture; use the same page in a window on refusal. A
+ * `context.selection` is stored as the panel context in place of one derived from `agendaIds`.
+ */
 export function openAgendaPanel(context = {}, agendaIds = []) {
     const key = agendaPanelKey(context.tabId);
-    const panelContext = context.selection ?? { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId };
+    const panelContext = panelSelection(context, agendaIds);
     let opened;
     let enabled;
     try {
@@ -414,9 +435,9 @@ export function openAgendaPanel(context = {}, agendaIds = []) {
         });
 }
 
-/** Show the agenda in a separate window after Chrome refuses a side panel. */
+/** Show the agenda in a separate window after Chrome refuses a side panel, storing `context.selection` as given. */
 export async function openAgendaWindow(context = {}, agendaIds = [], key = agendaPanelKey()) {
-    await chrome.storage.session.set({ [key]: context.selection ?? { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId } });
+    await chrome.storage.session.set({ [key]: panelSelection(context, agendaIds) });
     const anchor = await chrome.windows
         .getLastFocused({ windowTypes: ["normal"] })
         .catch(() => null);

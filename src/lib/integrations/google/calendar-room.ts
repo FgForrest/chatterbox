@@ -10,7 +10,7 @@ interface RoomEventData {
     };
 }
 
-/** Extract one distinct room across conferencing fields and invitation links. */
+/** Extract one distinct room across conferencing fields and invitation links; `null` for none or several. */
 export function extractCalendarRoom(event: RoomEventData): string | null {
     const urls = [
         event.hangoutLink,

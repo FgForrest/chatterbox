@@ -49,7 +49,11 @@ export function isRecorderRoom(room: unknown): room is string {
     return true;
 }
 
-/** Validate a canonical room declaration while preserving optional legacy Meet codes. */
+/**
+ * The room a request declares: a valid `room`, else the `meet:` form of a valid legacy `meetCode`,
+ * else `null`. An invalid `room`, or a `meetCode` beside `room` that does not name the same Meet
+ * room, throws a 400 `AppError`; without `room`, an invalid `meetCode` yields `null`.
+ */
 export function parseRecorderRoom(
     room: unknown,
     meetCode: unknown,
@@ -66,4 +70,15 @@ export function parseRecorderRoom(
             400,
         );
     return room;
+}
+
+/**
+ * The single room a Calendar snapshot identifies, or `null` for none or several.
+ * A snapshot stored before room classification (`room` absent) falls back to its Meet code.
+ */
+export function calendarSnapshotRoom(
+    event: { room?: string | null; meetingCode?: string | null } | null,
+): string | null {
+    if (event?.room !== undefined) return event.room;
+    return event?.meetingCode ? `meet:${event.meetingCode}` : null;
 }

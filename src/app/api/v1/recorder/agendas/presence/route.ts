@@ -20,14 +20,19 @@ function presenceRoomKey(body: z.infer<typeof input>) {
     return key;
 }
 
-export const POST = meetingRoute(async ({ userId, request }) => {
-    await enforceAgendaRoomRateLimit("presence", userId, request);
+async function presenceBody(userId: string, request: Request) {
     const body = input.parse(await request.json());
+    if (body.room !== undefined)
+        await enforceAgendaRoomRateLimit("presence", userId, request);
+    return body;
+}
+
+export const POST = meetingRoute(async ({ userId, request }) => {
+    const body = await presenceBody(userId, request);
     return recorderPanelPresence(userId, presenceRoomKey(body), body.agendaId);
 }, true);
 
 export const DELETE = meetingRoute(async ({ userId, request }) => {
-    await enforceAgendaRoomRateLimit("presence", userId, request);
-    const body = input.parse(await request.json());
+    const body = await presenceBody(userId, request);
     await removeRecorderPresence(userId, presenceRoomKey(body));
 }, true);

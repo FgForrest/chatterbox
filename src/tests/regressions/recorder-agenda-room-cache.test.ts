@@ -120,3 +120,21 @@ it.each([
         vi.useRealTimers();
     }
 });
+
+it.each([
+    ["without a snapshot", null, "zoom:01234567890", [row]],
+    ["without a Meet code", { meetingCode: null }, "meet:abc-defg-hij", [row]],
+    [
+        "with another room's Meet code",
+        { meetingCode: "abc-defg-hij" },
+        "zoom:01234567890",
+        [],
+    ],
+])("matches an unclassifiable Calendar agenda %s by its Meet code or else by time", async (_name, snapshot, room, expected) => {
+    mocks.cached.mockReturnValue(snapshot);
+    mocks.snapshot.mockResolvedValue(snapshot);
+
+    expect(await matchRecorderAgendas("viewer", at, { room })).toEqual(
+        expected,
+    );
+});

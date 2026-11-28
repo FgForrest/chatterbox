@@ -41,7 +41,12 @@ export function calendarSnapshotWithEditors(
     return sql`coalesce(${JSON.stringify(snapshot ?? {})}::jsonb, '{}'::jsonb) || jsonb_build_object('editorUserIds', coalesce(${meetingAgendas.calendarSnapshot}->'editorUserIds', '[]'::jsonb))`;
 }
 
-/** A conditional database claim permits one refresh per agenda and TTL across app processes. */
+/**
+ * A conditional database claim permits one refresh per agenda and TTL across app processes.
+ * `requireRoom` lets canonical room callers classify a snapshot stored before rooms existed:
+ * it earns one extra refresh inside the TTL, marked `roomRefreshAttempted`. A failed refresh
+ * returns the cached snapshot.
+ */
 export async function readMeetingCalendarSnapshot(
     agenda: typeof meetingAgendas.$inferSelect,
     { requireRoom = false } = {},

@@ -38,6 +38,10 @@ vi.mock("@/lib/meetings/rooms", () => ({
     matchRecorderRoom: mocks.match,
     recorderPanelPresence: mocks.presence,
 }));
+vi.mock("@/lib/env", () => ({
+    env: { BETTER_AUTH_SECRET: "recorder-routes-test-secret" },
+}));
+vi.mock("@/db/queries/rate-limit", () => ({ upsertRateLimitBucket: vi.fn() }));
 vi.mock("@/lib/rate-limit", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     consumeRateLimitBucket: mocks.consumeLimit,
@@ -80,54 +84,92 @@ beforeEach(() => {
     mocks.consumeLimit.mockResolvedValue({ allowed: true });
 });
 
-it.each([
-    ["match", match, "GET"],
-    ["presence", presence, "POST"],
-    ["presence", leave, "DELETE"],
-] as const)("applies dedicated %s buckets to %s (%s)", async (scope, handler, method) => {
-    const limit = scope === "match" ? 120 : 64;
-    const url = `https://example.com/api/v1/recorder/agendas/${scope}`;
-    const request = () =>
-        new Request(url, {
-            method,
-            body:
-                method === "GET"
-                    ? undefined
-                    : JSON.stringify({ room: "meet:abc-defg-hij" }),
-        });
-    if (method === "DELETE") {
-        mocks.consumeLimit.mockResolvedValueOnce({
-            allowed: false,
-            resetAt: new Date(Date.now() + 60000),
-            limit,
-        });
-        expect((await handler(request(), context)).status).toBe(429);
-    } else {
-        expect((await handler(request(), context)).status).toBe(200);
-    }
-    const account = [
-        `recorder-agendas:${scope}:user:owner`,
+describe("dedicated agenda room buckets", () => {
+    const routes = [
+        ["match", "GET", match, 120],
+        ["presence", "POST", presence, 64],
+        ["presence", "DELETE", leave, 64],
+    ] as const;
+    const roomRequest = (scope: string, method: string) =>
+        new Request(
+            `https://example.com/api/v1/recorder/agendas/${scope === "match" ? "match?room=zoom:123" : scope}`,
+            {
+                method,
+                body:
+                    method === "GET"
+                        ? undefined
+                        : JSON.stringify({ room: "meet:abc-defg-hij" }),
+            },
+        );
+    const spent = (limit: number) => ({
+        allowed: false,
+        resetAt: new Date(Date.now() + 60000),
+        limit,
+    });
+    const bucket = (scope: string, owner: string, limit: number) => [
+        `recorder-agendas:${scope}:${owner}`,
         { limit, windowMs: 60000 },
     ];
-    expect(mocks.consumeLimit.mock.calls).toEqual([account]);
 
-    mocks.consumeLimit.mockClear();
-    mocks.clientIp.mockReturnValue("192.0.2.1");
-    mocks.consumeLimit
-        .mockResolvedValueOnce({ allowed: true })
-        .mockResolvedValueOnce({
-            allowed: false,
-            resetAt: new Date(Date.now() + 60000),
-            limit: limit * 10,
-        });
-    expect((await handler(request(), context)).status).toBe(429);
-    expect(mocks.consumeLimit.mock.calls).toEqual([
-        account,
-        [
-            `recorder-agendas:${scope}:ip:192.0.2.1`,
-            { limit: limit * 10, windowMs: 60000 },
-        ],
-    ]);
+    it.each(
+        routes,
+    )("consumes only the %s account bucket for an unknown client IP (%s)", async (scope, method, handler, limit) => {
+        const response = await handler(roomRequest(scope, method), context);
+
+        expect(response.status).toBe(200);
+        expect(mocks.consumeLimit.mock.calls).toEqual([
+            bucket(scope, "user:owner", limit),
+        ]);
+    });
+    it.each(
+        routes,
+    )("refuses a canonical %s request once the account bucket is spent (%s)", async (scope, method, handler, limit) => {
+        mocks.consumeLimit.mockResolvedValueOnce(spent(limit));
+
+        const response = await handler(roomRequest(scope, method), context);
+
+        expect(response.status).toBe(429);
+    });
+    it.each(
+        routes,
+    )("adds a tenfold %s bucket for a known client IP (%s)", async (scope, method, handler, limit) => {
+        mocks.clientIp.mockReturnValue("192.0.2.1");
+        mocks.consumeLimit
+            .mockResolvedValueOnce({ allowed: true })
+            .mockResolvedValueOnce(spent(limit * 10));
+
+        const response = await handler(roomRequest(scope, method), context);
+
+        expect(response.status).toBe(429);
+        expect(mocks.consumeLimit.mock.calls).toEqual([
+            bucket(scope, "user:owner", limit),
+            bucket(scope, "ip:192.0.2.1", limit * 10),
+        ]);
+    });
+});
+
+it.each([
+    ["match with a legacy meetCode", match, "GET", "?meetCode=abc-defg-hij"],
+    ["time-only match", match, "GET", ""],
+    ["legacy presence", presence, "POST", { meetCode: "abc-defg-hij" }],
+    ["legacy leave", leave, "DELETE", { meetCode: "abc-defg-hij" }],
+] as const)("keeps a released client's %s out of the dedicated room buckets", async (_name, handler, method, input) => {
+    mocks.consumeLimit.mockResolvedValue({
+        allowed: false,
+        resetAt: new Date(Date.now() + 60000),
+        limit: 1,
+    });
+    const path = method === "GET" ? `match${input}` : "presence";
+    const response = await handler(
+        new Request(`https://example.com/api/v1/recorder/agendas/${path}`, {
+            method,
+            body: method === "GET" ? undefined : JSON.stringify(input),
+        }),
+        context,
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.consumeLimit).not.toHaveBeenCalled();
 });
 
 describe("recorder agenda API", () => {

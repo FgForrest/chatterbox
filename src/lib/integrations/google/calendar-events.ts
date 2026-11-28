@@ -28,8 +28,13 @@ export interface CalendarEventCandidate {
     organizer?: { self: boolean; name?: string; email?: string };
     description?: string;
     htmlLink?: string;
-    /** Meet code used for speaker context and constructing recorder Join URLs. */
+    /** Meet code used for speaker context, recorder Join URLs and legacy Meet room matching. */
     meetingCode?: string | null;
+    /**
+     * The single canonical room (`<platform>:<id>`) the event names, or `null` for none or several.
+     * Absent when the event was not classified (snapshots stored before rooms existed, recording
+     * lookups); room matching then falls back to `meetingCode`.
+     */
     room?: string | null;
 }
 

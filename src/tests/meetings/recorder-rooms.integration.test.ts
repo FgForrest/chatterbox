@@ -437,6 +437,26 @@ suite("recorder room boundaries (PostgreSQL)", () => {
             data: [{ id: "receiver", pending: true }],
         });
     });
+    it("keeps the Meet people list for a pre-upgrade snapshot whose room refresh fails", async () => {
+        await linkCalendar();
+        await panel("receiver");
+        state.userId = "owner";
+
+        const listed = await people(
+            request("agenda/people?roomIds=1"),
+            context(),
+        );
+        const invited = await invite(
+            request("agenda/people?roomIds=1", { receiverIds: ["receiver"] }),
+            context(),
+        );
+
+        expect(await listed.json()).toMatchObject({
+            data: [{ id: "receiver" }],
+        });
+        expect(invited.status).toBe(200);
+        expect(state.calendarEvent).toHaveBeenCalledOnce();
+    });
     it("refreshes even a recent pre-upgrade snapshot for its exact room", async () => {
         await linkCalendar({ meetingCode: null });
         const room = "zoom:123";
@@ -453,14 +473,16 @@ suite("recorder room boundaries (PostgreSQL)", () => {
         expect(state.calendarEvent).toHaveBeenCalledOnce();
         expect(await result.json()).toMatchObject({ data: [{ id: "agenda" }] });
     });
-    it("withholds a still-unclassified Calendar agenda from canonical time fallback", async () => {
+    it("matches an unclassifiable Calendar agenda without a Meet code by time in every room", async () => {
         await linkCalendar({ meetingCode: null });
-        for (let attempt = 0; attempt < 2; attempt++) {
+        for (const room of ["zoom:987", "zoom:987", `meet:${code}`]) {
             const result = await match(
-                request("match?room=zoom:987"),
+                request(`match?room=${room}`),
                 context(),
             );
-            expect(await result.json()).toMatchObject({ data: [] });
+            expect(await result.json()).toMatchObject({
+                data: [{ id: "agenda", roomBound: false }],
+            });
         }
         expect(state.calendarEvent).toHaveBeenCalledOnce();
     });

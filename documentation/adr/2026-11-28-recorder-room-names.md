@@ -1,7 +1,7 @@
 ---
 title: Recorder agendas and live recorder names share a meeting room identity
 date: 2026-11-28
-updated: 2026-11-28 21:51
+updated: 2026-11-28 22:20
 status: accepted
 kind: feature
 issues: [462]
@@ -73,9 +73,10 @@ Other accounts match their own room bindings.
   Join binding.
 - Calendar uses the extension URL parser for video entries, the hangout link, location
   and description. A single distinct room is stored in the existing encrypted snapshot.
-  Exact matches take precedence over timed matches without a known room. A verified legacy
-  Meet code counts as exact while classification is pending or failed. Ambiguous events
-  can match by time after classification. A standalone location URL preserves its punctuation,
+  Exact matches take precedence over timed matches without a known room. Until an event is
+  classified (classification pending or failed, or Google disconnected), its legacy Meet code
+  stands for its room and an event without one matches by time, so an agenda whose event
+  cannot be classified is never withheld. Ambiguous events can match by time after classification. A standalone location URL preserves its punctuation,
   and a distinct room in an anchor label counts toward ambiguity. Person-sharing invitations still require an authorized agenda owner,
   a Calendar room and the recipient's panel presence in that room.
 - A host-confirmed tab capture refreshes its capture lease every 20 seconds while it has a server
@@ -86,9 +87,12 @@ Other accounts match their own room bindings.
   lifetime on the server clock. The worker counts elapsed lookup time against that lifetime, caps
   the cache at 30 seconds, and scopes results to the tab, room and current pairing. Stop uses a best-effort end call, and server completion and
   discard clear presence as part of the session transition.
-- Agenda match allows 120 requests per minute per account and 1,200 per known client IP.
-  Presence allows 64 per minute per account and 640 per known client IP, shared by POST and DELETE.
-  Concurrent matches share a request within a tab and scope. Open automatic choosers reuse the
+- Agenda match with `room` allows 120 requests per minute per account and 1,200 per known client IP.
+  Presence with `room` allows 64 per minute per account and 640 per known client IP, shared by POST
+  and DELETE. Legacy `meetCode` and time-only requests keep only the general API limits, so
+  released 0.9.11 panels, which match once per live agenda change, never reach these buckets.
+  A 0.10.0 panel reloads the agenda on a live change without matching the room again unless
+  its tab, room or match scope changed. Concurrent matches share a request within a tab and scope. Open automatic choosers reuse the
   room result and the panel scheduler honors `Retry-After`.
 
 ## Verification

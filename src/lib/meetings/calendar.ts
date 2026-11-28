@@ -26,7 +26,10 @@ import {
     cachedMeetingCalendarSnapshot,
     readMeetingCalendarSnapshot,
 } from "@/lib/meetings/calendar-snapshot";
-import { normalizeRecorderMeetCode } from "@/lib/meetings/room-code";
+import {
+    calendarSnapshotRoom,
+    normalizeRecorderMeetCode,
+} from "@/lib/meetings/room-code";
 import { listMeetings } from "@/lib/meetings/service";
 import { requireRecordingAccess } from "@/lib/sharing/access";
 
@@ -200,7 +203,12 @@ export async function nextMeeting(userId: string, itemId: string) {
     };
 }
 
-/** Prefer the exact Calendar room. Legacy Meet requests use the original Calendar code. */
+/**
+ * Agendas running at `at` or starting within fifteen minutes, for one meeting identity. A string
+ * is a released client's Meet code and matches only Calendar events with that code. `{ room }`
+ * matches the event's room exactly and otherwise by time when the event names no known room; any
+ * exact match drops the timed ones. Without an identity every timed agenda matches.
+ */
 export async function matchRecorderAgendas(
     userId: string,
     at: Date,
@@ -268,12 +276,7 @@ export async function matchRecorderAgendas(
                 return event?.meetingCode === code
                     ? { row, exact: true }
                     : null;
-            if (row.calendarEventId && event?.room === undefined)
-                return event?.meetingCode &&
-                    room === `meet:${event.meetingCode}`
-                    ? { row, exact: true }
-                    : null;
-            const eventRoom = event?.room ?? null;
+            const eventRoom = calendarSnapshotRoom(event);
             return !eventRoom || eventRoom === room
                 ? { row, exact: eventRoom !== null }
                 : null;

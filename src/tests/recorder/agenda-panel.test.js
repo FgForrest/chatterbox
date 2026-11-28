@@ -1404,6 +1404,47 @@ describe("#403 room states in the panel", () => {
         expect(polls).toBe(2);
     });
 
+    it("renders a live agenda update during room-match backoff", async () => {
+        enable();
+        settings.serverDefaults.agendaLive = true;
+        session[agendaPanelKey(7)] = { tabId: 7, agendaIds: [] };
+        data.cursor = "4:standalone:idle";
+        let roomMatches = 0;
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type !== "room-agendas")
+                return { ok: true, retryAfterMs: 60_000 };
+            roomMatches++;
+            if (roomMatches === 2) return { ok: false, retryAfterMs: 40_000 };
+            return { ok: true, data: [{ id: "agenda-one" }] };
+        });
+
+        await start();
+        expect(el("title").textContent).toBe("Acme review");
+        expect(roomMatches).toBe(1);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(roomMatches).toBe(2);
+
+        data.title = "Updated Acme review";
+        await subscription.invalidate();
+        expect(el("title").textContent).toBe("Updated Acme review");
+        expect(request).toHaveBeenCalledWith(
+            "/agenda-one?since=4%3Astandalone%3Aidle",
+        );
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(roomMatches).toBe(2);
+        request.mockClear();
+        controlOptions.onTab({
+            ...tab,
+            url: "https://meet.google.com/aaa-bbbb-ccc",
+        });
+        await vi.advanceTimersByTimeAsync(24_999);
+        expect(request).not.toHaveBeenCalled();
+        expect(roomMatches).toBe(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(roomMatches).toBe(3);
+    });
+
     it("passes the current room result to the automatic chooser on each poll", async () => {
         enable();
         session[agendaPanelKey(7)].agendaIds = [];
@@ -1418,6 +1459,75 @@ describe("#403 room states in the panel", () => {
         expect(matches).toHaveBeenCalledTimes(3);
         for (const [, , options] of matches.mock.calls)
             expect(options.roomMatches).toEqual(rows);
+    });
+    it.each([
+        ["stored", "one by one"],
+        ["stored", "in a burst"],
+        ["automatic", "one by one"],
+        ["automatic", "in a burst"],
+    ])("reloads the %s agenda on live changes arriving %s without matching the room again", async (selection, delivery) => {
+        enable();
+        settings.serverDefaults.agendaLive = true;
+        data.cursor = "4:standalone:idle";
+        if (selection === "automatic")
+            session[agendaPanelKey(7)] = {
+                tabId: 7,
+                agendaIds: [],
+                choose: false,
+                roomAutomatic: true,
+                agendaSource: "automatic",
+            };
+        let roomMatches = 0;
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type !== "room-agendas")
+                return { ok: true, retryAfterMs: 60000 };
+            roomMatches++;
+            return {
+                ok: true,
+                data: [{ id: "agenda-one", roomBound: true }],
+                restricted: false,
+                invitations: [],
+            };
+        });
+        await start();
+        expect(roomMatches).toBe(1);
+        expect(el("title").textContent).toBe("Acme review");
+        request.mockClear();
+        data.title = "Updated Acme review";
+
+        if (delivery === "one by one")
+            for (let change = 0; change < 20; change++)
+                await subscription.invalidate();
+        else
+            await Promise.all(
+                Array.from({ length: 20 }, () => subscription.invalidate()),
+            );
+        await settle();
+
+        expect(roomMatches).toBe(1);
+        expect(request).toHaveBeenCalledWith(
+            "/agenda-one?since=4%3Astandalone%3Aidle",
+        );
+        expect(el("title").textContent).toBe("Updated Acme review");
+        expect(controlOptions.agendaChoice()).toEqual({
+            agendaId: "agenda-one",
+        });
+    });
+    it.each([
+        "https://acme.webex.com/wbxmjs/joinservice/sites/acme/meeting/download/abc123",
+        "https://teams.microsoft.com/_#/call/abc",
+        "https://zoom.us/j/01234567890",
+    ])("keeps the agenda editable in a meeting on %s on a canonical-room server", async (url) => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        tab.url = url;
+
+        await start();
+
+        expect(
+            el("points").querySelector("input[type=checkbox]"),
+        ).not.toBeNull();
+        expect(el("away-hint").hidden).toBe(true);
     });
     it("refreshes and sends presence in the Zoom room on a canonical-room server", async () => {
         enable();

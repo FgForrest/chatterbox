@@ -56,16 +56,28 @@ beforeEach(() => {
 });
 
 describe("upcoming Calendar events", () => {
-    it("extracts one distinct room across video, location and invitation links while preserving the Meet code", async () => {
-        const urls = new Map(
-            fixtures.positive.map(([url, room]) => [room, url]),
+    const urls = new Map(fixtures.positive.map(([url, room]) => [room, url]));
+    const zoom = "zoom:01234567890";
+    const teams = "teams:19:meeting_AcMe_01@thread.v2";
+    const webex = "webex:acme/team.room";
+    const meet = "meet:abc-defg-hij";
+    const video = { entryPointType: "video", uri: urls.get(zoom) };
+    function calendarWith(fields: Record<string, unknown>) {
+        return vi.fn(async (_input: URL | RequestInfo) =>
+            Response.json({ items: [{ ...event, ...fields }] }),
         );
-        const zoom = "zoom:01234567890";
-        const teams = "teams:19:meeting_AcMe_01@thread.v2";
-        const webex = "webex:acme/team.room";
-        const meet = "meet:abc-defg-hij";
-        const video = { entryPointType: "video", uri: urls.get(zoom) };
-        const events = [
+    }
+    async function roomOf(fields: Record<string, unknown>) {
+        const [row] = await listUpcomingCalendarEvents("owner", from, to, {
+            fetchImpl: calendarWith(fields),
+        });
+        return [row.room, row.meetingCode];
+    }
+
+    it.each([
+        [
+            "a video entry, ignoring a phone entry",
+            zoom,
             {
                 conferenceData: {
                     entryPoints: [
@@ -74,40 +86,43 @@ describe("upcoming Calendar events", () => {
                     ],
                 },
             },
+        ],
+        [
+            "an invitation link",
+            teams,
             {
                 description: `Join <a href="${urls.get(teams)}&amp;source=calendar">in Teams</a>`,
             },
+        ],
+        [
+            "the location",
+            webex,
             { location: `Room and online (${urls.get(webex)})` },
-            {
+        ],
+    ])("extracts the room from %s", async (_source, room, fields) => {
+        expect(await roomOf(fields)).toEqual([room, null]);
+    });
+    it("keeps the Meet code beside a Meet room repeated in the invitation", async () => {
+        expect(
+            await roomOf({
                 hangoutLink: urls.get(meet),
                 description: `Join ${urls.get(meet)}`,
-            },
-            {
+            }),
+        ).toEqual([meet, "abc-defg-hij"]);
+    });
+    it("yields no room but keeps the Meet code when the event names Meet and another platform", async () => {
+        expect(
+            await roomOf({
                 hangoutLink: urls.get(meet),
                 conferenceData: { entryPoints: [video] },
-            },
-        ];
-        const fetchImpl = vi.fn(async (_input: URL | RequestInfo) =>
-            Response.json({
-                items: events.map((fields, i) => ({
-                    ...event,
-                    ...fields,
-                    id: `event-${i}`,
-                })),
             }),
-        );
-        const rows = await listUpcomingCalendarEvents("owner", from, to, {
-            fetchImpl,
-        });
-        expect(
-            rows.map(({ room, meetingCode }) => [room, meetingCode]),
-        ).toEqual([
-            [zoom, null],
-            [teams, null],
-            [webex, null],
-            [meet, "abc-defg-hij"],
-            [null, "abc-defg-hij"],
-        ]);
+        ).toEqual([null, "abc-defg-hij"]);
+    });
+    it("requests the description and location fields room extraction reads", async () => {
+        const fetchImpl = calendarWith({});
+
+        await listUpcomingCalendarEvents("owner", from, to, { fetchImpl });
+
         expect(
             new URL(String(fetchImpl.mock.calls[0][0])).searchParams.get(
                 "fields",

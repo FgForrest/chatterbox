@@ -6,7 +6,10 @@ import {
 
 export const AGENDA_ROOM_ACCOUNT_LIMITS = { match: 120, presence: 64 };
 
-/** Limit agenda room traffic across recorder keys and known client IPs. */
+/**
+ * Limit canonical agenda room traffic across recorder keys and known client IPs.
+ * Requests without `room` (released `meetCode` and time-only clients) keep the general API limits.
+ */
 export async function enforceAgendaRoomRateLimit(
     scope: "match" | "presence",
     userId: string,
