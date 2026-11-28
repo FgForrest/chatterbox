@@ -18,24 +18,30 @@ const WINDOW_MS = 60_000;
  * `POST /api/v1/recorder/rooms/recorders`: names the other active members
  * holding a live capture lease in one room, with the earliest lease expiry.
  * 404 outside self-host
- * Organization mode; rate limited per account and per IP.
+ * Organization mode. Rate limited per account and per known IP.
  */
 export const POST = apiHandler(async (request: Request) => {
     requireRecorderRooms();
     const gate = await gateRecordingSessionRequest(request);
     if (gate.response) return gate.response;
     const userId = gate.authn.user.id;
-    const limits = await Promise.all([
+    const clientIp = getClientIp(request);
+    const buckets = [
         consumeRateLimitBucket(`recorder-rooms:user:${userId}`, {
             limit: 48,
             windowMs: WINDOW_MS,
         }),
-        consumeRateLimitBucket(`recorder-rooms:ip:${getClientIp(request)}`, {
-            limit: 480,
-            windowMs: WINDOW_MS,
-        }),
-    ]);
-    for (const limit of limits) assertRateLimitAllowed(limit);
+    ];
+    if (clientIp !== "unknown") {
+        buckets.push(
+            consumeRateLimitBucket(`recorder-rooms:ip:${clientIp}`, {
+                limit: 480,
+                windowMs: WINDOW_MS,
+            }),
+        );
+    }
+    for (const limit of await Promise.all(buckets))
+        assertRateLimitAllowed(limit);
 
     const parsed = roomBody.safeParse(await request.json().catch(() => null));
     const roomKey = parsed.success

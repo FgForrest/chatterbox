@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { queryRoomRecorders } from "@/db/queries/recorder-rooms";
 import {
@@ -211,6 +211,48 @@ describe.skipIf(!url)(
                 leaseRevision: 5,
                 leaseEndedAt: expect.any(Date),
             });
+        });
+
+        it("renews an expired lease with a higher revision while the session is open", async () => {
+            const { session } = await createRecordingSession(input(owner));
+            const scope = {
+                sessionId: session.id,
+                userId: owner,
+                apiKeyId: session.apiKeyId,
+            };
+            const room = recorderRoomKeyFor("meet:abc-xyzw-klm");
+            expect(
+                await renewRecordingSessionLease(
+                    { ...scope, revision: 1 },
+                    room,
+                ),
+            ).toBe(true);
+            await database.db
+                .update(recordingSessions)
+                .set({ liveUntil: new Date(0) })
+                .where(
+                    and(
+                        eq(recordingSessions.id, session.id),
+                        eq(recordingSessions.userId, owner),
+                    ),
+                );
+            const [clock] = await database.sql`select now() as now`;
+
+            expect(
+                await renewRecordingSessionLease(
+                    { ...scope, revision: 2 },
+                    room,
+                ),
+            ).toBe(true);
+            const renewed = await readLease(session.id, owner);
+            expect(renewed).toMatchObject({
+                status: "open",
+                liveRoomKey: room,
+                leaseRevision: 2,
+            });
+            expect(renewed.liveUntil?.getTime()).toBeGreaterThan(
+                new Date(clock.now).getTime(),
+            );
         });
 
         it("rejects other owners and keys, and clears leases when sessions complete or abort", async () => {
@@ -541,6 +583,69 @@ describe.skipIf(!url)(
             expect(
                 await createSealedRecordingSession(request, descriptor),
             ).toMatchObject({ session: { id: replacement.id } });
+        });
+
+        it("scopes sealed recovery to the original user and recorder key without changing the capture", async () => {
+            const secondKey = "owner-second-key";
+            await database.db.insert(apiKeys).values({
+                id: secondKey,
+                userId: owner,
+                name: "Second recorder",
+                keyHash: "hash-owner-second",
+                keyPrefix: "test",
+                scopes: ["recordings:write"],
+            });
+            const { session } = await createSealedRecordingSession(
+                input(owner),
+                descriptor,
+            );
+            await markRecordingSessionAborted(
+                session.id,
+                owner,
+                "stale_open",
+                null,
+            );
+            const readCapture = () =>
+                database.db
+                    .select()
+                    .from(recordingCaptureKeys)
+                    .where(
+                        and(
+                            eq(recordingCaptureKeys.id, session.captureKeyId),
+                            eq(recordingCaptureKeys.userId, owner),
+                        ),
+                    );
+            const readSessions = () =>
+                database.db
+                    .select({ id: recordingSessions.id })
+                    .from(recordingSessions)
+                    .where(
+                        and(
+                            eq(
+                                recordingSessions.captureKeyId,
+                                session.captureKeyId,
+                            ),
+                            inArray(recordingSessions.userId, [owner, viewer]),
+                        ),
+                    );
+            const capture = await readCapture();
+            expect(capture).toHaveLength(1);
+
+            for (const caller of [
+                { userId: viewer, apiKeyId: session.apiKeyId },
+                { userId: viewer, apiKeyId: `${viewer}-key` },
+                { userId: owner, apiKeyId: `${viewer}-key` },
+                { userId: owner, apiKeyId: secondKey },
+            ]) {
+                await expect(
+                    replaceRecordingSession({
+                        ...caller,
+                        sessionId: session.id,
+                    }),
+                ).rejects.toMatchObject({ statusCode: 404, code: "NOT_FOUND" });
+                expect(await readSessions()).toEqual([{ id: session.id }]);
+                expect(await readCapture()).toEqual(capture);
+            }
         });
 
         it.each([

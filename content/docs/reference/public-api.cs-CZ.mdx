@@ -392,7 +392,8 @@ relaci, obnoví také její klíč a nastaví ji jako aktivní.
 vyhledá aktuální relaci zapečetěné nahrávky. Úspěšná odpověď obsahuje
 `capture_discarded: true` a pole `capture_outcome` s hodnotou `"discarded"`
 při zrušení nebo `"completed"`, pokud už byla nahrávka uložena.
-Požadavek lze opakovat a během dokončování relace vrací `409`.
+Pokud se relace dokončuje nebo se během rušení opakovaně mění aktivní relace,
+požadavek vrátí `409 CONFLICT` a lze ho zopakovat.
 Opakovaný požadavek na vytvoření zapečetěné relace i zrušení nahrávky vyžadují
 původní klíč rekordéru. Jiný klíč téhož účtu vrátí `403 RECORDER_KEY_MISMATCH`.
 Pokud je při dokončení vybraná složka nedostupná, Klepna uloží nahrávku k
@@ -450,6 +451,8 @@ místnosti, například `meet:abc-defg-hij` nebo `zoom:12345678901`. Vyšší
 revize umožňuje změnit nebo vymazat místnost (`room: null`). Stejná revize
 může prodloužit platnost pro stejnou místnost. Vyšší revize odeslaná na
 `POST /api/v1/recording-sessions/{id}/lease/end` oznámení trvale ukončí.
+Oba koncové body vrátí `403 RECORDER_KEY_MISMATCH` při použití jiného klíče
+rekordéru téhož účtu.
 Odmítnutá změna vrátí `409 RECORDING_LEASE_REFUSED`.
 
 `POST /api/v1/recorder/rooms/recorders` přijímá jednu místnost v `{room}`
@@ -461,7 +464,8 @@ serveru. Rozšíření do ní započítá dobu dotazu a omezí ji na nejvýše 3
 Dotaz může poslat člen se znalostí přesného identifikátoru místnosti. Prázdný
 výsledek má podobu `{data: [], live_until: null, freshForMs: 0}`.
 Vedle obecných limitů API platí limit 48 požadavků
-za minutu na účet a 480 požadavků za minutu na IP adresu.
+za minutu na účet a 480 požadavků za minutu na IP adresu, pokud server
+dokáže IP adresu klienta určit.
 
 Jiné veřejné koncové body pro zápis nejsou k dispozici. Hotový zvuk můžete místo
 toho nahrát tlačítkem v uživatelském rozhraní.

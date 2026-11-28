@@ -337,6 +337,42 @@ it("keeps recording at worker wake, then stops offline and sends folder and agen
     expect(body).not.toHaveProperty("meetCode");
 });
 
+it("uploads buffered chunks in order on reconnect while the capture is still recording", async () => {
+    disconnected(true);
+    const stored = [];
+    h.listChunkIndices.mockImplementation(async () => [...stored]);
+    expect((await startFromPopup()).ok).toBe(true);
+    const { captureId } = h.session.recordingState;
+    for (const index of [0, 1, 2]) {
+        stored.push(index);
+        event("chunk-ready", { index });
+    }
+    await vi.waitFor(() =>
+        expect(h.metas.get(captureId)?.verifiedPrefix).toBe(2),
+    );
+    expect(h.createSealedSession).not.toHaveBeenCalled();
+    expect(h.uploadChunk).not.toHaveBeenCalled();
+
+    await reportConnection(auth, null);
+    await vi.waitFor(() =>
+        expect(h.session.recordingState).toMatchObject({
+            captureId,
+            state: "recording",
+            stopped: false,
+            sessionId: "sealed-session",
+            uploaded: [0, 1, 2],
+        }),
+    );
+    expect(
+        h.uploadChunk.mock.calls.map(([, id, index]) => [id, index]),
+    ).toEqual([
+        ["sealed-session", 0],
+        ["sealed-session", 1],
+        ["sealed-session", 2],
+    ]);
+    expect(h.completeSession).not.toHaveBeenCalled();
+});
+
 it.each([
     404, 405,
 ])("re-probes after a %s and retries the immutable descriptor after the server returns", async (status) => {
@@ -1091,14 +1127,16 @@ it("retires an audio-free tombstone when a replacement credential gets a permane
     expect(h.abortSession).toHaveBeenCalledOnce();
 });
 
-it("keeps the tombstone through a reversible 403 and cancels after access returns", async () => {
+it.each([
+    { status: 403, code: "FORBIDDEN" },
+    { status: 409, code: "CONFLICT" },
+])("keeps the discard tombstone through a retryable $status $code", async (refusal) => {
     const id = "restricted-cleanup";
     stoppedSealedCapture(id);
     h.abortSession.mockRejectedValueOnce(
-        Object.assign(new Error("Account restricted"), {
-            status: 403,
+        Object.assign(new Error("Discard refused"), {
+            ...refusal,
             kind: "server",
-            code: "FORBIDDEN",
         }),
     );
     expect(await discardBuffer(id)).toEqual({ ok: true });
