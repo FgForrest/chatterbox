@@ -56,6 +56,7 @@ export const GET = apiHandler(async (request) => {
                 headers: {
                     "Cache-Control": "private, no-store",
                     "Retry-After": "1",
+                    "X-Search-Busy": "1",
                 },
             });
         throw error;

@@ -21,7 +21,10 @@ export async function paletteRateLimit(
         { error: "Rate limit exceeded", code: ErrorCode.RATE_LIMITED },
         {
             status: 429,
-            headers: { "Retry-After": String(retryAfter) },
+            headers: {
+                "Cache-Control": "private, no-store",
+                "Retry-After": String(retryAfter),
+            },
         },
     );
 }

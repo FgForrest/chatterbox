@@ -244,14 +244,6 @@
     opacity: 0.8;
 }
 
-/* Trailing "+ N more" hint when the recording list is capped. */
-.command-palette .cmd-more-hint {
-    padding: 0.5rem 0.75rem 0.75rem;
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-    text-align: center;
-}
-
 /* Input row: leading icon, trailing ⌘K hint, soft border. */
 .command-palette .cmd-input-row {
     display: flex;
