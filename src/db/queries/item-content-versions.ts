@@ -52,6 +52,34 @@ export function summarySearchVersions(
     return versions;
 }
 
+/**
+ * Fingerprint what server search reads for one recording: its transcript
+ * revisions, corrected read texts and summary versions. A dashboard refresh
+ * restarts an open search only when this changes.
+ */
+export function audioSearchVersion(
+    variants:
+        | readonly {
+              version: { transcriptionId: string; revision: number };
+              readText?: string;
+          }[]
+        | undefined,
+    summaries: readonly string[] | undefined,
+): string {
+    const hash = createHash("sha256");
+    hash.update(JSON.stringify(summaries ?? []));
+    for (const { version, readText } of [...(variants ?? [])].sort(
+        (left, right) =>
+            left.version.transcriptionId.localeCompare(
+                right.version.transcriptionId,
+            ),
+    )) {
+        hash.update(JSON.stringify([version, readText?.length]));
+        if (readText !== undefined) hash.update(readText);
+    }
+    return hash.digest("base64url");
+}
+
 /** Read the stored topics marker without decrypting the topics. */
 export function transcriptTopicsVersion() {
     return sql<string | null>`md5(${transcriptions.topics}::text)`;
