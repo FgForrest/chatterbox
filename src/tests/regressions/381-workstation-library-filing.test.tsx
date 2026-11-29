@@ -274,7 +274,6 @@ it.each([
         await screen.findByRole("button", { name: received.filename }),
     );
     expect(list().recordings).toEqual([received]);
-    expect(list().transcriptions.get(own.id)).toEqual(content);
     const navigation = mock.tree.mock.lastCall?.[0].navigation;
     expect(navigation.counts.get("locked")).toBe(1);
     expect(navigation.counts.get("org")).toBe(1);

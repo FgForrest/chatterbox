@@ -33,7 +33,7 @@ vi.mock("@/lib/encryption/fields", () => ({
 }));
 vi.mock("@/lib/search/item-search", () => ({
     foldForSearch: (text: string) => text.toLowerCase(),
-    searchItems: mocks.items,
+    searchItemPage: mocks.items,
 }));
 
 import { searchApp, searchTasks } from "@/lib/search/app-search";
@@ -58,7 +58,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     mocks.list.mockResolvedValue(tasks);
     mocks.rows.mockResolvedValue(
-        Array.from({ length: 51 }, (_, index) => ({
+        Array.from({ length: 50 }, (_, index) => ({
             id: `item-${index}`,
             userId: "alice",
             title: "Matching item",
@@ -77,8 +77,12 @@ beforeEach(() => {
         })),
     });
     mocks.items.mockResolvedValue({
-        hits: [{ id: "item-0", snippet: null }],
+        hits: Array.from({ length: 50 }, (_, index) => ({
+            id: `item-${index}`,
+            matches: { private: null },
+        })),
         complete: false,
+        continueBefore: "older",
     });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -115,6 +119,96 @@ describe("app search bounds", () => {
         expect(mocks.list).not.toHaveBeenCalled();
         expect(mocks.rows).not.toHaveBeenCalled();
         expect(mocks.knowledge).not.toHaveBeenCalled();
+    });
+    it("keeps Chatter work tracked when another section fails", async () => {
+        const finished = Promise.withResolvers<{
+            hits: [];
+            complete: true;
+            continueBefore: null;
+        }>();
+        const started = Promise.withResolvers<void>();
+        const error = new Error("Almanac failed");
+        mocks.items.mockImplementationOnce(() => {
+            started.resolve();
+            return finished.promise;
+        });
+        mocks.knowledge.mockRejectedValueOnce(error);
+        const settled = vi.fn();
+        const search = searchApp(viewer, "all", "needle").catch(settled);
+        await started.promise;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(settled).not.toHaveBeenCalled();
+        finished.resolve({ hits: [], complete: true, continueBefore: null });
+        await search;
+        expect(settled).toHaveBeenCalledWith(error);
+    });
+    it("continues through empty pages and past a partial hit within the Chatter deadline", async () => {
+        vi.spyOn(performance, "now").mockReturnValue(0);
+        for (let page = 1; page <= 6; page++) {
+            mocks.items.mockResolvedValueOnce({
+                hits: [],
+                complete: false,
+                continueBefore: String(page),
+            });
+        }
+        mocks.items
+            .mockResolvedValueOnce({
+                hits: [{ id: "item-0", matches: { private: "needle" } }],
+                complete: false,
+                continueBefore: "7",
+            })
+            .mockResolvedValueOnce({
+                hits: [],
+                complete: true,
+                continueBefore: null,
+            });
+        const result = await searchApp(viewer, "chatter", "needle");
+        expect(result.chatter.map(({ id, snippet }) => [id, snippet])).toEqual([
+            ["item-0", "needle"],
+        ]);
+        expect(result.limited).toBe(false);
+        expect(
+            mocks.items.mock.calls.map(([options]) => [
+                options.before,
+                options.maxResults,
+            ]),
+        ).toEqual([
+            [null, 50],
+            ["1", 50],
+            ["2", 50],
+            ["3", 50],
+            ["4", 50],
+            ["5", 50],
+            ["6", 50],
+            ["7", 49],
+        ]);
+    });
+    it("returns the last finished Chatter page's hits when the deadline passes", async () => {
+        let now = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        mocks.items.mockImplementation(async ({ before }) => {
+            now += 400;
+            return {
+                hits:
+                    before === "3"
+                        ? [{ id: "item-0", matches: { private: "needle" } }]
+                        : [],
+                complete: false,
+                continueBefore: String(Number(before) + 1),
+            };
+        });
+        const result = await searchApp(viewer, "chatter", "needle");
+        expect(result.chatter.map(({ id, snippet }) => [id, snippet])).toEqual([
+            ["item-0", "needle"],
+        ]);
+        expect(result.limited).toBe(true);
+        expect(mocks.items).toHaveBeenCalledTimes(4);
+    });
+    it("stops paging once the Chatter section fills", async () => {
+        const result = await searchApp(viewer, "chatter", "Matching");
+        expect(result.chatter).toHaveLength(50);
+        expect(result.limited).toBe(true);
+        expect(mocks.items).toHaveBeenCalledOnce();
     });
     it.each([
         "chatter",

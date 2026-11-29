@@ -98,7 +98,6 @@ function mount() {
                 }),
             ]}
             currentRecording={null}
-            transcriptions={new Map()}
             pendingUploads={[]}
             inFlightActions={new Map()}
             onSelect={onSelect}

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+    act,
     cleanup,
     fireEvent,
     render,
@@ -10,6 +11,7 @@ import {
 import { useNow, useTimeZone } from "use-intl/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordingList } from "@/components/dashboard/recording-list";
+import type { RecordingFolder } from "@/types/folder";
 import type { Recording } from "@/types/recording";
 
 vi.mock("next-intl", () => ({
@@ -34,8 +36,17 @@ vi.mock("next-intl", () => ({
 }));
 
 vi.mock("@/components/dashboard/recording-row", () => ({
-    RecordingRow: ({ recording }: { recording: Recording }) => (
-        <div>{recording.filename}</div>
+    RecordingRow: ({
+        recording,
+        snippet,
+    }: {
+        recording: Recording;
+        snippet?: string;
+    }) => (
+        <div>
+            {recording.filename}
+            {snippet && <span>{snippet}</span>}
+        </div>
     ),
 }));
 
@@ -74,15 +85,17 @@ const recordings: Recording[] = [
 function renderList({
     items = recordings,
     mailEnabled = false,
+    folder,
 }: {
     items?: Recording[];
     mailEnabled?: boolean;
+    folder?: RecordingFolder;
 } = {}) {
-    return render(
+    const list = (items: Recording[]) => (
         <RecordingList
             recordings={items}
+            folder={folder}
             mailEnabled={mailEnabled}
-            transcriptions={new Map()}
             currentRecording={items[0] ?? null}
             pendingUploads={[]}
             inFlightActions={new Map()}
@@ -93,8 +106,13 @@ function renderList({
             initialKindFilter="all"
             initialChunkSize={50}
             header={(shown) => <p>{`Header count ${shown}`}</p>}
-        />,
+        />
     );
+    const result = render(list(items));
+    return {
+        ...result,
+        refresh: (items: Recording[]) => result.rerender(list(items)),
+    };
 }
 
 function openMenu(state = "All · Newest") {
@@ -235,6 +253,174 @@ describe("Chatter list toolbar", () => {
             expect(searchCall).toBeTruthy();
             expect(String(searchCall?.[0])).toContain("scope=content");
         });
+    });
+
+    it.each([
+        ["Titles", "title", "Summaries"],
+        ["Summaries", "summary", "Titles"],
+    ])("sends a one-character query for %s once content is deselected", async (_label, scope, otherLabel) => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn(async (_url: string) =>
+            Response.json({
+                hits: [{ id: "audio", matches: { private: null } }],
+                complete: true,
+            }),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        try {
+            renderList();
+            fireEvent.change(screen.getByLabelText("Search recordings"), {
+                target: { value: "ř" },
+            });
+            await act(() => vi.advanceTimersByTimeAsync(300));
+            expect(fetchMock).not.toHaveBeenCalled();
+            expect(
+                screen.getByText(
+                    "Enter at least 2 characters to search content.",
+                ),
+            ).toBeTruthy();
+            openMenu();
+            fireEvent.click(
+                screen.getByRole("menuitemcheckbox", { name: otherLabel }),
+            );
+            fireEvent.click(
+                screen.getByRole("menuitemcheckbox", {
+                    name: "Transcripts and message text",
+                }),
+            );
+            await act(() => vi.advanceTimersByTimeAsync(300));
+            expect(fetchMock).toHaveBeenCalledOnce();
+            const url = new URL(fetchMock.mock.calls[0][0], "http://localhost");
+            expect(url.pathname).toBe("/api/items/search");
+            expect(url.searchParams.get("q")).toBe("ř");
+            expect(url.searchParams.get("scope")).toBe(scope);
+            expect(screen.getByText("Weekly recording")).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("scopes a small folder on the server and publishes partial hits past five pages", async () => {
+        const lastPage = Promise.withResolvers<Response>();
+        const fetchMock = vi.fn((url: string, _options: RequestInit) => {
+            const params = new URL(url, "http://localhost").searchParams;
+            const previous = Number(params.get("before") ?? 0);
+            if (previous === 6) return lastPage.promise;
+            return Promise.resolve(
+                Response.json({
+                    hits:
+                        previous === 0
+                            ? [
+                                  {
+                                      id: "audio",
+                                      matches: { private: "first excerpt" },
+                                  },
+                              ]
+                            : [],
+                    complete: false,
+                    continueBefore: String(previous + 1),
+                }),
+            );
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const { refresh } = renderList({
+            folder: {
+                id: "folder",
+                parentId: null,
+                name: "Filed",
+                kind: "custom",
+                sortOrder: 0,
+                scope: "personal",
+                version: 0,
+            },
+        });
+        fireEvent.change(screen.getByLabelText("Search recordings"), {
+            target: { value: "needle" },
+        });
+        expect(await screen.findByText("first excerpt")).toBeTruthy();
+        expect(screen.getByText("Searching…")).toBeTruthy();
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
+        const pages = fetchMock.mock.calls.map(
+            ([url]) => new URL(url, "http://localhost").searchParams,
+        );
+        expect(
+            pages.every(
+                (params) => params.getAll("itemId").join(",") === "audio,mail",
+            ),
+        ).toBe(true);
+        expect(
+            new Set(pages.map((params) => params.get("searchKey"))).size,
+        ).toBe(1);
+        expect(
+            pages.map((params) => Number(params.get("searchSequence"))),
+        ).toEqual([1, 2, 3, 4, 5, 6, 7]);
+        refresh(recordings.toReversed().map((row) => ({ ...row })));
+        expect(screen.getByText("first excerpt")).toBeTruthy();
+        expect(fetchMock.mock.calls[6]?.[1].signal?.aborted).toBe(false);
+        lastPage.resolve(
+            Response.json({
+                hits: [{ id: "mail", matches: { private: "late excerpt" } }],
+                complete: true,
+            }),
+        );
+        expect(await screen.findByText("late excerpt")).toBeTruthy();
+        expect(screen.queryByText("Searching…")).toBeNull();
+        expect(fetchMock).toHaveBeenCalledTimes(7);
+    });
+
+    it("drops snippets from a completed search immediately on dashboard refresh", async () => {
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(
+                Response.json({
+                    hits: [
+                        {
+                            id: "audio",
+                            matches: { private: "removed excerpt" },
+                        },
+                    ],
+                    complete: true,
+                }),
+            )
+            .mockResolvedValueOnce(Response.json({ hits: [], complete: true }));
+        vi.stubGlobal("fetch", fetchMock);
+        const { refresh } = renderList();
+        fireEvent.change(screen.getByLabelText("Search recordings"), {
+            target: { value: "needle" },
+        });
+        expect(await screen.findByText("removed excerpt")).toBeTruthy();
+        refresh(
+            recordings.map((row) =>
+                row.id === "audio"
+                    ? { ...row, searchContentVersion: "cut-1" }
+                    : row,
+            ),
+        );
+        expect(screen.queryByText("removed excerpt")).toBeNull();
+        expect(
+            await screen.findByText("No recordings match your search."),
+        ).toBeTruthy();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("retries its latest 499 and aborts the pending retry on unmount", async () => {
+        const fetchMock = vi
+            .fn<(url: string, options: RequestInit) => Promise<Response>>()
+            .mockResolvedValueOnce(new Response(null, { status: 499 }))
+            .mockImplementation(() => new Promise(() => {}));
+        vi.stubGlobal("fetch", fetchMock);
+        const { unmount } = renderList();
+        const input = screen.getByLabelText("Search recordings");
+        fireEvent.change(input, { target: { value: "needle" } });
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+        expect(screen.getByText("Searching…")).toBeTruthy();
+        const [first, second] = fetchMock.mock.calls.map(
+            ([url]) => new URL(url, "http://localhost").searchParams,
+        );
+        expect(first.get("searchKey")).toBe(second.get("searchKey"));
+        expect(second.get("searchSequence")).toBe("2");
+        unmount();
+        expect(fetchMock.mock.calls[1]?.[1].signal?.aborted).toBe(true);
     });
 
     it("sorts from the combined menu and persists the choice", async () => {

@@ -31,6 +31,55 @@ export function itemTitleVersion() {
     return sql<string>`md5(${chatterItems.title}::text)`;
 }
 
+/** Select summary IDs and revisions for each item's search version. */
+export const summarySearchVersionColumns = {
+    itemId: aiEnhancements.itemId,
+    id: aiEnhancements.id,
+    revision: aiEnhancements.revision,
+};
+
+/** Group stored summary content markers by item in stable order. */
+export function summarySearchVersions(
+    rows: readonly { itemId: string; id: string; revision: number }[],
+): Map<string, string[]> {
+    const versions = new Map<string, string[]>();
+    for (const { itemId, id, revision } of rows) {
+        const itemVersions = versions.get(itemId) ?? [];
+        itemVersions.push(`${id}:${revision}`);
+        versions.set(itemId, itemVersions);
+    }
+    for (const itemVersions of versions.values()) itemVersions.sort();
+    return versions;
+}
+
+/**
+ * Fingerprint what server search reads for one recording: its transcript
+ * revisions, corrected read texts and summary versions. A dashboard refresh
+ * restarts an open search only when this changes.
+ */
+export function audioSearchVersion(
+    variants:
+        | readonly {
+              version: { transcriptionId: string; revision: number };
+              readText?: string;
+          }[]
+        | undefined,
+    summaries: readonly string[] | undefined,
+): string {
+    const hash = createHash("sha256");
+    hash.update(JSON.stringify(summaries ?? []));
+    for (const { version, readText } of [...(variants ?? [])].sort(
+        (left, right) =>
+            left.version.transcriptionId.localeCompare(
+                right.version.transcriptionId,
+            ),
+    )) {
+        hash.update(JSON.stringify([version, readText?.length]));
+        if (readText !== undefined) hash.update(readText);
+    }
+    return hash.digest("base64url");
+}
+
 /** Read the stored topics marker without decrypting the topics. */
 export function transcriptTopicsVersion() {
     return sql<string | null>`md5(${transcriptions.topics}::text)`;

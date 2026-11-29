@@ -35,19 +35,12 @@ class NoIntersections {
     disconnect() {}
 }
 
-function list(
-    recordings: Recording[],
-    transcriptions: Map<
-        string,
-        { text?: string; readText?: string }
-    > = new Map(),
-) {
+function list(recordings: Recording[]) {
     vi.stubGlobal("IntersectionObserver", NoIntersections);
     return render(
         <ConfirmDialogProvider>
             <RecordingList
                 recordings={recordings}
-                transcriptions={transcriptions}
                 currentRecording={null}
                 pendingUploads={[]}
                 inFlightActions={new Map()}
@@ -104,45 +97,6 @@ describe("the Needs review filter", () => {
     });
 });
 
-describe("the list, as people read the transcript", () => {
-    afterEach(() => {
-        cleanup();
-        vi.unstubAllGlobals();
-    });
-
-    it("shows matching corrected or original words only during search", () => {
-        list(
-            [recording("r1", "Weekly"), recording("r2", "Budget")],
-            new Map([
-                [
-                    "r1",
-                    {
-                        text: "speaker_0: Sanesi joined.",
-                        readText: "speaker_0: Tavesi joined.",
-                    },
-                ],
-                ["r2", { text: "speaker_0: Numbers." }],
-            ]),
-        );
-        expect(screen.queryByText(/Tavesi joined\./)).toBeNull();
-        expect(screen.queryByText(/Sanesi joined\./)).toBeNull();
-        const search = screen.getByRole("searchbox", {
-            name: "Search recordings",
-        });
-        for (const words of ["tavesi", "sanesi"]) {
-            fireEvent.change(search, { target: { value: words } });
-            expect(screen.getByText("Weekly")).toBeTruthy();
-            expect(screen.queryByText("Budget")).toBeNull();
-            expect(
-                screen.getByText(new RegExp(`${words} joined`, "i")),
-            ).toBeTruthy();
-        }
-        fireEvent.change(search, { target: { value: "" } });
-        expect(screen.queryByText(/Tavesi joined\./)).toBeNull();
-        expect(screen.queryByText(/Sanesi joined\./)).toBeNull();
-    });
-});
-
 describe("the list's search, on the server", () => {
     afterEach(() => {
         cleanup();
@@ -159,7 +113,12 @@ describe("the list's search, on the server", () => {
                 "invoice",
             );
             return Response.json({
-                hits: [{ id: "m1", snippet: "\u2026the invoice is attached" }],
+                hits: [
+                    {
+                        id: "m1",
+                        matches: { private: "\u2026the invoice is attached" },
+                    },
+                ],
                 complete: true,
                 continueBefore: null,
             });

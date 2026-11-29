@@ -74,7 +74,6 @@ function recordingList(
             <ConfirmDialogProvider>
                 <RecordingList
                     recordings={recordings}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}

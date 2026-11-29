@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
     accounts,
     chatterItems,
+    itemShares,
     knowledgeAliases,
     knowledgeEntities,
     knowledgeEntityTypes,
@@ -12,6 +13,7 @@ import {
     recordingFolders,
     recordingTasks,
     transcriptCorrections,
+    transcriptions,
     users,
 } from "@/db/schema";
 import {
@@ -77,6 +79,11 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 }));
 
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
+
+vi.mock("@/lib/auth-server", () => ({ requireApiSession: vi.fn() }));
+
+import { GET as searchItemsRoute } from "@/app/api/items/search/route";
+import { requireApiSession } from "@/lib/auth-server";
 import { addRecordingToFolder, ensureRootFolders } from "@/lib/folders/folders";
 import { domainLookupHash, lookupHash } from "@/lib/knowledge/lookup-hash";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
@@ -541,6 +548,92 @@ describeWithDatabase("page-scoped search (PostgreSQL)", () => {
                 ?.filename,
         ).toContain(secret.localPart);
     });
+    it("opens palette hits in the authorized view whose rendering matched", async () => {
+        vi.mocked(requireApiSession).mockResolvedValue({
+            user: { id: ALICE },
+        } as Awaited<ReturnType<typeof requireApiSession>>);
+        await insertRecording(db(), {
+            id: "palette-shared",
+            userId: BOB,
+            title: "Workshop",
+        });
+        await shareRecording(db(), "palette-shared", orgId);
+        const id = await insertTranscript(db(), "palette-shared", BOB, {
+            text: "The grackle arrived.",
+        });
+        await db()
+            .update(transcriptions)
+            .set({
+                turns: encryptJsonField([
+                    {
+                        speaker: "",
+                        startMs: 0,
+                        endMs: 1000,
+                        text: "The grackle arrived.",
+                    },
+                ]),
+            })
+            .where(eq(transcriptions.id, id));
+        await db()
+            .insert(transcriptCorrections)
+            .values({
+                userId: orgId,
+                transcriptionId: id,
+                transcriptRevision: 0,
+                turnIndex: 0,
+                charStart: 4,
+                charEnd: 11,
+                heard: encryptText("grackle"),
+                heardHmac: domainLookupHash("correction-heard", "grackle"),
+                kind: "fix",
+                replacement: encryptText("blackbird"),
+            });
+        await db().insert(itemShares).values({
+            itemId: "palette-shared",
+            userId: BOB,
+            receiverUserId: ALICE,
+            state: "accepted",
+        });
+        const query = async (q: string) => {
+            const response = await searchItemsRoute(
+                new Request(
+                    `http://localhost/api/items/search?mode=palette&q=${q}`,
+                ),
+            );
+            expect(response.status).toBe(200);
+            expect(response.headers.get("Cache-Control")).toBe(
+                "private, no-store",
+            );
+            return response.json();
+        };
+        expect(await query("blackbird")).toEqual({
+            chatter: [
+                {
+                    id: "palette-shared",
+                    view: "org",
+                    title: "Workshop",
+                    href: "/dashboard?recording=palette-shared&view=org",
+                    snippet: "The blackbird arrived.",
+                },
+            ],
+            limited: false,
+        });
+        expect((await query("grackle")).chatter).toHaveLength(1);
+        await db()
+            .delete(recordingFolderAssignments)
+            .where(eq(recordingFolderAssignments.itemId, "palette-shared"));
+        expect((await query("blackbird")).chatter).toEqual([]);
+        expect((await query("grackle")).chatter).toEqual([
+            {
+                id: "palette-shared",
+                view: "received",
+                title: "Workshop",
+                href: "/dashboard?recording=palette-shared&view=received",
+                snippet: "The grackle arrived.",
+            },
+        ]);
+    });
+
     it("immediately stops returning a task after its source is withdrawn", async () => {
         await db()
             .delete(recordingFolderAssignments)

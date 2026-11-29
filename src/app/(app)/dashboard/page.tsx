@@ -6,7 +6,10 @@ import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
 import { recordingHasAgenda } from "@/db/queries/agenda-presence";
 import {
+    audioSearchVersion,
     itemTitleVersion,
+    summarySearchVersionColumns,
+    summarySearchVersions,
     transcriptPartVersion,
     transcriptTopicsVersion,
 } from "@/db/queries/item-content-versions";
@@ -89,14 +92,9 @@ type TranscriptVariant = {
     model?: string;
     turns: ReturnType<typeof readTranscriptTurns>;
     topics: ReturnType<typeof readTranscriptTopics>;
-    /**
-     * The text as people read it, its corrections applied, when any
-     * change it: what the list previews and searches beside the text.
-     */
     readText?: string;
 };
 
-/** Decrypt transcript rows into per-recording variants, preferred source first. */
 function buildTranscriptVariants(
     rows: TranscriptRow[],
     preferredSource: string,
@@ -156,10 +154,6 @@ function primaryVariants(
     );
 }
 
-/**
- * The Organization library: every shared recording, with its owner's rows,
- * as a shared recording is one recording.
- */
 async function loadOrganizationLibrary(
     viewerId: string,
     orgUserId: string,
@@ -178,6 +172,9 @@ async function loadOrganizationLibrary(
     const [rows, transcriptRows, summaryRows] = await timing.measure(
         received ? "receivedQueriesMs" : "organizationQueriesMs",
         async () => {
+            const libraryCondition = received
+                ? receivedItemCondition(viewerId, recordings.id, isCurator)
+                : sharedRecordingCondition(orgUserId);
             const rows = await db
                 .select({
                     id: recordings.id,
@@ -200,18 +197,7 @@ async function loadOrganizationLibrary(
                 .from(recordings)
                 .innerJoin(chatterItems, recordingItemJoin)
                 .innerJoin(users, eq(users.id, recordings.userId))
-                .where(
-                    and(
-                        isNull(recordings.deletedAt),
-                        received
-                            ? receivedItemCondition(
-                                  viewerId,
-                                  recordings.id,
-                                  isCurator,
-                              )
-                            : sharedRecordingCondition(orgUserId),
-                    ),
-                )
+                .where(and(isNull(recordings.deletedAt), libraryCondition))
                 .orderBy(desc(chatterItems.occurredAt));
             const [transcriptRows, summaryRows] = await Promise.all([
                 db
@@ -227,18 +213,7 @@ async function loadOrganizationLibrary(
                             eq(recordings.userId, transcriptions.userId),
                         ),
                     )
-                    .where(
-                        and(
-                            isNull(recordings.deletedAt),
-                            received
-                                ? receivedItemCondition(
-                                      viewerId,
-                                      recordings.id,
-                                      isCurator,
-                                  )
-                                : sharedRecordingCondition(orgUserId),
-                        ),
-                    )
+                    .where(and(isNull(recordings.deletedAt), libraryCondition))
                     .then((found) =>
                         found.map(({ transcription, topicsVersion }) => ({
                             ...transcription,
@@ -246,7 +221,7 @@ async function loadOrganizationLibrary(
                         })),
                     ),
                 db
-                    .select({ recordingId: aiEnhancements.itemId })
+                    .select(summarySearchVersionColumns)
                     .from(aiEnhancements)
                     .innerJoin(
                         recordings,
@@ -259,13 +234,7 @@ async function loadOrganizationLibrary(
                         and(
                             isNotNull(aiEnhancements.summary),
                             isNull(recordings.deletedAt),
-                            received
-                                ? receivedItemCondition(
-                                      viewerId,
-                                      recordings.id,
-                                      isCurator,
-                                  )
-                                : sharedRecordingCondition(orgUserId),
+                            libraryCondition,
                         ),
                     ),
             ]);
@@ -273,7 +242,6 @@ async function loadOrganizationLibrary(
         },
     );
     timing.countRows(scope, rows.length);
-    const summaryIds = new Set(summaryRows.map((row) => row.recordingId));
     const transcriptIds = new Set(transcriptRows.map((row) => row.recordingId));
     const overlays =
         transcriptRows.length > 0 && !received
@@ -291,6 +259,7 @@ async function loadOrganizationLibrary(
                 timing,
                 scope,
             );
+            const summaries = summarySearchVersions(summaryRows);
             const library = rows.map(
                 ({
                     waveformPeaks,
@@ -302,12 +271,12 @@ async function loadOrganizationLibrary(
                     ownerName,
                     ownerEmail,
                     ...row
-                }) =>
-                    serializeRecording(
+                }) => ({
+                    ...serializeRecording(
                         { ...row, filename: decryptText(row.filename) },
                         {
                             hasTranscript: transcriptIds.has(row.id),
-                            hasSummary: summaryIds.has(row.id),
+                            hasSummary: summaries.has(row.id),
                             needsReview: reviewIds.has(row.id),
                             audioReaped: audioReapedAt !== null,
                             audioReapedAt,
@@ -322,6 +291,11 @@ async function loadOrganizationLibrary(
                             ownerName: ownerName || ownerEmail,
                         },
                     ),
+                    searchContentVersion: audioSearchVersion(
+                        variants.get(row.id),
+                        summaries.get(row.id),
+                    ),
+                }),
             );
             return [variants, library] as const;
         },
@@ -423,11 +397,8 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                     })
                     .from(transcriptions)
                     .where(eq(transcriptions.userId, session.user.id)),
-                // We only need to know IF a summary exists per recording for the
-                // list status chip — the full summary is still fetched on
-                // selection by the existing /api/recordings/[id]/summary route.
                 db
-                    .select({ recordingId: aiEnhancements.itemId })
+                    .select(summarySearchVersionColumns)
                     .from(aiEnhancements)
                     .where(
                         and(
@@ -463,45 +434,11 @@ async function renderDashboard(timing: DashboardRenderTiming) {
     // as "its own" is the Organization view, loaded below.
     const ownRecordings = viewerIsOrgAccount ? [] : userRecordings;
     const ownTranscriptions = viewerIsOrgAccount ? [] : userTranscriptions;
-    const summaryIds = new Set(userSummaryRows.map((r) => r.recordingId));
     const transcriptIds = new Set(ownTranscriptions.map((t) => t.recordingId));
     timing.countRows("own", ownRecordings.length);
     const reviewIds = await timing.measure("reviewIdsMs", () =>
         recordingsNeedingReview(session.user.id),
     );
-    const recordingsData = timing.measureSync("propAssemblyMs", () => {
-        // Content fields are encrypted at rest; decrypt server-side (this is
-        // an RSC — client never sees a key) before serializing for the
-        // workstation. Legacy plaintext rows pass through verbatim.
-        return ownRecordings.map(
-            ({
-                waveformPeaks,
-                audioReapedAt,
-                cutAt,
-                transcriptReapedAt,
-                summaryReapedAt,
-                ...r
-            }) =>
-                serializeRecording(
-                    { ...r, filename: decryptText(r.filename) },
-                    {
-                        hasTranscript: transcriptIds.has(r.id),
-                        hasSummary: summaryIds.has(r.id),
-                        needsReview: reviewIds.has(r.id),
-                        audioReaped: audioReapedAt !== null,
-                        audioReapedAt,
-                        cutAt,
-                        transcriptReapedAt,
-                        summaryReapedAt,
-                        // jsonb comes back already-parsed; coerce to the typed shape.
-                        waveformPeaks: Array.isArray(waveformPeaks)
-                            ? (waveformPeaks as number[])
-                            : null,
-                    },
-                ),
-        );
-    });
-
     // Mail sits in the same pile; the organization account has none.
     const mailRows = viewerIsOrgAccount
         ? []
@@ -534,6 +471,45 @@ async function renderDashboard(timing: DashboardRenderTiming) {
             ] as const;
         },
     );
+
+    const recordingsData = timing.measureSync("propAssemblyMs", () => {
+        // Content fields are encrypted at rest; decrypt server-side (this is
+        // an RSC — client never sees a key) before serializing for the
+        // workstation. Legacy plaintext rows pass through verbatim.
+        const summaries = summarySearchVersions(userSummaryRows);
+        return ownRecordings.map(
+            ({
+                waveformPeaks,
+                audioReapedAt,
+                cutAt,
+                transcriptReapedAt,
+                summaryReapedAt,
+                ...r
+            }) => ({
+                ...serializeRecording(
+                    { ...r, filename: decryptText(r.filename) },
+                    {
+                        hasTranscript: transcriptIds.has(r.id),
+                        hasSummary: summaries.has(r.id),
+                        needsReview: reviewIds.has(r.id),
+                        audioReaped: audioReapedAt !== null,
+                        audioReapedAt,
+                        cutAt,
+                        transcriptReapedAt,
+                        summaryReapedAt,
+                        // jsonb comes back already-parsed; coerce to the typed shape.
+                        waveformPeaks: Array.isArray(waveformPeaks)
+                            ? (waveformPeaks as number[])
+                            : null,
+                    },
+                ),
+                searchContentVersion: audioSearchVersion(
+                    transcriptVariants.get(r.id),
+                    summaries.get(r.id),
+                ),
+            }),
+        );
+    });
 
     const organizationLibrary = orgUserId
         ? await timing.measure("organizationLibraryMs", () =>

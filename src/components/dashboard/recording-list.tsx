@@ -30,7 +30,16 @@ import { useFolderLabel } from "@/hooks/use-folder-label";
 import { useLiveNow } from "@/hooks/use-live-now";
 import { folderDisplayPath } from "@/lib/folders/labels";
 import { createDateGroupLabel } from "@/lib/format-date";
-import { snippetBounds } from "@/lib/search/snippets";
+import {
+    fetchItemSearch,
+    type SearchClient,
+    searchItemsVersion,
+} from "@/lib/search/client-search";
+import type { ItemSearchHit, ItemSearchResult } from "@/lib/search/item-search";
+import {
+    MAX_SEARCH_ITEM_ID_LENGTH,
+    MAX_SEARCH_ITEM_IDS,
+} from "@/lib/search/types";
 import type { DateTimeFormat } from "@/types/common";
 import type {
     RecordingFolder,
@@ -45,12 +54,7 @@ export type {
     SortOrder,
 } from "@/components/dashboard/recording-list-toolbar";
 
-interface TranscriptionData {
-    text?: string;
-    /** The text as people read it, when corrections change it. */
-    readText?: string;
-    language?: string;
-}
+type SearchStatus = "pending" | "complete" | "error" | "incomplete";
 
 interface RecordingListProps {
     recordings: Recording[];
@@ -59,7 +63,6 @@ interface RecordingListProps {
     onSelectMeeting?: (id: string) => void;
     /** Offers the Mail channel; it also shows once the pile holds mail. */
     mailEnabled?: boolean;
-    transcriptions: Map<string, TranscriptionData>;
     currentRecording: Recording | null;
     pendingUploads: PendingUpload[];
     inFlightActions: Map<string, "transcribing" | "summarizing">;
@@ -90,7 +93,7 @@ interface RecordingListProps {
         from: string,
         to: string,
     ) => Promise<void>;
-    /** The library the list shows, which the server search reads. */
+    /** The library used to display folder labels. */
     searchView?: "private" | "org";
     emptyState?: React.ReactNode;
     resetToRecentKey?: number;
@@ -110,37 +113,12 @@ function persistSetting(field: string, value: unknown) {
     }).catch(() => {});
 }
 
-function searchHitSnippet(
-    text: string | undefined,
-    query: string,
-): string | null {
-    if (!text) return null;
-    const startOfMatch = text.toLowerCase().indexOf(query.toLowerCase());
-    if (startOfMatch < 0) return null;
-    const endOfMatch = startOfMatch + query.length;
-    const { start, end } = snippetBounds(
-        text,
-        startOfMatch - 60,
-        endOfMatch + 80,
-        { start: startOfMatch, end: endOfMatch },
-    );
-    const excerpt = text
-        .slice(start, end)
-        .replace(/\[[^\]]+\]/g, " ")
-        .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    if (!excerpt) return null;
-    return `${start > 0 ? "…" : ""}${excerpt}${end < text.length ? "…" : ""}`;
-}
-
 export function RecordingList({
     recordings,
     meetings = [],
     currentMeetingId,
     onSelectMeeting,
     mailEnabled = false,
-    transcriptions,
     currentRecording,
     pendingUploads,
     inFlightActions,
@@ -193,55 +171,114 @@ export function RecordingList({
     const showMail = mailEnabled || channelCounts.mail > 0;
     const kindShown = showMail ? kindFilter : "all";
     const [query, setQuery] = useState("");
-    // What the server found for the query in what this page does not
-    // hold (a mail's text), with the words around each match.
-    const [serverHits, setServerHits] = useState<{
-        query: string;
-        scopeKey: string;
-        hits: Map<string, string | null>;
+    const searchClient = useRef<SearchClient>(null);
+    const searchQuery = query.trim();
+    const scopedToFolder = folder !== null;
+    const searchViewKey = useMemo(
+        () =>
+            [...new Set(recordings.map((row) => row.view ?? "private"))]
+                .sort()
+                .join(","),
+        [recordings],
+    );
+    const itemsVersion = useMemo(
+        () => searchItemsVersion(recordings),
+        [recordings],
+    );
+    const folderItemParams = useMemo(() => {
+        if (
+            !scopedToFolder ||
+            recordings.length > MAX_SEARCH_ITEM_IDS ||
+            recordings.some(({ id }) => id.length > MAX_SEARCH_ITEM_ID_LENGTH)
+        )
+            return "";
+        const params = new URLSearchParams();
+        for (const id of [...new Set(recordings.map((row) => row.id))].sort())
+            params.append("itemId", id);
+        return params.toString();
+    }, [recordings, scopedToFolder]);
+    const minQuery = searchScopes.has("content") ? 2 : 1;
+    const requestKey =
+        searchQuery.length >= minQuery && searchViewKey
+            ? JSON.stringify([
+                  searchQuery,
+                  searchScopeKey,
+                  searchViewKey,
+                  searchView,
+                  locationKey,
+                  itemsVersion,
+                  folderItemParams,
+              ])
+            : null;
+    const [serverSearch, setServerSearch] = useState<{
+        key: string;
+        status: SearchStatus;
+        hits: ReadonlyMap<string, ItemSearchHit["matches"]>;
     } | null>(null);
+    const currentSearch =
+        serverSearch?.key === requestKey ? serverSearch : null;
+    const searchStatus =
+        currentSearch?.status ?? (requestKey ? "pending" : null);
+    const searchHits = currentSearch?.hits;
     useEffect(() => {
-        const q = query.trim();
-        if (q.length < 2) {
-            setServerHits(null);
-            return;
-        }
+        setServerSearch(null);
+        if (!requestKey) return;
         const controller = new AbortController();
         const timer = setTimeout(async () => {
-            const hits = new Map<string, string | null>();
-            let before: string | null = null;
-            // A few bounded pages reach well back; a narrower query, further.
-            for (let page = 0; page < 5; page++) {
-                const params = new URLSearchParams({
-                    q,
-                    view: searchView,
-                    scope: searchScopeKey,
-                });
-                if (before) params.set("before", before);
-                const response = await fetch(`/api/items/search?${params}`, {
-                    signal: controller.signal,
-                }).catch(() => null);
-                if (!response?.ok) return;
-                const data = (await response.json()) as {
-                    hits: { id: string; snippet: string | null }[];
-                    complete: boolean;
-                    continueBefore: string | null;
-                };
-                for (const hit of data.hits) hits.set(hit.id, hit.snippet);
-                setServerHits({
-                    query: q,
-                    scopeKey: searchScopeKey,
+            const hits = new Map<string, ItemSearchHit["matches"]>();
+            const params = new URLSearchParams(folderItemParams);
+            params.set("q", searchQuery);
+            params.set("scope", searchScopeKey);
+            for (const view of searchViewKey.split(","))
+                params.append("view", view);
+            const publish = (status: SearchStatus) => {
+                if (controller.signal.aborted) return;
+                setServerSearch({
+                    key: requestKey,
+                    status,
                     hits: new Map(hits),
                 });
-                if (data.complete || !data.continueBefore) return;
-                before = data.continueBefore;
+            };
+            try {
+                for (;;) {
+                    const response = await fetchItemSearch(
+                        searchClient,
+                        params,
+                        controller.signal,
+                    );
+                    if (!response.ok) throw new Error();
+                    const data: ItemSearchResult = await response.json();
+                    controller.signal.throwIfAborted();
+                    for (const hit of data.hits) hits.set(hit.id, hit.matches);
+                    if (data.complete) {
+                        publish("complete");
+                        return;
+                    }
+                    if (
+                        !data.continueBefore ||
+                        data.continueBefore === params.get("before")
+                    ) {
+                        publish("incomplete");
+                        return;
+                    }
+                    params.set("before", data.continueBefore);
+                    publish("pending");
+                }
+            } catch {
+                publish("error");
             }
         }, 300);
         return () => {
             clearTimeout(timer);
             controller.abort();
         };
-    }, [query, searchScopeKey, searchView]);
+    }, [
+        requestKey,
+        searchScopeKey,
+        searchQuery,
+        searchViewKey,
+        folderItemParams,
+    ]);
     // Only the recordings a Learn review waits on.
     const [needsReviewOnly, setNeedsReviewOnly] = useState(false);
     const reviewCount = useMemo(
@@ -318,31 +355,14 @@ export function RecordingList({
             needsReviewOnly && reviewCount > 0
                 ? ofKind.filter((r) => r.needsReview)
                 : ofKind;
-        const found =
-            serverHits &&
-            serverHits.query.toLowerCase() === q &&
-            serverHits.scopeKey === searchScopeKey
-                ? serverHits.hits
-                : null;
         const base = q
             ? pool.filter((r) => {
-                  if (found?.has(r.id)) return true;
-                  if (
-                      searchScopes.has("title") &&
-                      r.filename.toLowerCase().includes(q)
-                  ) {
-                      return true;
-                  }
-                  if (
-                      searchScopes.has("content") &&
-                      r.mail?.from?.toLowerCase().includes(q)
-                  ) {
-                      return true;
-                  }
-                  if (!searchScopes.has("content")) return false;
-                  const t = transcriptions.get(r.id);
-                  return [t?.readText, t?.text].some(
-                      (text) => !!text && text.toLowerCase().includes(q),
+                  const matches = searchHits?.get(r.id);
+                  return (
+                      (matches &&
+                          Object.hasOwn(matches, r.view ?? "private")) ||
+                      (searchScopes.has("title") &&
+                          r.filename.toLowerCase().includes(q))
                   );
               })
             : pool;
@@ -382,14 +402,12 @@ export function RecordingList({
         return sorted;
     }, [
         recordings,
-        transcriptions,
         query,
-        serverHits,
+        searchHits,
         sortOrder,
         needsReviewOnly,
         reviewCount,
         kindShown,
-        searchScopeKey,
         searchScopes,
         collator,
     ]);
@@ -504,7 +522,6 @@ export function RecordingList({
     useEffect(() => {
         if (resetToRecentKey === 0) return;
         setQuery("");
-        setServerHits(null);
         setSortOrder("newest");
         setKindFilter("all");
         setSearchScopes(new Set(["title", "content", "summary"]));
@@ -600,21 +617,18 @@ export function RecordingList({
         [entries, currentMeetingId, currentRecording, selectEntry],
     );
 
-    const snippetFor = (recording: Recording): string | null => {
-        const q = query.trim();
-        if (!q) return null;
-        const hit =
-            serverHits?.query === q && serverHits.scopeKey === searchScopeKey
-                ? serverHits.hits.get(recording.id)
-                : null;
-        if (hit) return hit;
-        if (!searchScopes.has("content")) return null;
-        const transcript = transcriptions.get(recording.id);
-        return (
-            searchHitSnippet(transcript?.readText, q) ??
-            searchHitSnippet(transcript?.text, q)
+    let searchMessage = null;
+    if (searchQuery.length === 1 && searchScopes.has("content")) {
+        searchMessage = i18n("Enter at least 2 characters to search content.");
+    } else if (searchStatus === "pending") {
+        searchMessage = i18n("Searching…");
+    } else if (searchStatus === "error") {
+        searchMessage = i18n("Could not search. Try again.");
+    } else if (searchStatus === "incomplete") {
+        searchMessage = i18n(
+            "More results may be available. Refine your search.",
         );
-    };
+    }
 
     const rowPadding = "px-4 py-3";
 
@@ -648,6 +662,11 @@ export function RecordingList({
                     searchScopes={searchScopes}
                     onSearchScopesChange={setSearchScopes}
                 />
+                {searchMessage && (
+                    <output className="block px-4 py-2 text-xs text-muted-foreground">
+                        {searchMessage}
+                    </output>
+                )}
             </div>
             <CardContent
                 ref={scrollRef}
@@ -724,7 +743,11 @@ export function RecordingList({
                                             inFlight={inFlightActions.get(
                                                 recording.id,
                                             )}
-                                            snippet={snippetFor(recording)}
+                                            snippet={
+                                                searchHits?.get(recording.id)?.[
+                                                    recording.view ?? "private"
+                                                ] ?? null
+                                            }
                                             firstFolder={firstFolders.get(
                                                 recording.id,
                                             )}
@@ -760,7 +783,8 @@ export function RecordingList({
                         </div>
                     ))}
 
-                    {filtered.length === 0 &&
+                    {!searchMessage &&
+                        filtered.length === 0 &&
                         visibleMeetings.length === 0 &&
                         pendingUploads.length === 0 && (
                             <div className="flex flex-col items-center justify-center py-10 text-center">

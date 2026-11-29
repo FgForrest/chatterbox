@@ -31,6 +31,8 @@ export interface ScanOptions<Item, Result> {
     signal?: AbortSignal;
     /** Stop at a bound before loading another batch, without probing for exhaustion. */
     stopBeforeBatch?: boolean;
+    /** If the deadline passes during a batch, visit its remaining items within the count bounds. */
+    finishBatchAfterDeadline?: boolean;
 }
 
 /**
@@ -46,35 +48,27 @@ export async function boundedScan<Item, Result>(
     let scanned = 0;
     let before = options.before;
     const late = () => Date.now() - started >= options.deadlineMs;
-    const stopped = () =>
-        scanned >= options.limit ||
-        results.length >= options.maxResults ||
-        late();
+    const atCountLimit = () =>
+        scanned >= options.limit || results.length >= options.maxResults;
+    const incomplete = (): ScanOutcome<Result> => ({
+        results,
+        scanned,
+        complete: false,
+        continueBefore: before,
+    });
     for (;;) {
         options.signal?.throwIfAborted();
-        if (options.stopBeforeBatch ? stopped() : late()) {
-            return {
-                results,
-                scanned,
-                complete: false,
-                continueBefore: before,
-            };
-        }
+        if (late() || (options.stopBeforeBatch && atCountLimit()))
+            return incomplete();
         const batch = await options.batches(before);
+        options.signal?.throwIfAborted();
         if (batch.length === 0) {
             return { results, scanned, complete: true, continueBefore: null };
         }
-        options.signal?.throwIfAborted();
         for (const item of batch) {
             options.signal?.throwIfAborted();
-            if (stopped()) {
-                return {
-                    results,
-                    scanned,
-                    complete: false,
-                    continueBefore: before,
-                };
-            }
+            if (atCountLimit() || (!options.finishBatchAfterDeadline && late()))
+                return incomplete();
             const hit = await options.visit(item);
             scanned++;
             before = options.stampOf(item);

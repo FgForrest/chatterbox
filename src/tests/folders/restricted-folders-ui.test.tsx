@@ -1479,7 +1479,6 @@ it("passes authorized folder metadata to agenda rows", () => {
                 }),
             ]}
             onSelectMeeting={vi.fn()}
-            transcriptions={new Map()}
             currentRecording={null}
             pendingUploads={[]}
             inFlightActions={new Map()}

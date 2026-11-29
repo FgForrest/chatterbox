@@ -28,7 +28,9 @@ import { wordsAt } from "@/lib/knowledge/correction-anchors";
 import {
     type Correction,
     type CorrectionLibrary,
+    decodeLibraryCorrection,
     listCorrections,
+    listLibraryCorrectionRows,
     listLibraryCorrections,
 } from "@/lib/knowledge/corrections";
 import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
@@ -39,7 +41,9 @@ import {
     type OverlayCorrection,
     renderTurnsForLlm,
 } from "@/lib/learn/render";
+import { getOrgUserId } from "@/lib/org/config";
 import { isRecordingShared } from "@/lib/sharing/shared";
+import type { RecordingView } from "@/lib/sharing/view";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
@@ -240,39 +244,13 @@ export async function correctionOverlay(
                       item.name,
                   ]),
               )
-            : new Map(
-                  (
-                      await Promise.all([
-                          executor
-                              .select({
-                                  id: people.id,
-                                  name: people.displayName,
-                              })
-                              .from(people)
-                              .where(
-                                  and(
-                                      inArray(people.userId, scopes),
-                                      inArray(people.id, targetIds),
-                                      isNull(people.mergedIntoId),
-                                  ),
-                              ),
-                          executor
-                              .select({
-                                  id: knowledgeEntities.id,
-                                  name: knowledgeEntities.name,
-                              })
-                              .from(knowledgeEntities)
-                              .where(
-                                  and(
-                                      inArray(knowledgeEntities.userId, scopes),
-                                      inArray(knowledgeEntities.id, targetIds),
-                                      isNull(knowledgeEntities.mergedIntoId),
-                                  ),
-                              ),
-                      ])
-                  )
-                      .flat()
-                      .map((row) => [row.id, decryptText(row.name)]),
+            : decodeOverlayNames(
+                  await loadOverlayNameRows(
+                      scopes,
+                      targetIds,
+                      targetIds,
+                      executor,
+                  ),
               );
     const overlay = confirmedOverlay(confirmed, names);
     for (const item of ticked) {
@@ -305,31 +283,34 @@ export async function correctionOverlay(
     return overlay;
 }
 
-/** Confirmed corrections as an overlay, each meaning its target's name. */
+function toOverlayCorrection(
+    correction: Correction,
+    names: ReadonlyMap<string, string> | undefined,
+): OverlayCorrection | null {
+    const meaning =
+        names?.get(
+            correction.targetPersonId ?? correction.targetEntityId ?? "",
+        ) ?? correction.replacement;
+    if (meaning == null) return null;
+    return {
+        id: correction.id,
+        turnIndex: correction.turnIndex,
+        charStart: correction.charStart,
+        charEnd: correction.charEnd,
+        heard: correction.heard,
+        kind: correction.kind,
+        replacement: correction.replacement,
+        meaning,
+    };
+}
+
 function confirmedOverlay(
     confirmed: readonly Correction[],
     names: ReadonlyMap<string, string>,
 ): OverlayCorrection[] {
-    const overlay: OverlayCorrection[] = [];
-    for (const correction of confirmed) {
-        // Carried, so what shows it can undo it.
-        const meaning =
-            names.get(
-                correction.targetPersonId ?? correction.targetEntityId ?? "",
-            ) ?? correction.replacement;
-        if (meaning === null || meaning === undefined) continue;
-        overlay.push({
-            id: correction.id,
-            turnIndex: correction.turnIndex,
-            charStart: correction.charStart,
-            charEnd: correction.charEnd,
-            heard: correction.heard,
-            kind: correction.kind,
-            replacement: correction.replacement,
-            meaning,
-        });
-    }
-    return overlay;
+    return confirmed.flatMap(
+        (correction) => toOverlayCorrection(correction, names) ?? [],
+    );
 }
 
 /**
@@ -343,33 +324,158 @@ export async function confirmedOverlays(
     library: CorrectionLibrary,
 ): Promise<Map<string, OverlayCorrection[]>> {
     const corrections = await listLibraryCorrections(library);
-    const orgUserId = await sharingOrgUserId();
+    if (corrections.size === 0) return new Map();
+    const orgUserId = await getOrgUserId();
     const ownerUserId =
         "ownerUserId" in library ? library.ownerUserId : (orgUserId ?? "");
-    const namesOf = new Map<boolean, Promise<Map<string, string>>>();
-    const names = (shared: boolean) => {
-        let held = namesOf.get(shared);
-        if (!held) {
-            held = knowledgeView({
+    const namesBySharing = new Map<boolean, Map<string, string>>();
+    const overlays = new Map<string, OverlayCorrection[]>();
+    for (const [transcriptionId, entry] of corrections) {
+        const { shared } = entry;
+        let names = namesBySharing.get(shared);
+        if (!names) {
+            const view = await knowledgeView({
                 kind: "recording",
                 ownerUserId,
                 shared,
-            }).then(
-                (view) =>
-                    new Map(view.items.map((item) => [item.id, item.name])),
-            );
-            namesOf.set(shared, held);
+            });
+            names = new Map(view.items.map((item) => [item.id, item.name]));
+            namesBySharing.set(shared, names);
         }
-        return held;
-    };
-    const overlays = new Map<string, OverlayCorrection[]>();
-    for (const [transcriptionId, held] of corrections) {
         overlays.set(
             transcriptionId,
-            confirmedOverlay(held.corrections, await names(held.shared)),
+            confirmedOverlay(entry.corrections, names),
         );
     }
     return overlays;
+}
+
+async function loadOverlayNameRows(
+    scopes: string[],
+    personIds: readonly string[],
+    entityIds: readonly string[],
+    executor: Pick<typeof db, "select">,
+) {
+    const [persons, entities] = await Promise.all([
+        personIds.length > 0
+            ? executor
+                  .select({ id: people.id, name: people.displayName })
+                  .from(people)
+                  .where(
+                      and(
+                          inArray(people.userId, scopes),
+                          inArray(people.id, personIds),
+                          isNull(people.mergedIntoId),
+                      ),
+                  )
+            : [],
+        entityIds.length > 0
+            ? executor
+                  .select({
+                      id: knowledgeEntities.id,
+                      name: knowledgeEntities.name,
+                  })
+                  .from(knowledgeEntities)
+                  .where(
+                      and(
+                          inArray(knowledgeEntities.userId, scopes),
+                          inArray(knowledgeEntities.id, entityIds),
+                          isNull(knowledgeEntities.mergedIntoId),
+                      ),
+                  )
+            : [],
+    ]);
+    return [...persons, ...entities];
+}
+
+function decodeOverlayNames(
+    rows: readonly { id: string; name: string }[],
+): Map<string, string> {
+    return new Map(rows.map((row) => [row.id, decryptText(row.name)]));
+}
+
+/** Read encrypted confirmed overlays for already authorized transcript IDs. */
+export async function loadSearchOverlayRows({
+    viewerUserId,
+    view,
+    transcriptIds,
+    signal,
+    executor,
+}: {
+    viewerUserId: string;
+    view: Extract<RecordingView, "private" | "org">;
+    transcriptIds: readonly string[];
+    signal?: AbortSignal;
+    executor: Pick<typeof db, "select">;
+}) {
+    const library =
+        view === "org"
+            ? ({ organization: true } as const)
+            : { ownerUserId: viewerUserId };
+    const corrections = await listLibraryCorrectionRows(
+        library,
+        transcriptIds,
+        executor,
+    );
+    signal?.throwIfAborted();
+    const names = new Map<boolean, { id: string; name: string }[]>();
+    if (corrections.length > 0) {
+        const orgUserId = await getOrgUserId(executor);
+        for (const shared of new Set(corrections.map((row) => row.shared))) {
+            signal?.throwIfAborted();
+            const targets = corrections.filter((row) => row.shared === shared);
+            names.set(
+                shared,
+                await loadOverlayNameRows(
+                    readableScopes(
+                        {
+                            kind: "recording",
+                            ownerUserId:
+                                view === "org"
+                                    ? (orgUserId ?? "")
+                                    : viewerUserId,
+                            shared,
+                        },
+                        orgUserId,
+                    ),
+                    [
+                        ...new Set(
+                            targets.flatMap((row) => row.targetPersonId ?? []),
+                        ),
+                    ],
+                    [
+                        ...new Set(
+                            targets.flatMap((row) => row.targetEntityId ?? []),
+                        ),
+                    ],
+                    executor,
+                ),
+            );
+        }
+    }
+    return { view, corrections, names };
+}
+
+/** Decode the already authorized overlay rows without borrowing a connection. */
+export function decodeSearchOverlays({
+    corrections,
+    names,
+}: Awaited<ReturnType<typeof loadSearchOverlayRows>>) {
+    const decodedNames = new Map(
+        [...names].map(([shared, rows]) => [shared, decodeOverlayNames(rows)]),
+    );
+    const byTranscript = new Map<string, OverlayCorrection[]>();
+    for (const { transcriptionId, shared, ...row } of corrections) {
+        const correction = toOverlayCorrection(
+            decodeLibraryCorrection(row),
+            decodedNames.get(shared),
+        );
+        if (!correction) continue;
+        const held = byTranscript.get(transcriptionId) ?? [];
+        held.push(correction);
+        byTranscript.set(transcriptionId, held);
+    }
+    return byTranscript;
 }
 
 /**

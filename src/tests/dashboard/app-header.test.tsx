@@ -173,6 +173,7 @@ const hits: AppSearchResults = {
         {
             id: "audio",
             title: "Alpha recording",
+            view: "private",
             snippet: "A transcript",
             href: "/dashboard?recording=audio",
         },
@@ -398,12 +399,18 @@ describe.each(pages)("shared header on $pathname", ({
                 .getByRole("button", { name: pill })
                 .getAttribute("aria-pressed"),
         ).toBe("true");
-        await waitFor(() =>
-            expect(fetch).toHaveBeenCalledWith(
-                `/api/app-search?scope=${scope}&q=`,
-                expect.objectContaining({ signal: expect.any(AbortSignal) }),
-            ),
-        );
+        if (scope !== "chatter") {
+            await waitFor(() =>
+                expect(fetch).toHaveBeenCalledWith(
+                    `/api/app-search?scope=${scope}&q=`,
+                    expect.objectContaining({
+                        signal: expect.any(AbortSignal),
+                    }),
+                ),
+            );
+        } else {
+            expect(fetch).not.toHaveBeenCalled();
+        }
         const input = screen.getByRole("combobox");
         fireEvent.keyDown(input, { key: "Tab" });
         expect(
@@ -447,7 +454,60 @@ describe.each(pages)("shared header on $pathname", ({
 });
 
 describe("palette results and request lifetime", () => {
-    it("keeps a deep transcript match in the local recording row with its quick action", async () => {
+    it("fuzzy-matches a recording title locally and retries its latest 499", async () => {
+        const canceled = Promise.withResolvers<Response>();
+        vi.mocked(fetch)
+            .mockImplementationOnce(() => canceled.promise)
+            .mockResolvedValueOnce(Response.json(empty));
+        render(
+            <CommandPalette
+                open
+                onOpenChange={vi.fn()}
+                currentTheme="system"
+                dateTimeFormat="relative"
+                recordings={[
+                    {
+                        id: "schedule",
+                        filename: "Scheduling conference",
+                        startTime: "2026-10-19T12:00:00Z",
+                        duration: 1000,
+                        filesize: 1000,
+                        deviceSn: "uploaded",
+                    },
+                ]}
+                onSetTheme={vi.fn()}
+                onSync={vi.fn()}
+                onUpload={vi.fn()}
+                onOpenSettings={vi.fn()}
+                onOpenShortcuts={vi.fn()}
+            />,
+        );
+        fireEvent.change(screen.getByRole("combobox"), {
+            target: { value: "schd" },
+        });
+        expect(screen.getByText("Scheduling conference")).toBeTruthy();
+        await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+        await act(async () =>
+            canceled.resolve(new Response(null, { status: 499 })),
+        );
+        expect(fetch).toHaveBeenCalledTimes(2);
+        const retries = vi
+            .mocked(fetch)
+            .mock.calls.map(
+                ([url]) =>
+                    new URL(String(url), "http://localhost").searchParams,
+            );
+        expect(retries[0].get("searchKey")).toBe(retries[1].get("searchKey"));
+        expect(retries.map((params) => params.get("searchSequence"))).toEqual([
+            "1",
+            "2",
+        ]);
+        expect(screen.queryByText("Searching…")).toBeNull();
+        expect(screen.queryByText("Could not search. Try again.")).toBeNull();
+        expect(screen.getByText("Scheduling conference")).toBeTruthy();
+    });
+
+    it("shows the server snippet and preserves the recording shortcuts", async () => {
         vi.mocked(fetch).mockImplementation(
             async () =>
                 new Response(
@@ -480,7 +540,7 @@ describe("palette results and request lifetime", () => {
                         deviceSn: "uploaded",
                     },
                 ]}
-                onSelectRecording={select}
+                onOpenSearchHit={select}
                 onTranscribeRecording={transcribe}
                 onSetTheme={vi.fn()}
                 onSync={vi.fn()}
@@ -505,9 +565,72 @@ describe("palette results and request lifetime", () => {
         fireEvent.keyDown(input, { key: "Enter" });
         await waitFor(() =>
             expect(select).toHaveBeenCalledWith(
-                expect.objectContaining({ id: "audio" }),
+                expect.objectContaining({ id: "audio", view: "private" }),
             ),
         );
+    });
+
+    it("keeps a snippet across equivalent refreshes and drops it on content or visibility changes", async () => {
+        vi.mocked(fetch)
+            .mockResolvedValueOnce(
+                Response.json({
+                    ...empty,
+                    chatter: [
+                        { ...hits.chatter[0], snippet: "original excerpt" },
+                    ],
+                }),
+            )
+            .mockResolvedValueOnce(
+                Response.json({
+                    ...empty,
+                    chatter: [
+                        { ...hits.chatter[0], snippet: "updated excerpt" },
+                    ],
+                }),
+            )
+            .mockResolvedValueOnce(Response.json(empty));
+        const recording = {
+            id: "audio",
+            filename: "Weekly recording",
+            startTime: "2026-10-19T12:00:00Z",
+            duration: 1000,
+            filesize: 1000,
+            deviceSn: "uploaded",
+            view: "org" as const,
+            searchContentVersion: "initial",
+        };
+        const palette = (organizationRecordings: (typeof recording)[]) => (
+            <CommandPalette
+                open
+                onOpenChange={vi.fn()}
+                currentTheme="system"
+                dateTimeFormat="relative"
+                organizationRecordings={organizationRecordings}
+                onSetTheme={vi.fn()}
+                onSync={vi.fn()}
+                onUpload={vi.fn()}
+                onOpenSettings={vi.fn()}
+                onOpenShortcuts={vi.fn()}
+            />
+        );
+        const { rerender } = render(palette([recording]));
+        fireEvent.change(screen.getByRole("combobox"), {
+            target: { value: "needle" },
+        });
+        expect(await screen.findByText("original excerpt")).toBeTruthy();
+
+        rerender(palette([{ ...recording }]));
+        expect(screen.getByText("original excerpt")).toBeTruthy();
+        expect(fetch).toHaveBeenCalledOnce();
+
+        rerender(palette([{ ...recording, searchContentVersion: "cut" }]));
+        expect(screen.queryByText("original excerpt")).toBeNull();
+        expect(await screen.findByText("updated excerpt")).toBeTruthy();
+
+        rerender(palette([]));
+        expect(screen.queryByText("updated excerpt")).toBeNull();
+        expect(await screen.findByText("No matches.")).toBeTruthy();
+        expect(fetch).toHaveBeenCalledTimes(3);
     });
 
     it.each(pages)("selects the first $scope match with Enter", async ({
@@ -600,20 +723,34 @@ describe("palette results and request lifetime", () => {
                     }),
                 ),
         );
-        renderPage("/almanac");
+        renderPage("/dashboard");
         openPalette();
         const input = screen.getByRole("combobox");
         fireEvent.change(input, { target: { value: "a" } });
         fireEvent.change(input, { target: { value: "alpha" } });
         await waitFor(() => expect(requests).toHaveLength(1));
-        expect(requests[0]?.url).toBe("/api/app-search?scope=almanac&q=alpha");
+        const first = new URL(requests[0]?.url ?? "", "http://localhost");
+        expect(first.pathname).toBe("/api/items/search");
+        expect(first.searchParams.get("mode")).toBe("palette");
+        expect(first.searchParams.get("q")).toBe("alpha");
+        const searchKey = first.searchParams.get("searchKey");
+        expect(searchKey).toBeTruthy();
         fireEvent.change(input, { target: { value: "beta" } });
         expect(requests[0]?.signal.aborted).toBe(true);
         await waitFor(() => expect(requests).toHaveLength(2));
+        expect(
+            new URL(
+                requests[1]?.url ?? "",
+                "http://localhost",
+            ).searchParams.get("searchKey"),
+        ).toBe(searchKey);
         await act(async () => {
             requests[1]?.resolve(
                 new Response(
-                    JSON.stringify({ ...empty, almanac: [hits.almanac[1]] }),
+                    JSON.stringify({
+                        ...empty,
+                        chatter: [{ ...hits.chatter[0], title: "Beta" }],
+                    }),
                 ),
             );
         });
@@ -621,7 +758,10 @@ describe("palette results and request lifetime", () => {
         await act(async () => {
             requests[0]?.resolve(
                 new Response(
-                    JSON.stringify({ ...empty, almanac: [hits.almanac[0]] }),
+                    JSON.stringify({
+                        ...empty,
+                        chatter: [{ ...hits.chatter[0], title: "Alpha" }],
+                    }),
                 ),
             );
         });
@@ -629,12 +769,24 @@ describe("palette results and request lifetime", () => {
         fireEvent.keyDown(input, { key: "Escape" });
         expect(requests[1]?.signal.aborted).toBe(true);
     });
-    it("groups Everywhere results by section and shows vocabulary, dates and sources", async () => {
-        vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(hits)));
+    it("requests both Everywhere branches and keeps their result sections", async () => {
+        vi.mocked(fetch).mockImplementation(async () => Response.json(hits));
         renderPage("/tasks");
         openPalette();
-        fireEvent.keyDown(screen.getByRole("combobox"), { key: "Tab" });
+        const input = screen.getByRole("combobox");
+        fireEvent.keyDown(input, { key: "Tab" });
+        fireEvent.change(input, { target: { value: "alpha" } });
         expect(await screen.findByText("Almanac · Things")).toBeTruthy();
+        expect(fetch).toHaveBeenCalledWith(
+            expect.stringMatching(
+                /^\/api\/items\/search\?mode=palette&q=alpha&searchKey=/,
+            ),
+            expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
+        expect(fetch).toHaveBeenCalledWith(
+            "/api/app-search?scope=almanac-tasks&q=alpha",
+            expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
         expect(
             screen.getByText("Product or system · Description"),
         ).toBeTruthy();
@@ -692,13 +844,16 @@ describe("shared settings and mobile badges", () => {
         expect(status?.textContent).toBe("Search scope: Everywhere");
     });
     it("does not request a one-character search", async () => {
-        renderPage("/almanac");
+        renderPage("/dashboard");
         openPalette();
         fireEvent.change(screen.getByRole("combobox"), {
             target: { value: "a" },
         });
         await new Promise((resolve) => setTimeout(resolve, 220));
         expect(fetch).not.toHaveBeenCalled();
+        expect(
+            screen.getByText("Enter at least 2 characters to search content."),
+        ).toBeTruthy();
         expect(screen.queryByText("Could not search. Try again.")).toBeNull();
     });
     it.each([
@@ -726,6 +881,9 @@ describe("shared settings and mobile badges", () => {
                 onOpenShortcuts={vi.fn()}
             />,
         );
+        fireEvent.change(screen.getByRole("combobox"), {
+            target: { value: "alpha" },
+        });
         fireEvent.click(await screen.findByText("Alpha recording"));
         await waitFor(() =>
             expect(openHit).toHaveBeenCalledWith(hits.chatter[0]),

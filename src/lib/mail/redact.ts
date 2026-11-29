@@ -10,14 +10,10 @@ function addressPattern(domain: string): RegExp {
     return new RegExp(`([a-z0-9][a-z0-9.+-]*)@${escapeRegExp(domain)}`, "gi");
 }
 
-/**
- * A secret address with its token hidden, as long as it was
- * (`jan.••••••••••@klepna.example`), so places in a text stay where they
- * were.
- */
 function masked(localPart: string, domain: string): string {
     const dot = localPart.lastIndexOf(".");
     const kept = dot > 0 ? localPart.slice(0, dot + 1) : "";
+    // The mask must preserve offsets in the original text.
     return `${kept}${"•".repeat(localPart.length - kept.length)}@${domain}`;
 }
 
@@ -28,24 +24,30 @@ function masked(localPart: string, domain: string): string {
  */
 export async function secretAddressMasker(
     texts: readonly string[],
+    signal?: AbortSignal,
 ): Promise<(text: string) => string> {
+    signal?.throwIfAborted();
     const domain = env.MAIL_DOMAIN;
     if (!domain) return (text) => text;
+    const pattern = addressPattern(domain);
     const localParts = new Set<string>();
     for (const text of texts) {
-        for (const match of text.matchAll(addressPattern(domain))) {
+        signal?.throwIfAborted();
+        for (const match of text.matchAll(pattern)) {
             if (match[1]) localParts.add(match[1].toLowerCase());
         }
     }
     const secrets = new Set<string>();
     for (const localPart of localParts) {
+        signal?.throwIfAborted();
         if ((await resolveLocalPart(localPart))?.kind === "secret") {
             secrets.add(localPart);
         }
     }
+    signal?.throwIfAborted();
     if (secrets.size === 0) return (text) => text;
     return (text) =>
-        text.replace(addressPattern(domain), (whole, localPart: string) =>
+        text.replace(pattern, (whole, localPart: string) =>
             secrets.has(localPart.toLowerCase())
                 ? masked(localPart, domain)
                 : whole,

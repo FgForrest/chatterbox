@@ -48,7 +48,6 @@ describe("RecordingList upload reset", () => {
     it("clears a search that hides the completed upload", () => {
         const props = {
             recordings: [uploaded],
-            transcriptions: new Map(),
             currentRecording: uploaded,
             pendingUploads: [],
             inFlightActions: new Map<string, "transcribing" | "summarizing">(),

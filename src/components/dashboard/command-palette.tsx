@@ -8,14 +8,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale } from "use-intl/react";
 import {
     ActionsGroup,
+    canTranscribeRecent,
+    chatterPaletteValue,
     Kbd,
     PaletteFooter,
     RECORDING_CAP,
     RecordingsGroup,
-    recordingPaletteValue,
     ThemeGroup,
 } from "@/components/dashboard/command-palette-parts";
 import { PaletteSearchResults } from "@/components/dashboard/palette-search-results";
+import type { MeetingRowData } from "@/components/meetings/types";
 import { SharedFolderIcon } from "@/components/sharing/shared-folder-icon";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -28,25 +30,26 @@ import {
 } from "@/lib/folders/navigation";
 import type { DateTimeFormat } from "@/lib/format-date";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
-import type {
-    AppSearchResults,
-    AppSearchScope,
-    ChatterSearchHit,
-    PageSearchScope,
+import {
+    fetchItemSearch,
+    type SearchClient,
+    searchItemsVersion,
+} from "@/lib/search/client-search";
+import {
+    type AppSearchResults,
+    type AppSearchScope,
+    CHATTER_SEARCH_LIMIT,
+    type ChatterSearchHit,
+    type PageSearchScope,
 } from "@/lib/search/types";
+import { withRecordingView } from "@/lib/sharing/view";
 import { cn } from "@/lib/utils";
 import type { RecordingFolder } from "@/types/folder";
 import type { Recording } from "@/types/recording";
 import "@/components/dashboard/command-palette.css";
 
-interface TranscriptionData {
-    text?: string;
-    readText?: string;
-    language?: string;
-}
-
 const EMPTY_RECORDINGS: Recording[] = [];
-const EMPTY_TRANSCRIPTIONS = new Map<string, TranscriptionData>();
+const EMPTY_MEETINGS: MeetingRowData[] = [];
 const EMPTY_ACTIONS = new Map<string, "transcribing" | "summarizing">();
 const EMPTY_RESULTS: AppSearchResults = {
     chatter: [],
@@ -64,7 +67,8 @@ interface CommandPaletteProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     recordings?: Recording[];
-    transcriptions?: Map<string, TranscriptionData>;
+    organizationRecordings?: Recording[];
+    meetings?: MeetingRowData[];
     currentRecording?: Recording | null;
     inFlightActions?: Map<string, "transcribing" | "summarizing">;
     currentTheme: "light" | "dark" | "system";
@@ -79,6 +83,22 @@ interface CommandPaletteProps {
     onTranscribeRecording?: (id: string) => void;
 }
 
+async function readSearchResponse<Result>(response: Response): Promise<Result> {
+    if (!response.ok) throw new Error();
+    return response.json() as Promise<Result>;
+}
+
+async function fetchPaletteSections(
+    scope: "almanac-tasks" | "almanac" | "tasks",
+    query: string,
+    signal: AbortSignal,
+): Promise<AppSearchResults> {
+    const params = new URLSearchParams({ scope, q: query });
+    return readSearchResponse(
+        await fetch(`/api/app-search?${params}`, { signal }),
+    );
+}
+
 export function CommandPalette({
     folders = [],
     folderEntries,
@@ -87,7 +107,8 @@ export function CommandPalette({
     open,
     onOpenChange,
     recordings = EMPTY_RECORDINGS,
-    transcriptions = EMPTY_TRANSCRIPTIONS,
+    organizationRecordings = EMPTY_RECORDINGS,
+    meetings = EMPTY_MEETINGS,
     currentRecording = null,
     inFlightActions = EMPTY_ACTIONS,
     currentTheme,
@@ -108,6 +129,7 @@ export function CommandPalette({
     const { recentFolders } = useLibraryPreferences();
     const [scope, setScope] = useState<AppSearchScope>(pageScope);
     const [query, setQuery] = useState("");
+    const searchClient = useRef<SearchClient>(null);
     const indexedFolders = useMemo(
         () => folderEntries ?? matchFolders(folders, "", folderLabel, locale),
         [folderEntries, folders, folderLabel, locale],
@@ -126,93 +148,202 @@ export function CommandPalette({
     const [response, setResponse] = useState<{
         key: string;
         results: AppSearchResults;
+        failed: boolean;
     } | null>(null);
-    const [failedKey, setFailedKey] = useState<string | null>(null);
-    const requestKey = `${scope}:${query.trim()}`;
-    const results =
-        response?.key === requestKey ? response.results : EMPTY_RESULTS;
-    const loading =
-        query.trim().length !== 1 &&
-        response?.key !== requestKey &&
-        failedKey !== requestKey;
+    const searchQuery = query.trim();
+    const itemsVersion = useMemo(
+        () => searchItemsVersion([...recordings, ...organizationRecordings]),
+        [recordings, organizationRecordings],
+    );
+    const meetingsVersion = useMemo(
+        () =>
+            JSON.stringify(
+                meetings
+                    .map(({ id, meetingItemId, title, received }) =>
+                        JSON.stringify([id, meetingItemId, title, received]),
+                    )
+                    .sort(),
+            ),
+        [meetings],
+    );
     const showChatter = scope === "chatter" || scope === "all";
-    const scopeLabel =
-        pageScope === "almanac"
-            ? i18n("Almanac")
-            : pageScope === "tasks"
-              ? i18n("Tasks")
-              : i18n("Chatter");
+    const searchChatter = showChatter && searchQuery.length >= 2;
+    const requestKey = JSON.stringify([
+        scope,
+        searchQuery,
+        searchChatter ? itemsVersion : null,
+        searchChatter ? meetingsVersion : null,
+    ]);
+    const currentResponse = response?.key === requestKey ? response : null;
+    const results = currentResponse?.results ?? EMPTY_RESULTS;
+    const shortQuery = searchQuery.length === 1;
+    let otherScope: "almanac-tasks" | "almanac" | "tasks" | null = null;
+    if (!shortQuery && scope !== "chatter")
+        otherScope = scope === "all" ? "almanac-tasks" : scope;
+    const loading = Boolean(searchChatter || otherScope) && !currentResponse;
+    const failed = currentResponse?.failed ?? false;
+    let scopeLabel: string;
+    let placeholder: string;
+    switch (pageScope) {
+        case "almanac":
+            scopeLabel = i18n("Almanac");
+            placeholder = i18n("Search people, things, or terms…");
+            break;
+        case "tasks":
+            scopeLabel = i18n("Tasks");
+            placeholder = i18n("Search tasks…");
+            break;
+        default:
+            scopeLabel = i18n("Chatter");
+            placeholder = i18n("Search recordings, transcripts, or actions…");
+    }
+    if (scope === "all") placeholder = i18n("Search everywhere…");
+
     useEffect(() => {
         if (!open) return;
         setScope(pageScope);
         setQuery("");
         setActiveValue("");
         setResponse(null);
-        setFailedKey(null);
     }, [open, pageScope]);
     useEffect(() => {
-        if (!open || query.trim().length === 1) return;
+        setResponse(null);
+        if (!open || (!searchChatter && !otherScope)) return;
         const controller = new AbortController();
-        const timer = setTimeout(() => {
-            const params = new URLSearchParams({ scope, q: query.trim() });
-            void fetch(`/api/app-search?${params}`, {
-                signal: controller.signal,
-            })
-                .then((res) => {
-                    if (!res.ok) throw new Error();
-                    return res.json() as Promise<AppSearchResults>;
-                })
-                .then((data) => {
-                    if (!controller.signal.aborted)
-                        setResponse({ key: requestKey, results: data });
-                })
-                .catch(() => {
-                    if (!controller.signal.aborted) setFailedKey(requestKey);
-                });
+        const timer = setTimeout(async () => {
+            const [chatter, other] = await Promise.allSettled([
+                searchChatter
+                    ? fetchItemSearch(
+                          searchClient,
+                          new URLSearchParams({
+                              mode: "palette",
+                              q: searchQuery,
+                          }),
+                          controller.signal,
+                      ).then(
+                          readSearchResponse<
+                              Pick<AppSearchResults, "chatter" | "limited">
+                          >,
+                      )
+                    : null,
+                otherScope
+                    ? fetchPaletteSections(
+                          otherScope,
+                          searchQuery,
+                          controller.signal,
+                      )
+                    : null,
+            ]);
+            if (controller.signal.aborted) return;
+            const chatterResults =
+                chatter.status === "fulfilled" ? chatter.value : null;
+            const otherResults =
+                other.status === "fulfilled" ? other.value : null;
+            setResponse({
+                key: requestKey,
+                failed:
+                    chatter.status === "rejected" ||
+                    other.status === "rejected",
+                results: {
+                    chatter: chatterResults?.chatter ?? [],
+                    almanac: otherResults?.almanac ?? [],
+                    tasks: otherResults?.tasks ?? [],
+                    limited: Boolean(
+                        chatterResults?.limited || otherResults?.limited,
+                    ),
+                },
+            });
         }, 180);
         return () => {
             clearTimeout(timer);
             controller.abort();
         };
-    }, [open, scope, query, requestKey]);
+    }, [open, searchChatter, otherScope, searchQuery, requestKey]);
 
     const runAction = (fn: () => void) => () => {
         onOpenChange(false);
         setTimeout(fn, 0);
     };
 
-    const visibleRecordings = recordings.slice(0, RECORDING_CAP);
+    const visibleRecordings = useMemo(
+        () => recordings.slice(0, RECORDING_CAP),
+        [recordings],
+    );
 
     const [activeValue, setActiveValue] = useState("");
 
+    const localTitleMatches = useMemo(() => {
+        if (!showChatter || !searchQuery) return [];
+        return recordings
+            .flatMap((recording) => {
+                const score = defaultFilter(recording.filename, searchQuery);
+                return score > 0 ? [{ recording, score }] : [];
+            })
+            .sort((a, b) => b.score - a.score)
+            .map(({ recording }) => recording);
+    }, [showChatter, searchQuery, recordings]);
+    const { hits: chatterResults, limited: localTitlesLimited } =
+        useMemo(() => {
+            const hits = new Map(results.chatter.map((hit) => [hit.id, hit]));
+            let limited = false;
+            for (const recording of localTitleMatches) {
+                if (hits.has(recording.id)) continue;
+                if (hits.size >= CHATTER_SEARCH_LIMIT) {
+                    limited = true;
+                    break;
+                }
+                const view = recording.view ?? "private";
+                hits.set(recording.id, {
+                    id: recording.id,
+                    title: recording.filename,
+                    snippet: null,
+                    view,
+                    href: withRecordingView(
+                        `/dashboard?recording=${encodeURIComponent(recording.id)}`,
+                        view,
+                    ),
+                });
+            }
+            return { hits: [...hits.values()], limited };
+        }, [localTitleMatches, results.chatter]);
+
+    let searchMessage = null;
+    if (shortQuery) {
+        searchMessage = i18n("Enter at least 2 characters to search content.");
+    } else if (loading) {
+        searchMessage = i18n("Searching…");
+    } else if (failed) {
+        searchMessage = i18n("Could not search. Try again.");
+    } else if (results.limited || localTitlesLimited) {
+        searchMessage = i18n(
+            "More results may be available. Refine your search.",
+        );
+    }
+
     const transcribeTargets = useMemo(() => {
-        const map = new Map<string, string>();
-        for (const r of visibleRecordings) {
-            if (r.hasTranscript) continue;
-            if (inFlightActions.get(r.id) === "transcribing") continue;
-            const value = recordingPaletteValue(
-                r,
-                transcriptions.get(r.id),
-                results.chatter.some((hit) => hit.id === r.id)
-                    ? query
-                    : undefined,
-            );
-            map.set(value, r.id);
+        const hits = new Set(
+            chatterResults.map((hit) => chatterPaletteValue(hit.id, hit.view)),
+        );
+        const targets = new Map<string, string>();
+        const candidates = searchQuery ? recordings : visibleRecordings;
+        for (const recording of candidates) {
+            if (
+                !canTranscribeRecent(recording) ||
+                inFlightActions.has(recording.id)
+            )
+                continue;
+            const value = chatterPaletteValue(recording.id, recording.view);
+            if (!searchQuery || hits.has(value))
+                targets.set(value, recording.id);
         }
-        return map;
+        return targets;
     }, [
+        recordings,
         visibleRecordings,
         inFlightActions,
-        transcriptions,
-        results.chatter,
-        query,
+        chatterResults,
+        searchQuery,
     ]);
-
-    const transcribeTargetsRef = useRef(transcribeTargets);
-    transcribeTargetsRef.current = transcribeTargets;
-    const onTranscribeRef = useRef(onTranscribeRecording);
-    onTranscribeRef.current = onTranscribeRecording;
-
     const handleKeyDownCapture = (e: React.KeyboardEvent<HTMLDivElement>) => {
         if (e.key === "Tab") {
             e.preventDefault();
@@ -222,11 +353,11 @@ export function CommandPalette({
         }
         if (!showChatter) return;
         if (e.key !== "Enter" || (!e.metaKey && !e.ctrlKey)) return;
-        const id = transcribeTargetsRef.current.get(activeValue);
+        const id = transcribeTargets.get(activeValue);
         if (!id) return;
         e.preventDefault();
         e.stopPropagation();
-        onTranscribeRef.current(id);
+        onTranscribeRecording(id);
     };
 
     return (
@@ -263,17 +394,7 @@ export function CommandPalette({
                             onValueChange={setQuery}
                             maxLength={200}
                             aria-label={i18n("Search")}
-                            placeholder={
-                                scope === "all"
-                                    ? i18n("Search everywhere…")
-                                    : pageScope === "almanac"
-                                      ? i18n("Search people, things, or terms…")
-                                      : pageScope === "tasks"
-                                        ? i18n("Search tasks…")
-                                        : i18n(
-                                              "Search recordings, transcripts, or actions…",
-                                          )
-                            }
+                            placeholder={placeholder}
                         >
                             <input type="search" />
                         </Command.Input>
@@ -319,26 +440,21 @@ export function CommandPalette({
                     </fieldset>
                     <Command.List className="max-h-[60vh] overflow-y-auto p-2">
                         <output className="px-3 text-xs text-muted-foreground">
-                            {loading
-                                ? i18n("Searching…")
-                                : failedKey === requestKey
-                                  ? i18n("Could not search. Try again.")
-                                  : results.limited
-                                    ? i18n(
-                                          "More results may be available. Refine your search.",
-                                      )
-                                    : null}
+                            {searchMessage}
                         </output>
-                        {!loading && (
-                            <Command.Empty>
-                                {i18n("No matches.")}{" "}
-                                <div className="cmd-empty-hint">
-                                    {i18n(
-                                        "Try searching by something you talked about.",
-                                    )}
-                                </div>
-                            </Command.Empty>
-                        )}
+                        {!loading &&
+                            !shortQuery &&
+                            !failed &&
+                            !results.limited && (
+                                <Command.Empty>
+                                    {i18n("No matches.")}{" "}
+                                    <div className="cmd-empty-hint">
+                                        {i18n(
+                                            "Try searching by something you talked about.",
+                                        )}
+                                    </div>
+                                </Command.Empty>
+                            )}
 
                         {showChatter && (
                             <>
@@ -378,28 +494,35 @@ export function CommandPalette({
                                         ))}
                                     </Command.Group>
                                 )}
-                                <RecordingsGroup
-                                    query={query}
-                                    serverMatches={
-                                        new Map(
-                                            results.chatter.map((hit) => [
-                                                hit.id,
-                                                hit.snippet,
-                                            ]),
-                                        )
-                                    }
-                                    recordings={visibleRecordings}
-                                    transcriptions={transcriptions}
-                                    currentRecording={currentRecording}
-                                    inFlightActions={inFlightActions}
-                                    dateTimeFormat={dateTimeFormat}
-                                    onSelectRecording={onSelectRecording}
-                                    onTranscribeRecording={
-                                        onTranscribeRecording
-                                    }
-                                    runAction={runAction}
-                                />
-
+                                {!searchQuery && (
+                                    <RecordingsGroup
+                                        recordings={visibleRecordings}
+                                        currentRecording={currentRecording}
+                                        inFlightActions={inFlightActions}
+                                        dateTimeFormat={dateTimeFormat}
+                                        onSelectRecording={onSelectRecording}
+                                        onTranscribeRecording={
+                                            onTranscribeRecording
+                                        }
+                                        runAction={runAction}
+                                    />
+                                )}
+                            </>
+                        )}
+                        <PaletteSearchResults
+                            results={{ ...results, chatter: chatterResults }}
+                            scope={scope}
+                            transcribeTargets={transcribeTargets}
+                            onTranscribe={onTranscribeRecording}
+                            onSelectChatter={(hit) =>
+                                runAction(() => {
+                                    if (!onOpenSearchHit?.(hit)) push(hit.href);
+                                })()
+                            }
+                            onSelect={(href) => runAction(() => push(href))()}
+                        />
+                        {showChatter && (
+                            <>
                                 <ActionsGroup
                                     onSync={onSync}
                                     onUpload={onUpload}
@@ -415,25 +538,6 @@ export function CommandPalette({
                                 />
                             </>
                         )}
-                        <PaletteSearchResults
-                            results={results}
-                            scope={scope}
-                            localRecordingIds={
-                                showChatter
-                                    ? new Set(
-                                          visibleRecordings.map(
-                                              (recording) => recording.id,
-                                          ),
-                                      )
-                                    : new Set()
-                            }
-                            onSelectChatter={(hit) =>
-                                runAction(() => {
-                                    if (!onOpenSearchHit?.(hit)) push(hit.href);
-                                })()
-                            }
-                            onSelect={(href) => runAction(() => push(href))()}
-                        />
                     </Command.List>
 
                     <PaletteFooter

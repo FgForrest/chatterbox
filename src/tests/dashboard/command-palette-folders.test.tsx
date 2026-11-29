@@ -53,6 +53,69 @@ beforeEach(() => {
         ),
     );
 });
+
+it("keeps content hits and the highest-scoring local titles when the palette fills", async () => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+            Response.json({
+                chatter: [
+                    {
+                        id: "server",
+                        title: "Project review",
+                        snippet: "Needle from a transcript",
+                        href: "/dashboard?recording=server",
+                        view: "private",
+                    },
+                ],
+                limited: false,
+            }),
+        ),
+    );
+    render(
+        <CommandPalette
+            open
+            onOpenChange={vi.fn()}
+            recordings={[
+                {
+                    id: "low-score",
+                    filename: "N-e-e-d-l-e",
+                    startTime: "2026-10-21T12:00:00Z",
+                    filesize: 1,
+                    duration: 1,
+                    deviceSn: "local",
+                },
+                ...Array.from({ length: 50 }, (_, index) => ({
+                    id: `local-${index}`,
+                    filename: `Needle local ${index}`,
+                    startTime: "2026-10-21T12:00:00Z",
+                    filesize: 1,
+                    duration: 1,
+                    deviceSn: "local",
+                })),
+            ]}
+            currentTheme="system"
+            dateTimeFormat="relative"
+            onSync={vi.fn()}
+            onUpload={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onOpenShortcuts={vi.fn()}
+            onSetTheme={vi.fn()}
+        />,
+    );
+    fireEvent.change(screen.getByRole("combobox"), {
+        target: { value: "needle" },
+    });
+
+    expect(await screen.findByText("Needle from a transcript")).toBeTruthy();
+    expect(
+        screen.getByText("More results may be available. Refine your search."),
+    ).toBeTruthy();
+    expect(
+        document.querySelectorAll('[cmdk-item][data-value^="chatter:"]'),
+    ).toHaveLength(50);
+    expect(screen.queryByText("N-e-e-d-l-e")).toBeNull();
+});
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
