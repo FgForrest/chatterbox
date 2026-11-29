@@ -306,6 +306,11 @@ interface ItemWorkflowProps extends FolderActions {
     onSummary?: () => void;
     onReviewLearn?: () => void;
     onReviewTasks?: () => void;
+    transcriptActionDisabled?: {
+        learn?: string;
+        summary?: string;
+        busy: boolean;
+    };
 }
 
 function previewProfile(
@@ -368,6 +373,7 @@ export function ItemWorkflow({
     onSummary,
     onReviewLearn,
     onReviewTasks,
+    transcriptActionDisabled,
 }: ItemWorkflowProps) {
     const i18n = useExtracted();
     const shareProblemMessage = useShareProblemMessage();
@@ -862,6 +868,21 @@ export function ItemWorkflow({
         onMoveBetweenFolders,
     };
 
+    const action = workflow?.status?.action;
+    const retryStep = workflow?.status?.params?.step;
+    let disabledReason: string | undefined;
+    if (
+        action === "learn" ||
+        action === "reviewLearn" ||
+        (action === "retry" && retryStep === "learn")
+    ) {
+        disabledReason = transcriptActionDisabled?.learn;
+    } else if (
+        action === "summarize" ||
+        (action === "retry" && retryStep === "summary")
+    ) {
+        disabledReason = transcriptActionDisabled?.summary;
+    }
     const failedLearnRunId =
         canEdit &&
         workflow?.status?.action === "retry" &&
@@ -875,6 +896,12 @@ export function ItemWorkflow({
                     workflow={workflow}
                     kind={kind}
                     onAction={handleAction}
+                    actionDisabledReason={disabledReason}
+                    actionBusy={
+                        disabledReason
+                            ? transcriptActionDisabled?.busy
+                            : undefined
+                    }
                     secondaryAction={
                         failedLearnRunId ? (
                             <Button

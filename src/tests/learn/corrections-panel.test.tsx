@@ -81,13 +81,14 @@ describe("corrections in the transcription panel", () => {
             }
             if (url.startsWith("/api/recordings/rec-1/corrections")) {
                 return Response.json({
+                    correctionScope: "private",
                     transcriptionId: "t-1",
                     revision: 0,
                     canUndo: true,
                     corrections,
                 });
             }
-            return Response.json({ speakers: [] });
+            return Response.json({ speakerScope: "private", speakers: [] });
         });
         vi.stubGlobal("fetch", fetch);
         const onTranscriptStale = vi.fn();

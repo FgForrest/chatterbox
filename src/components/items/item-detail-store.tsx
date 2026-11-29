@@ -16,6 +16,8 @@ import {
     ItemOperationQueue,
     readItemProcessing,
 } from "@/components/items/item-operation-queue";
+import type { RecordingPartLoader } from "@/components/items/recording-part-loader";
+import { useRecordingParts } from "@/components/items/use-recording-parts";
 import { onTasksChanged } from "@/components/tasks/task-api";
 import {
     ITEM_PROCESSING_REVALIDATION_MS,
@@ -26,10 +28,8 @@ import {
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import type { RecordingView } from "@/lib/sharing/view";
-import {
-    preferredTranscript,
-    TRANSCRIPT_SOURCE_ORDER,
-} from "@/lib/transcription/preferred-source";
+import { preferredTranscript } from "@/lib/transcription/preferred-source";
+import type { Recording } from "@/types/recording";
 
 type Projection = ItemProcessingPresentation;
 type ItemDetailStatus = "loading" | "ready" | "unavailable" | "error";
@@ -50,11 +50,6 @@ interface Scope {
     initialData?: Projection | null;
 }
 
-interface RenderedTranscript {
-    source: string;
-    contentVersion?: string;
-}
-
 interface ItemDetailProviderProps {
     itemId: string;
     kind: "audio" | "mail";
@@ -64,9 +59,8 @@ interface ItemDetailProviderProps {
     initialShared?: boolean;
     initialData?: Projection | null;
     operationQueue?: ItemOperationQueue;
-    transcripts?: readonly RenderedTranscript[];
-    titleVersion?: string;
-    renderedHasSummary?: boolean;
+    recording?: Recording;
+    partLoader?: RecordingPartLoader;
     refreshDashboard?: () => void;
     detailVisible?: boolean;
     children: ReactNode;
@@ -85,8 +79,8 @@ interface ItemDetail {
     transcriptSource: string | undefined;
     selectTranscript: (source: string) => void;
     revalidateTranscript: () => void;
-    pendingTranscripts: ReadonlySet<string>;
-    refresh: () => Promise<void>;
+    recordingParts: ReturnType<typeof useRecordingParts>;
+    refresh: (options?: { afterPending?: boolean }) => Promise<void>;
     enqueueOperation: ItemOperationQueue["enqueueOperation"];
     pendingFolderIds: ReadonlySet<string>;
     pendingRemovedFolderIds: ReadonlySet<string>;
@@ -98,158 +92,50 @@ interface ItemDetail {
 }
 
 const ItemDetailContext = createContext<ItemDetail | null>(null);
-const TRANSCRIPT_REFRESH_RETRY_MS = 10_000;
-
-interface RenderedPartRefresh {
-    version: string;
-    retryAt: number | null;
-}
 
 function useRenderedItemRefresh(
     itemId: string,
-    versions: Projection["versions"],
-    transcripts: readonly RenderedTranscript[] | undefined,
-    titleVersion: string | undefined,
-    renderedHasSummary: boolean | undefined,
-    projectedHasSummary: boolean | undefined,
+    projection: Projection | null,
+    recording: Recording | undefined,
+    { cutAt, reportedAudio }: ItemDetail["recordingParts"],
     refreshDashboard: (() => void) | undefined,
 ) {
-    const requested = useRef<{
-        itemId: string;
-        parts: Map<string, RenderedPartRefresh>;
-    } | null>(null);
-    const [released, setReleased] = useState<{
-        itemId: string;
-        parts: Map<string, string>;
-    } | null>(null);
-    if (released && released.itemId !== itemId) setReleased(null);
-    const serverVersions = useMemo(() => {
-        if (
-            !versions ||
-            !transcripts ||
-            titleVersion === undefined ||
-            !refreshDashboard
-        )
-            return null;
-        return new Map([
-            ...Object.entries(versions.transcripts),
-            ["title", versions.title],
-            ["summary-flag", String(projectedHasSummary)],
-        ]);
-    }, [
-        projectedHasSummary,
-        refreshDashboard,
-        titleVersion,
-        transcripts,
-        versions,
-    ]);
-    const mismatches = useMemo(() => {
-        const parts = new Set<string>();
-        if (!serverVersions || !versions || !transcripts) return parts;
-        const rendered = new Map(
-            transcripts.map(({ source, contentVersion }) => [
-                source,
-                contentVersion,
-            ]),
-        );
-        for (const source of new Set([
-            ...rendered.keys(),
-            ...Object.keys(versions.transcripts),
-        ])) {
-            if (rendered.get(source) !== versions.transcripts[source])
-                parts.add(source);
-        }
-        if (versions.title !== titleVersion) parts.add("title");
-        if (
-            renderedHasSummary !== undefined &&
-            renderedHasSummary !== projectedHasSummary
-        )
-            parts.add("summary-flag");
-        return parts;
-    }, [
-        projectedHasSummary,
-        renderedHasSummary,
-        serverVersions,
-        titleVersion,
-        transcripts,
-        versions,
-    ]);
-    const pendingTranscripts = useMemo(() => {
-        const pending = new Set<string>();
-        for (const source of mismatches) {
-            const version = versions?.transcripts[source];
-            if (
-                version !== undefined &&
-                (released?.itemId !== itemId ||
-                    released.parts.get(source) !== version)
-            )
-                pending.add(source);
-        }
-        return pending;
-    }, [itemId, mismatches, released, versions]);
-
+    const rowCut = recording ? (recording.cutAt ?? null) : undefined;
+    const mismatches = [
+        ["title", recording?.titleVersion, projection?.versions?.title],
+        ["summary", recording?.hasSummary, projection?.outputs.summary],
+        [
+            "transcript",
+            recording?.hasTranscript,
+            projection?.outputs.transcript,
+        ],
+        ["cut", rowCut, cutAt !== rowCut ? cutAt : reportedAudio?.cutAt],
+        ["audio", recording?.audioMd5, reportedAudio?.audioMd5],
+        [
+            "audioReap",
+            recording ? (recording.audioReapedAt ?? null) : undefined,
+            reportedAudio?.audioReapedAt,
+        ],
+    ].filter(
+        ([, rendered, latest]) =>
+            rendered !== undefined &&
+            latest !== undefined &&
+            rendered !== latest,
+    );
+    const key = mismatches.length ? JSON.stringify(mismatches) : null;
+    const requested = useRef({ itemId, keys: new Set<string>() });
     useEffect(() => {
-        if (!serverVersions || !refreshDashboard) return;
-        if (requested.current?.itemId !== itemId)
-            requested.current = { itemId, parts: new Map() };
-        const { parts } = requested.current;
-        const superseded = [...parts].filter(
-            ([name, entry]) =>
-                entry.version !== (serverVersions.get(name) ?? ""),
-        );
-        for (const [name] of superseded) parts.delete(name);
-        if (superseded.length > 0 && released?.itemId === itemId) {
-            const next = new Map(released.parts);
-            for (const [name] of superseded) next.delete(name);
-            if (next.size !== released.parts.size)
-                setReleased({ itemId, parts: next });
+        if (!refreshDashboard) return;
+        if (requested.current.itemId !== itemId)
+            requested.current = { itemId, keys: new Set() };
+        const keys = requested.current.keys;
+        if (key === null) {
+            keys.clear();
+        } else if (!keys.has(key)) {
+            keys.add(key);
+            refreshDashboard();
         }
-
-        let shouldRefresh = false;
-        const deadline = Date.now() + TRANSCRIPT_REFRESH_RETRY_MS;
-        for (const name of mismatches) {
-            if (parts.has(name)) continue;
-            parts.set(name, {
-                version: serverVersions.get(name) ?? "",
-                retryAt: pendingTranscripts.has(name) ? deadline : null,
-            });
-            shouldRefresh = true;
-        }
-        const waiting = [...pendingTranscripts].flatMap((source) => {
-            const entry = parts.get(source);
-            return entry?.retryAt != null
-                ? [{ source, entry, at: entry.retryAt }]
-                : [];
-        });
-        if (shouldRefresh) refreshDashboard();
-        if (waiting.length === 0) return;
-        const retryAt = Math.min(...waiting.map(({ at }) => at));
-        const timer = window.setTimeout(
-            () => {
-                const next = new Map(
-                    released?.itemId === itemId ? released.parts : undefined,
-                );
-                for (const { source, entry, at } of waiting) {
-                    if (at > retryAt) continue;
-                    entry.retryAt = null;
-                    next.set(source, entry.version);
-                }
-                setReleased({ itemId, parts: next });
-                refreshDashboard();
-            },
-            Math.max(0, retryAt - Date.now()),
-        );
-        return () => window.clearTimeout(timer);
-    }, [
-        itemId,
-        mismatches,
-        pendingTranscripts,
-        refreshDashboard,
-        released,
-        serverVersions,
-    ]);
-
-    return pendingTranscripts;
+    }, [itemId, key, refreshDashboard]);
 }
 
 /** Own the processing projection and its polling, keyed by itemId. */
@@ -262,9 +148,8 @@ export function ItemDetailProvider({
     initialShared = false,
     initialData,
     operationQueue,
-    transcripts,
-    titleVersion,
-    renderedHasSummary,
+    recording,
+    partLoader,
     refreshDashboard,
     detailVisible = true,
     children,
@@ -290,7 +175,7 @@ export function ItemDetailProvider({
 
     const controls = useRef<{
         configure: (next: Scope) => void;
-        refresh: () => Promise<void>;
+        refresh: (afterPending?: boolean) => Promise<void>;
     } | null>(null);
 
     useLayoutEffect(() => {
@@ -358,8 +243,9 @@ export function ItemDetailProvider({
         function refresh(afterPending = false): Promise<void> {
             if (!scope || !canRead()) return Promise.resolve();
             if (inFlight) {
-                refreshQueued ||= afterPending;
-                return inFlight;
+                if (!afterPending) return inFlight;
+                refreshQueued = true;
+                return inFlight.then(() => inFlight ?? undefined);
             }
             window.clearTimeout(timer);
             const revision = scopeRevision;
@@ -404,11 +290,16 @@ export function ItemDetailProvider({
                     if (!stillCurrent() || next === undefined) return;
                     if (!next) {
                         queue.acceptRead(null, awaiting);
+                        projection = null;
                         status = "unavailable";
                         if (series === startedSeries) series = null;
                         setState((current) =>
                             current.itemId === itemId
-                                ? { ...current, status: "unavailable" }
+                                ? {
+                                      ...current,
+                                      status: "unavailable",
+                                      projection: null,
+                                  }
                                 : current,
                         );
                         return;
@@ -554,8 +445,10 @@ export function ItemDetailProvider({
         queue.revalidateWithoutDetail();
     }, [enabled, initialData, isOwn, itemId, queue, view]);
 
-    const refresh = useCallback(
-        () => controls.current?.refresh() ?? Promise.resolve(),
+    const refresh = useCallback<ItemDetail["refresh"]>(
+        (options) =>
+            controls.current?.refresh(options?.afterPending) ??
+            Promise.resolve(),
         [],
     );
     const { projection, status, failures, sharedOnOpen } = currentState;
@@ -563,112 +456,119 @@ export function ItemDetailProvider({
         () => (projection ? deriveWorkflowStatus(projection, kind) : null),
         [projection, kind],
     );
-    const pendingTranscripts = useRenderedItemRefresh(
+
+    const [scopeHint, setScopeHint] = useState({
         itemId,
-        projection?.versions,
-        transcripts,
-        titleVersion,
-        renderedHasSummary,
-        projection?.outputs.summary,
+        initialShared,
+        projection: null as Projection | null,
+    });
+    if (
+        scopeHint.itemId !== itemId ||
+        scopeHint.initialShared !== initialShared
+    )
+        setScopeHint({ itemId, initialShared, projection });
+    const recordingShared =
+        scopeHint.projection === projection
+            ? initialShared
+            : (projection?.access?.shared ?? initialShared);
+    const recordingParts = useRecordingParts(
+        recording,
+        recordingShared,
+        detailVisible,
+        projection,
+        enabled && view !== "received" && status === "unavailable",
+        partLoader,
+    );
+    useRenderedItemRefresh(
+        itemId,
+        projection,
+        recording,
+        recordingParts,
         refreshDashboard,
     );
-
+    const { variantsReady, variants } = recordingParts;
     const visibleItemId = detailVisible ? itemId : null;
-    const sourceOrder: readonly string[] = TRANSCRIPT_SOURCE_ORDER;
-    const workflowSource = preferredTranscript(transcripts ?? [])?.source;
-    const workflowRank = sourceOrder.indexOf(workflowSource ?? "");
     const [tab, setTab] = useState<{
         itemId: string | null;
-        workflowDefault?: boolean;
-        source?: string;
-        workflowRank: number;
-        sawWorkflow: boolean;
-        canFollowArrival: boolean;
-    }>({
-        itemId: visibleItemId,
-        workflowRank,
-        sawWorkflow: false,
-        canFollowArrival: true,
-    });
-    const continuing = visibleItemId !== null && tab.itemId === visibleItemId;
-    const selected = continuing ? tab.source : undefined;
-    const initialDefault =
-        !enabled || view === "received" || status === "unavailable"
-            ? false
-            : workflowOnItem?.visible;
-    let workflowDefault: boolean | undefined;
-    if (visibleItemId !== null) {
-        workflowDefault = initialDefault;
-        if (continuing) workflowDefault = tab.workflowDefault ?? initialDefault;
-    }
-    let fallback: string | undefined;
-    if (transcripts) {
-        if (workflowDefault !== false) {
-            fallback = workflowSource;
-        }
-        fallback ??= transcripts[0]?.source;
-    }
-    const sawWorkflow =
-        visibleItemId !== null &&
-        (initialDefault === true || (continuing && tab.sawWorkflow));
-    const mayFollowArrival = !continuing || tab.canFollowArrival;
-    const selectedRank = sourceOrder.indexOf(selected ?? "");
+        explicit?: string;
+        shown?: string;
+        projectionSeen?: boolean;
+        workflowSeen?: boolean;
+        followedArrival?: boolean;
+        hasCustom?: boolean;
+    }>({ itemId: visibleItemId });
+    const continuing = tab.itemId === visibleItemId;
+    const workflowDefault =
+        !enabled || view === "received" ? false : workflowOnItem?.visible;
+    const projectionSeen = continuing && tab.projectionSeen === true;
+    const firstProjection = !projectionSeen && workflowDefault !== undefined;
+    const workflowSeen =
+        workflowDefault === true || (continuing && tab.workflowSeen === true);
+    const explicit = continuing ? tab.explicit : undefined;
+    const previous = continuing ? tab.shown : undefined;
+    const hasSource = (candidate?: string) =>
+        candidate !== undefined &&
+        variants.some(({ source }) => source === candidate);
+    const workflowPreferred = preferredTranscript(variants)?.source;
+    const preferred =
+        (workflowDefault === false ? undefined : workflowPreferred) ??
+        variants[0]?.source;
+    const hadCustom = continuing && tab.hasCustom === true;
+    const hasCustom = variantsReady ? hasSource("riffado") : hadCustom;
     const followsArrival =
-        continuing &&
-        mayFollowArrival &&
-        sawWorkflow &&
-        workflowRank >= 0 &&
-        workflowRank < selectedRank &&
-        (tab.workflowRank < 0 || workflowRank < tab.workflowRank);
-    const canFollowArrival = mayFollowArrival && !followsArrival;
-    let shown = fallback;
-    if (followsArrival) {
-        shown = workflowSource;
-    } else if (
-        selected &&
-        transcripts?.some(({ source }) => source === selected)
-    ) {
-        shown = selected;
+        !explicit &&
+        workflowSeen &&
+        previous === "plaud" &&
+        workflowPreferred === "riffado" &&
+        !hadCustom &&
+        !tab.followedArrival &&
+        variantsReady;
+    const followedArrival =
+        (continuing && tab.followedArrival) || followsArrival;
+    let shown = previous;
+    if (hasSource(explicit)) {
+        shown = explicit;
+    } else if (followsArrival) {
+        shown = workflowPreferred;
+    } else if (!hasSource(previous) || firstProjection) {
+        shown = preferred;
     }
-    let remembered: string | undefined;
-    if (!followsArrival && selected && pendingTranscripts.has(selected)) {
-        remembered = selected;
-    } else if (selected !== undefined || workflowDefault !== undefined) {
-        remembered = shown;
-    }
+    const pick =
+        variantsReady && explicit && !hasSource(explicit) && shown
+            ? shown
+            : explicit;
+    const remember = shown ?? previous;
     if (
-        tab.itemId !== visibleItemId ||
-        tab.workflowDefault !== workflowDefault ||
-        tab.source !== remembered ||
-        tab.workflowRank !== workflowRank ||
-        tab.sawWorkflow !== sawWorkflow ||
-        tab.canFollowArrival !== canFollowArrival
+        !continuing ||
+        (projectionSeen || firstProjection) !== Boolean(tab.projectionSeen) ||
+        workflowSeen !== Boolean(tab.workflowSeen) ||
+        remember !== tab.shown ||
+        pick !== tab.explicit ||
+        hasCustom !== Boolean(tab.hasCustom) ||
+        followedArrival !== Boolean(tab.followedArrival)
     )
         setTab({
             itemId: visibleItemId,
-            workflowDefault,
-            source: remembered,
-            workflowRank,
-            sawWorkflow,
-            canFollowArrival,
+            explicit: pick,
+            shown: remember,
+            projectionSeen: projectionSeen || firstProjection,
+            workflowSeen,
+            followedArrival,
+            hasCustom,
         });
     const selectTranscript = useCallback(
-        (source: string) => {
-            if (visibleItemId !== null)
-                setTab((current) => ({
-                    ...current,
-                    itemId: visibleItemId,
-                    source,
-                    canFollowArrival: false,
-                }));
-        },
+        (source: string) =>
+            setTab((current) => ({
+                ...current,
+                itemId: visibleItemId,
+                explicit: source,
+            })),
         [visibleItemId],
     );
-    const revalidateTranscript = useCallback(() => {
-        if (titleVersion !== undefined && enabled && view !== "received")
-            invalidateItemProcessing(itemId);
-        else refreshDashboard?.();
-    }, [enabled, itemId, refreshDashboard, titleVersion, view]);
+    const revalidateTranscript = useCallback(
+        () => invalidateItemProcessing(itemId, "reload"),
+        [itemId],
+    );
 
     const value = useMemo<ItemDetail>(() => {
         const operations = pending.map((entry) => entry.operation);
@@ -677,6 +577,9 @@ export function ItemDetailProvider({
                 current && operation.apply ? operation.apply(current) : current,
             projection,
         );
+        let shared = sharedOnOpen;
+        if (kind === "audio" && recording) shared = recordingShared;
+        else if (projection) shared = projection.access?.shared ?? false;
         return {
             itemId,
             projection,
@@ -684,9 +587,7 @@ export function ItemDetailProvider({
             status,
             access: projection?.access,
             versions: projection?.versions,
-            shared: projection
-                ? (projection.access?.shared ?? false)
-                : sharedOnOpen,
+            shared,
             workflow:
                 data === projection
                     ? workflowOnItem
@@ -695,7 +596,7 @@ export function ItemDetailProvider({
             transcriptSource: shown,
             selectTranscript,
             revalidateTranscript,
-            pendingTranscripts,
+            recordingParts,
             refresh,
             enqueueOperation: queue.enqueueOperation,
             pendingFolderIds: new Set(
@@ -728,9 +629,11 @@ export function ItemDetailProvider({
         itemId,
         kind,
         pending,
-        pendingTranscripts,
         projection,
         queue,
+        recordingParts,
+        recording,
+        recordingShared,
         refresh,
         revalidateTranscript,
         selectTranscript,
@@ -759,7 +662,8 @@ export function useItemContentView(
 ) {
     const detail = useItemDetail();
     if (view === "received") return view;
-    if (detail?.projection) return detail.access?.contentView ?? view;
+    if (detail?.projection?.kind === "mail")
+        return detail.access?.contentView ?? view;
     return (detail?.shared ?? shared) ? "org" : view;
 }
 

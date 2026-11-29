@@ -17,6 +17,8 @@ import type { Recording } from "@/types/recording";
 
 interface RecordingPlayerProps {
     recording: Recording;
+    cachedPeaks?: number[] | null;
+    peaksIdentity?: string;
     onEnded?: () => void;
     initialPlaybackSpeed?: number;
     initialVolume?: number;
@@ -103,6 +105,8 @@ export function transcriptPlayback(
  */
 export function RecordingPlayer({
     recording,
+    cachedPeaks,
+    peaksIdentity,
     onEnded,
     initialPlaybackSpeed = 1.0,
     initialVolume = 75,
@@ -153,24 +157,17 @@ export function RecordingPlayer({
             setVolume((prev) => Math.max(0, Math.min(100, prev + delta))),
     });
 
-    // Waveform peaks: cached server-side if present, decoded
-    // client-side on first listen for recordings under
-    // AUTO_DECODE_MAX_MS. Long recordings show a manual "Generate
-    // waveform" button instead so we don't surprise the user with a
-    // multi-hundred-MB decode.
     const {
         peaks: waveformPeaks,
         status: waveformStatus,
         decode: triggerWaveformDecode,
     } = useWaveform({
         recordingId: recording.id,
-        audioIdentity: recording.cutAt ?? "",
+        cutAt: recording.cutAt,
+        audioMd5: recording.audioMd5,
+        identity: peaksIdentity,
         durationMs: recording.duration,
-        initialPeaks: recording.waveformPeaks ?? null,
-        // Skip auto-decode entirely when the user has opted out of the
-        // waveform UI -- there's no point spending CPU on peaks the
-        // player will never display -- or when retention has removed the
-        // audio, where the decode could only ever fetch a 410.
+        cachedPeaks,
         autoStart: scrubberStyle === "waveform",
     });
 
@@ -195,11 +192,13 @@ export function RecordingPlayer({
                     }
                 />
 
-                <RecordingWaveformStatus
-                    scrubberStyle={scrubberStyle}
-                    waveformStatus={waveformStatus}
-                    onDecodeWaveform={triggerWaveformDecode}
-                />
+                {cachedPeaks !== undefined && (
+                    <RecordingWaveformStatus
+                        scrubberStyle={scrubberStyle}
+                        waveformStatus={waveformStatus}
+                        onDecodeWaveform={triggerWaveformDecode}
+                    />
+                )}
 
                 <audio ref={audioRef} preload="metadata" className="hidden">
                     <track kind="captions" />

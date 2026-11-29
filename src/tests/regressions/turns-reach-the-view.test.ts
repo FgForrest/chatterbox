@@ -75,7 +75,6 @@ vi.mock("@/components/dashboard/workstation", () => ({
 }));
 
 import DashboardPage from "@/app/(app)/dashboard/page";
-import { toTranscriptList } from "@/components/dashboard/transcription-panel";
 import { db } from "@/db";
 import { transcriptions } from "@/db/schema";
 import { confirmedOverlays } from "@/lib/learn/llm-input";
@@ -87,46 +86,6 @@ const TURNS: TranscriptTurn[] = [
 ];
 
 const DIARIZED_TEXT = "speaker_0: Ahoj.\nspeaker_1: Zdravím.";
-
-describe("stored turns survive the single-transcript path", () => {
-    it("carries turns through toTranscriptList", () => {
-        const [option] = toTranscriptList(undefined, {
-            text: DIARIZED_TEXT,
-            language: "ces",
-            source: "riffado",
-            model: "scribe_v2+diarize",
-            turns: TURNS,
-        });
-
-        expect(option.turns).toEqual(TURNS);
-    });
-
-    it("leaves turns absent for a transcript that has none", () => {
-        const [option] = toTranscriptList(undefined, {
-            text: "Plain prose with no speakers.",
-            source: "riffado",
-            model: "whisper-1",
-        });
-
-        expect(option.turns).toBeUndefined();
-    });
-
-    it("prefers the explicit transcripts list when one is given", () => {
-        const [option] = toTranscriptList(
-            [
-                {
-                    source: "plaud",
-                    text: DIARIZED_TEXT,
-                    model: "plaud-native",
-                    turns: TURNS,
-                },
-            ],
-            undefined,
-        );
-
-        expect(option.turns).toEqual(TURNS);
-    });
-});
 
 /** The projection every `db.select(...)` in a loader was built with. */
 let projections: unknown[] = [];

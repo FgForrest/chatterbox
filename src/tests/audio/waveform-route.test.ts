@@ -15,6 +15,7 @@ vi.mock("@/db", () => ({
 // `src/tests/sharing/`; here the caller is the owner and the route's own
 // lookup decides whether the recording exists.
 vi.mock("@/lib/sharing/access", () => ({
+    recordingReadCondition: () => undefined,
     requireRecordingAccess: vi.fn(async (userId: string) => ({
         ownerUserId: userId,
         role: "owner",
@@ -73,7 +74,9 @@ describe("PUT /api/recordings/[id]/peaks", () => {
         (generateServerWaveform as Mock).mockResolvedValue(peaks);
         (db.update as Mock).mockReturnValue({
             set: vi.fn().mockReturnValue({
-                where: vi.fn().mockResolvedValue(undefined),
+                where: vi.fn().mockReturnValue({
+                    returning: vi.fn().mockResolvedValue([{ id: "rec-1" }]),
+                }),
             }),
         });
     });
@@ -82,6 +85,8 @@ describe("PUT /api/recordings/[id]/peaks", () => {
         selectRecording({
             id: "rec-1",
             storagePath: "user-1/meeting.ogg",
+            cutAt: null,
+            fileMd5: "00000000000000000000000000000000",
             waveformPeaks: null,
             audioReapedAt: null,
         });
@@ -99,6 +104,8 @@ describe("PUT /api/recordings/[id]/peaks", () => {
         selectRecording({
             id: "rec-1",
             storagePath: "user-1/meeting.ogg",
+            cutAt: null,
+            fileMd5: "00000000000000000000000000000000",
             waveformPeaks: peaks,
             audioReapedAt: null,
         });
@@ -126,6 +133,8 @@ describe("PUT /api/recordings/[id]/peaks", () => {
         selectRecording({
             id: "rec-1",
             storagePath: "user-1/meeting.ogg",
+            cutAt: null,
+            fileMd5: "00000000000000000000000000000000",
             waveformPeaks: null,
             audioReapedAt: new Date(),
         });

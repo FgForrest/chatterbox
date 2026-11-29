@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { PlaybackState } from "@/hooks/use-transcript-follow";
+import { recordingAudioUrl } from "@/lib/recordings/read-identity";
 import type { Recording } from "@/types/recording";
 
 export const PLAYBACK_SPEED_OPTIONS = [
@@ -140,6 +141,11 @@ export function usePlaybackEngine({
         else pause();
     }, [play, pause]);
 
+    const audioUrl = recordingAudioUrl(
+        recording.id,
+        recording.cutAt,
+        recording.audioMd5,
+    );
     useEffect(() => {
         const audio = audioRef.current;
         if (!audio) return;
@@ -202,7 +208,7 @@ export function usePlaybackEngine({
         pendingSeek.current = null;
         setCurrentTime(0);
         setDuration(0);
-        audio.src = `/api/recordings/${recording.id}/audio${recording.cutAt ? `?v=${encodeURIComponent(recording.cutAt)}` : ""}`;
+        audio.src = audioUrl;
         audio.load();
         syncPlaying();
         return () => {
@@ -214,14 +220,7 @@ export function usePlaybackEngine({
             }
             if (!audio.paused) audio.pause();
         };
-    }, [
-        recording.id,
-        recording.cutAt,
-        autoPlayNext,
-        pause,
-        setPosition,
-        syncPlaying,
-    ]);
+    }, [audioUrl, autoPlayNext, pause, setPosition, syncPlaying]);
 
     useEffect(() => {
         if (audioRef.current) audioRef.current.volume = volume / 100;

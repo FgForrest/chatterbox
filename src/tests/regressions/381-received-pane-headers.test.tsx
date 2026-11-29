@@ -4,6 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkstationDetailPane } from "@/components/dashboard/workstation-detail-pane";
+import { useItemDetail } from "@/components/items/item-detail-store";
 import { MailDetailPane } from "@/components/mail/mail-detail-pane";
 import { RestrictedFolderProvider } from "@/components/sharing/restricted-folder-context";
 import type { RecordingFolder } from "@/types/folder";
@@ -26,17 +27,15 @@ vi.mock("@/components/dashboard/recording-player-header", () => ({
     ),
 }));
 vi.mock("@/components/dashboard/transcription-panel", () => ({
-    TranscriptionPanel: ({
-        transcription,
-        readOnly,
-    }: {
-        transcription: { text: string };
-        readOnly: boolean;
-    }) => (
-        <output>
-            {transcription.text}; transcript read-only: {String(readOnly)}
-        </output>
-    ),
+    TranscriptionPanel: ({ readOnly }: { readOnly: boolean }) => {
+        const detail = useItemDetail();
+        return (
+            <output>
+                {detail?.recordingParts.variants[0]?.text}; transcript
+                read-only: {String(readOnly)}
+            </output>
+        );
+    },
 }));
 vi.mock("@/components/meetings/recording-agenda", () => ({
     RecordingAgenda: ({
@@ -152,23 +151,32 @@ it.each([
                       },
                   ],
               })
-            : Response.json({
-                  participants: [],
-                  segments: [
-                      { index: 0, role: "body", text: "Owner's mail text" },
-                  ],
-                  attachments: [],
-                  processing: null,
-                  sentAt: recording.startTime,
-                  receivedAt: recording.startTime,
-              }),
+            : kind === "audio" && String(url).includes("content=1")
+              ? Response.json({
+                    variants: [
+                        {
+                            source: "riffado",
+                            text: "Owner's transcript and speaker names",
+                        },
+                    ],
+                    cutAt: null,
+                    transcriptReapedAt: null,
+                })
+              : Response.json({
+                    participants: [],
+                    segments: [
+                        { index: 0, role: "body", text: "Owner's mail text" },
+                    ],
+                    attachments: [],
+                    processing: null,
+                    sentAt: recording.startTime,
+                    receivedAt: recording.startTime,
+                }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const audio: ComponentProps<typeof WorkstationDetailPane> = {
         ...shared,
         currentRecording: recording,
-        currentTranscription: { text: "Owner's transcript and speaker names" },
-        transcripts: undefined,
         transcriptReadOnly: true,
         isCurrentTranscribing: false,
         visibleRecordings: [recording],

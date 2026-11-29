@@ -279,8 +279,8 @@ it.each([
     expect(navigation.counts.get("org")).toBe(1);
     if (kind === "audio") {
         expect(pane().currentRecording?.view).toBe("received");
-        expect(pane().currentTranscription).toEqual(content);
-        expect(pane().transcripts).toEqual([content]);
+        expect(pane()).not.toHaveProperty("currentTranscription");
+        expect(pane()).not.toHaveProperty("transcripts");
         expect(pane().transcriptReadOnly).toBe(true);
     } else {
         const mail: ComponentProps<typeof MailDetailPane> =

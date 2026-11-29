@@ -49,23 +49,25 @@ const recording: Recording = {
     view: "private",
 };
 
+const variants = [
+    {
+        source: "riffado",
+        contentVersion: "riffado-1",
+        version: { transcriptionId: "transcript", revision: 1 },
+        text: "We use Path finder.",
+        turns: [
+            {
+                speaker: "speaker_0",
+                startMs: 0,
+                endMs: 5_000,
+                text: "We use Path finder.",
+            },
+        ],
+    },
+];
+
 const props = {
     currentRecording: recording,
-    transcripts: [
-        {
-            source: "riffado",
-            text: "We use Path finder.",
-            turns: [
-                {
-                    speaker: "speaker_0",
-                    startMs: 0,
-                    endMs: 5_000,
-                    text: "We use Path finder.",
-                },
-            ],
-        },
-    ],
-    currentTranscription: undefined,
     isCurrentTranscribing: false,
     visibleRecordings: [recording],
     onTranscribe: vi.fn(),
@@ -130,7 +132,7 @@ function projection(shared: boolean, item: string, itemId = recording.id) {
             folders: item,
             tasks: "tasks",
             title: "title",
-            transcripts: {},
+            transcripts: { riffado: "riffado-1" },
             learn: {},
             speakers: {},
             summaries: { riffado: item },
@@ -154,13 +156,26 @@ const corrections = [
 ];
 const correctionLabel = "Pathfinder, heard as Path finder: show undo";
 
-it("keeps the summary and corrections while optimistically filing into the Organization", async () => {
+it("keeps the summary during filing and clears private corrections when the Organization scope takes effect", async () => {
     let processing = projection(false, "private");
     let finishPrivateProjection: (() => void) | undefined;
     let finishOrgSummary: (() => void) | undefined;
     let orgCorrectionsRead = 0;
     const summaryResponse = () => Response.json({ summary, source: "riffado" });
     const fetch = vi.fn(async (url: string) => {
+        if (url.includes("content=1"))
+            return Response.json({
+                variants,
+                cutAt: null,
+                transcriptReapedAt: null,
+                correctionVersions: processing.versions.corrections,
+            });
+        if (url.endsWith("/peaks"))
+            return Response.json({
+                peaks: null,
+                cutAt: null,
+                audioReapedAt: null,
+            });
         if (url.includes("processing=1")) {
             if (!finishPrivateProjection) {
                 return new Promise<Response>((resolve) => {
@@ -183,7 +198,11 @@ it("keeps the summary and corrections while optimistically filing into the Organ
                 orgCorrectionsRead++;
                 return new Response("", { status: 500 });
             }
-            return Response.json({ corrections, canUndo: true });
+            return Response.json({
+                correctionScope: "private",
+                corrections,
+                canUndo: true,
+            });
         }
         return Response.json({ profiles: [], speakers: [] });
     });
@@ -219,7 +238,6 @@ it("keeps the summary and corrections while optimistically filing into the Organ
             folderAssignments={[
                 { recordingId: recording.id, folderId: orgFolder.id },
             ]}
-            recordingShared
         />,
     );
     expect(screen.getByText(orgFolder.name)).toBeTruthy();
@@ -237,10 +255,10 @@ it("keeps the summary and corrections while optimistically filing into the Organ
     await act(async () => invalidateItemProcessing(recording.id));
     await waitFor(() => expect(contentReads("org")).toHaveLength(2));
     expect(screen.getByText(summary)).toBeTruthy();
-    expect(screen.getByRole("button", { name: correctionLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: correctionLabel })).toBeNull();
     await act(async () => finishOrgSummary?.());
     expect(screen.getByText(summary)).toBeTruthy();
-    expect(screen.getByRole("button", { name: correctionLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: correctionLabel })).toBeNull();
 
     processing = projection(true, "shared-org-row");
     rerender(
@@ -251,10 +269,10 @@ it("keeps the summary and corrections while optimistically filing into the Organ
         />,
     );
     expect(screen.getByText(summary)).toBeTruthy();
-    expect(screen.getByRole("button", { name: correctionLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: correctionLabel })).toBeNull();
     await waitFor(() => expect(orgCorrectionsRead).toBe(2));
     expect(screen.getByText(summary)).toBeTruthy();
-    expect(screen.getByRole("button", { name: correctionLabel })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: correctionLabel })).toBeNull();
     await act(async () => finishOrgSummary?.());
     expect(screen.getByTestId("recording-player")).toBe(player);
 });

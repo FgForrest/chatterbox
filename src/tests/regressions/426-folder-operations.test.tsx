@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
 import type { TranscriptOption } from "@/components/dashboard/transcription-panel";
 import { Workstation } from "@/components/dashboard/workstation";
+import type { OrgClientEvent } from "@/lib/events/types";
 import {
     RECORDING_DRAG_TYPE,
     RECORDING_SOURCE_FOLDER_DRAG_TYPE,
@@ -27,6 +28,13 @@ import type { Recording } from "@/types/recording";
 
 const mocks = vi.hoisted(() => ({
     error: vi.fn(),
+    orgEvents:
+        vi.fn<
+            (
+                enabled: boolean,
+                callback: (event: OrgClientEvent) => void,
+            ) => void
+        >(),
     router: { refresh: vi.fn(), push: vi.fn(), replace: vi.fn() },
 }));
 vi.mock("sonner", () => ({
@@ -46,6 +54,9 @@ vi.mock("@/components/app-chrome-provider", () => ({
     useAppChrome: () => ({}),
 }));
 vi.mock("@/components/app-header", () => ({ AppHeader: () => null }));
+vi.mock("@/hooks/use-org-events", () => ({
+    useOrgEvents: mocks.orgEvents,
+}));
 vi.mock("@/hooks/use-transcribe-queue", () => ({
     useTranscribeQueue: () => ({
         inFlightActions: new Map(),
@@ -255,6 +266,18 @@ function open(
             dashboardReads.push(reply);
             return reply.promise;
         }
+        if (url.includes("content=1"))
+            return Response.json({
+                variants: transcripts,
+                cutAt: null,
+                transcriptReapedAt: null,
+            });
+        if (url.endsWith("/peaks"))
+            return Response.json({
+                peaks: null,
+                cutAt: null,
+                audioReapedAt: null,
+            });
         if (url.includes("processing=1")) {
             if (url.includes(other.id))
                 return Response.json({
@@ -347,7 +370,6 @@ function open(
             other,
         ],
         transcriptions: new Map(),
-        transcriptVariants: new Map([[item.id, transcripts]]),
         initialSettings: {
             dateTimeFormat: "relative",
             recordingListSortOrder: "oldest",
@@ -389,6 +411,7 @@ function open(
         </ConfirmDialogProvider>,
     );
     return {
+        fetch,
         writes,
         reads,
         dashboardReads,
@@ -884,6 +907,41 @@ it("reconciles a pruned parent when its stale filing settles after switching ite
     });
 });
 
+it("keeps a dashboard metadata refresh independent of open recording content", async () => {
+    const app = open();
+    const contentReads = () =>
+        app.fetch.mock.calls
+            .map(([url]) => url)
+            .filter((url) => url.includes("content=1"));
+
+    await waitFor(() => expect(contentReads()).toHaveLength(1));
+    const openUrl = contentReads()[0];
+    act(() => app.receiveRouterSnapshot(folderSnapshot([])));
+    const receive = mocks.orgEvents.mock.lastCall?.[1];
+    if (!receive) throw new Error("Missing Organization event subscription");
+    await act(async () =>
+        receive({ type: "recording", recordingId: other.id }),
+    );
+    expect(contentReads()).toEqual([openUrl]);
+    await act(async () => receive({ type: "recording", recordingId: item.id }));
+    expect(contentReads()).toEqual([openUrl]);
+});
+
+it("takes over the list hover request when clicking the warmed recording", async () => {
+    const app = open(projection(), "private", { mobileView: "list" });
+    const hovered = listRow("Other recording");
+    const contentReads = () =>
+        app.fetch.mock.calls.filter(
+            ([url]) => url.includes(other.id) && url.includes("content=1"),
+        );
+    fireEvent.pointerEnter(hovered);
+    expect(contentReads()).toHaveLength(0);
+    await waitFor(() => expect(contentReads()).toHaveLength(1));
+    fireEvent.click(hovered);
+    await act(async () => {});
+    expect(contentReads()).toHaveLength(1);
+});
+
 it("resets the transcript pick when mobile browser Back closes the same item", async () => {
     const app = open(projection(), "private", {
         mobileView: "list",
@@ -914,7 +972,7 @@ it("resets the transcript pick when mobile browser Back closes the same item", a
     expect(window.location.search).toContain(`recording=${item.id}`);
     app.reopen();
     expect(window.history.state.mobileView).toBe("detail");
-    expect(screen.getByText("Imported transcript")).toBeTruthy();
+    expect(await screen.findByText("Imported transcript")).toBeTruthy();
 });
 
 it("keeps the mobile list open when withdrawal finishes after Back", async () => {

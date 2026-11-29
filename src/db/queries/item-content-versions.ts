@@ -14,6 +14,7 @@ import { db } from "@/db";
 import {
     aiEnhancements,
     chatterItems,
+    knowledgeEntities,
     people,
     recordingTaskRejections,
     recordingTasks,
@@ -142,36 +143,85 @@ export function itemTaskRowsVersion(isOwner: boolean, view: SQL) {
     )`;
 }
 
+/** Fingerprint the visible corrections associated with a transcript revision. */
+export function transcriptCorrectionVersion(
+    id: string,
+    revision: number,
+    corrections?: { fingerprint: string },
+) {
+    return createHash("sha256")
+        .update(JSON.stringify([id, revision, corrections?.fingerprint]))
+        .digest("hex");
+}
+
+/** Read correction markers for already authorized transcript IDs. */
+export async function loadTranscriptCorrectionVersions(
+    ownerUserId: string,
+    transcriptIds: string[],
+    shared: boolean,
+    orgUserId: string | null,
+    executor: Pick<typeof db, "select"> = db,
+) {
+    if (transcriptIds.length === 0) return [];
+    const scopes =
+        shared && orgUserId
+            ? [orgUserId]
+            : [ownerUserId, ...(orgUserId ? [orgUserId] : [])];
+    return executor
+        .select({
+            id: transcriptCorrections.transcriptionId,
+            fingerprint: sql<string>`md5(string_agg(
+                concat_ws(':', ${transcriptCorrections.id}, ${transcriptCorrections.updatedAt},
+                    ${people.id} is not null or ${knowledgeEntities.id} is not null),
+                ',' order by ${transcriptCorrections.id}
+            ))`,
+        })
+        .from(transcriptCorrections)
+        .leftJoin(
+            people,
+            and(
+                eq(people.id, transcriptCorrections.targetPersonId),
+                inArray(people.userId, scopes),
+                isNull(people.mergedIntoId),
+                isNull(transcriptCorrections.replacement),
+            ),
+        )
+        .leftJoin(
+            knowledgeEntities,
+            and(
+                eq(knowledgeEntities.id, transcriptCorrections.targetEntityId),
+                inArray(knowledgeEntities.userId, scopes),
+                isNull(knowledgeEntities.mergedIntoId),
+                isNull(transcriptCorrections.replacement),
+            ),
+        )
+        .where(
+            and(
+                inArray(transcriptCorrections.transcriptionId, transcriptIds),
+                shared
+                    ? orgOwnedCondition(transcriptCorrections.userId)
+                    : eq(transcriptCorrections.userId, ownerUserId),
+            ),
+        )
+        .groupBy(transcriptCorrections.transcriptionId);
+}
+
 /** Count and newest change among the item's visible rows, grouped by transcript. */
 export async function loadTranscriptOverlayVersions(
     ownerUserId: string,
     transcriptIds: string[],
     shared: boolean,
     canSeeSuggestions: boolean,
+    orgUserId: string | null,
 ) {
     if (transcriptIds.length === 0) return { corrections: [], speakers: [] };
     const [corrections, speakers] = await Promise.all([
-        db
-            .select({
-                id: transcriptCorrections.transcriptionId,
-                count: count(),
-                updatedAt: sql<
-                    string | null
-                >`max(${transcriptCorrections.updatedAt})::text`,
-            })
-            .from(transcriptCorrections)
-            .where(
-                and(
-                    inArray(
-                        transcriptCorrections.transcriptionId,
-                        transcriptIds,
-                    ),
-                    shared
-                        ? orgOwnedCondition(transcriptCorrections.userId)
-                        : eq(transcriptCorrections.userId, ownerUserId),
-                ),
-            )
-            .groupBy(transcriptCorrections.transcriptionId),
+        loadTranscriptCorrectionVersions(
+            ownerUserId,
+            transcriptIds,
+            shared,
+            orgUserId,
+        ),
         db
             .select({
                 id: transcriptSpeakers.transcriptionId,

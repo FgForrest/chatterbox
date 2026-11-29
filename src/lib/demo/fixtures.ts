@@ -16,11 +16,6 @@ import type { Recording } from "@/types/recording";
  * screenshots stay consistent with the rest of the landing.
  */
 
-interface TranscriptionFixture {
-    text: string;
-    language?: string;
-}
-
 interface DemoRecordingSeed {
     id: string;
     filename: string;
@@ -246,32 +241,15 @@ export function buildDemoRecordings(now: Date): Recording[] {
         deviceSn: seed.deviceSn,
         hasTranscript: !!seed.transcript,
         hasSummary: !!seed.summary,
-        waveformPeaks: deterministicPeaks(seed.id),
     }));
-}
-
-/**
- * Demo transcriptions Map, keyed by recording id. Shape matches the
- * `transcriptions` prop on `<Workstation>`.
- */
-export function buildDemoTranscriptions(): Map<string, TranscriptionFixture> {
-    const map = new Map<string, TranscriptionFixture>();
-    for (const seed of SEEDS) {
-        const transcript = demoTranscript(seed);
-        if (transcript) map.set(seed.id, transcript);
-    }
-    return map;
-}
-
-function demoTranscript(seed: DemoRecordingSeed | undefined) {
-    return seed?.transcript
-        ? { text: seed.transcript, language: seed.language ?? "en" }
-        : undefined;
 }
 
 /** The demo dashboard's transcript for one recording. */
 export function demoRecordingTranscript(id: string) {
-    return demoTranscript(SEEDS.find((seed) => seed.id === id));
+    const seed = SEEDS.find((seed) => seed.id === id);
+    return seed?.transcript
+        ? { text: seed.transcript, language: seed.language ?? "en" }
+        : undefined;
 }
 
 /** The demo dashboard's cached waveform for one recording. */
@@ -279,7 +257,7 @@ export function demoRecordingPeaks(id: string) {
     const peaks = SEEDS.some((seed) => seed.id === id)
         ? deterministicPeaks(id)
         : null;
-    return { peaks, cutAt: null, audioReapedAt: null };
+    return { peaks, audioMd5: null, cutAt: null, audioReapedAt: null };
 }
 
 /**

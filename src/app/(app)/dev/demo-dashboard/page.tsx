@@ -4,7 +4,6 @@ import { Workstation } from "@/components/dashboard/workstation";
 import { requireAuth } from "@/lib/auth-server";
 import {
     buildDemoRecordings,
-    buildDemoTranscriptions,
     DEMO_INITIAL_SETTINGS,
 } from "@/lib/demo/fixtures";
 import { env } from "@/lib/env";
@@ -26,26 +25,22 @@ import { env } from "@/lib/env";
  *
  * Audio playback is intentionally broken in this view -- the player's
  * `src={/api/recordings/${id}/audio}` will 404 for `demo-` ids. That's
- * fine for static screenshots; the waveform, transcript, and summary
- * UI all render from props/fixtures without needing the audio buffer.
- *
- * Summaries are served by a dev-only branch at the top of
- * `/api/recordings/[id]/summary` GET which recognizes `demo-` ids.
+ * fine for static screenshots. Dev-only item reads serve waveform,
+ * transcript and summary fixtures for `demo-` ids.
  */
 export default async function DemoDashboardPage() {
     if (process.env.NODE_ENV === "production") {
         notFound();
     }
 
-    await requireAuth();
+    const session = await requireAuth();
 
     const recordings = buildDemoRecordings(await getNow());
-    const transcriptions = buildDemoTranscriptions();
 
     return (
         <Workstation
             recordings={recordings}
-            transcriptions={transcriptions}
+            userId={session.user.id}
             initialSettings={DEMO_INITIAL_SETTINGS}
             plaudNeedsReconnect={false}
             isHosted={env.IS_HOSTED}
