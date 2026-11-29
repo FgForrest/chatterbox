@@ -12,12 +12,14 @@ import {
 } from "vitest";
 import DashboardPage from "@/app/(app)/dashboard/page";
 import DemoDashboardPage from "@/app/(app)/dev/demo-dashboard/page";
+import { GET as getCorrections } from "@/app/api/recordings/[id]/corrections/route";
 import {
     PUT as generatePeaks,
     GET as getPeaks,
     POST as savePeaks,
 } from "@/app/api/recordings/[id]/peaks/route";
 import { GET as getRecording } from "@/app/api/recordings/[id]/route";
+import { GET as getSpeakers } from "@/app/api/recordings/[id]/speakers/route";
 import type { Workstation } from "@/components/dashboard/workstation";
 import { claimDueJobs } from "@/db/queries/async-jobs";
 import { transcriptPartVersion } from "@/db/queries/item-content-versions";
@@ -104,6 +106,10 @@ vi.mock("@/lib/env", () => ({
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: mocks.session,
+    requireApiSessionActor: async () => ({
+        session: await mocks.session(),
+        actor: { kind: "user", actorId: mocks.caller.id },
+    }),
     requireAuth: mocks.session,
     getSessionActor: async () => null,
 }));
@@ -151,6 +157,17 @@ function readPeaks(recordingId = id) {
             params: Promise.resolve({ id: recordingId }),
         },
     );
+}
+
+async function readProjection(view: RecordingView) {
+    const response = await getRecording(
+        new Request(
+            `http://localhost/api/recordings/${id}?processing=1&view=${view}`,
+        ),
+        { params: Promise.resolve({ id }) },
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()).processing;
 }
 
 async function ok(response: Response) {
@@ -340,6 +357,62 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         expect(received.variants[2].text).toBe(text);
         expect(received.variants[2]).not.toHaveProperty("readText");
         expect((await readContent("private")).status).toBe(404);
+    });
+
+    it("reports the scope applied to the same transcript revision before sharing, while shared, and after withdrawal", async () => {
+        const read = async (
+            part: "corrections" | "speakers",
+            view: RecordingView,
+        ) => {
+            const handler =
+                part === "corrections" ? getCorrections : getSpeakers;
+            const response = await handler(
+                new Request(
+                    `http://localhost/api/recordings/${id}/${part}?source=riffado&view=${view}`,
+                ),
+                { params: Promise.resolve({ id }) },
+            );
+            expect(response.status).toBe(200);
+            return response.json();
+        };
+        async function expectScope(
+            view: RecordingView,
+            correctionScope: "private" | "org",
+        ) {
+            expect(await read("corrections", view)).toMatchObject({
+                correctionScope,
+                transcriptionId: "riffado",
+                revision: 3,
+                corrections: [
+                    {
+                        replacement:
+                            correctionScope === "org" ? "Shared" : "Private",
+                    },
+                ],
+            });
+            expect(await read("speakers", view)).toMatchObject({
+                speakerScope:
+                    view === "received" ? "received" : correctionScope,
+                transcriptionId: "riffado",
+                revision: 3,
+            });
+        }
+        await expectScope("private", "private");
+        await fileInOrganization();
+        await shareWithMember();
+        await expectScope("private", "org");
+        mocks.caller.id = "member";
+        await expectScope("received", "org");
+        expect(await ok(await readContent("received"))).toMatchObject({
+            receivedCorrectionScope: "org",
+        });
+        await withdrawFromOrganization();
+        await expectScope("received", "private");
+        expect(await ok(await readContent("received"))).toMatchObject({
+            receivedCorrectionScope: "private",
+        });
+        mocks.caller.id = "owner";
+        await expectScope("private", "private");
     });
 
     it("resolves the target of a link correction and preserves the spoken text on the route and page", async () => {
@@ -706,20 +779,32 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         await shareWithMember();
         for (const checksum of ["a".repeat(32), "b".repeat(32)]) {
             const samples = checksum.startsWith("a") ? peaks : [0.9, 0.1];
+            const downloadedAt = new Date(
+                timestamp.getTime() + (checksum.startsWith("a") ? 0 : 10_000),
+            );
             await database.db
                 .update(recordings)
-                .set({ fileMd5: checksum, waveformPeaks: samples })
+                .set({
+                    fileMd5: checksum,
+                    waveformPeaks: samples,
+                    downloadedAt,
+                })
                 .where(eq(recordings.id, id));
             for (const viewer of ["owner", "member"]) {
                 mocks.caller.id = viewer;
                 const props = await pageProps();
                 const row = props.recordings.find((row) => row.id === id);
-                expect(row).toMatchObject({ audioMd5: checksum, cutAt: null });
+                const audio = {
+                    audioMd5: checksum,
+                    cutAt: null,
+                    audioDownloadedAt: downloadedAt.toISOString(),
+                };
+                expect(row).toMatchObject(audio);
                 expect(
                     props.organizationLibrary?.recordings.find(
                         (row) => row.id === id,
                     ),
-                ).toMatchObject({ audioMd5: checksum, cutAt: null });
+                ).toMatchObject(audio);
                 expect(await ok(await readPeaks())).toMatchObject({
                     audioMd5: checksum,
                     cutAt: null,
@@ -819,20 +904,10 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
     });
 
     it("projects transcript and correction versions for every returned source", async () => {
-        const readProjection = async (view: RecordingView) => {
-            const response = await getRecording(
-                new Request(
-                    `http://localhost/api/recordings/${id}?processing=1&view=${view}`,
-                ),
-                { params: Promise.resolve({ id }) },
-            );
-            expect(response.status).toBe(200);
-            return (await response.json()).processing.versions;
-        };
         for (const view of ["private", "org"] as const) {
             if (view === "org") await fileInOrganization();
             const content = await ok(await readContent(view));
-            const projection = await readProjection(view);
+            const { versions: projection } = await readProjection(view);
             expect(projection.transcripts).toEqual(
                 Object.fromEntries(
                     content.variants.map(
@@ -847,6 +922,27 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             expect(projection.transcriptPreference).toBe(
                 content.preferredSource,
             );
+        }
+    });
+
+    it("agrees with each dashboard row when alternate is the only stored transcript", async () => {
+        await database.db
+            .delete(transcriptions)
+            .where(eq(transcriptions.id, "riffado"));
+        await database.db
+            .delete(transcriptions)
+            .where(eq(transcriptions.id, "plaud"));
+        await fileInOrganization();
+        const props = await pageProps();
+        for (const view of ["private", "org"] as const) {
+            const library = view === "org" ? props.organizationLibrary : props;
+            const row = library?.recordings.find((entry) => entry.id === id);
+            const projection = await readProjection(view);
+            expect(row?.hasTranscript).toBe(true);
+            expect(projection.outputs.transcript).toBe(row?.hasTranscript);
+            expect(Object.keys(projection.versions.transcripts)).toEqual([
+                "alternate",
+            ]);
         }
     });
 

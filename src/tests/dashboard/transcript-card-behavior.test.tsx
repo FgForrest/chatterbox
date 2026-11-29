@@ -422,6 +422,7 @@ describe("transcript card behavior", () => {
                     });
                 }
                 return Response.json({
+                    speakerScope: "private",
                     transcriptionId: "transcript-1",
                     revision: 1,
                     speakers: [
@@ -450,6 +451,7 @@ describe("transcript card behavior", () => {
         collapse();
         finishSave(
             Response.json({
+                speakerScope: "private",
                 transcriptionId: "transcript-1",
                 revision: 1,
                 speakers: [],
@@ -464,6 +466,7 @@ describe("transcript card behavior", () => {
     it("opens a confirmed speaker's picker with an Almanac link", async () => {
         fetchMock.mockImplementation(async () =>
             Response.json({
+                speakerScope: "private",
                 speakers: [
                     {
                         label: "speaker_0",
@@ -489,6 +492,7 @@ describe("transcript card behavior", () => {
     it("plays the next turn of a suggestion without evidence", async () => {
         fetchMock.mockImplementation(async () =>
             Response.json({
+                speakerScope: "private",
                 speakers: [
                     {
                         label: "speaker_1",

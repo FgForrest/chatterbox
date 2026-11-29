@@ -4,6 +4,10 @@ import { Cpu, Loader2 } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
+import {
+    startBrowserTranscription,
+    useBrowserTranscribing,
+} from "@/components/recordings/browser-transcriptions";
 import { useRecordingCut } from "@/components/recordings/recording-cut";
 import { Button } from "@/components/ui/button";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
@@ -53,12 +57,13 @@ export function TranscribeInBrowserButton({
 }: Props) {
     const i18n = useExtracted();
     const cut = useRecordingCut();
-    const setBrowserTranscribing = cut?.setBrowserTranscribing;
+    const browserTranscribing = useBrowserTranscribing(recordingId);
     const [phase, setPhase] = useState<Phase>("idle");
 
     const run = useCallback(async () => {
+        const finish = startBrowserTranscription(recordingId);
+        if (!finish) return;
         try {
-            setBrowserTranscribing?.(true);
             setPhase("downloading-audio");
             const audioRes = await fetch(
                 `/api/recordings/${recordingId}/audio`,
@@ -119,11 +124,11 @@ export function TranscribeInBrowserButton({
             );
         } finally {
             setPhase("idle");
-            setBrowserTranscribing?.(false);
+            finish();
         }
-    }, [recordingId, model, onComplete, i18n, setBrowserTranscribing]);
+    }, [recordingId, model, onComplete, i18n]);
 
-    const busy = phase !== "idle" || cut?.browserTranscribing;
+    const busy = phase !== "idle" || browserTranscribing;
 
     return (
         <Button

@@ -58,7 +58,7 @@ interface SpeakerTagsProps {
      */
     shownVersion?: TranscriptVersionRef;
     /** The transcript on screen was replaced: reload the page's transcripts. */
-    onStale?: (reason: "transcript" | "sharing") => void;
+    onStale?: (reason: "transcript" | "sharing" | "scope") => void;
     /**
      * Show the names without changing them: the Organization manages the
      * speakers of a shared recording.
@@ -143,6 +143,7 @@ export function unknownSpeakerLabels(
 /** What the speakers route answers, reads and writes alike. */
 /** Speakers and the stored transcript revision they describe. */
 export interface SpeakersResponse {
+    speakerScope?: RecordingView;
     /** The transcript shown, and its version; every change names both. */
     transcriptionId?: string;
     revision?: number;
@@ -211,9 +212,8 @@ export function SpeakerTags({
     const [savingLabel, setSavingLabel] = useState<string | null>(null);
     const shownId = shownVersion?.transcriptionId;
     const shownRevision = shownVersion?.revision;
-    const identity =
-        transcriptIdentity ??
-        `${recordingId}:${source}:${shownId}:${shownRevision}`;
+    const expectedScope = view ?? "private";
+    const identity = `${expectedScope}:${transcriptIdentity ?? `${recordingId}:${source}:${shownId}:${shownRevision}`}`;
     const scope = useMemo(
         () => ({ identity, speakersUrl }),
         [identity, speakersUrl],
@@ -240,6 +240,10 @@ export function SpeakerTags({
         });
 
     function applyResponse(body: SpeakersResponse) {
+        if (body.speakerScope !== expectedScope) {
+            onStaleRef.current?.("scope");
+            return;
+        }
         if (
             shownVersion &&
             typeof body.transcriptionId === "string" &&

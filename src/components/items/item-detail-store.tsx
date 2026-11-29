@@ -97,8 +97,10 @@ function useRenderedItemRefresh(
     itemId: string,
     projection: Projection | null,
     recording: Recording | undefined,
+    { cutAt, reportedAudio }: ItemDetail["recordingParts"],
     refreshDashboard: (() => void) | undefined,
 ) {
+    const rowCut = recording ? (recording.cutAt ?? null) : undefined;
     const mismatches = [
         ["title", recording?.titleVersion, projection?.versions?.title],
         ["summary", recording?.hasSummary, projection?.outputs.summary],
@@ -107,10 +109,12 @@ function useRenderedItemRefresh(
             recording?.hasTranscript,
             projection?.outputs.transcript,
         ],
+        ["cut", rowCut, cutAt !== rowCut ? cutAt : reportedAudio?.cutAt],
+        ["audio", recording?.audioMd5, reportedAudio?.audioMd5],
         [
-            "cut",
-            recording ? (recording.cutAt ?? null) : undefined,
-            projection?.recordingMarkers?.cutAt,
+            "audioReap",
+            recording ? (recording.audioReapedAt ?? null) : undefined,
+            reportedAudio?.audioReapedAt,
         ],
     ].filter(
         ([, rendered, latest]) =>
@@ -449,7 +453,6 @@ export function ItemDetailProvider({
         () => (projection ? deriveWorkflowStatus(projection, kind) : null),
         [projection, kind],
     );
-    useRenderedItemRefresh(itemId, projection, recording, refreshDashboard);
 
     const [scopeHint, setScopeHint] = useState({
         itemId,
@@ -473,33 +476,48 @@ export function ItemDetailProvider({
         enabled && view !== "received" && status === "unavailable",
         partLoader,
     );
+    useRenderedItemRefresh(
+        itemId,
+        projection,
+        recording,
+        recordingParts,
+        refreshDashboard,
+    );
     const { variantsReady, variants } = recordingParts;
     const visibleItemId = detailVisible ? itemId : null;
     const [tab, setTab] = useState<{
         itemId: string | null;
         explicit?: string;
         shown?: string;
-        workflowDefault?: boolean;
+        projectionSeen?: boolean;
+        workflowSeen?: boolean;
         followedArrival?: boolean;
+        hasCustom?: boolean;
     }>({ itemId: visibleItemId });
     const continuing = tab.itemId === visibleItemId;
     const workflowDefault =
-        (continuing ? tab.workflowDefault : undefined) ??
-        (!enabled || view === "received" ? false : workflowOnItem?.visible);
+        !enabled || view === "received" ? false : workflowOnItem?.visible;
+    const projectionSeen = continuing && tab.projectionSeen === true;
+    const firstProjection = !projectionSeen && workflowDefault !== undefined;
+    const workflowSeen =
+        workflowDefault === true || (continuing && tab.workflowSeen === true);
     const explicit = continuing ? tab.explicit : undefined;
     const previous = continuing ? tab.shown : undefined;
     const hasSource = (candidate?: string) =>
         candidate !== undefined &&
         variants.some(({ source }) => source === candidate);
+    const workflowPreferred = preferredTranscript(variants)?.source;
     const preferred =
-        (workflowDefault === false
-            ? undefined
-            : preferredTranscript(variants)?.source) ?? variants[0]?.source;
+        (workflowDefault === false ? undefined : workflowPreferred) ??
+        variants[0]?.source;
+    const hadCustom = continuing && tab.hasCustom === true;
+    const hasCustom = variantsReady ? hasSource("riffado") : hadCustom;
     const followsArrival =
         !explicit &&
-        workflowDefault === true &&
+        workflowSeen &&
         previous === "plaud" &&
-        preferred === "riffado" &&
+        workflowPreferred === "riffado" &&
+        !hadCustom &&
         !tab.followedArrival &&
         variantsReady;
     const followedArrival =
@@ -507,11 +525,9 @@ export function ItemDetailProvider({
     let shown = previous;
     if (hasSource(explicit)) {
         shown = explicit;
-    } else if (
-        followsArrival ||
-        !hasSource(previous) ||
-        (workflowDefault !== undefined && tab.workflowDefault === undefined)
-    ) {
+    } else if (followsArrival) {
+        shown = workflowPreferred;
+    } else if (!hasSource(previous) || firstProjection) {
         shown = preferred;
     }
     const pick =
@@ -521,17 +537,21 @@ export function ItemDetailProvider({
     const remember = shown ?? previous;
     if (
         !continuing ||
-        workflowDefault !== tab.workflowDefault ||
+        (projectionSeen || firstProjection) !== Boolean(tab.projectionSeen) ||
+        workflowSeen !== Boolean(tab.workflowSeen) ||
         remember !== tab.shown ||
         pick !== tab.explicit ||
+        hasCustom !== Boolean(tab.hasCustom) ||
         followedArrival !== Boolean(tab.followedArrival)
     )
         setTab({
             itemId: visibleItemId,
             explicit: pick,
             shown: remember,
-            workflowDefault,
+            projectionSeen: projectionSeen || firstProjection,
+            workflowSeen,
             followedArrival,
+            hasCustom,
         });
     const selectTranscript = useCallback(
         (source: string) =>

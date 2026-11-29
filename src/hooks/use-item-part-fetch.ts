@@ -17,11 +17,13 @@ interface PartState<T> {
     status: FetchStatus;
     lastOk: boolean;
     denied?: boolean;
+    timedOut?: boolean;
 }
 
 interface PartFetchOptions<T> {
     cachedData?: T | null;
     reuseCached?: boolean;
+    adoptCachedOnIdentityChange?: boolean;
     revalidateOnResume?: boolean;
     retainOnPause?: boolean;
     warmDeadline?: () => number | undefined;
@@ -88,7 +90,6 @@ interface PartRead<T> {
     result: Promise<T | null>;
     deadline: number;
     settled: boolean;
-    timedOut: boolean;
 }
 
 function dataFor<T>(
@@ -241,9 +242,6 @@ export function useItemPartFetch<T>(
                     currentOptions.current?.onLoad?.(data, controller.signal);
                     return data;
                 } catch (error) {
-                    read.timedOut =
-                        error instanceof DOMException &&
-                        error.name === "TimeoutError";
                     if (isCurrent()) {
                         const denied =
                             currentOptions.current?.clearOnAccessLoss &&
@@ -254,6 +252,9 @@ export function useItemPartFetch<T>(
                             ...(denied ? { denied, data: null } : {}),
                             status: "error",
                             lastOk: false,
+                            timedOut:
+                                error instanceof DOMException &&
+                                error.name === "TimeoutError",
                         });
                     }
                     return null;
@@ -268,7 +269,6 @@ export function useItemPartFetch<T>(
                     read.settled = true;
                 }),
                 settled: false,
-                timedOut: false,
             };
             pending.current = read;
             return read;
@@ -295,6 +295,21 @@ export function useItemPartFetch<T>(
             !revalidateOnResume
         )
             return;
+        const cached = currentOptions.current?.cachedData;
+        if (
+            previousRequest?.identity !== request.identity &&
+            currentOptions.current?.adoptCachedOnIdentityChange &&
+            cached !== undefined &&
+            !revalidateOnResume
+        ) {
+            updateState({
+                request,
+                data: cached,
+                status: "ready",
+                lastOk: true,
+            });
+            return;
+        }
         startRead(request);
         return () => {
             const read = pending.current;
@@ -303,7 +318,14 @@ export function useItemPartFetch<T>(
                 pending.current = null;
             }
         };
-    }, [paused, request, retainOnPause, revalidateOnResume, startRead]);
+    }, [
+        paused,
+        request,
+        retainOnPause,
+        revalidateOnResume,
+        startRead,
+        updateState,
+    ]);
 
     const matchesScope = useCallback(
         (target: PartRequest) =>
@@ -327,13 +349,20 @@ export function useItemPartFetch<T>(
     }, [matchesScope]);
 
     const pastDeadline = useCallback(() => {
+        const state = currentState.current;
+        if (
+            state.request === currentRequest.current &&
+            state.timedOut &&
+            matchesScope(state.request)
+        )
+            return true;
         const read = pending.current;
         return Boolean(
             read &&
                 matchesScope(read.request) &&
                 !read.controller.signal.aborted &&
                 Date.now() >= read.deadline &&
-                (!read.settled || read.timedOut),
+                !read.settled,
         );
     }, [matchesScope]);
 

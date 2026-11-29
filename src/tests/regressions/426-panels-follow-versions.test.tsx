@@ -794,6 +794,7 @@ it("refetches speaker names and language on their versions and retains them on e
             return fail
                 ? new Response(null, { status: 500 })
                 : Response.json({
+                      speakerScope: "private",
                       speakers: [
                           {
                               label: "speaker_0",
@@ -858,6 +859,7 @@ it("keeps summary speaker names when the same source is read independently of th
             return fail
                 ? new Response(null, { status: 500 })
                 : Response.json({
+                      speakerScope: "private",
                       speakers: [
                           {
                               label: "speaker_0",

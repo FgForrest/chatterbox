@@ -153,6 +153,12 @@ export async function loadRecordingContent(
         cutAt,
         transcriptReapedAt,
         correctionScope: recordingCorrectionScope(view, shared),
+        ...(view === "received" && {
+            receivedCorrectionScope: recordingCorrectionScope(
+                "private",
+                shared,
+            ),
+        }),
         preferredSource: preferred,
         correctionVersions,
     };

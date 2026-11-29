@@ -62,6 +62,7 @@ export type Recording = Omit<RecordingQueryResult, "startTime"> & {
      */
     audioReaped?: boolean;
     audioReapedAt?: string | null;
+    audioDownloadedAt?: string | null;
     cutAt?: string | null;
     transcriptReapedAt?: string | null;
     summaryReapedAt?: string | null;
@@ -94,6 +95,7 @@ export function serializeRecording(
         waveformPeaks?: number[] | null;
         audioReaped?: boolean;
         audioReapedAt?: Date | null;
+        audioDownloadedAt?: Date | null;
         cutAt?: Date | null;
         transcriptReapedAt?: Date | null;
         summaryReapedAt?: Date | null;
@@ -110,6 +112,9 @@ export function serializeRecording(
         ...(flags?.needsReview ? { needsReview: true } : {}),
         audioReaped: flags?.audioReaped ?? false,
         audioReapedAt: flags?.audioReapedAt?.toISOString() ?? null,
+        ...(flags?.audioDownloadedAt && {
+            audioDownloadedAt: flags.audioDownloadedAt.toISOString(),
+        }),
         cutAt: flags?.cutAt?.toISOString() ?? null,
         transcriptReapedAt: flags?.transcriptReapedAt?.toISOString() ?? null,
         summaryReapedAt: flags?.summaryReapedAt?.toISOString() ?? null,

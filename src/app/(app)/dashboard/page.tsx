@@ -124,6 +124,7 @@ async function loadOrganizationLibrary(
                     deviceSn: recordings.deviceSn,
                     audioMd5: recordings.fileMd5,
                     waveformPeaks: recordings.waveformPeaks,
+                    audioDownloadedAt: recordings.downloadedAt,
                     audioReapedAt: recordings.audioReapedAt,
                     cutAt: recordings.cutAt,
                     transcriptReapedAt: chatterItems.contentReapedAt,
@@ -199,6 +200,7 @@ async function loadOrganizationLibrary(
             const library = rows.map(
                 ({
                     waveformPeaks,
+                    audioDownloadedAt,
                     audioReapedAt,
                     cutAt,
                     transcriptReapedAt,
@@ -215,6 +217,7 @@ async function loadOrganizationLibrary(
                             hasSummary: summaries.has(row.id),
                             needsReview: reviewIds.has(row.id),
                             audioReaped: audioReapedAt !== null,
+                            audioDownloadedAt,
                             audioReapedAt,
                             cutAt,
                             transcriptReapedAt,
@@ -294,6 +297,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                         deviceSn: recordings.deviceSn,
                         audioMd5: recordings.fileMd5,
                         waveformPeaks: recordings.waveformPeaks,
+                        audioDownloadedAt: recordings.downloadedAt,
                         // So the player can say "audio was removed by your
                         // retention policy" instead of rendering a dead <audio>
                         // element that fails on first play.
@@ -416,6 +420,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
         return ownRecordings.map(
             ({
                 waveformPeaks,
+                audioDownloadedAt,
                 audioReapedAt,
                 cutAt,
                 transcriptReapedAt,
@@ -429,6 +434,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                         hasSummary: summaries.has(r.id),
                         needsReview: reviewIds.has(r.id),
                         audioReaped: audioReapedAt !== null,
+                        audioDownloadedAt,
                         audioReapedAt,
                         cutAt,
                         transcriptReapedAt,

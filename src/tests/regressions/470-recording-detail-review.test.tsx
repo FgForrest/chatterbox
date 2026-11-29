@@ -156,7 +156,7 @@ function projection({
 
 function serve(
     initial: ItemProcessingPresentation,
-    initialContent?: Promise<Response>,
+    readContent?: () => Response | Promise<Response>,
 ) {
     let current = initial;
     const fetchMock = vi.fn(async (url: string) => {
@@ -165,7 +165,7 @@ function serve(
         const marker = current.recordingMarkers?.cutAt ?? null;
         if (url.includes("content=1"))
             return (
-                initialContent ??
+                readContent?.() ??
                 Response.json({
                     variants: current.outputs.transcript ? [variant] : [],
                     cutAt: marker,
@@ -206,7 +206,11 @@ function serve(
 
 function dashboard(recording: Recording, shared = recording.view === "org") {
     const folder =
-        recording.view === "org" ? `&folder=${orgFolder.id}&view=org` : "";
+        recording.view === "org"
+            ? `&folder=${orgFolder.id}&view=org`
+            : recording.view === "received"
+              ? "&view=received"
+              : "";
     window.history.replaceState(
         { mobileView: "detail" },
         "",
@@ -300,6 +304,7 @@ it("removes Organization corrections immediately on withdrawal, even if the priv
             });
         if (!url.includes("view=org")) return privateRead.promise;
         return Response.json({
+            correctionScope: "org",
             transcriptionId: variant.version.transcriptionId,
             revision: variant.version.revision,
             corrections: [
@@ -344,6 +349,113 @@ it("removes Organization corrections immediately on withdrawal, even if the priv
     );
     expect(transcript.queryByText("Organization")).toBeNull();
     expect(transcript.getByText("Raw voice")).toBeTruthy();
+});
+
+it.each([
+    "corrections",
+    "speakers",
+] as const)("discards a wrong-scope %s reply and refreshes the projection", async (part) => {
+    const crossed = Promise.withResolvers<Response>();
+    const refreshed = Promise.withResolvers<Response>();
+    let shared = false;
+    const fetchMock = vi.fn(async (url: string) => {
+        if (url.includes("processing=1"))
+            return shared
+                ? refreshed.promise
+                : Response.json({ processing: projection() });
+        if (url.includes("content=1"))
+            return Response.json({
+                variants: [variant],
+                cutAt: null,
+                transcriptReapedAt: null,
+                correctionScope: shared ? "org" : "private",
+            });
+        if (url.endsWith("/peaks"))
+            return Response.json({
+                peaks: [0.1],
+                cutAt: null,
+                audioReapedAt: null,
+            });
+        const scope = url.includes("view=org") ? "org" : "private";
+        if (url.includes(`/${part}?`))
+            return scope === "private"
+                ? crossed.promise
+                : response("Verified name");
+        if (url.includes("/corrections?"))
+            return Response.json({ correctionScope: scope, corrections: [] });
+        if (url.includes("/speakers?"))
+            return Response.json({ speakerScope: scope, speakers: [] });
+        return Response.json({});
+    });
+    function response(name: string) {
+        const result =
+            part === "corrections"
+                ? {
+                      correctionScope: "org",
+                      corrections: [
+                          {
+                              id: "overlay",
+                              kind: "fix",
+                              turnIndex: 0,
+                              charStart: 0,
+                              charEnd: 3,
+                              heard: "Raw",
+                              replacement: name,
+                              meaning: name,
+                          },
+                      ],
+                  }
+                : {
+                      speakerScope: "org",
+                      speakers: [
+                          {
+                              label: "Speaker 1",
+                              personName: name,
+                              personId: "person",
+                              status: "confirmed",
+                          },
+                      ],
+                  };
+        return Response.json({ ...variant.version, ...result });
+    }
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+        <WorkstationDetailPane
+            {...paneProps}
+            currentRecording={{ ...row, hasTranscript: true }}
+        />,
+    );
+    const transcript = within(
+        await screen.findByRole("region", { name: "Transcript content" }),
+    );
+    await waitFor(() =>
+        expect(
+            fetchMock.mock.calls.some(
+                ([url]) =>
+                    url.includes(`/${part}?`) && !url.includes("view=org"),
+            ),
+        ).toBe(true),
+    );
+    const processingReads = () =>
+        fetchMock.mock.calls.filter(([url]) => url.includes("processing=1"))
+            .length;
+    const before = processingReads();
+    shared = true;
+    await act(async () => crossed.resolve(response("Wrong scope name")));
+    expect(screen.queryByText("Wrong scope name")).toBeNull();
+    expect(transcript.getByText("Raw voice")).toBeTruthy();
+    expect(processingReads()).toBeGreaterThan(before);
+    await act(async () =>
+        refreshed.resolve(
+            Response.json({ processing: projection({ shared: true }) }),
+        ),
+    );
+    expect(await screen.findByText("Verified name")).toBeTruthy();
+    expect(
+        fetchMock.mock.calls.some(
+            ([url]) => url.includes(`/${part}?`) && url.includes("view=org"),
+        ),
+    ).toBe(true);
 });
 
 it("uses projection-only Organization recording events for shared items in this tab and other tabs", async () => {
@@ -404,6 +516,136 @@ it("uses projection-only Organization recording events for shared items in this 
         expect(partReads()).toHaveLength(2);
         viewHandle.unmount();
     }
+});
+
+it("reloads a received row's content on an Organization event through the workstation", async () => {
+    let text = "First received transcript";
+    const remote = serve(projection(), () =>
+        Response.json({
+            variants: [{ ...variant, text, turns: null }],
+            correctionScope: "received",
+            cutAt: null,
+            transcriptReapedAt: null,
+        }),
+    );
+    dashboard({
+        ...row,
+        isOwn: false,
+        hasTranscript: true,
+        view: "received",
+        receivedShare: {
+            id: "received-grant",
+            version: 1,
+            filingFolderId: null,
+        },
+    });
+    expect(await screen.findByText(text)).toBeTruthy();
+    const [listening, receive] = mocks.events.mock.lastCall ?? [];
+    if (!receive) throw new Error("Missing Organization event subscriber");
+    expect(listening).toBe(true);
+    text = "Second received transcript";
+    await act(async () =>
+        receive({
+            type: "recording",
+            recordingId: row.id,
+            origin: "another-tab",
+        }),
+    );
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText("First received transcript")).toBeNull();
+    expect(
+        remote.fetchMock.mock.calls
+            .map(([url]) => url)
+            .filter((url) => url.includes("content=1")),
+    ).toEqual(
+        Array(2).fill(`/api/recordings/${row.id}?content=1&view=received`),
+    );
+    expect(
+        remote.fetchMock.mock.calls.filter(([url]) =>
+            url.includes("processing=1"),
+        ),
+    ).toHaveLength(0);
+    expect(
+        remote.fetchMock.mock.calls.filter(([url]) => url.endsWith("/peaks")),
+    ).toHaveLength(1);
+});
+
+it("reloads a failed content read when an Organization event brings a newer projection", async () => {
+    let fail = true;
+    const initial = projection({ shared: true });
+    const saved = {
+        ...variant,
+        contentVersion: "transcript-2",
+        version: { ...variant.version, revision: 2 },
+        text: "New revision",
+        turns: null,
+    };
+    const remote = serve(initial, () =>
+        fail
+            ? new Response(null, { status: 503 })
+            : Response.json({
+                  variants: [saved],
+                  cutAt: null,
+                  transcriptReapedAt: null,
+              }),
+    );
+    dashboard({ ...row, view: "org", hasTranscript: true });
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    const contentReads = () =>
+        remote.fetchMock.mock.calls.filter(([url]) => url.includes("content=1"))
+            .length;
+    expect(contentReads()).toBe(1);
+    const receive = mocks.events.mock.lastCall?.[1];
+    if (!receive) throw new Error("Missing Organization event subscriber");
+    fail = false;
+    remote.set({
+        ...initial,
+        versions: {
+            ...initial.versions,
+            item: "item-2",
+            transcripts: { riffado: saved.contentVersion },
+        },
+    });
+    await act(async () =>
+        receive({
+            type: "recording",
+            recordingId: row.id,
+            origin: "another-tab",
+        }),
+    );
+    expect(screen.getByText(saved.text)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(contentReads()).toBe(2);
+});
+
+it("offers Retry after the content response still disagrees with the projection", async () => {
+    let available = false;
+    const initial = projection();
+    const stale = { ...variant, contentVersion: "old-version" };
+    const remote = serve(initial, () =>
+        Response.json({
+            variants: [available ? variant : stale],
+            cutAt: null,
+            transcriptReapedAt: null,
+        }),
+    );
+    render(
+        <WorkstationDetailPane
+            {...paneProps}
+            currentRecording={{ ...row, hasTranscript: true }}
+        />,
+    );
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("alert").textContent).toContain("Unavailable");
+    expect(screen.queryByText("Loading…")).toBeNull();
+    const contentReads = () =>
+        remote.fetchMock.mock.calls.filter(([url]) => url.includes("content=1"))
+            .length;
+    expect(contentReads()).toBe(2);
+    available = true;
+    fireEvent.click(retry);
+    expect(await screen.findByText("Raw voice")).toBeTruthy();
+    expect(contentReads()).toBe(3);
 });
 
 it("refreshes row actions once for a same-title transcription and once for a cut from another tab", async () => {
@@ -476,6 +718,39 @@ it("refreshes row actions once for a same-title transcription and once for a cut
     expect(mocks.router.refresh).toHaveBeenCalledTimes(2);
 });
 
+it("opens a recording with only an alternate transcript without refreshing its dashboard row", async () => {
+    const alternate = {
+        ...variant,
+        source: "alternate",
+        turns: null,
+        text: "Stored alternate transcript",
+    };
+    const initial = projection();
+    const remote = serve(
+        {
+            ...initial,
+            versions: {
+                ...initial.versions,
+                transcripts: { alternate: alternate.contentVersion },
+            },
+        },
+        () =>
+            Response.json({
+                variants: [alternate],
+                cutAt: null,
+                transcriptReapedAt: null,
+            }),
+    );
+    dashboard({ ...row, hasTranscript: true });
+    expect(await screen.findByText(alternate.text)).toBeTruthy();
+    expect(
+        remote.fetchMock.mock.calls.filter(([url]) =>
+            url.includes("content=1"),
+        ),
+    ).toHaveLength(1);
+    expect(mocks.router.refresh).not.toHaveBeenCalled();
+});
+
 it("labels pending and failed workflow actions and opens the saved summary after a content failure", async () => {
     const held = Promise.withResolvers<Response>();
     const base = projection({ summary: true });
@@ -498,7 +773,7 @@ it("labels pending and failed workflow actions and opens the saved summary after
             },
         },
     } satisfies ItemProcessingPresentation;
-    const remote = serve(workflow, held.promise);
+    const remote = serve(workflow, () => held.promise);
     render(
         <WorkstationDetailPane
             {...paneProps}

@@ -25,6 +25,7 @@ import {
 import { useWaveform } from "@/hooks/use-waveform";
 import type * as waveform from "@/lib/audio/waveform";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
+import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { renderItemDetail } from "@/tests/pipeline/item-detail-test-harness";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
 import type { Recording } from "@/types/recording";
@@ -484,11 +485,45 @@ it("drops received content across viewer, share and row identities before any ne
     }
 });
 
+it("rekeys content when only the requested row view changes", async () => {
+    const orgContent = Promise.withResolvers<Response>();
+    const shared = { correctionScope: "org" } as const;
+    const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith("/peaks")) return peakReply();
+        if (url.includes("view=org")) return orgContent.promise;
+        return Response.json(content(1, shared));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const open = { ...options, enabled: false, initialShared: true };
+    const pane = renderItemDetail(open);
+    await act(async () => {});
+    expect(pane.result.current.recordingParts.variants[0]?.text).toBe(
+        "Transcript 1",
+    );
+
+    pane.rerender({ ...open, view: "org", recording: { ...row, view: "org" } });
+    expect(
+        fetchMock.mock.calls
+            .map(([url]) => url)
+            .filter((url) => url.includes("content=1")),
+    ).toEqual([
+        `/api/recordings/${row.id}?content=1`,
+        `/api/recordings/${row.id}?content=1&view=org`,
+    ]);
+    expect(pane.result.current.recordingParts.variants).toEqual([]);
+    await act(async () =>
+        orgContent.resolve(Response.json(content(2, shared))),
+    );
+    expect(pane.result.current.recordingParts.variants[0]?.text).toBe(
+        "Transcript 2",
+    );
+});
+
 function peakReply(peaks: number[] | null = [0.1], audioMd5?: string) {
     return Response.json({ peaks, audioMd5, cutAt: null, audioReapedAt: null });
 }
 
-it("keeps locally generated peaks across the owner's private and Organization rows", async () => {
+it("keeps locally generated peaks from the shared Organization row to the unshared private row", async () => {
     vi.useFakeTimers();
     const initialPeaks = Promise.withResolvers<Response>();
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -510,11 +545,11 @@ it("keeps locally generated peaks across the owner's private and Organization ro
         });
         return <output>{generated.peaks?.join(",")}</output>;
     }
-    const pane = (recording: Recording) => (
+    const pane = (recording: Recording, shared: boolean) => (
         <ItemDetailProvider
             {...options}
             enabled={false}
-            initialShared
+            initialShared={shared}
             recording={recording}
             view={recording.view}
             partLoader={loader}
@@ -522,7 +557,7 @@ it("keeps locally generated peaks across the owner's private and Organization ro
             <Waveform />
         </ItemDetailProvider>
     );
-    const view = render(pane(row));
+    const view = render(pane(orgRow, true));
     loader.enter("list", orgRow, true);
     await act(async () => vi.advanceTimersByTimeAsync(150));
     expect(
@@ -530,7 +565,7 @@ it("keeps locally generated peaks across the owner's private and Organization ro
     ).toHaveLength(1);
     await act(async () => initialPeaks.resolve(peakReply(null)));
     expect(screen.getByText("0.2,0.8")).toBeTruthy();
-    view.rerender(pane(orgRow));
+    view.rerender(pane(row, false));
     expect(screen.getByText("0.2,0.8")).toBeTruthy();
     await act(async () => invalidateItemProcessing(row.id, "reload"));
     expect(screen.getByText("0.2,0.8")).toBeTruthy();
@@ -603,6 +638,167 @@ it("drops warmed and open peaks when a metadata refresh reports replacement audi
     expect(
         fetchMock.mock.calls.filter(([url]) => url.endsWith("/peaks")),
     ).toHaveLength(4);
+});
+
+it.each([
+    "content",
+    "peaks",
+] as const)("rereads peaks on the private row after an Organization %s denial", async (part) => {
+    const orgDenial = Promise.withResolvers<Response>();
+    let openPrivate = false;
+    const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith("/peaks"))
+            return part === "peaks" && !openPrivate
+                ? orgDenial.promise
+                : peakReply();
+        if (url.includes("view=org"))
+            return part === "content"
+                ? orgDenial.promise
+                : Response.json(content());
+        return Response.json(content(2));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const open = { ...options, enabled: false };
+    const pane = renderItemDetail({
+        ...open,
+        view: "org",
+        recording: { ...row, view: "org" },
+        initialShared: true,
+    });
+    await act(async () => {});
+    if (part === "content")
+        expect(pane.result.current.recordingParts.peaks).toEqual([0.1]);
+    await act(async () =>
+        orgDenial.resolve(new Response(null, { status: 404 })),
+    );
+    expect(pane.result.current.recordingParts).toMatchObject({
+        contentStatus: "unavailable",
+        peaks: undefined,
+    });
+    expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith("/peaks")),
+    ).toHaveLength(1);
+
+    openPrivate = true;
+    pane.rerender(open);
+    await act(async () => {});
+    expect(pane.result.current.recordingParts.variants[0]?.text).toBe(
+        "Transcript 2",
+    );
+    expect(pane.result.current.recordingParts.peaks).toEqual([0.1]);
+    expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith("/peaks")),
+    ).toHaveLength(2);
+});
+
+it.each([
+    "audioMd5",
+    "cutAt",
+    "audioReapedAt",
+] as const)("reconciles a peaks %s mismatch once and adopts the response when the row agrees", async (marker) => {
+    const checksum = "a".repeat(32);
+    const before = {
+        ...row,
+        audioMd5: checksum,
+        cutAt: null,
+        audioReapedAt: null,
+    };
+    const after = {
+        ...before,
+        [marker]: marker === "audioMd5" ? "b".repeat(32) : cutAt,
+    };
+    const refreshed = vi.fn();
+    const serverPeaks = {
+        audioMd5: after.audioMd5,
+        cutAt: after.cutAt,
+        audioReapedAt: after.audioReapedAt,
+        peaks: marker === "audioReapedAt" ? null : [0.9],
+    };
+    const fetchMock = vi.fn(async (url: string) =>
+        url.endsWith("/peaks")
+            ? Response.json(serverPeaks)
+            : Response.json(content(1, { cutAt: serverPeaks.cutAt })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const open = {
+        ...options,
+        enabled: false,
+        recording: before,
+        refreshDashboard: refreshed,
+    };
+    const pane = renderItemDetail(open);
+    await act(async () => {});
+    expect(pane.result.current.recordingParts.peaks).toBeUndefined();
+    expect(refreshed).toHaveBeenCalledTimes(1);
+    pane.rerender({
+        ...open,
+        recording: { ...before, filename: "Refreshed title" },
+    });
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(refreshed).toHaveBeenCalledTimes(1);
+
+    pane.rerender({ ...open, recording: after });
+    await act(async () => {});
+    expect(pane.result.current.recordingParts.audioReaped).toBe(
+        marker === "audioReapedAt",
+    );
+    expect(pane.result.current.recordingParts.peaks).toEqual(
+        marker === "audioReapedAt" ? undefined : [0.9],
+    );
+    expect(refreshed).toHaveBeenCalledTimes(1);
+    expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith("/peaks")),
+    ).toHaveLength(1);
+});
+
+it("restores the player from refreshed audio metadata while the projection still says reaped", async () => {
+    const checksum = "b".repeat(32);
+    const restored = "2026-11-29T15:05:00.000Z";
+    const before = {
+        ...row,
+        audioMd5: "a".repeat(32),
+        audioReapedAt: cutAt,
+        audioReaped: true,
+    };
+    const after = {
+        ...before,
+        audioMd5: checksum,
+        audioReapedAt: null,
+        audioReaped: false,
+        audioDownloadedAt: restored,
+    };
+    const staleProjection = {
+        ...projection(),
+        recordingMarkers: {
+            audioReapedAt: cutAt,
+            cutAt: null,
+            transcriptReapedAt: null,
+        },
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+        if (url.includes("processing=1"))
+            return Response.json({ processing: staleProjection });
+        return url.endsWith("/peaks")
+            ? peakReply([0.8], checksum)
+            : Response.json(content());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const open = {
+        ...options,
+        initialData: staleProjection,
+        recording: before,
+    };
+    const pane = renderItemDetail(open);
+    await act(async () => {});
+    expect(pane.result.current.recordingParts.audioReaped).toBe(true);
+
+    pane.rerender({ ...open, recording: after });
+    await act(async () => {});
+    expect(
+        pane.result.current.projection?.recordingMarkers?.audioReapedAt,
+    ).toBe(cutAt);
+    expect(pane.result.current.recordingParts.audioReaped).toBe(false);
+    expect(pane.result.current.recordingParts.peaks).toEqual([0.8]);
 });
 
 it("keeps settled recording data during mobile Back and a detail unmount", async () => {
@@ -758,6 +954,28 @@ it("times out the stalled warm reads taken over on selection and retries them on
     expect(fetchMock).toHaveBeenCalledTimes(6);
 });
 
+it("retries the timed-out peaks on focus after mobile Back and reopen", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+        if (!url.endsWith("/peaks")) return Response.json(content());
+        return ++reads === 1
+            ? new Promise<Response>(() => {})
+            : peakReply([0.4]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const open = { ...options, enabled: false };
+    const pane = renderItemDetail(open);
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(pane.result.current.recordingParts.peaks).toBeUndefined();
+    pane.rerender({ ...open, detailVisible: false });
+    pane.rerender(open);
+    expect(reads).toBe(1);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(reads).toBe(2);
+    expect(pane.result.current.recordingParts.peaks).toEqual([0.4]);
+});
+
 it("keeps browser transcription running and the cut blocked when returning before the save", async () => {
     const saving = Promise.withResolvers<Response>();
     const fetchMock = vi.fn(async (url: string) => {
@@ -793,6 +1011,8 @@ it("keeps browser transcription running and the cut blocked when returning befor
             ),
         ).toBe(true),
     );
+    view.rerender(<div>Tasks folder</div>);
+    expect(screen.queryByRole("button", { name: /transcrib/i })).toBeNull();
     view.rerender(pane(other));
     expect(
         screen.getByRole<HTMLButtonElement>("button", {
@@ -810,6 +1030,12 @@ it("keeps browser transcription running and the cut blocked when returning befor
             name: /wait for transcription/i,
         }).disabled,
     ).toBe(true);
+    fireEvent.click(
+        screen.getByRole("button", { name: "Transcribing audio…" }),
+    );
+    expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith("/audio")),
+    ).toHaveLength(1);
     await act(async () => saving.resolve(Response.json({})));
     expect(
         screen.getByRole<HTMLButtonElement>("button", {
@@ -821,6 +1047,78 @@ it("keeps browser transcription running and the cut blocked when returning befor
             name: /cut the start and end/i,
         }).disabled,
     ).toBe(false);
+});
+
+it.each([
+    false,
+    true,
+])("follows the new workflow transcript on arrival only while unpicked (picked %s)", async (picked) => {
+    const riffado = content().variants[0];
+    const plaud = { ...riffado, source: "plaud", contentVersion: "plaud-1" };
+    const old = projection();
+    if (!old.versions) throw new Error("Missing projection versions");
+    let current: ItemProcessingPresentation & {
+        versions: NonNullable<ItemProcessingPresentation["versions"]>;
+    } = {
+        ...old,
+        versions: {
+            ...old.versions,
+            transcripts: { plaud: plaud.contentVersion },
+            corrections: {},
+        },
+    };
+    let variants = [plaud];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.includes("processing=1"))
+                return Response.json({ processing: current });
+            if (url.endsWith("/peaks")) return peakReply();
+            return Response.json(
+                content(1, { variants, preferredSource: "plaud" }),
+            );
+        }),
+    );
+    const pane = renderItemDetail({ ...options, initialData: current });
+    await act(async () => {});
+    expect(pane.result.current.workflow?.visible).toBe(false);
+    expect(pane.result.current.transcriptSource).toBe("plaud");
+    if (picked) act(() => pane.result.current.selectTranscript("plaud"));
+
+    current = {
+        ...current,
+        legacy: false,
+        steps: {
+            ...current.steps,
+            transcribe: {
+                state: "running",
+                reason: "job_running",
+                waitingFor: null,
+                actions: [],
+            },
+        },
+    };
+    await act(async () => invalidateItemProcessing(row.id));
+    expect(pane.result.current.workflow?.visible).toBe(true);
+    expect(pane.result.current.transcriptSource).toBe("plaud");
+
+    variants = [plaud, riffado];
+    current = {
+        ...current,
+        versions: {
+            ...current.versions,
+            item: "workflow-with-custom",
+            transcripts: {
+                ...current.versions.transcripts,
+                riffado: riffado.contentVersion,
+            },
+        },
+    };
+    await act(async () => invalidateItemProcessing(row.id));
+    expect(pane.result.current.recordingParts.variantsReady).toBe(true);
+    expect(pane.result.current.transcriptSource).toBe(
+        picked ? "plaud" : "riffado",
+    );
 });
 
 it("keeps the replacement tab after the picked source disappears and returns", async () => {

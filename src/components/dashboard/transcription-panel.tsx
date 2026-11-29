@@ -74,9 +74,10 @@ import {
 } from "@/lib/knowledge/speaker-label-rules";
 import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
 import type { OverlayCorrection } from "@/lib/learn/render";
+import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
-import { withRecordingView } from "@/lib/sharing/view";
+import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
 import type { TranscriptTopic } from "@/lib/topics/timeline";
 import { formatSpeakerLabel } from "@/lib/transcription/diarization";
 import {
@@ -220,6 +221,13 @@ export function TranscriptionPanel({
             : serverHasTranscript || recording.hasTranscript === true;
     const widgets = processing ? deriveWorkflowWidgets(processing) : null;
     const view = useItemContentView(recording.view, shared);
+    const expectedScope = view ?? "private";
+    const expectedCorrectionScope =
+        view === "received" ? parts?.receivedCorrectionScope : expectedScope;
+    const refreshPartScope = () => {
+        if (detail) invalidateItemProcessing(recording.id);
+        else onTranscriptStale?.();
+    };
     const orgView = view === "org";
 
     const usesItemStore = detail !== null;
@@ -405,12 +413,13 @@ export function TranscriptionPanel({
     // revision, so the speaker tags mount afresh to read them again.
     const [reviewsFinished, setReviewsFinished] = useState(0);
 
-    const correctionsUrl = timedTranscriptSource
-        ? withRecordingView(
-              `/api/recordings/${recording.id}/corrections?source=${timedTranscriptSource}`,
-              view,
-          )
-        : null;
+    const correctionsUrl =
+        timedTranscriptSource && expectedCorrectionScope
+            ? withRecordingView(
+                  `/api/recordings/${recording.id}/corrections?source=${timedTranscriptSource}`,
+                  view,
+              )
+            : null;
     const [correctionsRead, setCorrectionsRead] = useState(0);
     const [showOriginal, setShowOriginal] = useState(false);
     const correctionsVersion = useItemPartVersion(
@@ -418,6 +427,7 @@ export function TranscriptionPanel({
         timedTranscriptSource,
     );
     const { data: correctionRead } = useItemPartFetch<{
+        correctionScope: RecordingView;
         corrections?: OverlayCorrection[];
         canUndo?: boolean;
         transcriptionId?: string;
@@ -425,18 +435,27 @@ export function TranscriptionPanel({
     }>(
         correctionsUrl,
         correctionsVersion,
-        `${reviewKey}:${view ?? "private"}:corrections`,
+        `${reviewKey}:${view}:${expectedCorrectionScope}:corrections`,
         {
             paused: activeTranscriptPending,
             refreshKey: `${reviewsFinished}:${correctionsRead}`,
+            onLoad: (body) => {
+                if (body.correctionScope !== expectedCorrectionScope) {
+                    if (view === "received" && detail)
+                        detail.revalidateTranscript();
+                    else refreshPartScope();
+                }
+            },
         },
     );
     const shownCorrections =
-        activeTranscript?.version &&
-        correctionRead?.transcriptionId !== undefined &&
-        (correctionRead.transcriptionId !==
-            activeTranscript.version.transcriptionId ||
-            correctionRead.revision !== activeTranscript.version.revision)
+        !correctionRead ||
+        correctionRead.correctionScope !== expectedCorrectionScope ||
+        (activeTranscript?.version &&
+            correctionRead.transcriptionId !== undefined &&
+            (correctionRead.transcriptionId !==
+                activeTranscript.version.transcriptionId ||
+                correctionRead.revision !== activeTranscript.version.revision))
             ? null
             : correctionRead;
     const undoCorrection = useCallback(
@@ -486,7 +505,9 @@ export function TranscriptionPanel({
         const timer = setTimeout(() => setSpeakerJump(null), 2000);
         return () => clearTimeout(timer);
     }, [speakerJump, transcriptExpanded]);
-    const attributionKey = activeTranscript ? reviewKey : "";
+    const attributionKey = activeTranscript
+        ? `${expectedScope}:${reviewKey}`
+        : "";
     const [attributionsByKey, setAttributionsByKey] = useState<
         Record<string, SpeakerAttributions>
     >({});
@@ -594,7 +615,7 @@ export function TranscriptionPanel({
         [summaryTranscript],
     );
     const summaryAttributionKey = summaryTranscript
-        ? `${recording.id}:${summaryTranscript.source}:${transcriptReadKey(summaryTranscript)}`
+        ? `${expectedScope}:${recording.id}:${summaryTranscript.source}:${transcriptReadKey(summaryTranscript)}`
         : "";
     const summaryTranscriptPending =
         !(contentError && hasSavedSummary) &&
@@ -616,6 +637,10 @@ export function TranscriptionPanel({
         {
             paused: summaryTranscriptPending,
             onLoad: (body) => {
+                if (body.speakerScope !== expectedScope) {
+                    refreshPartScope();
+                    return;
+                }
                 const shown = summaryTranscript?.version;
                 if (
                     shown &&
@@ -1104,7 +1129,8 @@ export function TranscriptionPanel({
                                 }
                                 shownVersion={activeTranscript.version}
                                 onStale={(reason) => {
-                                    if (reason === "sharing" || !detail)
+                                    if (reason === "scope") refreshPartScope();
+                                    else if (reason === "sharing" || !detail)
                                         onTranscriptStale?.();
                                     else detail.revalidateTranscript();
                                 }}

@@ -198,7 +198,11 @@ it("keeps the summary during filing and clears private corrections when the Orga
                 orgCorrectionsRead++;
                 return new Response("", { status: 500 });
             }
-            return Response.json({ corrections, canUndo: true });
+            return Response.json({
+                correctionScope: "private",
+                corrections,
+                canUndo: true,
+            });
         }
         return Response.json({ profiles: [], speakers: [] });
     });

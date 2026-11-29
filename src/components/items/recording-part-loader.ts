@@ -15,6 +15,7 @@ export interface RecordingContent {
     cutAt: string | null;
     transcriptReapedAt: string | null;
     correctionScope?: RecordingView;
+    receivedCorrectionScope?: RecordingView;
     preferredSource?: string;
     correctionVersions?: Record<string, string>;
 }

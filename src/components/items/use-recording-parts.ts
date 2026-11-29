@@ -104,7 +104,16 @@ export function useRecordingParts(
         row?.transcriptReapedAt,
         markers?.transcriptReapedAt,
     );
-    const knownAudioReap = markers?.audioReapedAt ?? row?.audioReapedAt ?? null;
+    const latestAudioReap = latestMarker(
+        row?.audioReapedAt,
+        markers?.audioReapedAt,
+    );
+    const knownAudioReap =
+        latestAudioReap &&
+        row?.audioDownloadedAt &&
+        row.audioDownloadedAt > latestAudioReap
+            ? null
+            : latestAudioReap;
     const readRow = row && {
         ...row,
         cutAt: knownCut,
@@ -117,8 +126,29 @@ export function useRecordingParts(
     const peaksKey = readRow
         ? recordingPartIdentity(viewerId, readRow, shared, "peaks")
         : "";
-    const contentIdentity = JSON.stringify([contentKey, invalidation.clear]);
-    const peaksIdentity = JSON.stringify([peaksKey, invalidation.clear]);
+    const selection =
+        row && visible
+            ? JSON.stringify([contentKey, invalidation.clear, unavailable])
+            : null;
+    const [accessLoss, setAccessLoss] = useState({
+        selection: null as string | null,
+        generation: 0,
+    });
+    if (accessLoss.selection !== null && accessLoss.selection !== selection)
+        setAccessLoss({
+            selection: null,
+            generation: accessLoss.generation + 1,
+        });
+    const contentIdentity = JSON.stringify([
+        contentKey,
+        invalidation.clear,
+        accessLoss.generation,
+    ]);
+    const peaksIdentity = JSON.stringify([
+        peaksKey,
+        invalidation.clear,
+        accessLoss.generation,
+    ]);
     const shouldRead = Boolean(row && visible && !unavailable);
     const correctionScope = recordingCorrectionScope(row?.view, shared);
     const retainedContent = loader.getRetained(contentKey, "content");
@@ -145,6 +175,7 @@ export function useRecordingParts(
                 ),
         },
     );
+    const reconciledPeaksKey = useRef<string | null>(null);
     const peaks = useItemPartFetch<RecordingPeaks>(
         row ? recordingPartUrl(row, "peaks") : null,
         undefined,
@@ -153,6 +184,8 @@ export function useRecordingParts(
             ...RECORDING_READ_OPTIONS,
             paused: !shouldRead,
             cachedData: loader.getRetained(peaksKey, "peaks"),
+            adoptCachedOnIdentityChange:
+                reconciledPeaksKey.current === peaksKey,
             warmDeadline: () => loader.warmDeadline(peaksKey),
             load: (url, signal) => loader.read(peaksKey, "peaks", url, signal),
         },
@@ -168,7 +201,8 @@ export function useRecordingParts(
         loader.invalidate(itemId);
         discardContent();
         discardPeaks();
-    }, [denied, discardContent, discardPeaks, itemId, loader]);
+        if (selection) setAccessLoss((current) => ({ ...current, selection }));
+    }, [denied, discardContent, discardPeaks, itemId, loader, selection]);
 
     const returnedScope = content.data?.correctionScope;
     const candidate =
@@ -181,7 +215,9 @@ export function useRecordingParts(
         candidate?.transcriptReapedAt,
     );
     const audioReaped = Boolean(
-        row?.audioReaped || knownAudioReap || peaks.data?.audioReapedAt,
+        (row?.audioReapedAt === undefined && row?.audioReaped) ||
+            knownAudioReap ||
+            peaks.data?.audioReapedAt,
     );
     const expected = versions && versionKey(versions);
     const preferredSource = versions?.transcriptPreference;
@@ -196,6 +232,11 @@ export function useRecordingParts(
         (preferredSource === undefined ||
             candidate.preferredSource === preferredSource);
     const mismatchRead = useRef<string | undefined>(undefined);
+    const lastProjection = useRef({
+        identity: contentIdentity,
+        expected,
+        preferredSource,
+    });
     const mismatch = JSON.stringify([
         contentIdentity,
         invalidation.refresh,
@@ -205,17 +246,35 @@ export function useRecordingParts(
         transcriptReapedAt,
     ]);
     useEffect(() => {
-        if (
-            !shouldRead ||
-            denied ||
-            content.status !== "ready" ||
-            matches ||
-            mismatchRead.current === mismatch
-        )
-            return;
+        if (!shouldRead || denied || content.status === "loading") return;
+        const previous = lastProjection.current;
+        lastProjection.current = {
+            identity: contentIdentity,
+            expected,
+            preferredSource,
+        };
+        const newerProjection =
+            previous.identity === contentIdentity &&
+            previous.expected !== undefined &&
+            expected !== undefined &&
+            (previous.expected !== expected ||
+                previous.preferredSource !== preferredSource);
+        const needsRead =
+            content.status === "error" ? newerProjection : !matches;
+        if (!needsRead || mismatchRead.current === mismatch) return;
         mismatchRead.current = mismatch;
         void content.reload();
-    }, [content.reload, content.status, denied, matches, mismatch, shouldRead]);
+    }, [
+        content.reload,
+        content.status,
+        contentIdentity,
+        denied,
+        expected,
+        matches,
+        mismatch,
+        preferredSource,
+        shouldRead,
+    ]);
 
     const refreshedCut = useRef<string | undefined>(undefined);
     const peaksCut = peaks.data?.cutAt ?? null;
@@ -227,7 +286,8 @@ export function useRecordingParts(
             audioReaped ||
             !peaks.data ||
             peaks.status !== "ready" ||
-            peaksCut === cutAt ||
+            !cutAt ||
+            (peaksCut !== null && peaksCut >= cutAt) ||
             refreshedCut.current === peaksCutMismatch
         )
             return;
@@ -299,18 +359,48 @@ export function useRecordingParts(
             ? accepted.content.variants
             : EMPTY_VARIANTS;
     const variantsReady = !denied && content.status === "ready" && matches;
+    const receivedCorrectionScope =
+        !denied && accepted?.identity === displayIdentity
+            ? accepted.content.receivedCorrectionScope
+            : undefined;
     let contentStatus: "unavailable" | "ready" | "error" | "loading" =
         "loading";
     if (denied) contentStatus = "unavailable";
     else if (variantsReady || transcriptReapedAt) contentStatus = "ready";
-    else if (content.status === "error") contentStatus = "error";
+    else if (
+        content.status === "error" ||
+        (content.status === "ready" && mismatchRead.current === mismatch)
+    )
+        contentStatus = "error";
     const peaksData = peaks.data;
+    const peaksMatchRow =
+        !row ||
+        !peaksData ||
+        ((row.audioMd5 === undefined || peaksData.audioMd5 === row.audioMd5) &&
+            peaksCut === (row.cutAt ?? null) &&
+            (peaksData.audioReapedAt ?? null) === (row.audioReapedAt ?? null));
+    const reportedPeaksKey =
+        row && peaksData && !peaksMatchRow
+            ? recordingPartIdentity(
+                  viewerId,
+                  {
+                      ...row,
+                      audioMd5: peaksData.audioMd5 ?? undefined,
+                      cutAt: peaksCut,
+                      audioReapedAt: peaksData.audioReapedAt,
+                  },
+                  shared,
+                  "peaks",
+              )
+            : null;
+    const reportedAudio = denied ? null : peaksData;
     const cachedPeaks =
         !denied &&
         !audioReaped &&
         peaksData &&
+        peaksMatchRow &&
         (peaksData.cutAt ?? null) === cutAt &&
-        (row?.audioMd5 === undefined || peaksData.audioMd5 === row.audioMd5)
+        (peaksData.audioReapedAt ?? null) === knownAudioReap
             ? peaksData.peaks
             : undefined;
 
@@ -323,14 +413,14 @@ export function useRecordingParts(
             transcriptReapedAt === knownTranscriptReap
         )
             loader.remember(itemId, contentKey, "content", candidate);
-        if (
-            peaks.status === "ready" &&
-            peaksData &&
-            cachedPeaks !== undefined &&
-            cutAt === knownCut &&
-            !knownAudioReap
-        )
-            loader.remember(itemId, peaksKey, "peaks", peaksData);
+        if (peaks.status === "ready" && peaksData) {
+            if (reportedPeaksKey) {
+                reconciledPeaksKey.current = reportedPeaksKey;
+                loader.remember(itemId, reportedPeaksKey, "peaks", peaksData);
+            } else if (cachedPeaks !== undefined && cutAt === knownCut) {
+                loader.remember(itemId, peaksKey, "peaks", peaksData);
+            }
+        }
     }, [
         shouldRead,
         denied,
@@ -346,8 +436,8 @@ export function useRecordingParts(
         peaks.status,
         peaksData,
         cachedPeaks,
-        knownAudioReap,
         peaksKey,
+        reportedPeaksKey,
     ]);
     return useMemo(
         () => ({
@@ -357,8 +447,10 @@ export function useRecordingParts(
                 variantsReady ? [] : variants.map(({ source }) => source),
             ),
             contentStatus,
+            receivedCorrectionScope,
             cutAt,
             audioReaped,
+            reportedAudio,
             peaks: cachedPeaks,
             peaksIdentity: JSON.stringify([peaksIdentity, cutAt]),
         }),
@@ -366,8 +458,10 @@ export function useRecordingParts(
             variants,
             variantsReady,
             contentStatus,
+            receivedCorrectionScope,
             cutAt,
             audioReaped,
+            reportedAudio,
             cachedPeaks,
             peaksIdentity,
         ],

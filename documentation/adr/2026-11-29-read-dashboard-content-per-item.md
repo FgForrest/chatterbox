@@ -1,7 +1,7 @@
 ---
 title: Read dashboard content per item
 date: 2026-11-29
-updated: 2026-11-29 16:51
+updated: 2026-11-29 17:28
 status: partially-implemented
 kind: optimization
 issues: [470]
@@ -67,7 +67,7 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
 - The store starts content and cached peaks reads in parallel. Content is keyed by viewer,
   item, row view, correction scope, received share ID and version, cut marker, and transcript
   reap marker. The owner's private row uses the Organization's corrections while shared.
-  Dependent correction reads carry that scope too.
+  Dependent correction and speaker reads check the scope reported by the server.
 - The processing projection and content response use the same versions for each transcript
   revision, stored topics, and correction selection. The projection also carries the viewer's
   preferred transcript source. Corrected `readText` uses stored replacements and spoken words.
@@ -75,8 +75,8 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
   visibility because a visible link can take precedence over an overlapping replacement.
 - Peaks use recording read access and are keyed by viewer, item, audio checksum (`audioMd5`),
   cut marker, and audio reap marker. The row and peaks GET use the same stored checksum. Peaks
-  survive changes to view, sharing, and content versions. A clear or an audio identity change
-  invalidates them. The player uses a plain scrubber while it waits and after read failures.
+  survive changes to view, sharing, and content versions. A clear, access denial, or audio identity
+  change invalidates them. The player uses a plain scrubber while it waits and after read failures.
   Only a confirmed miss permits decode. Both waveform writes recheck the decoded audio identity.
 - A 150 ms pointer dwell starts warm reads of the same identities. Selection can take over a
   pending read. Hiding detail starts no part reads, and reopening can reuse settled data with

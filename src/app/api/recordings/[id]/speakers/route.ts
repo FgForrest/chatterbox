@@ -48,6 +48,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
             transcript.id,
         );
         return NextResponse.json({
+            speakerScope: "received",
             transcriptionId: transcript.id,
             revision: transcript.revision,
             speakers: speakers
@@ -74,6 +75,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
             { orgPeopleOnly: true },
         );
         return NextResponse.json({
+            speakerScope: "org",
             transcriptionId: transcript.id,
             revision: transcript.revision,
             speakers: await withSpeakerProposalContext(
@@ -97,6 +99,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
     );
 
     return NextResponse.json({
+        speakerScope: "private",
         transcriptionId: transcript.id,
         revision: transcript.revision,
         speakers: await withSpeakerProposalContext(
@@ -365,6 +368,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         orgView ? { orgPeopleOnly: true } : undefined,
     );
     return NextResponse.json({
+        speakerScope: orgView ? "org" : "private",
         transcriptionId: transcript.id,
         revision: transcript.revision,
         speakers: await withSpeakerProposalContext(

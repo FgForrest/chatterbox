@@ -46,12 +46,14 @@ const VERSION = { transcriptionId: "tx-1", revision: 3 };
 function stubFetch(scenario: FetchScenario) {
     let reads = 0;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        const speakerScope = url.includes("view=org") ? "org" : "private";
         if (init?.method === "PUT") {
             if (scenario.conflict) {
                 return response({ error: "The transcript changed" }, 409);
             }
             return response({
                 ...VERSION,
+                speakerScope,
                 speakers: scenario.savedSpeakers ?? [],
             });
         }
@@ -64,6 +66,7 @@ function stubFetch(scenario: FetchScenario) {
         }
         return response({
             ...(scenario.readVersion ?? VERSION),
+            speakerScope,
             speakers: scenario.initialSpeakers ?? [],
         });
     });
@@ -79,6 +82,7 @@ function SpeakerTagsHarness({
     onStale,
     readOnly,
     view,
+    refreshKey,
     speakers = [{ speaker: "speaker_0", label: "Speaker 0" }],
 }: {
     onAttributionsChange: (attributions: SpeakerAttributions) => void;
@@ -90,6 +94,7 @@ function SpeakerTagsHarness({
     onStale?: () => void;
     readOnly?: boolean;
     view?: "private" | "org";
+    refreshKey?: number;
     speakers?: { speaker: string; label: string }[];
 }) {
     const [attributions, setAttributions] = useState<SpeakerAttributions>({});
@@ -120,6 +125,7 @@ function SpeakerTagsHarness({
                 onStale={onStale}
                 readOnly={readOnly}
                 view={view}
+                refreshKey={refreshKey}
             />
         </PlaybackProvider>
     );
@@ -260,7 +266,11 @@ describe("SpeakerTags", () => {
                           },
                           409,
                       )
-                    : response({ ...VERSION, speakers: [] }),
+                    : response({
+                          ...VERSION,
+                          speakerScope: "private",
+                          speakers: [],
+                      }),
         );
         renderTags(vi.fn(), undefined, { onStale });
 
@@ -716,6 +726,7 @@ describe("SpeakerTags", () => {
 
     it("keeps confirmed names visible while refreshing the same transcript", async () => {
         const initialResponse = response({
+            speakerScope: "private",
             speakers: [
                 {
                     label: "speaker_0",
@@ -740,7 +751,7 @@ describe("SpeakerTags", () => {
         rerender(
             <SpeakerTagsHarness
                 onAttributionsChange={refreshedChange}
-                view="org"
+                refreshKey={1}
             />,
         );
 
@@ -825,7 +836,8 @@ describe("confirmed person speaker groups", () => {
                         personName: "Petra",
                     });
             }
-            return response({ ...VERSION, speakers: rows });
+            const speakerScope = url.includes("view=org") ? "org" : "private";
+            return response({ ...VERSION, speakerScope, speakers: rows });
         });
         vi.stubGlobal("fetch", fetchMock);
         return fetchMock;
@@ -1014,9 +1026,17 @@ describe("confirmed person speaker groups", () => {
                     await new Promise<void>((resolve) => {
                         release = resolve;
                     });
-                    return response({ ...VERSION, speakers: [rows[1]] });
+                    return response({
+                        ...VERSION,
+                        speakerScope: "private",
+                        speakers: [rows[1]],
+                    });
                 }
-                return response({ ...VERSION, speakers: rows });
+                return response({
+                    ...VERSION,
+                    speakerScope: "private",
+                    speakers: rows,
+                });
             }),
         );
         render(

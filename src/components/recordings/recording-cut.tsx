@@ -18,6 +18,7 @@ import {
     workflowScrollBehavior,
 } from "@/components/pipeline/workflow-widget";
 import { usePlayback } from "@/components/playback/playback-context";
+import { useBrowserTranscribing } from "@/components/recordings/browser-transcriptions";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -66,8 +67,6 @@ interface CutState {
     cancel: () => void;
     setEdge: (edge: "start" | "end", ms: number) => void;
     reset: (edge: "start" | "end") => void;
-    browserTranscribing: boolean;
-    setBrowserTranscribing: (running: boolean) => void;
     setActiveTurns: (turns: TranscriptTurn[] | null) => void;
     confirm: () => void;
 }
@@ -103,21 +102,7 @@ export function RecordingCutProvider({
     const [open, setOpen] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [cutting, setCutting] = useState(false);
-    const [browserTranscriptions, setBrowserTranscriptions] = useState<
-        ReadonlySet<string>
-    >(new Set());
-    const browserTranscribing = browserTranscriptions.has(recording.id);
-    const setBrowserTranscribing = useCallback(
-        (running: boolean) => {
-            setBrowserTranscriptions((current) => {
-                const next = new Set(current);
-                if (running) next.add(recording.id);
-                else next.delete(recording.id);
-                return next;
-            });
-        },
-        [recording.id],
-    );
+    const browserTranscribing = useBrowserTranscribing(recording.id);
     const [confirming, setConfirming] = useState(false);
     const [proposalPreview, setProposalPreview] = useState<CutRange | null>(
         null,
@@ -368,6 +353,7 @@ export function RecordingCutProvider({
         setRange({ startMs: 0, endMs: recording.duration });
     };
     const execute = async () => {
+        if (browserTranscribing) return;
         const submittedIdentity = identity;
         discoveryVersion.current++;
         setError(null);
@@ -488,8 +474,6 @@ export function RecordingCutProvider({
         reset: (edge) =>
             setEdge(edge, edge === "start" ? 0 : recording.duration),
         setActiveTurns,
-        browserTranscribing,
-        setBrowserTranscribing,
         confirm: () => setConfirming(true),
     };
     const start = formatClock(range.startMs);
@@ -565,7 +549,10 @@ export function RecordingCutProvider({
                     <AlertDialogFooter>
                         <AlertDialogCancel>{i18n("Cancel")}</AlertDialogCancel>
                         <AlertDialogAction
-                            disabled={!validCutRange(range, recording.duration)}
+                            disabled={
+                                browserTranscribing ||
+                                !validCutRange(range, recording.duration)
+                            }
                             onClick={() => void execute()}
                         >
                             {i18n("Delete and cut")}
