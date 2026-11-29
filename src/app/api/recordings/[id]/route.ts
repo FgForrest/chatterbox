@@ -28,6 +28,7 @@ import {
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
+import { isDemoRecordingId } from "@/lib/demo/fixtures";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
@@ -41,6 +42,10 @@ import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { getOrgUserId } from "@/lib/org/config";
 import { notifyOrgChange } from "@/lib/org/events";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
+import {
+    demoRecordingContent,
+    loadRecordingContent,
+} from "@/lib/recordings/content";
 import { deleteRecordingStorageArtifacts } from "@/lib/recordings/erase";
 import {
     MAX_RECORDING_TITLE_LENGTH,
@@ -76,14 +81,24 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
     const { id } = await (context as IdContext).params;
 
     const view = requestedRecordingView(request);
+    const query = new URL(request.url).searchParams;
+    const processingOnly = query.get("processing") === "1";
+    if (!processingOnly && query.get("content") === "1") {
+        const content =
+            process.env.NODE_ENV !== "production" && isDemoRecordingId(id)
+                ? demoRecordingContent(id)
+                : await loadRecordingContent(session.user.id, id, view);
+        return NextResponse.json(content, {
+            headers: { "Cache-Control": "private, no-store" },
+        });
+    }
     if (view === "received") {
         const access = await requireRecordingView(
             session.user.id,
             id,
             "received",
         );
-        if (new URL(request.url).searchParams.get("processing") === "1")
-            return NextResponse.json({ processing: null });
+        if (processingOnly) return NextResponse.json({ processing: null });
         const [item] = await db
             .select({
                 id: recordings.id,
@@ -124,7 +139,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
         });
     }
 
-    if (new URL(request.url).searchParams.get("processing") === "1") {
+    if (processingOnly) {
         const access = await requireRecordingView(session.user.id, id, view);
         return NextResponse.json({
             processing: await loadPrivateItemProcessing(

@@ -84,7 +84,7 @@ const CLASSIFIED: Record<string, Record<string, Rule>> = {
     "shares/people/route.ts": { GET: "shares" },
     "shares/restore/route.ts": { POST: "shares" },
     "recordings/[id]/route.ts": {
-        GET: "owner",
+        GET: "view",
         // The title: the owner on the private view, the organization
         // account on the Organization view while shared.
         PATCH: "view",
@@ -99,7 +99,11 @@ const CLASSIFIED: Record<string, Record<string, Rule>> = {
     "recordings/[id]/categorize/route.ts": { GET: "owner", POST: "owner" },
     "recordings/[id]/categorize/preview/route.ts": { POST: "owner" },
     "recordings/[id]/ai-cost/route.ts": { GET: "view" },
-    "recordings/[id]/peaks/route.ts": { POST: "access", PUT: "access" },
+    "recordings/[id]/peaks/route.ts": {
+        GET: "access",
+        POST: "access",
+        PUT: "access",
+    },
     "recordings/[id]/process-again/route.ts": { POST: "owner" },
     "recordings/[id]/erase/route.ts": { POST: "owner" },
     "recordings/[id]/trim-proposal/route.ts": { POST: "view" },
