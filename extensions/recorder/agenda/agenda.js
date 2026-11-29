@@ -6,19 +6,25 @@ import {
     agendaPanelKey,
     agendaRequest,
     canChooseRecordingAgenda,
+    canMatchAgendaRoom,
     saveAgendaEdit,
+    agendaRoom,
+    agendaMatchScope,
+    supportsAgendaRoomIds,
+    supportsAgendaRooms,
     supportsAgendas,
 } from "../lib/agendas.js";
 import { localizeDocument, t } from "../lib/i18n.js";
 import { renderLinkedText } from "../lib/linkify.js";
 import { meetCode } from "../lib/meet-code.js";
-import { panelRoomHeartbeat, supportsAgendaRooms } from "../lib/agenda-rooms.js";
+import { meetingTarget } from "../lib/meeting-target.js";
+import { panelRoomHeartbeat } from "../lib/agenda-rooms.js";
 import { mountRoomCards } from "../lib/room-cards.js";
 import { formatMeetingTime } from "../lib/meeting-time.js";
 
 import { detectMeetingPlatform } from "../lib/platforms.js";
 import { mountRecordingControls } from "../lib/recording-controls.js";
-import { isConnectionError } from "../lib/server-connection.js";
+import { isConnectionError, sameConnection } from "../lib/server-connection.js";
 import { getSettings } from "../lib/settings.js";
 
 localizeDocument();
@@ -36,6 +42,7 @@ let automaticChooser = false;
 let restoredContext = false;
 let loading = false;
 let reloadPending = false;
+let rematchPending = false;
 let saving = false;
 let generation = 0;
 let settings;
@@ -53,7 +60,9 @@ const openNotes = new Set();
 let panelPort;
 let closed = false;
 let portRetry;
+let matchRetry;
 let room = { data: [], restricted: false, invitations: [] };
+let roomMatch;
 let roomPeople = [];
 let visibleRoomRecorders = [];
 const heartbeat = panelRoomHeartbeat(async message => {
@@ -73,8 +82,8 @@ const roomCards = mountRoomCards(el("room-cards"), {
 });
 
 function renderRoom() {
-    const enabled = Boolean(settings) && supportsAgendaRooms(settings) && Boolean(meetCode(currentTab?.url));
-    heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId());
+    const enabled = supportsAgendaRooms(settings) && Boolean(agendaRoom(settings, currentTab?.url));
+    updateRoomHeartbeat();
     const people = enabled && detail?.own && !afterStop() ? roomPeople : [];
     const restricted = enabled && !detail && !choosing && room.restricted;
     roomCards.render({ agendaId: detail?.id, people, restricted,
@@ -91,49 +100,76 @@ function renderRoom() {
     }
 }
 
-async function refreshRoom() {
-    if (!settings || !supportsAgendaRooms(settings) || !meetCode(currentTab?.url)) {
-        room = { data: [], restricted: false, invitations: [] };
-        roomPeople = [];
-        return;
+function panelScope() {
+    return {
+        settings,
+        matchScope: agendaMatchScope(settings),
+        tabId: currentTab?.id,
+        target: JSON.stringify(meetingTarget(currentTab?.url)),
+    };
+}
+
+async function currentPanelScope(scope, { allowFormatChange = false } = {}) {
+    const latest = await getSettings();
+    const sameScope = allowFormatChange ? sameConnection(latest, scope.settings) : agendaMatchScope(latest) === scope.matchScope;
+    return !closed && !unavailable && sameScope &&
+        currentTab?.id === scope.tabId &&
+        JSON.stringify(meetingTarget(currentTab?.url)) === scope.target;
+}
+
+function resetRoom() {
+    room = { data: [], restricted: false, invitations: [] };
+    roomPeople = [];
+}
+
+async function refreshRoom(scope, rematch = true) {
+    const { tabId, matchScope } = scope;
+    const key = JSON.stringify([tabId, scope.target, matchScope]);
+    const hasCachedMatch = roomMatch?.room === room && roomMatch.key === key;
+    if (matchRetry && !hasCachedMatch) return false;
+    if (!canMatchAgendaRoom(scope.settings, currentTab?.url)) {
+        resetRoom();
+        return currentPanelScope(scope);
     }
-    const tabId = currentTab.id;
-    const code = meetCode(currentTab.url);
-    const serverUrl = settings.serverUrl;
-    const connectionId = settings.connectionId;
-    function stillCurrent() {
-        return currentTab?.id === tabId && meetCode(currentTab.url) === code &&
-            supportsAgendaRooms(settings) && settings.serverUrl === serverUrl && settings.connectionId === connectionId;
-    }
-    const result = await chrome.runtime.sendMessage({ type: "room-agendas", tabId });
-    if (!stillCurrent()) return;
-    if (!result?.ok) throw new Error(t("agendaFailed"));
-    room = result;
+    if (!matchRetry && (rematch || !hasCachedMatch)) {
+        const result = await chrome.runtime.sendMessage({ type: "room-agendas", tabId, matchScope, tabTarget: scope.target });
+        if (result?.staleMatch || !await currentPanelScope(scope)) return false;
+        if (result?.retryAfterMs > 0) {
+            clearTimeout(matchRetry?.timer);
+            matchRetry = { settings: scope.settings, until: Date.now() + result.retryAfterMs };
+            matchRetry.timer = setTimeout(() => { if (!closed) void restore(true); }, result.retryAfterMs);
+            return false;
+        }
+        if (!result?.ok) throw new Error(t("agendaFailed"));
+        room = result;
+        roomMatch = { room, key };
+    } else if (!await currentPanelScope(scope)) return false;
     const selected = room.data?.length === 1 ? room.data[0] : null;
-    if ((!choosing || automaticChooser) && !context.explicitNone && (!currentAgendaId() || context.roomAutomatic) && !recordingAgendaId()) {
+    const explicitChoice = context.explicitNone ||
+        (["join", "panel"].includes(context.agendaSource) && context.agendaIds?.length === 1);
+    if ((!choosing || automaticChooser) && !explicitChoice && (!currentAgendaId() || context.roomAutomatic) && !recordingAgendaId()) {
         context.agendaIds = selected ? [selected.id] : [];
+        context.agendaSource = "automatic";
+        context.matchScope = matchScope;
         context.choose = !selected && room.data?.length > 1;
         context.roomAutomatic = true;
         choosing = context.choose;
         automaticChooser = choosing;
     }
+    return true;
 }
 
-async function refreshRoomPeople(id) {
-    if (!supportsAgendaRooms(settings) || !meetCode(currentTab?.url) || !id) {
+async function refreshRoomPeople(id, scope) {
+    if (!supportsAgendaRooms(scope.settings) || !agendaRoom(scope.settings, currentTab?.url) || !id) {
         roomPeople = [];
         return;
     }
-    const tabId = currentTab.id;
-    const code = meetCode(currentTab.url);
-    const serverUrl = settings.serverUrl;
-    const connectionId = settings.connectionId;
     try {
-        const response = await agendaRequest(`/${encodeURIComponent(id)}/people`);
-        if (currentTab?.id !== tabId || meetCode(currentTab.url) !== code ||
-            currentAgendaId() !== id || settings.serverUrl !== serverUrl || settings.connectionId !== connectionId) return;
+        const response = await agendaRequest(`/${encodeURIComponent(id)}/people`, {}, undefined, scope.settings);
+        if (!await currentPanelScope(scope) || currentAgendaId() !== id) return;
         roomPeople = response.data ?? [];
     } catch (error) {
+        if (!await currentPanelScope(scope)) return;
         if (![403, 404].includes(error?.status)) throw error;
         roomPeople = [];
     }
@@ -296,10 +332,9 @@ function afterStop() {
     );
 }
 function onMeeting() {
-    return (
-        Boolean(detectMeetingPlatform(currentTab?.url)) &&
-        (!context.roomCode || meetCode(currentTab?.url) === context.roomCode)
-    );
+    const url = currentTab?.url;
+    if (context.roomCode && meetCode(url) !== context.roomCode) return false;
+    return Boolean(detectMeetingPlatform(url)) || (supportsAgendaRoomIds(settings) && Boolean(agendaRoom(settings, url)));
 }
 function editable() {
     return Boolean(
@@ -312,6 +347,7 @@ function editable() {
 
 async function mutate(path, body, optimistic) {
     if (saving || unavailable) return;
+    const scope = panelScope();
     if (!(await flushText())) {
         showError();
         return;
@@ -343,7 +379,7 @@ async function mutate(path, body, optimistic) {
         showError(error);
     } finally {
         saving = false;
-        if (version === generation) await loadDetail(agendaId);
+        if (version === generation) await loadDetail(agendaId, false, scope);
         else void restore();
     }
 }
@@ -726,6 +762,15 @@ function presenceAgendaId() {
     return !choosing && ["join", "panel"].includes(context.agendaSource) ? currentAgendaId() : null;
 }
 
+function updateRoomHeartbeat() {
+    heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId(), context.agendaSource);
+}
+
+function clearJoinSelection() {
+    context = { ...context, roomCode: undefined, agendaIds: [], agendaSource: undefined, choose: false };
+    choosing = automaticChooser = false;
+}
+
 function hasAgendaChoice() {
     return Boolean(detail || currentAgendaId());
 }
@@ -774,23 +819,25 @@ async function flushRetainedText() {
     return true;
 }
 
-async function loadDetail(id, poll = false) {
+async function loadDetail(id, poll, scope) {
     if (unavailable) return;
     const version = ++generation;
     const switching = detail?.id && detail.id !== id;
     if (switching && (!(await flushRetainedText()) || version !== generation)) return;
     try {
+        if (!await currentPanelScope(scope) || version !== generation) return;
         const since =
             poll && detail?.id === id
                 ? (detail.cursor ?? detail.version)
                 : undefined;
         const next = await agendaRequest(
             `/${encodeURIComponent(id)}${since !== undefined ? `?since=${encodeURIComponent(since)}` : ""}`,
+            {}, undefined, scope.settings,
         );
-        reconciledAt = Date.now();
-        if (version !== generation) return;
         const resumingText = textPaused;
-        if (resumingText && (!(await flushRetainedText()) || version !== generation)) return;
+        if (resumingText && !(await flushRetainedText())) return;
+        if (!await currentPanelScope(scope) || version !== generation) return;
+        reconciledAt = Date.now();
         if (switching) {
             clearLive();
             openNotes.clear();
@@ -800,18 +847,19 @@ async function loadDetail(id, poll = false) {
             el("agenda-error").hidden = true;
         render();
         if (!resumingText) await syncText();
-        if (!unavailable && settings?.serverDefaults?.agendaLive === true && streamId !== id) {
+        if (settings?.serverDefaults?.agendaLive === true && streamId !== id &&
+            await currentPanelScope(scope) && version === generation) {
             stopStream?.();
             streamId = id;
             stopStream = subscribeAgenda(id, {
-                invalidate: () => restore(true),
+                invalidate: () => restore(true, { rematch: false }),
                 onConnection: (connected) => {
                     streamConnected = connected;
                 },
             });
         }
     } catch (error) {
-        if (version !== generation) return;
+        if (!await currentPanelScope(scope) || version !== generation) return;
         if ([401, 403, 404].includes(error?.status)) {
             clearLive();
             detail = null;
@@ -825,6 +873,7 @@ async function loadDetail(id, poll = false) {
 
 async function select(agendaId) {
     if (unavailable) return;
+    const scope = panelScope();
     if (!(await flushText())) {
         showError();
         return;
@@ -837,6 +886,7 @@ async function select(agendaId) {
             : undefined,
         tabId: context.tabId,
     });
+    if (!await currentPanelScope(scope, { allowFormatChange: true })) return;
     if (!response?.ok) {
         showError();
         return;
@@ -851,6 +901,8 @@ async function select(agendaId) {
             explicitNone: !agendaId,
             error: false,
             roomAutomatic: false,
+            matchScope: undefined,
+            selectionPairing: { serverUrl: scope.settings.serverUrl, connectionId: scope.settings.connectionId },
             agendaSource: "panel",
         },
     });
@@ -874,7 +926,7 @@ function choiceRow(id, title, hint, selected) {
     return choice;
 }
 
-async function choices() {
+async function choices(scope = panelScope()) {
     const version = ++generation;
     choosing = true;
     el("agenda").hidden = el("no-agenda-hint").hidden = true;
@@ -894,13 +946,15 @@ async function choices() {
             ? (context.agendaIds ?? [])
             : [],
         {
+            roomMatches: automaticChooser ? room.data : undefined,
+            settings: scope.settings,
             onError: () => {
                 incomplete = true;
                 if (version === generation) showError(undefined, true);
             },
         },
     );
-    if (version !== generation) return;
+    if (!await currentPanelScope(scope) || version !== generation) return;
     if (detail && !rows.some((row) => row.id === detail.id))
         rows.unshift({
             id: detail.id,
@@ -933,15 +987,22 @@ async function choices() {
     );
 }
 
-async function restore(poll = false) {
+async function restore(poll = false, { rematch = true } = {}) {
     if (unavailable) return;
     if (loading || saving) {
         reloadPending = true;
+        rematchPending ||= rematch;
         return;
     }
     loading = true;
     try {
-        settings = await getSettings();
+        const latest = await getSettings();
+        if (agendaMatchScope(latest) !== agendaMatchScope(settings)) resetRoom();
+        settings = latest;
+        if (matchRetry && (!sameConnection(matchRetry.settings, settings) || Date.now() >= matchRetry.until)) {
+            clearTimeout(matchRetry.timer);
+            matchRetry = undefined;
+        }
         if (!supportsAgendas(settings)) {
             generation += 1;
             clearLive();
@@ -958,6 +1019,24 @@ async function restore(poll = false) {
         ]);
         context = stored[panelKey] ?? {};
         state = stored.recordingState ?? {};
+        const scope = panelScope();
+        if (!await currentPanelScope(scope)) return;
+        if (context.agendaSource === "join" && currentTab) {
+            const code = meetCode(currentTab.url);
+            if (!code || (context.roomCode && context.roomCode !== code)) clearJoinSelection();
+        }
+        const [serverUrl, connectionId] = context.matchScope ? JSON.parse(context.matchScope) : [];
+        const selectedPairing = context.selectionPairing ?? (context.matchScope
+            ? { serverUrl, connectionId: connectionId ?? null }
+            : null);
+        const staleSelection = context.agendaSource === "panel" && selectedPairing &&
+            (selectedPairing.serverUrl !== settings.serverUrl ||
+                (selectedPairing.connectionId ?? null) !== (settings.connectionId ?? null));
+        const staleMatch = context.agendaSource !== "panel" && context.matchScope && context.matchScope !== scope.matchScope;
+        if (staleSelection || staleMatch) {
+            context = { ...context, agendaIds: [], agendaSource: undefined, choose: false, explicitNone: false };
+            choosing = automaticChooser = false;
+        }
         if (context.error) {
             showError(undefined, true);
             return;
@@ -967,19 +1046,18 @@ async function restore(poll = false) {
             automaticChooser = choosing && context.roomAutomatic === true;
             restoredContext = true;
         }
-        await refreshRoom();
-        if (unavailable) return;
+        if (!await refreshRoom(scope, rematch)) return;
         const agendaId = currentAgendaId();
         if (choosing) {
-            if (!(await flushRetainedText())) return;
-            if (agendaId && detail?.id !== agendaId) await loadDetail(agendaId);
-            await choices();
+            if (!(await flushRetainedText()) || !await currentPanelScope(scope)) return;
+            if (agendaId && detail?.id !== agendaId) await loadDetail(agendaId, false, scope);
+            if (await currentPanelScope(scope)) await choices(scope);
         } else if (agendaId) {
-            await Promise.all([loadDetail(agendaId, poll), refreshRoomPeople(agendaId)]);
-            renderRoom();
+            await Promise.all([loadDetail(agendaId, poll, scope), refreshRoomPeople(agendaId, scope)]);
+            if (await currentPanelScope(scope)) renderRoom();
         }
         else {
-            if (!(await flushRetainedText())) return;
+            if (!(await flushRetainedText()) || !await currentPanelScope(scope)) return;
             clearLive();
             detail = null;
             controls?.folder(settings);
@@ -990,8 +1068,9 @@ async function restore(poll = false) {
     } finally {
         loading = false;
         if (reloadPending && !saving) {
-            reloadPending = false;
-            void restore(true);
+            const pendingRematch = rematchPending;
+            reloadPending = rematchPending = false;
+            void restore(true, { rematch: pendingRematch });
         }
     }
 }
@@ -1037,10 +1116,12 @@ el("retry").addEventListener("click", async () => {
         draftLost = false;
         el("agenda-error").hidden = true;
         if (context.error) {
+            const matchScope = agendaMatchScope(settings);
             const result = await chrome.runtime.sendMessage({
                 type: "match-agendas",
                 tabId: context.tabId,
             });
+            if (agendaMatchScope(await getSettings()) !== matchScope) return;
             if (!result?.ok) {
                 showError(undefined, true);
                 return;
@@ -1051,8 +1132,10 @@ el("retry").addEventListener("click", async () => {
             await chrome.storage.session.set({
                 [panelKey]: {
                     ...context,
+                    matchScope,
                     error: false,
                     agendaIds: selected ? [selected.id] : [],
+                    agendaSource: "automatic",
                     choose: !selected,
                 },
             });
@@ -1131,15 +1214,18 @@ controls = await mountRecordingControls(el("recorder-controls"), {
               ? { agendaId: detail.id }
               : {},
     onTab: (tab) => {
-        const changedRoom = currentTab && meetCode(currentTab.url) !== meetCode(tab?.url);
+        const roomId = agendaRoom(settings, tab?.url);
+        const changedRoom = currentTab && (currentTab.id !== tab?.id ||
+            JSON.stringify(meetingTarget(currentTab.url)) !== JSON.stringify(meetingTarget(tab?.url)));
         currentTab = tab;
         if (settings) {
             if (changedRoom) {
                 generation += 1;
                 if (!hasPendingDraft()) clearLive();
-                room = { data: [], restricted: false, invitations: [] };
-                roomPeople = [];
-                if (context.roomAutomatic) {
+                resetRoom();
+                const joined = context.agendaSource === "join";
+                if (joined) clearJoinSelection();
+                if (joined || context.roomAutomatic) {
                     context.agendaIds = [];
                     if (!hasPendingDraft()) {
                         detail = null;
@@ -1147,8 +1233,8 @@ controls = await mountRecordingControls(el("recorder-controls"), {
                     }
                 }
             }
-            heartbeat.update(unavailable ? {} : settings ?? {}, currentTab, presenceAgendaId());
-            if (!meetCode(tab?.url)) { room = { data: [], restricted: false, invitations: [] }; roomPeople = []; }
+            updateRoomHeartbeat();
+            if (!roomId) resetRoom();
         }
         render();
         if (changedRoom) void restore(true);
@@ -1205,6 +1291,7 @@ window.addEventListener("beforeunload", warnPendingDraft);
 window.addEventListener("pagehide", () => {
     closed = true;
     clearTimeout(portRetry);
+    clearTimeout(matchRetry?.timer);
     window.removeEventListener("resize", resizeNotes);
     window.removeEventListener("beforeunload", warnPendingDraft);
     clearLive();

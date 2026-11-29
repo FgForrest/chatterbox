@@ -191,6 +191,103 @@ it("uses sealed capture for a panel start after the picker has selected its sour
 });
 
 it.each([
+    false,
+    true,
+])("refuses a new Zoom /j/ room during stream handoff (sealed=%s)", async (sealed) => {
+    if (!sealed) h.local.serverDefaults.offlineRecording = false;
+    h.local.serverDefaults.agendaRoomIds = 1;
+    h.tabs.get(7).url = "https://zoom.us/j/123456789";
+    chrome.tabCapture.getMediaStreamId.mockImplementationOnce(
+        (_args, callback) => {
+            h.tabs.get(7).url = "https://zoom.us/j/987654321";
+            callback("stream-1");
+        },
+    );
+    expect(await startFromPopup({ platformHint: "zoom" })).toEqual({
+        ok: false,
+        error: "recordingRequestExpired",
+    });
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ target: "offscreen", type: "start" }),
+    );
+});
+
+it.each([
+    false,
+    true,
+])("renegotiates the live start room on reconnect (canonical first=%s)", async (canonicalFirst) => {
+    h.local.serverDefaults.agendaRoomIds = Number(canonicalFirst);
+    disconnected(true);
+    expect(await startFromPopup()).toMatchObject({ ok: true });
+    expect(h.createSealedSession).not.toHaveBeenCalled();
+
+    h.getRecorderConfig.mockResolvedValue({
+        ...config(),
+        features: {
+            ...config().features,
+            agendaRoomIds: Number(!canonicalFirst),
+        },
+    });
+    expect(
+        await message({ type: "recorder-connection-retry" }, extension),
+    ).toMatchObject({ ok: true });
+    await vi.waitFor(() =>
+        expect(h.createSealedSession).toHaveBeenCalledOnce(),
+    );
+    const [, body] = h.createSealedSession.mock.calls[0];
+    expect(body).toMatchObject(
+        canonicalFirst
+            ? { meetCode: "abc-defg-hij" }
+            : { room: "meet:abc-defg-hij" },
+    );
+    expect(body).not.toHaveProperty(canonicalFirst ? "room" : "meetCode");
+});
+
+it("uses the current room format when protocol 1 retries session creation", async () => {
+    h.local.serverDefaults.offlineRecording = false;
+    h.createSession.mockImplementationOnce(async () => {
+        h.local.serverDefaults = {
+            ...h.local.serverDefaults,
+            agendaRoomIds: 1,
+        };
+        throw Object.assign(new Error("Folder unavailable"), {
+            kind: "server",
+            status: 400,
+            field: "folderId",
+        });
+    });
+    expect(await startFromPopup({ folderId: "cached-folder" })).toMatchObject({
+        ok: true,
+    });
+    expect(h.createSession).toHaveBeenCalledTimes(2);
+    expect(h.createSession.mock.calls[0][1]).toMatchObject({
+        meetCode: "abc-defg-hij",
+    });
+    expect(h.createSession.mock.calls[1][1]).toMatchObject({
+        room: "meet:abc-defg-hij",
+    });
+    expect(h.createSession.mock.calls[1][1]).not.toHaveProperty("meetCode");
+});
+
+it("omits the live room if the capture's tab moved before sealed create", async () => {
+    disconnected(true);
+    expect(await startFromPopup()).toMatchObject({ ok: true });
+    h.tabs.get(7).url = "https://meet.google.com/xyz-abcd-efg";
+    h.getRecorderConfig.mockResolvedValue({
+        ...config(),
+        features: { ...config().features, agendaRoomIds: 1 },
+    });
+    await message({ type: "recorder-connection-retry" }, extension);
+    await vi.waitFor(() =>
+        expect(h.createSealedSession).toHaveBeenCalledOnce(),
+    );
+    expect(h.createSealedSession.mock.calls[0][1]).not.toHaveProperty("room");
+    expect(h.createSealedSession.mock.calls[0][1]).not.toHaveProperty(
+        "meetCode",
+    );
+});
+
+it.each([
     "clicked",
     "command",
 ])("uses offline-capable capture for a %s invocation", async (entry) => {
@@ -416,8 +513,17 @@ async function startAfterAmbiguousCreate() {
     return h.session.recordingState.captureId;
 }
 
-it("aborts the session an ambiguous sealed create may have committed before discarding the buffer", async () => {
+it.each([
+    ["https://meet.google.com/abc-defg-hij", { meetCode: "abc-defg-hij" }],
+    [
+        "https://zoom.us/wc/01234567890/join?pwd=example",
+        { room: "zoom:01234567890" },
+    ],
+])("replays an ambiguous create without the room from %s after stop and discard", async (url, identity) => {
+    if ("room" in identity) h.local.serverDefaults.agendaRoomIds = 1;
+    h.tabs.get(7).url = url;
     const captureId = await startAfterAmbiguousCreate();
+    expect(h.metas.get(captureId).createIntent).not.toHaveProperty("room");
     await stop();
 
     expect(
@@ -434,11 +540,12 @@ it("aborts the session an ambiguous sealed create may have committed before disc
     const [[, original], [, replay]] = h.createSealedSession.mock.calls;
     expect(original).toMatchObject({
         liveAgendaId: "cached-agenda",
-        meetCode: "abc-defg-hij",
+        ...identity,
     });
     expect(replay).toMatchObject({ encryption: sealing });
     expect(replay).not.toHaveProperty("liveAgendaId");
     expect(replay).not.toHaveProperty("meetCode");
+    expect(replay).not.toHaveProperty("room");
 });
 
 it("discards the audio offline and aborts the ambiguous sealed create on reconnect", async () => {

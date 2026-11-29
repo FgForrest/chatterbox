@@ -21,12 +21,15 @@ import {
     getGoogleOAuthConfig,
 } from "@/lib/integrations/google/config";
 import { getGoogleConnectionStatus } from "@/lib/integrations/google/connection";
-import { extractMeetCode } from "@/lib/integrations/google/meet-code";
 import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
 import {
     cachedMeetingCalendarSnapshot,
     readMeetingCalendarSnapshot,
 } from "@/lib/meetings/calendar-snapshot";
+import {
+    calendarSnapshotRoom,
+    normalizeRecorderMeetCode,
+} from "@/lib/meetings/room-code";
 import { listMeetings } from "@/lib/meetings/service";
 import { requireRecordingAccess } from "@/lib/sharing/access";
 
@@ -113,6 +116,7 @@ export async function meetingCalendarEvents(
     const data = events.map(
         ({
             meetingCode: _meetingCode,
+            room: _room,
             attendees,
             description: _description,
             ...event
@@ -185,6 +189,7 @@ export async function nextMeeting(userId: string, itemId: string) {
     });
     const {
         meetingCode: _meetingCode,
+        room: _room,
         description: _description,
         attendees,
         ...publicEvent
@@ -198,25 +203,28 @@ export async function nextMeeting(userId: string, itemId: string) {
     };
 }
 
-/** Match Meet by the exact server-side room code; other platforms match by time. */
+/**
+ * Agendas running at `at` or starting within fifteen minutes, for one meeting identity. A string
+ * is a released client's Meet code and matches only Calendar events with that code. `{ room }`
+ * matches the event's room exactly and otherwise by time when the event names no known room; any
+ * exact match drops the timed ones. Without an identity every timed agenda matches.
+ */
 export async function matchRecorderAgendas(
     userId: string,
     at: Date,
-    meetCode?: string,
+    identity?: string | { room: string },
     scheduleRefresh?: (refresh: () => Promise<void>) => void,
 ) {
+    const room = typeof identity === "object" ? identity.room : null;
+    const meetCode = typeof identity === "string" ? identity : null;
+    const code = normalizeRecorderMeetCode(meetCode);
+    if (meetCode && code !== meetCode.toLowerCase()) return [];
     const rows = await listMeetings(userId, {
         from: new Date(at.getTime() - 24 * 3600000),
         to: new Date(at.getTime() + 15 * 60000),
         includePast: true,
         excludeAbsorbed: true,
     });
-    const code = meetCode
-        ? extractMeetCode({
-              hangoutLink: `https://meet.google.com/${meetCode}`,
-          })
-        : null;
-    if (meetCode && (!code || code !== meetCode.toLowerCase())) return [];
     const viewer = await meetingViewer(userId);
     const agendas = await listMeetingRows(userId, viewer.orgUserId, {
         from: new Date(at.getTime() - 24 * 3600000),
@@ -227,7 +235,11 @@ export async function matchRecorderAgendas(
     const byId = new Map(agendas.map((row) => [row.agenda.id, row.agenda]));
     scheduleRefresh?.(async () => {
         await Promise.all(
-            agendas.map(({ agenda }) => readMeetingCalendarSnapshot(agenda)),
+            agendas.map(({ agenda }) =>
+                readMeetingCalendarSnapshot(agenda, {
+                    requireRoom: Boolean(room),
+                }),
+            ),
         );
     });
     const matches = await Promise.all(
@@ -238,32 +250,42 @@ export async function matchRecorderAgendas(
                     (row.end?.getTime() ?? row.start.getTime() + 2 * 3600000)
             )
                 return null;
-            if (code) {
-                if (!row.calendarEventId) return null;
-                const agenda = byId.get(row.id);
-                let event = agenda
-                    ? cachedMeetingCalendarSnapshot(agenda)
-                    : null;
-                if (agenda && !event?.meetingCode) {
-                    let timeout: ReturnType<typeof setTimeout> | undefined;
-                    try {
-                        event = await Promise.race([
-                            readMeetingCalendarSnapshot(agenda),
-                            new Promise<typeof event>((resolve) => {
-                                timeout = setTimeout(() => resolve(event), 700);
-                            }),
-                        ]);
-                    } finally {
-                        clearTimeout(timeout);
-                    }
+            if (!room && !code) return { row, exact: false };
+            if (code && !row.calendarEventId) return null;
+            const agenda = row.calendarEventId ? byId.get(row.id) : undefined;
+            let event = agenda ? cachedMeetingCalendarSnapshot(agenda) : null;
+            if (
+                agenda &&
+                (room ? event?.room === undefined : !event?.meetingCode)
+            ) {
+                let timeout: ReturnType<typeof setTimeout> | undefined;
+                try {
+                    event = await Promise.race([
+                        readMeetingCalendarSnapshot(agenda, {
+                            requireRoom: Boolean(room),
+                        }),
+                        new Promise<typeof event>((resolve) => {
+                            timeout = setTimeout(() => resolve(event), 700);
+                        }),
+                    ]);
+                } finally {
+                    clearTimeout(timeout);
                 }
-
-                if (event?.meetingCode !== code) return null;
             }
-            return row;
+            if (code)
+                return event?.meetingCode === code
+                    ? { row, exact: true }
+                    : null;
+            const eventRoom = calendarSnapshotRoom(event);
+            return !eventRoom || eventRoom === room
+                ? { row, exact: eventRoom !== null }
+                : null;
         }),
     );
+    const exact = matches.some((match) => match?.exact);
     return matches
-        .filter((row) => row !== null)
+        .flatMap((match) =>
+            match && (!exact || match.exact) ? [match.row] : [],
+        )
         .sort((a, b) => Number(b.own) - Number(a.own));
 }

@@ -11,6 +11,7 @@
             "zoom:01234567890"
         ],
         ["https://zoom.us/wc/987654321/", "zoom:987654321"],
+        ["https://acme.zoom.us/j/987654321?pwd=example", "zoom:987654321"],
         [
             "https://teams.microsoft.com/l/meetup-join/19%3ameeting_AcMe_01%40thread.v2/0?context=example",
             "teams:19:meeting_AcMe_01@thread.v2"
@@ -24,6 +25,10 @@
             "teams:12345678901"
         ],
         ["https://teams.live.com/meet/000123/#settings", "teams:000123"],
+        [
+            "https://teams.cloud.microsoft/v2/#/meet/12345678901?p=example",
+            "teams:12345678901"
+        ],
         [
             "https://acme.webex.com/meet/Team.Room/?token=example",
             "webex:acme/team.room"
@@ -47,6 +52,12 @@
             "https://meet.jit.si/Team_Room#config.prejoinPageEnabled=false",
             "jitsi:team_room"
         ]
+    ],
+    "invalidCanonical": [
+        "jitsi:help",
+        "whereby:whereby.com/settings",
+        "whereby:support.whereby.com/daily",
+        "webex:help/daily"
     ],
     "negative": [
         "",
@@ -76,6 +87,7 @@
         "https://teams.microsoft.com/l/meetup-join/19%3ameeting_AcMe%2F01%40thread.v2/0",
         "https://teams.microsoft.com/l/meetup-join/19%3ameeting_AcMe_01%40thread.v1/0",
         "https://teams.microsoft.com/meet/123#/meet/456",
+        "https://teams.cloud.microsoft:444/meet/123",
         "https://teams.microsoft.com.example.com/meet/123",
         "https://acme.webex.com/meet/",
         "https://webex.com/meet/team-room",

@@ -6,8 +6,14 @@ const mocks = vi.hoisted(() => ({
     get: vi.fn(),
     point: vi.fn(),
     match: vi.fn(),
+    presence: vi.fn(),
+    consumeLimit: vi.fn(),
+    clientIp: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", () => ({ requireApiSession: vi.fn() }));
+vi.mock("@/db/queries/recorder-rooms", () => ({
+    removeRecorderPresence: vi.fn(),
+}));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/recording-sessions/offline-key", () => ({
     getOrCreateRecorderOfflineKey: async () => ({
@@ -28,7 +34,19 @@ vi.mock("@/lib/meetings/service", () => ({
     changePoint: mocks.point,
     meetingFolderPaths: async () => () => "Private / Acme",
 }));
-vi.mock("@/lib/meetings/rooms", () => ({ matchRecorderRoom: mocks.match }));
+vi.mock("@/lib/meetings/rooms", () => ({
+    matchRecorderRoom: mocks.match,
+    recorderPanelPresence: mocks.presence,
+}));
+vi.mock("@/lib/env", () => ({
+    env: { BETTER_AUTH_SECRET: "recorder-routes-test-secret" },
+}));
+vi.mock("@/db/queries/rate-limit", () => ({ upsertRateLimitBucket: vi.fn() }));
+vi.mock("@/lib/rate-limit", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    consumeRateLimitBucket: mocks.consumeLimit,
+    getClientIp: mocks.clientIp,
+}));
 vi.mock("@/lib/recorder/config", () => ({
     getRecorderServerConfig: () => ({}),
     serializeRecorderServerConfig: () => ({ noticeText: "Recording notice" }),
@@ -38,6 +56,10 @@ import { PATCH as patchPoint } from "@/app/api/v1/recorder/agendas/[id]/points/[
 import { POST as add } from "@/app/api/v1/recorder/agendas/[id]/points/route";
 import { GET as detail } from "@/app/api/v1/recorder/agendas/[id]/route";
 import { GET as match } from "@/app/api/v1/recorder/agendas/match/route";
+import {
+    DELETE as leave,
+    POST as presence,
+} from "@/app/api/v1/recorder/agendas/presence/route";
 import { GET as agendas } from "@/app/api/v1/recorder/agendas/route";
 import { GET as config } from "@/app/api/v1/recorder/config/route";
 import { parseCompleteRecordingSessionBody } from "@/lib/recording-sessions/metadata";
@@ -58,9 +80,136 @@ beforeEach(() => {
         restricted: false,
         invitations: [],
     });
+    mocks.clientIp.mockReturnValue("unknown");
+    mocks.consumeLimit.mockResolvedValue({ allowed: true });
+});
+
+describe("dedicated agenda room buckets", () => {
+    const routes = [
+        ["match", "GET", match, 120],
+        ["presence", "POST", presence, 64],
+        ["presence", "DELETE", leave, 64],
+    ] as const;
+    const roomRequest = (scope: string, method: string) =>
+        new Request(
+            `https://example.com/api/v1/recorder/agendas/${scope === "match" ? "match?room=zoom:123" : scope}`,
+            {
+                method,
+                body:
+                    method === "GET"
+                        ? undefined
+                        : JSON.stringify({ room: "meet:abc-defg-hij" }),
+            },
+        );
+    const spent = (limit: number) => ({
+        allowed: false,
+        resetAt: new Date(Date.now() + 60000),
+        limit,
+    });
+    const bucket = (scope: string, owner: string, limit: number) => [
+        `recorder-agendas:${scope}:${owner}`,
+        { limit, windowMs: 60000 },
+    ];
+
+    it.each(
+        routes,
+    )("consumes only the %s account bucket for an unknown client IP (%s)", async (scope, method, handler, limit) => {
+        const response = await handler(roomRequest(scope, method), context);
+
+        expect(response.status).toBe(200);
+        expect(mocks.consumeLimit.mock.calls).toEqual([
+            bucket(scope, "user:owner", limit),
+        ]);
+    });
+    it.each(
+        routes,
+    )("refuses a canonical %s request once the account bucket is spent (%s)", async (scope, method, handler, limit) => {
+        mocks.consumeLimit.mockResolvedValueOnce(spent(limit));
+
+        const response = await handler(roomRequest(scope, method), context);
+
+        expect(response.status).toBe(429);
+    });
+    it.each(
+        routes,
+    )("adds a tenfold %s bucket for a known client IP (%s)", async (scope, method, handler, limit) => {
+        mocks.clientIp.mockReturnValue("192.0.2.1");
+        mocks.consumeLimit
+            .mockResolvedValueOnce({ allowed: true })
+            .mockResolvedValueOnce(spent(limit * 10));
+
+        const response = await handler(roomRequest(scope, method), context);
+
+        expect(response.status).toBe(429);
+        expect(mocks.consumeLimit.mock.calls).toEqual([
+            bucket(scope, "user:owner", limit),
+            bucket(scope, "ip:192.0.2.1", limit * 10),
+        ]);
+    });
+});
+
+it.each([
+    ["match with a legacy meetCode", match, "GET", "?meetCode=abc-defg-hij"],
+    ["time-only match", match, "GET", ""],
+    ["legacy presence", presence, "POST", { meetCode: "abc-defg-hij" }],
+    ["legacy leave", leave, "DELETE", { meetCode: "abc-defg-hij" }],
+] as const)("keeps a released client's %s out of the dedicated room buckets", async (_name, handler, method, input) => {
+    mocks.consumeLimit.mockResolvedValue({
+        allowed: false,
+        resetAt: new Date(Date.now() + 60000),
+        limit: 1,
+    });
+    const path = method === "GET" ? `match${input}` : "presence";
+    const response = await handler(
+        new Request(`https://example.com/api/v1/recorder/agendas/${path}`, {
+            method,
+            body: method === "GET" ? undefined : JSON.stringify(input),
+        }),
+        context,
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.consumeLimit).not.toHaveBeenCalled();
 });
 
 describe("recorder agenda API", () => {
+    it("returns an uncached acknowledgement tied to the requested room", async () => {
+        const room = "zoom:123";
+        const response = await match(
+            new Request(
+                `https://example.com/api/v1/recorder/agendas/match?room=${room}`,
+            ),
+            context,
+        );
+        expect(await response.json()).toMatchObject({
+            matchedBy: "room",
+            room,
+        });
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    it("returns uncached config and legacy matches", async () => {
+        expect(
+            (
+                await config(
+                    new Request("https://example.com/api/v1/recorder/config"),
+                )
+            ).headers.get("Cache-Control"),
+        ).toBe("no-store");
+        const legacy = await match(
+            new Request(
+                "https://example.com/api/v1/recorder/agendas/match?meetCode=abc-defg-hij",
+            ),
+            context,
+        );
+        expect(legacy.headers.get("Cache-Control")).toBe("no-store");
+        expect(await legacy.json()).toEqual({
+            data: [],
+            restricted: false,
+            invitations: [],
+        });
+    });
+
     it("adds the capability without changing existing config fields", async () => {
         expect(
             await (
@@ -83,6 +232,7 @@ describe("recorder agenda API", () => {
                 agendaText: 1,
                 sessionAgenda: true,
                 agendaRooms: 1,
+                agendaRoomIds: 1,
                 roomRecorders: 1,
                 offlineRecording: 1,
             },
