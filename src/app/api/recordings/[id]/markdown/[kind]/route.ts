@@ -36,11 +36,16 @@ export const GET = apiHandler<MarkdownContext>(async (request, context) => {
     const access = await requireRecordingView(session.user.id, id, view, {
         kinds: ALL_ITEM_KINDS,
     });
+    const orgPeopleOnly =
+        view === "org" ||
+        (view === "received" &&
+            access.shared &&
+            access.receivedViaCuratorOnly === true);
     const document = await getRecordingMarkdownDocument(
         access.ownerUserId,
         id,
         kind,
-        { source, orgPeopleOnly: view === "org", sharedAs: access.shared },
+        { source, orgPeopleOnly, sharedAs: access.shared },
     );
     if (!document) {
         throw new AppError(
