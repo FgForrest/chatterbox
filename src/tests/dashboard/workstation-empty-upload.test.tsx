@@ -436,7 +436,6 @@ const settings = {
 
 const baseProps: ComponentProps<typeof WorkstationComponent> = {
     recordings: [],
-    transcriptions: new Map(),
     initialSettings: settings,
     plaudNeedsReconnect: false,
     isHosted: false,
@@ -703,8 +702,6 @@ describe("Dashboard arrival notices", () => {
             isOrgAccount,
             organizationLibrary: {
                 recordings: [own],
-                transcriptions: new Map(),
-                transcriptVariants: new Map(),
             },
         };
         const { rerender } = render(<Workstation {...orgProps} />);
@@ -734,8 +731,6 @@ describe("Dashboard arrival notices", () => {
             isOrgAccount: true,
             organizationLibrary: {
                 recordings: [own],
-                transcriptions: new Map(),
-                transcriptVariants: new Map(),
             },
         };
         const { rerender } = render(<Workstation {...orgProps} />);
@@ -968,8 +963,6 @@ describe("Workstation empty account", () => {
                 }}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -1204,8 +1197,6 @@ describe("Workstation search selection", () => {
                 recordings={recordings}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -1330,8 +1321,6 @@ describe("Workstation selection history", () => {
         recordings: [first, second],
         organizationLibrary: {
             recordings: [shared],
-            transcriptions: new Map(),
-            transcriptVariants: new Map(),
         },
         initialFolderOrganization: {
             folders: [rootFolder, personalChildFolder],
@@ -1877,8 +1866,6 @@ describe("Workstation folder locations", () => {
                 }}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -1989,8 +1976,6 @@ describe("Workstation folder locations", () => {
                     isOrgAccount
                         ? {
                               recordings: pool,
-                              transcriptions: new Map(),
-                              transcriptVariants: new Map(),
                           }
                         : null
                 }
@@ -2024,8 +2009,6 @@ describe("Workstation folder locations", () => {
                 recordings={[first, newest]}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -2258,8 +2241,6 @@ describe("Workstation folder locations", () => {
                 }}
                 organizationLibrary={{
                     recordings: [sharedFirst, sharedSecond],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -2283,8 +2264,6 @@ describe("Workstation folder locations", () => {
             ...folderProps,
             organizationLibrary: {
                 recordings: [shared],
-                transcriptions: new Map(),
-                transcriptVariants: new Map(),
             },
         };
         const { rerender } = render(<Workstation {...props} />);
@@ -2305,8 +2284,6 @@ describe("Workstation folder locations", () => {
                 canCurate
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -2348,8 +2325,6 @@ describe("Workstation task event origins", () => {
                     recordings={[{ ...item, view: "private" }]}
                     organizationLibrary={{
                         recordings: [{ ...item, view: "org" }],
-                        transcriptions: new Map(),
-                        transcriptVariants: new Map(),
                     }}
                 />,
             );

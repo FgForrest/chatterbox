@@ -27,6 +27,7 @@ import type { Workstation } from "@/components/dashboard/workstation";
 import { claimDueJobs } from "@/db/queries/async-jobs";
 import { transcriptPartVersion } from "@/db/queries/item-content-versions";
 import {
+    aiEnhancements,
     chatterItems,
     folderShares,
     itemProcessing,
@@ -316,13 +317,15 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         return workstation.props;
     }
 
-    async function pageVariants(view: RecordingView) {
+    async function pageRow(view: RecordingView) {
         const props = await pageProps();
         const library = view === "org" ? props.organizationLibrary : props;
-        return JSON.parse(JSON.stringify(library?.transcriptVariants?.get(id)));
+        return library?.recordings.find(
+            (row) => row.id === id && (row.view ?? "private") === view,
+        );
     }
 
-    it("returns all sources in viewer preference order with decrypted data and page versions", async () => {
+    it("returns all sources in viewer preference order with decrypted data and item versions", async () => {
         const response = await ok(await readContent("private"));
         expect(response).toMatchObject({
             cutAt: null,
@@ -343,7 +346,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             readText: expect.stringContaining("Private words."),
         });
         expect(response.variants[1]).not.toHaveProperty("readText");
-        expect(response.variants).toEqual(await pageVariants("private"));
+        expect(await pageRow("private")).toMatchObject({ hasTranscript: true });
     });
 
     it("uses Organization corrections for the Organization and its shared owner row, and raw text for a recipient", async () => {
@@ -351,17 +354,91 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         await shareWithMember();
         const owner = await ok(await readContent("private"));
         expect(owner.variants[0].readText).toContain("Shared words.");
-        expect(owner.variants).toEqual(await pageVariants("private"));
+        expect(await pageRow("private")).toMatchObject({ hasTranscript: true });
         mocks.caller.id = "member";
         const org = await ok(await readContent("org"));
         expect(org.variants[0].source).toBe("plaud");
         expect(org.variants[2].readText).toContain("Shared words.");
-        expect(org.variants).toEqual(await pageVariants("org"));
+        expect(await pageRow("org")).toMatchObject({ hasTranscript: true });
         const received = await ok(await readContent("received"));
-        expect(received.variants).toEqual(await pageVariants("received"));
+        expect(await pageRow("received")).toMatchObject({
+            hasTranscript: true,
+        });
         expect(received.variants[2].text).toBe(text);
         expect(received.variants[2]).not.toHaveProperty("readText");
         expect((await readContent("private")).status).toBe(404);
+    });
+
+    it("versions search from visible corrections, transcripts and summaries", async () => {
+        const db = database.db;
+        const privateVersion = (await pageRow("private"))?.searchContentVersion;
+        expect(privateVersion).toEqual(expect.any(String));
+        await fileInOrganization();
+        await shareWithMember();
+        const sharedVersion = (await pageRow("private"))?.searchContentVersion;
+        expect(sharedVersion).not.toBe(privateVersion);
+        expect((await pageRow("org"))?.searchContentVersion).toBe(
+            sharedVersion,
+        );
+
+        await db
+            .update(transcriptCorrections)
+            .set({ replacement: encryptText("Ignored"), updatedAt: timestamp })
+            .where(eq(transcriptCorrections.userId, "owner"));
+        expect((await pageRow("private"))?.searchContentVersion).toBe(
+            sharedVersion,
+        );
+
+        mocks.caller.id = "member";
+        const receivedVersion = (await pageRow("received"))
+            ?.searchContentVersion;
+        expect(receivedVersion).toEqual(expect.any(String));
+        await db
+            .update(transcriptCorrections)
+            .set({ replacement: encryptText("Revised"), updatedAt: timestamp })
+            .where(eq(transcriptCorrections.userId, "org"));
+        const correctedVersion = (await pageRow("org"))?.searchContentVersion;
+        expect(correctedVersion).not.toBe(sharedVersion);
+        expect((await pageRow("received"))?.searchContentVersion).toBe(
+            receivedVersion,
+        );
+
+        await db
+            .delete(transcriptCorrections)
+            .where(eq(transcriptCorrections.userId, "org"));
+        expect((await pageRow("org"))?.searchContentVersion).not.toBe(
+            correctedVersion,
+        );
+        expect((await pageRow("received"))?.searchContentVersion).toBe(
+            receivedVersion,
+        );
+
+        await db
+            .update(transcriptions)
+            .set({ revision: 4 })
+            .where(eq(transcriptions.id, "riffado"));
+        const transcriptVersion = (await pageRow("received"))
+            ?.searchContentVersion;
+        expect(transcriptVersion).not.toBe(receivedVersion);
+
+        await db.insert(aiEnhancements).values({
+            id: "summary",
+            itemId: id,
+            userId: "owner",
+            summary: encryptText("Example summary"),
+            provider: "test",
+            model: "test",
+        });
+        const summarized = await pageRow("received");
+        expect(summarized?.hasSummary).toBe(true);
+        expect(summarized?.searchContentVersion).not.toBe(transcriptVersion);
+        await db
+            .update(aiEnhancements)
+            .set({ revision: 1 })
+            .where(eq(aiEnhancements.id, "summary"));
+        expect((await pageRow("received"))?.searchContentVersion).not.toBe(
+            summarized?.searchContentVersion,
+        );
     });
 
     it("reports the scope applied to the same transcript revision before sharing, while shared, and after withdrawal", async () => {
@@ -490,7 +567,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             turns,
         });
         expect(response.variants[1]).not.toHaveProperty("readText");
-        expect(response.variants).toEqual(await pageVariants("org"));
+        expect(await pageRow("org")).toMatchObject({ hasTranscript: true });
     });
 
     it("denies unavailable views and revoked direct shares", async () => {
@@ -533,7 +610,10 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         });
         mocks.caller.id = "member";
         const response = await ok(await readContent("received"));
-        expect(response.variants).toEqual(await pageVariants("received"));
+        expect(response.variants[2]).toMatchObject({ text, turns });
+        expect(await pageRow("received")).toMatchObject({
+            hasTranscript: true,
+        });
         expect((await ok(await readPeaks())).peaks).toEqual(peaks);
 
         await changeFolderShare("owner", "folder-share", {
@@ -645,7 +725,9 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             expect((await readContent("org")).status).toBe(404);
             const response = await ok(await readContent("received"));
             expect(response.variants[2]).not.toHaveProperty("readText");
-            expect(response.variants).toEqual(await pageVariants("received"));
+            expect(await pageRow("received")).toMatchObject({
+                hasTranscript: true,
+            });
             expect((await ok(await readPeaks())).peaks).toEqual(peaks);
         }
         mocks.caller.id = "outsider";
@@ -698,7 +780,10 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         expect(retained.variants[2].contentVersion).not.toBe(
             before.variants[0].contentVersion,
         );
-        expect(retained.variants).toEqual(await pageVariants("org"));
+        expect(await pageRow("org")).toMatchObject({
+            hasTranscript: true,
+            cutAt: retained.cutAt,
+        });
         expect(await ok(await readPeaks())).toEqual({
             peaks: retainedPeaks,
             audioMd5: "b".repeat(32),

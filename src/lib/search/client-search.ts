@@ -15,6 +15,7 @@ export function searchItemsVersion(recordings: readonly Recording[]): string {
             item.id,
             item.view ?? "private",
             item.filename,
+            item.startTime,
             item.searchContentVersion,
         ]),
     );

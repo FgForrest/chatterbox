@@ -9,6 +9,7 @@ import {
     ne,
     notInArray,
     or,
+    type SQL,
     sql,
 } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -651,146 +652,133 @@ export async function listMeetings(
     input: Parameters<typeof listMeetingRows>[2] = {},
 ) {
     const viewer = await meetingViewer(userId);
-    if (input?.isCurator !== undefined) viewer.curator = input.isCurator;
+    const { orgUserId } = viewer;
+    const isCurator = input?.isCurator ?? viewer.curator;
+    const organizationOnly = input?.organizationOnly;
     const [rows, navigation] = await Promise.all([
-        listMeetingRows(userId, viewer.orgUserId, {
+        listMeetingRows(userId, orgUserId, {
             ...input,
-            isCurator: input?.isCurator ?? viewer.curator,
+            isCurator,
+            includeCalendarSnapshot: false,
         }),
-        meetingFolderNavigation(userId, viewer.orgUserId),
+        meetingFolderNavigation(userId, orgUserId),
     ]);
+    if (rows.length === 0) return [];
+
     const attachedIds = rows.flatMap(({ agenda }) =>
         agenda.recordingItemId ? [agenda.recordingItemId] : [],
     );
-    const [folders, editors, visibleRecordings] = await Promise.all([
-        rows.length
-            ? db
-                  .select({
-                      itemId: recordingFolderAssignments.itemId,
-                      id: recordingFolders.id,
-                      name: recordingFolders.name,
-                      userId: recordingFolders.userId,
-                      parentId: recordingFolders.parentId,
-                  })
-                  .from(recordingFolderAssignments)
-                  .innerJoin(
-                      recordingFolders,
-                      eq(
-                          recordingFolders.id,
-                          recordingFolderAssignments.folderId,
-                      ),
-                  )
-                  .where(
-                      and(
-                          input?.organizationOnly
-                              ? and(
-                                    viewer.orgUserId
-                                        ? eq(
-                                              recordingFolders.userId,
-                                              viewer.orgUserId,
-                                          )
-                                        : sql`false`,
+    const originalMeetings = rows.flatMap(({ agenda }) =>
+        agenda.meetingItemId
+            ? [{ itemId: agenda.meetingItemId, ownerId: agenda.userId }]
+            : [],
+    );
+    const itemIds = originalMeetings.map(({ itemId }) => itemId);
+    let folderVisibility: SQL | undefined;
+    let recordingVisibility: SQL;
+    if (organizationOnly) {
+        folderVisibility = and(
+            orgUserId ? eq(recordingFolders.userId, orgUserId) : sql`false`,
+            eq(recordingFolderAssignments.withheld, false),
+            isNull(recordingFolders.restrictedAt),
+        );
+        recordingVisibility = orgUserId
+            ? sharedItemCondition(orgUserId)
+            : sql`false`;
+    } else {
+        folderVisibility = or(
+            eq(recordingFolderAssignments.userId, userId),
+            placementVisibleCondition({ userId, isCurator }),
+        );
+        recordingVisibility = meetingVisibility(
+            userId,
+            orgUserId,
+            chatterItems,
+            isCurator,
+        );
+    }
+
+    const [folders, editors, visibleRecordings, filings, receipts] =
+        await Promise.all([
+            db
+                .select({
+                    itemId: recordingFolderAssignments.itemId,
+                    id: recordingFolders.id,
+                    name: recordingFolders.name,
+                    userId: recordingFolders.userId,
+                    parentId: recordingFolders.parentId,
+                })
+                .from(recordingFolderAssignments)
+                .innerJoin(
+                    recordingFolders,
+                    eq(
+                        recordingFolders.id,
+                        recordingFolderAssignments.folderId,
+                    ),
+                )
+                .where(
+                    and(
+                        folderVisibility,
+                        inArray(recordingFolderAssignments.itemId, itemIds),
+                        or(
+                            ...originalMeetings.map(({ itemId, ownerId }) =>
+                                and(
                                     eq(
-                                        recordingFolderAssignments.withheld,
-                                        false,
+                                        recordingFolderAssignments.itemId,
+                                        itemId,
                                     ),
-                                    isNull(recordingFolders.restrictedAt),
-                                )
-                              : or(
                                     eq(
                                         recordingFolderAssignments.userId,
-                                        userId,
+                                        ownerId,
                                     ),
-                                    placementVisibleCondition({
-                                        userId,
-                                        isCurator: viewer.curator,
-                                    }),
                                 ),
-                          inArray(
-                              recordingFolderAssignments.itemId,
-                              rows.flatMap(({ agenda }) =>
-                                  agenda.meetingItemId
-                                      ? [agenda.meetingItemId]
-                                      : [],
-                              ),
+                            ),
+                        ),
+                    ),
+                ),
+            db
+                .selectDistinct({
+                    agendaId: agendaPoints.agendaId,
+                    id: users.id,
+                    name: users.name,
+                })
+                .from(agendaPoints)
+                .innerJoin(users, eq(users.id, agendaPoints.authorUserId))
+                .where(
+                    or(
+                        ...rows.map(({ agenda }) =>
+                            and(
+                                eq(agendaPoints.agendaId, agenda.id),
+                                eq(agendaPoints.userId, agenda.userId),
+                            ),
+                        ),
+                    ),
+                ),
+            attachedIds.length
+                ? db
+                      .select({ id: chatterItems.id })
+                      .from(chatterItems)
+                      .where(
+                          and(
+                              inArray(chatterItems.id, attachedIds),
+                              recordingVisibility,
                           ),
-                          or(
-                              ...rows.flatMap(({ agenda }) =>
-                                  agenda.meetingItemId
-                                      ? [
-                                            and(
-                                                eq(
-                                                    recordingFolderAssignments.itemId,
-                                                    agenda.meetingItemId,
-                                                ),
-                                                eq(
-                                                    recordingFolderAssignments.userId,
-                                                    agenda.userId,
-                                                ),
-                                            ),
-                                        ]
-                                      : [],
-                              ),
-                          ),
-                      ),
-                  )
-            : [],
-        rows.length
-            ? db
-                  .selectDistinct({
-                      agendaId: agendaPoints.agendaId,
-                      id: users.id,
-                      name: users.name,
-                  })
-                  .from(agendaPoints)
-                  .innerJoin(users, eq(users.id, agendaPoints.authorUserId))
-                  .where(
-                      or(
-                          ...rows.map(({ agenda }) =>
-                              and(
-                                  eq(agendaPoints.agendaId, agenda.id),
-                                  eq(agendaPoints.userId, agenda.userId),
-                              ),
-                          ),
-                      ),
-                  )
-            : [],
-        attachedIds.length
-            ? db
-                  .select({ id: chatterItems.id })
-                  .from(chatterItems)
-                  .where(
-                      and(
-                          inArray(chatterItems.id, attachedIds),
-                          input?.organizationOnly
-                              ? viewer.orgUserId
-                                  ? sharedItemCondition(viewer.orgUserId)
-                                  : sql`false`
-                              : meetingVisibility(
-                                    userId,
-                                    viewer.orgUserId,
-                                    chatterItems,
-                                    viewer.curator,
-                                ),
-                      ),
-                  )
-            : [],
-    ]);
+                      )
+                : [],
+            organizationOnly ? [] : receivedMeetingFilings(userId, itemIds),
+            organizationOnly ? [] : receivedMeetingShares(userId, itemIds),
+        ]);
     const visibleRecordingIds = new Set(visibleRecordings.map((row) => row.id));
-    const itemIds = rows.flatMap(({ agenda }) =>
-        agenda.meetingItemId ? [agenda.meetingItemId] : [],
-    );
-    const [filings, receipts] = await Promise.all([
-        input?.organizationOnly ? [] : receivedMeetingFilings(userId, itemIds),
-        input?.organizationOnly ? [] : receivedMeetingShares(userId, itemIds),
-    ]);
     const publishedOriginalIds = new Set(
         folders.map((folder) => folder.itemId),
+    );
+    const folderRows = [...folders, ...filings].sort((a, b) =>
+        a.id.localeCompare(b.id),
     );
     return rows.map(({ agenda, item, counts, authorName }) => ({
         id: agenda.id,
         meetingItemId:
-            input?.organizationOnly &&
+            organizationOnly &&
             !publishedOriginalIds.has(agenda.meetingItemId ?? "")
                 ? null
                 : agenda.meetingItemId,
@@ -826,9 +814,8 @@ export async function listMeetings(
         ),
         folders: [
             ...new Map(
-                [...folders, ...filings]
+                folderRows
                     .filter((folder) => folder.itemId === agenda.meetingItemId)
-                    .sort((a, b) => a.id.localeCompare(b.id))
                     .flatMap((folder) => {
                         const visible = navigation.project(folder);
                         return visible ? [[visible.id, visible] as const] : [];
@@ -2570,6 +2557,7 @@ export async function reminderMeetings(
         listMeetingRows(userId, viewer.orgUserId, {
             ...input,
             isCurator: input?.isCurator ?? viewer.curator,
+            includeCalendarSnapshot: true,
         }),
         getGoogleConnectionStatus(userId),
     ]);

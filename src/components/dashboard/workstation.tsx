@@ -33,7 +33,6 @@ import {
     RecordingList,
     type RecordingListHandle,
 } from "@/components/dashboard/recording-list";
-import type { TranscriptOption } from "@/components/dashboard/transcription-panel";
 import { TrialBanner } from "@/components/dashboard/trial-banner";
 import {
     UploadDialog,
@@ -111,22 +110,14 @@ import {
 import type { ChatterSearchHit } from "@/lib/search/types";
 import type { InitialSettings } from "@/lib/settings/initial-settings";
 import { canChangeItem } from "@/lib/sharing/change-permission";
-import { recordingJobSubject, withRecordingView } from "@/lib/sharing/view";
+import {
+    type RecordingView,
+    recordingJobSubject,
+    withRecordingView,
+} from "@/lib/sharing/view";
 import { cn } from "@/lib/utils";
 import type { FolderOrganization, RecordingFolder } from "@/types/folder";
 import type { Recording } from "@/types/recording";
-
-interface TranscriptionData {
-    text?: string;
-    /** The text as people read it, when corrections change it. */
-    readText?: string;
-    language?: string;
-    source?: string;
-    provider?: string;
-    model?: string;
-    turns?: TranscriptOption["turns"];
-    topics?: TranscriptOption["topics"];
-}
 
 const EMPTY_RECORDINGS: Recording[] = [];
 const EMPTY_MEETINGS: MeetingRowData[] = [];
@@ -147,19 +138,25 @@ function dashboardLocation(params: URLSearchParams) {
     return `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
 }
 
-/** Shared recordings and the legacy transcript fields sent through slice 4a. */
-export interface OrganizationLibrary {
-    recordings: Recording[];
-    transcriptions?: Map<string, TranscriptionData>;
-    transcriptVariants?: Map<string, TranscriptOption[]>;
+function mergeRecordingRows(first: Recording[], second: Recording[]) {
+    const byId = new Map<string, Recording>();
+    for (const row of first) byId.set(row.id, row);
+    for (const row of second) byId.set(row.id, row);
+    return [...byId.values()];
+}
+
+function newestRecording(items: Recording[]) {
+    return (
+        [...items].sort(
+            (a, b) => Date.parse(b.startTime) - Date.parse(a.startTime),
+        )[0] ?? null
+    );
 }
 
 interface WorkstationProps {
     userId?: string;
     initialMeetings?: MeetingRowData[];
     recordings: Recording[];
-    transcriptions?: Map<string, TranscriptionData>;
-    transcriptVariants?: Map<string, TranscriptOption[]>;
     initialSettings: InitialSettings;
     /**
      * True when Plaud has rejected the stored token (connection row carries
@@ -175,7 +172,7 @@ interface WorkstationProps {
     exportProviders: ExportProvidersAvailability;
     initialFolderOrganization: FolderOrganization;
     /** Null when the Organization scope is not enabled. */
-    organizationLibrary?: OrganizationLibrary | null;
+    organizationLibrary?: { recordings: Recording[] } | null;
     /** The organization account: no private library, only the Organization. */
     isOrgAccount?: boolean;
     /** The viewer changes the Organization's content (a curator). */
@@ -208,27 +205,20 @@ export function Workstation({
     const exportRefusal = useExportRefusal();
     const shareRefusal = useShareRefusal();
     const refresh = useDashboardRefresh();
-    // A stable empty list: a fresh `[]` per render would re-run every effect
-    // that depends on it, and one of them resets optimistic renames.
+    // Keep the fallback stable so renders alone do not reconcile optimistic renames.
     const orgRecordings = organizationLibrary?.recordings ?? EMPTY_RECORDINGS;
     const libraryRecordings = useMemo(
         () =>
             isOrgAccount
-                ? [
-                      ...new Map(
-                          [
-                              ...recordings.filter(
-                                  (item) => item.view === "received",
-                              ),
-                              ...orgRecordings,
-                          ].map((item) => [item.id, item]),
-                      ).values(),
-                  ]
+                ? mergeRecordingRows(
+                      recordings.filter((item) => item.view === "received"),
+                      orgRecordings,
+                  )
                 : recordings,
         [isOrgAccount, orgRecordings, recordings],
     );
-    const locationQuery = useSearchParams().toString();
-    const initialQuery = locationQuery;
+    const searchParams = useSearchParams();
+    const locationQuery = searchParams.toString();
     const [wideLayout, setWideLayout] = useState(false);
     useEffect(() => {
         const media = window.matchMedia?.("(min-width: 1024px)");
@@ -239,7 +229,7 @@ export function Workstation({
         return () => media.removeEventListener("change", update);
     }, []);
     const [currentMeetingId, setCurrentMeetingId] = useState<string | null>(
-        () => new URLSearchParams(initialQuery).get("meeting"),
+        () => searchParams.get("meeting"),
     );
     const [meetingFolderId, setMeetingFolderId] = useState<
         string | null | undefined
@@ -264,16 +254,12 @@ export function Workstation({
         recordings.length === 0 &&
         orgRecordings.length > 0 &&
         !initialMeetings.some((meeting) => meeting.author.id === userId);
-    const newest = (items: Recording[]) =>
-        [...items].sort(
-            (a, b) => Date.parse(b.startTime) - Date.parse(a.startTime),
-        )[0] ?? null;
     const initialOrgRoot = initialFolderOrganization.folders.find(
         (folder) => folder.scope === "org" && folder.parentId === null,
     );
     const initialLocation =
-        new URLSearchParams(initialQuery).get("folder") ??
-        (!new URLSearchParams(initialQuery).has("recording") && newcomer
+        searchParams.get("folder") ??
+        (!searchParams.has("recording") && newcomer
             ? initialOrgRoot?.id
             : null) ??
         "recent";
@@ -283,7 +269,7 @@ export function Workstation({
                 (folder) => folder.id === initialLocation,
             )?.access === false
                 ? null
-                : newest(newcomer ? orgRecordings : libraryRecordings),
+                : newestRecording(newcomer ? orgRecordings : libraryRecordings),
     );
     const [organizationEventRevision, setOrganizationEventRevision] =
         useState(0);
@@ -307,9 +293,6 @@ export function Workstation({
     const [filenameOverrides, setFilenameOverrides] = useState<
         Map<string, string>
     >(() => new Map());
-    // On <lg viewports the list and detail panes can't coexist -- we
-    // toggle between them instead of stacking. Desktop ignores this
-    // state entirely (both panes render via the grid).
     const [mobileView, setMobileView] = useState<"list" | "detail">("list");
     const mobileViewRef = useRef(mobileView);
     mobileViewRef.current = mobileView;
@@ -603,13 +586,7 @@ export function Workstation({
             }
             const pool =
                 folder.scope === "org"
-                    ? [
-                          ...new Map(
-                              [...libraryRecordings, ...orgRecordings].map(
-                                  (item) => [item.id, item],
-                              ),
-                          ).values(),
-                      ]
+                    ? mergeRecordingRows(libraryRecordings, orgRecordings)
                     : libraryRecordings;
             const ids = recordingIdsVisibleInFolder(
                 folderOrganization.folders,
@@ -625,15 +602,11 @@ export function Workstation({
                     : null;
             const first =
                 kept ??
-                [...pool]
-                    .filter(
+                newestRecording(
+                    pool.filter(
                         (item) => ids.has(item.id) && !hiddenIds.has(item.id),
-                    )
-                    .sort(
-                        (a, b) =>
-                            Date.parse(b.startTime) - Date.parse(a.startTime),
-                    )[0] ??
-                null;
+                    ),
+                );
             setCurrentRecording(first);
             setMobileView("list");
             writeSelection(first, folder.id, "push", "list");
@@ -701,18 +674,12 @@ export function Workstation({
                 setKnowledgeFolderId(null);
                 setTasksFolderId(null);
                 setSelectedFolderId(params.get("folder"));
-                setMobileView(
+                const nextMobileView =
                     window.history.state?.mobileView === "list"
                         ? "list"
-                        : "detail",
-                );
-                navigateDashboard(
-                    params,
-                    "replace",
-                    window.history.state?.mobileView === "list"
-                        ? "list"
-                        : "detail",
-                );
+                        : "detail";
+                setMobileView(nextMobileView);
+                navigateDashboard(params, "replace", nextMobileView);
                 return;
             }
             setCurrentMeetingId(null);
@@ -781,14 +748,13 @@ export function Workstation({
                 else params.delete("view");
                 setItemLinkQuery(linked ? params.toString() : "");
                 const restoredView = window.history.state?.mobileView;
-                const nextMobileView =
-                    previewingFolderView || params.has("widget")
-                        ? "detail"
-                        : restoredView === "list" || restoredView === "detail"
-                          ? restoredView
-                          : traversing && locationFolder
-                            ? "list"
-                            : "detail";
+                let nextMobileView: "list" | "detail" = "detail";
+                if (!previewingFolderView && !params.has("widget")) {
+                    if (restoredView === "list" || restoredView === "detail")
+                        nextMobileView = restoredView;
+                    else if (traversing && locationFolder)
+                        nextMobileView = "list";
+                }
                 setMobileView(nextMobileView);
                 if (!linked)
                     toast.error(
@@ -809,13 +775,7 @@ export function Workstation({
             setItemLinkQuery("");
             const pool =
                 locationFolder?.scope === "org"
-                    ? [
-                          ...new Map(
-                              [...libraryRecordings, ...orgRecordings].map(
-                                  (item) => [item.id, item],
-                              ),
-                          ).values(),
-                      ]
+                    ? mergeRecordingRows(libraryRecordings, orgRecordings)
                     : libraryRecordings;
             const ids = locationFolder
                 ? recordingIdsVisibleInFolder(
@@ -827,17 +787,13 @@ export function Workstation({
                 : null;
             const initial =
                 firstLoad || locationFolder
-                    ? ([...pool]
-                          .filter(
+                    ? newestRecording(
+                          pool.filter(
                               (item) =>
                                   !hiddenIds.has(item.id) &&
                                   (!ids || ids.has(item.id)),
-                          )
-                          .sort(
-                              (a, b) =>
-                                  Date.parse(b.startTime) -
-                                  Date.parse(a.startTime),
-                          )[0] ?? null)
+                          ),
+                      )
                     : null;
             setCurrentRecording(initial);
             setMobileView(previewingFolderView ? "detail" : "list");
@@ -899,7 +855,6 @@ export function Workstation({
         return () => window.removeEventListener("popstate", onPopState);
     }, [readLocation]);
 
-    // Filter out optimistically-hidden (deleted) rows.
     const visibleRecordings = useMemo(
         () =>
             applyFilenameOverrides(
@@ -916,17 +871,8 @@ export function Workstation({
             ),
         [orgRecordings, hiddenIds, filenameOverrides],
     );
-    // Everything the folder tree counts: own recordings for Private, shared
-    // ones for the Organization tree.
     const treeRecordings = useMemo(
-        () => [
-            ...new Map(
-                [...visibleRecordings, ...visibleOrgRecordings].map((item) => [
-                    item.id,
-                    item,
-                ]),
-            ).values(),
-        ],
+        () => mergeRecordingRows(visibleRecordings, visibleOrgRecordings),
         [visibleOrgRecordings, visibleRecordings],
     );
 
@@ -1057,9 +1003,6 @@ export function Workstation({
           })
         : false;
 
-    // Keep currentRecording in sync with the recordings prop (updated
-    // after refresh()). If the previously-selected recording is no
-    // longer present (e.g. just deleted), clear the selection.
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         if (
@@ -1096,14 +1039,12 @@ export function Workstation({
                     );
             }
         }
-        // When server data comes back, clear any optimistic hides whose
-        // rows no longer exist server-side (deletion confirmed).
         setHiddenIds((prev) => {
             if (prev.size === 0) return prev;
             const next = new Set<string>();
             const ids = new Set(recordings.map((r) => r.id));
             for (const id of prev) {
-                if (ids.has(id)) next.add(id); // still present -> keep hidden until confirmed
+                if (ids.has(id)) next.add(id);
             }
             return next.size === prev.size ? prev : next;
         });
@@ -1407,11 +1348,6 @@ export function Workstation({
         }
     }, [currentRecording, observeTranscriptionById]);
 
-    // Any transcribe in flight (across all recordings) blocks new
-    // uploads. The previous `isTranscribing` boolean conflated "this
-    // recording is being transcribed" with "some transcribe is
-    // happening"; splitting them fixes a concurrency bug where two
-    // pending transcribes would race each other's finally clauses.
     const anyTranscribing = Array.from(inFlightActions.values()).some(
         (kind) => kind === "transcribing",
     );
@@ -2214,29 +2150,31 @@ export function Workstation({
             folder.access !== false &&
             !folder.receivedFolder,
     );
-    // Derived like settingsFolder: a folder deleted or moved away by
-    // someone else closes its dialog and frees the shortcuts.
     const folderActionFolder = folderAction
         ? folderOrganization.folders.find(
               (folder) => folder.id === folderAction.folderId,
           )
         : undefined;
     const navigation = useMemo(() => {
-        const meetingItems = meetings.map((meeting) => ({
-            id: meeting.meetingItemId ?? meeting.id,
-            startTime: meeting.start ?? meeting.createdAt,
-            view: (meeting.author.id === userId
-                ? "private"
-                : meeting.folders.some((folder) =>
-                        navigationFolders.some(
-                            (visible) =>
-                                visible.id === folder.id &&
-                                visible.scope === "org",
-                        ),
-                    )
-                  ? "org"
-                  : "received") as "private" | "org" | "received",
-        }));
+        const meetingItems = meetings.map((meeting) => {
+            let view: RecordingView = "received";
+            if (meeting.author.id === userId) view = "private";
+            else if (
+                meeting.folders.some((folder) =>
+                    navigationFolders.some(
+                        (visible) =>
+                            visible.id === folder.id && visible.scope === "org",
+                    ),
+                )
+            ) {
+                view = "org";
+            }
+            return {
+                id: meeting.meetingItemId ?? meeting.id,
+                startTime: meeting.start ?? meeting.createdAt,
+                view,
+            };
+        });
         const assignments = [...folderOrganization.assignments];
         for (const meeting of meetings)
             for (const folder of meeting.folders) {
@@ -2316,13 +2254,18 @@ export function Workstation({
         const next =
             visibleRecordings.find(
                 (item) => item.id === currentRecording?.id,
-            ) ?? newest(visibleRecordings);
+            ) ?? newestRecording(visibleRecordings);
         setCurrentRecording(next);
         setMobileView("list");
         writeSelection(next, null, "push", "list");
     };
     const assignRecording = (id: string, folderId: string) =>
         handleFolderAssignment(id, folderId, true);
+    const removeRecordingAssignment = (
+        id: string,
+        folderId: string,
+        withdraw?: boolean,
+    ) => handleFolderAssignment(id, folderId, false, withdraw);
     const closeFolderView = () => {
         setKnowledgeFolderId(null);
         setTasksFolderId(null);
@@ -2391,6 +2334,22 @@ export function Workstation({
         ? (navigation.counts.get(settingsFolder.id) ?? 0)
         : 0;
     const railCollapsed = libraryPreferences.preferences.collapsed;
+    const showRail = railCollapsed
+        ? () =>
+              libraryPreferences.setPreferences((value) => ({
+                  ...value,
+                  collapsed: false,
+              }))
+        : undefined;
+    const libraryEmpty =
+        visibleRecordings.length === 0 &&
+        visibleOrgRecordings.length === 0 &&
+        meetings.length === 0 &&
+        pendingUploads.length === 0;
+    const backToRecordingList = () => {
+        setMobileView("list");
+        writeSelection(selectedRecording, selectedFolderId, "replace", "list");
+    };
     function renderDetail() {
         if (selectedFolder?.access === false) return null;
         if (tasksFolderId && selectedFolder?.id === tasksFolderId) {
@@ -2465,12 +2424,7 @@ export function Workstation({
                 </div>
             );
         }
-        if (
-            visibleRecordings.length === 0 &&
-            visibleOrgRecordings.length === 0 &&
-            meetings.length === 0 &&
-            pendingUploads.length === 0
-        ) {
+        if (libraryEmpty) {
             return (
                 <div className="hidden min-w-0 lg:block lg:self-start">
                     <WorkstationEmptyState
@@ -2495,15 +2449,7 @@ export function Workstation({
                             ? folderLabel(selectedFolder)
                             : i18n("Recent")
                     }
-                    onBackToList={() => {
-                        setMobileView("list");
-                        writeSelection(
-                            selectedRecording,
-                            selectedFolderId,
-                            "replace",
-                            "list",
-                        );
-                    }}
+                    onBackToList={backToRecordingList}
                     hiddenOnMobile={mobileView === "list"}
                     onChanged={refresh}
                     onFolderCreated={handleFolderCreated}
@@ -2511,17 +2457,8 @@ export function Workstation({
                     folderAssignments={settledAssignments}
                     operationQueue={itemQueue(selectedRecording)}
                     onSelectFolder={selectFolderByUser}
-                    onAddToFolder={(itemId, folderId) =>
-                        handleFolderAssignment(itemId, folderId, true)
-                    }
-                    onRemoveFromFolder={(itemId, folderId, withdraw) =>
-                        handleFolderAssignment(
-                            itemId,
-                            folderId,
-                            false,
-                            withdraw,
-                        )
-                    }
+                    onAddToFolder={assignRecording}
+                    onRemoveFromFolder={removeRecordingAssignment}
                     onMoveBetweenFolders={handleMoveBetweenFolders}
                     isOrgAccount={isOrgAccount}
                     canCurate={canCurate}
@@ -2551,15 +2488,7 @@ export function Workstation({
                         ? folderLabel(selectedFolder)
                         : i18n("Recent")
                 }
-                onBackToList={() => {
-                    setMobileView("list");
-                    writeSelection(
-                        selectedRecording,
-                        selectedFolderId,
-                        "replace",
-                        "list",
-                    );
-                }}
+                onBackToList={backToRecordingList}
                 hiddenOnMobile={mobileView === "list"}
                 detailVisible={showingItem}
                 initialPlaybackSpeed={initialSettings.defaultPlaybackSpeed}
@@ -2572,17 +2501,8 @@ export function Workstation({
                     selectedRecording ? itemQueue(selectedRecording) : undefined
                 }
                 onSelectFolder={selectFolderByUser}
-                onAddToFolder={(recordingId, folderId) =>
-                    handleFolderAssignment(recordingId, folderId, true)
-                }
-                onRemoveFromFolder={(recordingId, folderId, withdraw) =>
-                    handleFolderAssignment(
-                        recordingId,
-                        folderId,
-                        false,
-                        withdraw,
-                    )
-                }
+                onAddToFolder={assignRecording}
+                onRemoveFromFolder={removeRecordingAssignment}
                 onMoveBetweenFolders={handleMoveBetweenFolders}
                 organizationEventRevision={organizationEventRevision}
             />
@@ -2758,19 +2678,7 @@ export function Workstation({
                                                     variant="walk"
                                                     part="header"
                                                     shownCount={shownCount}
-                                                    onShowRail={
-                                                        railCollapsed
-                                                            ? () =>
-                                                                  libraryPreferences.setPreferences(
-                                                                      (
-                                                                          value,
-                                                                      ) => ({
-                                                                          ...value,
-                                                                          collapsed: false,
-                                                                      }),
-                                                                  )
-                                                            : undefined
-                                                    }
+                                                    onShowRail={showRail}
                                                 />
                                             </div>
                                         </>
@@ -2801,19 +2709,7 @@ export function Workstation({
                                                     {...headerProps}
                                                     variant="walk"
                                                     part="tiles"
-                                                    onShowRail={
-                                                        railCollapsed
-                                                            ? () =>
-                                                                  libraryPreferences.setPreferences(
-                                                                      (
-                                                                          value,
-                                                                      ) => ({
-                                                                          ...value,
-                                                                          collapsed: false,
-                                                                      }),
-                                                                  )
-                                                            : undefined
-                                                    }
+                                                    onShowRail={showRail}
                                                 />
                                             </div>
                                             {newcomer &&
@@ -2855,10 +2751,7 @@ export function Workstation({
                                         </>
                                     }
                                     emptyState={
-                                        visibleRecordings.length === 0 &&
-                                        visibleOrgRecordings.length === 0 &&
-                                        meetings.length === 0 &&
-                                        pendingUploads.length === 0 ? (
+                                        libraryEmpty ? (
                                             <div className="mt-4 lg:hidden">
                                                 <WorkstationEmptyState
                                                     compact

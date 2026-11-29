@@ -1292,6 +1292,74 @@ describeWithDatabase("searching the pile (PostgreSQL)", () => {
         expect(result.hits).toEqual([]);
     });
 
+    it.each([
+        {
+            viewerUserId: "u-eva",
+            before: { org: null, received: null },
+            after: [],
+        },
+        {
+            viewerUserId: "u-jan",
+            before: { private: null, org: null },
+            after: [{ private: null }],
+        },
+    ])("rechecks shared title matches after the batch snapshot for $viewerUserId", async ({
+        viewerUserId,
+        before,
+        after,
+    }) => {
+        const itemId = `shared-title-${viewerUserId}`;
+        await addTranscript(itemId, [turn("Winter inventory.")]);
+        await share(itemId);
+        await db().insert(itemShares).values({
+            itemId,
+            userId: "u-jan",
+            receiverUserId: "u-eva",
+            state: "accepted",
+        });
+        const search = () =>
+            searchItems({
+                viewerUserId,
+                view: ["private", "org", "received"],
+                query: itemId,
+                scopes: ["title"],
+                itemIds: [itemId],
+            });
+        expect((await search()).hits.map(({ matches }) => matches)).toEqual([
+            before,
+        ]);
+        const snapshot = afterSnapshot(async () => {
+            await db().transaction(async (tx) => {
+                await tx
+                    .delete(recordingFolderAssignments)
+                    .where(
+                        and(
+                            eq(recordingFolderAssignments.itemId, itemId),
+                            eq(recordingFolderAssignments.userId, "u-jan"),
+                            eq(recordingFolderAssignments.folderId, orgRootId),
+                        ),
+                    );
+                await tx
+                    .update(itemShares)
+                    .set({ state: "removed" })
+                    .where(
+                        and(
+                            eq(itemShares.itemId, itemId),
+                            eq(itemShares.userId, "u-jan"),
+                            eq(itemShares.receiverUserId, "u-eva"),
+                        ),
+                    );
+            });
+        });
+        try {
+            const result = await search();
+            expect(result.scanned).toBe(1);
+            expect(result.hits.map(({ matches }) => matches)).toEqual(after);
+        } finally {
+            snapshot.mockRestore();
+        }
+    });
+
     it("drops a corrected-only hit after Organization access is revoked between the reads", async () => {
         const itemId = "org-revoked-before-turns";
         await addTranscript(itemId, [turn("Hemlock was planted.")]);

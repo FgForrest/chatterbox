@@ -570,7 +570,15 @@ describe("palette results and request lifetime", () => {
         );
     });
 
-    it("keeps a snippet across equivalent refreshes and drops it on content or visibility changes", async () => {
+    it.each([
+        { change: "content", patch: { searchContentVersion: "cut" } },
+        {
+            change: "recording date",
+            patch: { startTime: "2026-10-20T12:00:00Z" },
+        },
+    ])("keeps a snippet across equivalent refreshes and searches again after a $change change", async ({
+        patch,
+    }) => {
         vi.mocked(fetch)
             .mockResolvedValueOnce(
                 Response.json({
@@ -623,7 +631,7 @@ describe("palette results and request lifetime", () => {
         expect(screen.getByText("original excerpt")).toBeTruthy();
         expect(fetch).toHaveBeenCalledOnce();
 
-        rerender(palette([{ ...recording, searchContentVersion: "cut" }]));
+        rerender(palette([{ ...recording, ...patch }]));
         expect(screen.queryByText("original excerpt")).toBeNull();
         expect(await screen.findByText("updated excerpt")).toBeTruthy();
 

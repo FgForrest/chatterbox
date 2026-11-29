@@ -369,7 +369,6 @@ function open(
             view === "received" ? { ...item, view, isOwn: false } : item,
             other,
         ],
-        transcriptions: new Map(),
         initialSettings: {
             dateTimeFormat: "relative",
             recordingListSortOrder: "oldest",
@@ -401,8 +400,6 @@ function open(
         },
         organizationLibrary: {
             recordings: view === "org" ? [orgRow] : [],
-            transcriptions: new Map(),
-            transcriptVariants: new Map(),
         },
     } satisfies ComponentProps<typeof Workstation>;
     const tree = render(

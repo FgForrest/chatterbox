@@ -47,6 +47,29 @@ export type MeetingExecutor = Pick<
     "select" | "update" | "insert" | "delete" | "execute"
 >;
 
+function publishedItemCondition(
+    orgUserId: string | null,
+    itemId: AnyColumn = chatterItems.id,
+) {
+    return orgUserId ? sharedItemCondition(orgUserId, itemId) : sql`false`;
+}
+
+function originalMeetingVisibility(
+    userId: string,
+    orgUserId: string | null,
+    isCurator: boolean,
+    organizationOnly: boolean | undefined,
+) {
+    if (organizationOnly) return publishedItemCondition(orgUserId);
+    return or(
+        eq(chatterItems.userId, userId),
+        receivedThroughFolderCondition(userId),
+        restrictedItemCondition({ userId, isCurator }),
+        receivedMeetingCondition(userId),
+        orgUserId ? sharedItemCondition(orgUserId) : undefined,
+    );
+}
+
 /** Item visibility for both standalone meetings and agendas absorbed by recordings. */
 export function meetingVisibility(
     userId: string,
@@ -61,7 +84,7 @@ export function meetingVisibility(
     if (organizationOnly)
         return and(
             isNull(item.deletedAt),
-            orgUserId ? sharedItemCondition(orgUserId, item.id) : sql`false`,
+            publishedItemCondition(orgUserId, item.id),
         ) as SQL;
     return and(
         isNull(item.deletedAt),
@@ -156,19 +179,12 @@ export async function findMeeting(
                 ),
                 isNotNull(meetingAgendas.recordingItemId),
                 eq(chatterItems.kind, "meeting"),
-                organizationOnly
-                    ? orgUserId
-                        ? sharedItemCondition(orgUserId)
-                        : sql`false`
-                    : or(
-                          eq(chatterItems.userId, userId),
-                          receivedThroughFolderCondition(userId),
-                          restrictedItemCondition({ userId, isCurator }),
-                          receivedMeetingCondition(userId),
-                          orgUserId
-                              ? sharedItemCondition(orgUserId)
-                              : undefined,
-                      ),
+                originalMeetingVisibility(
+                    userId,
+                    orgUserId,
+                    isCurator,
+                    organizationOnly,
+                ),
             ),
         )
         .limit(1);
@@ -191,6 +207,8 @@ interface MeetingListInput {
     limit?: number;
     isCurator?: boolean;
     organizationOnly?: boolean;
+    includeCalendarSnapshot?: boolean;
+    includeCalendarIds?: boolean;
 }
 
 /** Visible standalone agendas, bounded for polling, calendar annotation and recorder reminders. */
@@ -209,14 +227,13 @@ export async function listMeetingRows(
     function visibility(
         item: Parameters<typeof meetingVisibility>[2] = chatterItems,
     ) {
-        return input.organizationOnly
-            ? (and(
-                  isNull(item.deletedAt),
-                  orgUserId
-                      ? sharedItemCondition(orgUserId, item.id)
-                      : sql`false`,
-              ) as SQL)
-            : meetingVisibility(userId, orgUserId, item, isCurator);
+        return meetingVisibility(
+            userId,
+            orgUserId,
+            item,
+            isCurator,
+            input.organizationOnly,
+        );
     }
     const taskItem = alias(chatterItems, "agenda_task_item");
     const attachedItem = alias(chatterItems, "list_attached_item");
@@ -226,17 +243,12 @@ export async function listMeetingRows(
     const visibleOriginalAbsorbed = and(
         isNotNull(meetingAgendas.recordingItemId),
         eq(chatterItems.kind, "meeting"),
-        input.organizationOnly
-            ? orgUserId
-                ? sharedItemCondition(orgUserId)
-                : sql`false`
-            : or(
-                  eq(chatterItems.userId, userId),
-                  receivedThroughFolderCondition(userId),
-                  restrictedItemCondition({ userId, isCurator }),
-                  receivedMeetingCondition(userId),
-                  orgUserId ? sharedItemCondition(orgUserId) : undefined,
-              ),
+        originalMeetingVisibility(
+            userId,
+            orgUserId,
+            isCurator,
+            input.organizationOnly,
+        ),
         sql`not (${recordingVisible})`,
     );
     let absorbedFilter: SQL | undefined;
@@ -255,10 +267,38 @@ export async function listMeetingRows(
         emailHash: "",
         includeReceived: true,
     };
+    const includeCalendarIds = input.includeCalendarIds !== false;
+    const taskPublicationFilter = input.organizationOnly
+        ? publishedItemCondition(orgUserId, taskItem.id)
+        : sql`true`;
     return executor
         .select({
-            agenda: meetingAgendas,
-            item: chatterItems,
+            agenda: {
+                id: meetingAgendas.id,
+                userId: meetingAgendas.userId,
+                meetingItemId: meetingAgendas.meetingItemId,
+                recordingItemId: meetingAgendas.recordingItemId,
+                plannedStart: meetingAgendas.plannedStart,
+                plannedEnd: meetingAgendas.plannedEnd,
+                timeSet: meetingAgendas.timeSet,
+                createdAt: meetingAgendas.createdAt,
+                state: meetingAgendas.state,
+                liveStartedAt: meetingAgendas.liveStartedAt,
+                calendarEventId: includeCalendarIds
+                    ? meetingAgendas.calendarEventId
+                    : sql<null>`null`,
+                calendarSeriesId: includeCalendarIds
+                    ? meetingAgendas.calendarSeriesId
+                    : sql<null>`null`,
+                calendarSnapshot: input.includeCalendarSnapshot
+                    ? meetingAgendas.calendarSnapshot
+                    : sql<null>`null`,
+                calendarRefreshedAt: input.includeCalendarSnapshot
+                    ? meetingAgendas.calendarRefreshedAt
+                    : sql<null>`null`,
+                version: meetingAgendas.version,
+            },
+            item: { title: chatterItems.title },
             authorName: users.name,
             counts: {
                 points: sql<number>`(select count(*)::int from ${agendaPoints} where ${agendaPoints.agendaId} = ${meetingAgendas.id} and ${agendaPoints.userId} = ${meetingAgendas.userId} and ${agendaPoints.parentId} is null)`,
@@ -268,7 +308,7 @@ export async function listMeetingRows(
                     where ${agendaTasks.agendaId} = ${meetingAgendas.id} and ${agendaTasks.userId} = ${meetingAgendas.userId}
                       and ${agendaTasks.removedAt} is null and ${recordingTasks.status} <> 'proposed'
                       and ${taskItem.deletedAt} is null and (${taskItem.id} is null or ${taskItem.kind} in ('audio', 'mail'))
-                      and ${taskVisible(taskViewer, taskItem, true)} and ${input.organizationOnly ? (orgUserId ? sharedItemCondition(orgUserId, taskItem.id) : sql`false`) : sql`true`})`,
+                      and ${taskVisible(taskViewer, taskItem, true)} and ${taskPublicationFilter})`,
             },
         })
         .from(meetingAgendas)

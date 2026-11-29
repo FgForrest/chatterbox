@@ -154,7 +154,6 @@ const props: ComponentProps<typeof Workstation> = {
             startTime: "2026-11-01T12:00:00Z",
         },
     ],
-    transcriptions: new Map(),
     initialSettings: {
         ...INITIAL_SETTINGS_DEFAULTS,
         onboardingCompleted: true,
@@ -165,8 +164,6 @@ const props: ComponentProps<typeof Workstation> = {
     initialFolderOrganization: { folders: [root, folder], assignments: [] },
     organizationLibrary: {
         recordings: [],
-        transcriptions: new Map(),
-        transcriptVariants: new Map(),
     },
 };
 beforeEach(() => {

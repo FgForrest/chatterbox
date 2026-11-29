@@ -1,11 +1,11 @@
 ---
 title: Read dashboard content per item
 date: 2026-11-29
-updated: 2026-11-29 19:23
-status: partially-implemented
+updated: 2026-11-29 20:25
+status: accepted
 kind: optimization
 issues: [470]
-prs: [471, 473, 474]
+prs: [471, 473, 474, 478, 480]
 areas: [src/app/(app)/dashboard, src/components/items, src/components/dashboard, src/lib/pipeline/presentation.ts, src/lib/recordings/content.ts, src/lib/search/item-search.ts, src/app/api/items/search]
 supersedes: [2026-11-20-one-store-per-open-item]
 superseded-by: []
@@ -16,8 +16,8 @@ relates: []
 
 The dashboard page's data boundary is list metadata. The open recording's item store owns reads
 of transcript variants and cached waveform peaks, and the list and palette search transcript
-content on the server. The client cutover removes the last consumers of the legacy page fields.
-The following #470 slice removes those fields from the server payload.
+content on the server. Initial renders and dashboard refreshes use the same server projection
+for the own, Organization and received libraries.
 
 ## Why
 
@@ -54,7 +54,7 @@ list row. Corrected text had already been decrypted and rendered even for closed
 | --- | --- |
 | Apply personal corrections to shared own rows | The Organization's corrections apply while shared, matching the dashboard's view of that item. |
 | Fuzzy-match transcript previews in the palette | Content search runs on the server. The palette keeps local fuzzy title matching. |
-| Authorize all hits again at the end of a request | A hit represents its authorized point-in-time read. Opening it checks live access, and a separate turn read checks access and revision again. |
+| Extend the final visibility query to private-only hits | Private-only hits use the authorized batch snapshot. Opening an item checks live access, and a separate turn read checks access and revision again. |
 
 ## Decision
 
@@ -64,6 +64,12 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
 
 ## Key technical details
 
+- The server projection reads recording metadata, scoped presence flags and search revision
+  markers. The search marker includes unreaped transcript revisions and applicable confirmed
+  correction metadata, plus summary revisions. A change to the item date also restarts an open
+  search. The page decrypts titles and other display metadata. Meeting rows carry
+  dates, authors, editors, counts and placements. Mail rows carry subject, sender and flags.
+  The page can render before transcript, waveform, mail body and agenda detail reads finish.
 - The store starts content and cached peaks reads in parallel. Content is keyed by viewer,
   item, row view, correction scope, received share ID and version, cut marker, and transcript
   reap marker. The owner's private row uses the Organization's corrections while shared.
@@ -92,6 +98,9 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
   records in either row view, and original text for received rows. Each batch reads candidates,
   content and correction metadata in one snapshot and releases its connection before decryption.
   Needed turns are read separately with authorization and revision checks.
+- Before returning hits with an Organization or received match, search runs a final query for
+  those item IDs. It drops deleted items and removes any match whose view is no longer visible.
+  A hit with no remaining match is dropped.
 - Item search uses `boundedScan` with `finishBatchAfterDeadline`. A batch already loaded
   finishes after the deadline, and the continuation starts after its last visited item.
 - Search scans spend about 400 ms per response and return a continuation. The list follows it and
@@ -113,12 +122,36 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
   suites). The 29 tests of `470-recording-content.integration.test.ts` cover content versions,
   response scopes, transcript flags and the waveform write fences, including a cut-marker-only
   change.
+- `470-dashboard-payload.integration.test.ts` seeds 160 distinct recordings in Postgres, with
+  20 appearing in both the own and Organization lists, and three pending invitations. It checks
+  the same SQL projection on render and refresh and serializes the actual Workstation props as
+  UTF-8 JSON with Map entries.
+  It rejects transcript and waveform content fields, caps each library row at 1 KiB and caps the
+  complete props at 150 KiB. The fixture measured 127,063 bytes total, including 967 bytes
+  for invitations, and 748 bytes for the largest row.
+- Before and after on the same seeded Compose stack under Bun 1.4.0: 158 audio rows (92 own,
+  65 Organization including 27 of the viewer's, 1 received), 135 timed transcript variants up to
+  0.8 MB, corrections and peaks on every recording. Ten samples per path after a warm-up, median:
+
+  | Metric | Before | After |
+  | --- | ---: | ---: |
+  | Full reload, decoded document | 16,849,761 B | 556,182 B |
+  | Full reload, gzip document | 2,730,244 B | 126,274 B |
+  | Inline Flight | 16,215,963 B | 334,781 B |
+  | Time to first byte | 522 ms | 82 ms |
+  | Logged page total | 392 ms | 48 ms |
+  | RSC navigation, total | 585 ms | 45 ms |
+
+  The Workstation props were 105,734 B; the rest of the inline Flight is the layout and message
+  catalogue. Opening the selected recording read 42,558 B of content in 12 ms and 3,037 B of
+  peaks in 9 ms; the largest transcript's content read was 2,565,049 B in 193 ms.
 
 ## Consequences & open follow-ups
 
-- The server still serializes the legacy transcript and peaks fields in slice 4a. The next #470
-  slice removes the fields, adds the dashboard payload budget test, and measures payload and timing
-  on the same workload.
+- The metadata snapshot still grows with the library, meetings and folder placements. A recording
+  in both the own and Organization libraries contributes a row to each.
+- The app serves the item JSON reads uncompressed. A deployment whose reverse proxy does not
+  compress them sends the largest transcripts at full size (2.5 MB for 0.8 MB of text).
 - A mail reply that only matches a quote from an original in another folder can be missed in
   folders with more than 100 items. The search PR documents this limit.
 
@@ -133,4 +166,4 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
 ## Timeline
 
 - **2026-11-29** Search and per-item server reads merged in #473 and #474. Slice 4a implements the
-  client boundary.
+  client boundary. Slice 4b completes the server projection and adds the payload budget test.
