@@ -1,7 +1,11 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
-import { transcriptTopicsVersion } from "@/db/queries/item-content-versions";
+import {
+    loadTranscriptCorrectionVersions,
+    transcriptCorrectionVersion,
+    transcriptTopicsVersion,
+} from "@/db/queries/item-content-versions";
 import {
     chatterItems,
     recordings,
@@ -14,10 +18,12 @@ import {
     decodeSearchOverlays,
     loadSearchOverlayRows,
 } from "@/lib/learn/llm-input";
+import { recordingCorrectionScope } from "@/lib/recordings/read-identity";
 import { buildTranscriptVariants } from "@/lib/recordings/transcript-variants";
 import {
     recordingReadCondition,
     requireRecordingView,
+    sharedRecordingCondition,
 } from "@/lib/sharing/access";
 import type { RecordingView } from "@/lib/sharing/view";
 
@@ -28,86 +34,128 @@ export async function loadRecordingContent(
     view: RecordingView,
 ) {
     const access = await requireRecordingView(viewerId, recordingId, view);
-    const { cutAt, transcriptReapedAt, preferredSource, rows, overlayRows } =
-        await db.transaction(
-            async (tx) => {
-                const found = await tx
-                    .select({
-                        cutAt: recordings.cutAt,
-                        transcriptReapedAt: chatterItems.contentReapedAt,
-                        preferredSource: userSettings.preferredTranscriptSource,
-                        transcript: {
-                            id: transcriptions.id,
-                            revision: transcriptions.revision,
-                            recordingId: transcriptions.recordingId,
-                            text: transcriptions.text,
-                            detectedLanguage: transcriptions.detectedLanguage,
-                            source: transcriptions.source,
-                            provider: transcriptions.provider,
-                            model: transcriptions.model,
-                            turns: transcriptions.turns,
-                            topics: transcriptions.topics,
-                            topicsVersion: transcriptTopicsVersion(),
-                        },
-                    })
-                    .from(recordings)
-                    .innerJoin(
-                        chatterItems,
-                        and(
-                            recordingItemJoin,
-                            eq(chatterItems.userId, recordings.userId),
-                            eq(chatterItems.kind, "audio"),
-                            isNull(chatterItems.deletedAt),
-                        ),
-                    )
-                    .leftJoin(userSettings, eq(userSettings.userId, viewerId))
-                    .leftJoin(
-                        transcriptions,
-                        and(
-                            eq(transcriptions.recordingId, recordings.id),
-                            eq(transcriptions.userId, recordings.userId),
-                            isNull(chatterItems.contentReapedAt),
-                        ),
-                    )
-                    .where(recordingReadCondition(viewerId, access));
-                const [first] = found;
-                if (!first) {
-                    throw new AppError(
-                        ErrorCode.RECORDING_NOT_FOUND,
-                        "Recording not found",
-                        404,
-                    );
-                }
-                const rows = found.flatMap(({ transcript }) =>
-                    transcript ? [transcript] : [],
+    const {
+        cutAt,
+        shared,
+        transcriptReapedAt,
+        preferredSource,
+        rows,
+        overlayRows,
+        correctionMarkers,
+    } = await db.transaction(
+        async (tx) => {
+            const found = await tx
+                .select({
+                    shared: access.orgUserId
+                        ? sharedRecordingCondition(access.orgUserId)
+                        : sql<boolean>`false`,
+                    cutAt: recordings.cutAt,
+                    transcriptReapedAt: chatterItems.contentReapedAt,
+                    preferredSource: userSettings.preferredTranscriptSource,
+                    transcript: {
+                        id: transcriptions.id,
+                        revision: transcriptions.revision,
+                        recordingId: transcriptions.recordingId,
+                        text: transcriptions.text,
+                        detectedLanguage: transcriptions.detectedLanguage,
+                        source: transcriptions.source,
+                        provider: transcriptions.provider,
+                        model: transcriptions.model,
+                        turns: transcriptions.turns,
+                        topics: transcriptions.topics,
+                        topicsVersion: transcriptTopicsVersion(),
+                    },
+                })
+                .from(recordings)
+                .innerJoin(
+                    chatterItems,
+                    and(
+                        recordingItemJoin,
+                        eq(chatterItems.userId, recordings.userId),
+                        eq(chatterItems.kind, "audio"),
+                        isNull(chatterItems.deletedAt),
+                    ),
+                )
+                .leftJoin(userSettings, eq(userSettings.userId, viewerId))
+                .leftJoin(
+                    transcriptions,
+                    and(
+                        eq(transcriptions.recordingId, recordings.id),
+                        eq(transcriptions.userId, recordings.userId),
+                        isNull(chatterItems.contentReapedAt),
+                    ),
+                )
+                .where(recordingReadCondition(viewerId, access));
+            const [first] = found;
+            if (!first) {
+                throw new AppError(
+                    ErrorCode.RECORDING_NOT_FOUND,
+                    "Recording not found",
+                    404,
                 );
-                const overlayRows =
-                    view !== "received" && rows.length > 0
-                        ? await loadSearchOverlayRows({
+            }
+            const rows = found.flatMap(({ transcript }) =>
+                transcript ? [transcript] : [],
+            );
+            const shared = first.shared === true;
+            const transcriptIds = rows.map(({ id }) => id);
+            const [overlayRows, correctionMarkers] =
+                view !== "received" && rows.length > 0
+                    ? await Promise.all([
+                          loadSearchOverlayRows({
                               viewerUserId: viewerId,
                               view,
-                              transcriptIds: rows.map(({ id }) => id),
+                              transcriptIds,
                               executor: tx,
-                          })
-                        : undefined;
-                return {
-                    cutAt: first.cutAt,
-                    transcriptReapedAt: first.transcriptReapedAt,
-                    preferredSource: first.preferredSource,
-                    rows,
-                    overlayRows,
-                };
-            },
-            { isolationLevel: "repeatable read", accessMode: "read only" },
-        );
+                          }),
+                          loadTranscriptCorrectionVersions(
+                              access.ownerUserId,
+                              transcriptIds,
+                              shared,
+                              access.orgUserId,
+                              tx,
+                          ),
+                      ])
+                    : [undefined, undefined];
+            return {
+                cutAt: first.cutAt,
+                shared,
+                transcriptReapedAt: first.transcriptReapedAt,
+                preferredSource: first.preferredSource,
+                rows,
+                overlayRows,
+                correctionMarkers,
+            };
+        },
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
     const overlays = overlayRows
         ? decodeSearchOverlays(overlayRows)
         : undefined;
+    const preferred = preferredSource ?? "plaud";
     const variants =
-        buildTranscriptVariants(rows, preferredSource ?? "plaud", overlays).get(
-            recordingId,
-        ) ?? [];
-    return { variants, cutAt, transcriptReapedAt };
+        buildTranscriptVariants(rows, preferred, overlays).get(recordingId) ??
+        [];
+    const correctionVersions = correctionMarkers
+        ? Object.fromEntries(
+              rows.map(({ id, source, revision }) => [
+                  source,
+                  transcriptCorrectionVersion(
+                      id,
+                      revision,
+                      correctionMarkers.find((row) => row.id === id),
+                  ),
+              ]),
+          )
+        : undefined;
+    return {
+        variants,
+        cutAt,
+        transcriptReapedAt,
+        correctionScope: recordingCorrectionScope(view, shared),
+        preferredSource: preferred,
+        correctionVersions,
+    };
 }
 
 /** Render the demo dashboard's per-recording transcript fixture. */

@@ -1,14 +1,14 @@
 ---
 title: Use one client store per open item
 date: 2026-11-20
-updated: 2026-11-20 19:49
-status: accepted
+updated: 2026-11-29 15:23
+status: superseded
 kind: fix
 issues: [426]
 prs: [427, 430, 432, 435, 436]
 areas: [src/components/items, src/components/dashboard, src/components/mail, src/lib/pipeline/presentation.ts, src/lib/pipeline/processing-status.ts, src/db/queries/item-content-versions.ts]
 supersedes: [2026-10-19-processing-profiles-and-workflow, 2026-10-22-pipeline-steps-settle-their-jobs]
-superseded-by: []
+superseded-by: [2026-11-29-read-dashboard-content-per-item]
 relates: []
 ---
 
@@ -17,6 +17,11 @@ relates: []
 Recording and mail detail use one client store per open item. The existing processing endpoint
 supplies the workflow projection, authorized content view, and opaque versions that tell panels
 when to reload. Folder operations use a per-item queue that can finish after the detail closes.
+
+**Superseded in part.** The open item now reads transcript text and peaks through its item store.
+Dashboard refresh still reconciles titles and summary availability. The store, workflow tab
+policy, dependent reads, and operation queue still apply.
+[Read dashboard content per item](2026-11-29-read-dashboard-content-per-item.md)
 
 ## Why
 

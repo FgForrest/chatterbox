@@ -11,6 +11,7 @@ export interface RecordingQueryResult {
     id: string;
     filename: string;
     titleVersion?: string;
+    audioMd5?: string;
     duration: number;
     startTime: Date;
     filesize: number;

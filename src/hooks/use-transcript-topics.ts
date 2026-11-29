@@ -22,12 +22,19 @@ function isTopicSource(source: string | undefined): source is TopicSource {
     return source === "plaud" || source === "riffado";
 }
 
+interface TopicRead {
+    jobId?: string | null;
+    jobKind?: string | null;
+    topics?: TranscriptTopic[] | null;
+    transcriptionId?: string;
+    revision?: number;
+}
+
 /**
  * Topics of one transcript, and detecting them on demand.
  *
- * `stored` is what the page was rendered with. Topics detected here replace
- * it for as long as the panel lives; the page reads them from the row on its
- * next render.
+ * `stored` is the item store's topics for the loaded transcript. A completed
+ * job supplies topics until the store revalidates that revision.
  *
  * When `enabled`, a topics job already running for the transcript -- queued
  * automatically, or by a click before the page was reloaded -- is picked up
@@ -45,6 +52,7 @@ export function useTranscriptTopics(
     probeRevision = 0,
     paused = false,
     transcriptIdentity = source,
+    shownVersion?: { transcriptionId: string; revision: number },
 ) {
     const i18n = useExtracted();
     // `i18n` is a new function every render. The callbacks the mount check
@@ -58,10 +66,20 @@ export function useTranscriptTopics(
         ),
     };
     const version = useItemPartVersion("transcripts", source);
-    const identity = `${recordingId}:${transcriptIdentity}`;
+    const identity = `${recordingId}:${view ?? "private"}:${transcriptIdentity}`;
     const topicUrl = withRecordingView(
         `/api/recordings/${recordingId}/topics?source=${source}`,
         view,
+    );
+    const shownId = shownVersion?.transcriptionId;
+    const shownRevision = shownVersion?.revision;
+    const matchesTranscript = useCallback(
+        (read: TopicRead) =>
+            shownId === undefined ||
+            read.transcriptionId === undefined ||
+            (read.transcriptionId === shownId &&
+                read.revision === shownRevision),
+        [shownId, shownRevision],
     );
     const revision = useItemPartReadRevision(topicUrl, identity, version);
     const scope = useMemo(() => ({ identity, topicUrl }), [identity, topicUrl]);
@@ -124,11 +142,8 @@ export function useTranscriptTopics(
                 );
                 return null;
             }
-            const body = (await response.json()) as {
-                jobId?: string | null;
-                jobKind?: string | null;
-                topics?: TranscriptTopic[] | null;
-            };
+            const body = (await response.json()) as TopicRead;
+            if (!matchesTranscript(body)) return null;
             if (body.jobId) {
                 return { jobId: body.jobId, jobKind: body.jobKind };
             }
@@ -142,7 +157,7 @@ export function useTranscriptTopics(
             if (announce) toast.success(messagesRef.current.detected);
             return null;
         },
-        [identity, scope, topicUrl],
+        [identity, scope, topicUrl, matchesTranscript],
     );
 
     /** Follows a job to its end and says how it went. */
@@ -204,15 +219,9 @@ export function useTranscriptTopics(
         (async () => {
             const response = await fetch(topicUrl, { signal: probe.signal });
             if (!response.ok || probe.signal.aborted) return;
-            const {
-                jobId,
-                jobKind,
-                topics: saved,
-            } = (await response.json()) as {
-                jobId?: string | null;
-                jobKind?: string | null;
-                topics?: TranscriptTopic[] | null;
-            };
+            const body = (await response.json()) as TopicRead;
+            if (!matchesTranscript(body)) return;
+            const { jobId, jobKind, topics: saved } = body;
             // A click that came first owns the job already.
             if (
                 probe.signal.aborted ||
@@ -252,10 +261,11 @@ export function useTranscriptTopics(
         revision,
         identity,
         paused,
+        matchesTranscript,
     ]);
 
     const detect = useCallback(async () => {
-        if (!isTopicSource(source)) return;
+        if (paused || !isTopicSource(source)) return;
         const topicSource = source;
         const controller = restart(topicSource);
         const { signal } = controller;
@@ -268,7 +278,8 @@ export function useTranscriptTopics(
                 toast.error(await getApiErrorMessage(response, failed));
                 return;
             }
-            const body = await response.json();
+            const body = (await response.json()) as TopicRead;
+            if (!matchesTranscript(body)) return;
             if (response.status !== 202) {
                 const next: TranscriptTopic[] = body.topics ?? [];
                 if (
@@ -281,8 +292,10 @@ export function useTranscriptTopics(
                 return;
             }
             // The job outlived the request; follow it until it settles.
-            followed = true;
-            await settle(body.jobId, signal);
+            if (body.jobId) {
+                followed = true;
+                await settle(body.jobId, signal);
+            }
         } catch (error) {
             if (signal.aborted) return;
             console.error("Topic detection failed:", error);
@@ -293,6 +306,8 @@ export function useTranscriptTopics(
         }
     }, [
         identity,
+        matchesTranscript,
+        paused,
         recordingId,
         scope,
         source,

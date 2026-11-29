@@ -68,6 +68,7 @@ interface RecordingListProps {
     inFlightActions: Map<string, "transcribing" | "summarizing">;
     sharedItemIds?: ReadonlySet<string>;
     onSelect: (recording: Recording) => void;
+    onItemHover?: (recording: Recording | null) => void;
     onDelete: (recording: Recording) => Promise<void>;
     initialDateTimeFormat: DateTimeFormat;
     initialSortOrder: SortOrder;
@@ -124,6 +125,7 @@ export function RecordingList({
     inFlightActions,
     sharedItemIds,
     onSelect,
+    onItemHover,
     onDelete,
     initialDateTimeFormat,
     initialSortOrder,
@@ -756,6 +758,7 @@ export function RecordingList({
                                             dateTimeFormat={dateTimeFormat}
                                             now={now}
                                             onSelect={onSelect}
+                                            onItemHover={onItemHover}
                                             onDelete={onDelete}
                                             shared={sharedItemIds?.has(
                                                 recording.id,

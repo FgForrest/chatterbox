@@ -10,15 +10,13 @@ import {
     transcriptPlayback,
 } from "@/components/dashboard/recording-player";
 import { RecordingPlayerHeader } from "@/components/dashboard/recording-player-header";
-import {
-    TranscriptionPanel,
-    type TranscriptOption,
-} from "@/components/dashboard/transcription-panel";
+import { TranscriptionPanel } from "@/components/dashboard/transcription-panel";
 import {
     ItemDetailProvider,
     useItemDetail,
 } from "@/components/items/item-detail-store";
 import type { ItemOperationQueue } from "@/components/items/item-operation-queue";
+import type { RecordingPartLoader } from "@/components/items/recording-part-loader";
 import { RecordingAgenda } from "@/components/meetings/recording-agenda";
 import { ItemWorkflow } from "@/components/pipeline/item-workflow";
 import type { CreatedFolder } from "@/components/pipeline/new-folder-form";
@@ -31,12 +29,14 @@ import { TrimProposalCard } from "@/components/recordings/trim-proposal-card";
 import { ReceivedItemBanner } from "@/components/sharing/person-sharing";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { isUntimed } from "@/lib/knowledge/correction-anchors";
+import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
+import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
 import { hasAudio } from "@/lib/recordings/audio-availability";
 import {
     preferredLearnTranscript,
     preferredTranscript,
 } from "@/lib/transcription/preferred-source";
-import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { cn } from "@/lib/utils";
 import type {
     RecordingFolder,
@@ -44,24 +44,13 @@ import type {
 } from "@/types/folder";
 import type { Recording } from "@/types/recording";
 
-interface TranscriptionData {
-    text?: string;
-    language?: string;
-    source?: string;
-    provider?: string;
-    model?: string;
-    turns?: TranscriptTurn[] | null;
-    topics?: TranscriptOption["topics"];
-}
-
 interface Props {
     operationQueue?: ItemOperationQueue;
     organizationEventRevision?: number;
     currentRecording: Recording | null;
     userId?: string;
     itemLinkQuery?: string;
-    currentTranscription: TranscriptionData | undefined;
-    transcripts: TranscriptOption[] | undefined;
+    partLoader?: RecordingPartLoader;
     isCurrentTranscribing: boolean;
     visibleRecordings: Recording[];
     onTranscribe: (
@@ -71,8 +60,6 @@ interface Props {
     ) => void;
     /** Called after a browser-side transcription completes (refresh data). */
     onTranscribeComplete?: () => void;
-    /** Reload the page's transcripts; see `TranscriptionPanel`. */
-    onTranscriptStale?: () => void;
     onFolderCreated?: (folder: CreatedFolder) => void;
     canCurate?: boolean;
     /** The transcript is not the viewer's to change; see `TranscriptionPanel`. */
@@ -122,6 +109,9 @@ export function WorkstationDetailPane(props: Props) {
     const { currentRecording: recording } = props;
     if (!recording) return <WorkstationDetailContent {...props} />;
     const isOwn = recording.isOwn !== false;
+    const demo =
+        process.env.NODE_ENV !== "production" &&
+        recording.id.startsWith("demo-");
     return (
         <ItemDetailProvider
             operationQueue={props.operationQueue}
@@ -129,12 +119,11 @@ export function WorkstationDetailPane(props: Props) {
             kind="audio"
             view={recording.view}
             isOwn={isOwn}
-            enabled={isOwn || recording.view === "org"}
+            enabled={!demo && (isOwn || recording.view === "org")}
             initialShared={props.recordingShared}
-            transcripts={props.transcripts ?? []}
-            titleVersion={recording.titleVersion}
-            renderedHasSummary={recording.hasSummary}
-            refreshDashboard={props.onTranscriptStale}
+            recording={recording}
+            partLoader={props.partLoader}
+            refreshDashboard={props.onArtifactsChanged}
             detailVisible={props.detailVisible ?? !props.hiddenOnMobile}
         >
             <WorkstationDetailContent {...props} />
@@ -142,17 +131,16 @@ export function WorkstationDetailPane(props: Props) {
     );
 }
 
+type TranscriptWidget = "learn-review" | "summary";
+
 function WorkstationDetailContent({
     currentRecording,
     userId,
     itemLinkQuery,
-    currentTranscription,
-    transcripts,
     isCurrentTranscribing,
     visibleRecordings,
     onTranscribe,
     onTranscribeComplete,
-    onTranscriptStale,
     onFolderCreated,
     canCurate,
     transcriptReadOnly,
@@ -179,13 +167,29 @@ function WorkstationDetailContent({
     const i18n = useExtracted();
     const [knowledgeItem, setKnowledgeItem] = useState<string | null>(null);
     const playerRef = useRef<RecordingPlayerHandle>(null);
-    const audioAvailable = hasAudio(currentRecording);
+    const detail = useItemDetail();
+    const parts = detail?.recordingParts;
+    const unavailable = parts?.contentStatus === "unavailable";
+    const audioAvailable =
+        hasAudio(currentRecording) && !parts?.audioReaped && !unavailable;
+    let playbackRecording = currentRecording;
+    if (
+        currentRecording &&
+        parts &&
+        (parts.cutAt !== (currentRecording.cutAt ?? null) ||
+            (parts.audioReaped && !currentRecording.audioReaped))
+    ) {
+        playbackRecording = {
+            ...currentRecording,
+            cutAt: parts.cutAt,
+            audioReaped: parts.audioReaped,
+        };
+    }
     const playback = useMemo(
         () => (audioAvailable ? transcriptPlayback(playerRef) : null),
         [audioAvailable],
     );
     const playedLink = useRef<string | null>(null);
-    const detail = useItemDetail();
     const processing = detail?.data ?? null;
     const recordingShared = detail?.shared ?? sharedOnOpen;
     useEffect(() => {
@@ -213,33 +217,61 @@ function WorkstationDetailContent({
         playedLink.current = link;
         playback.play(startMs);
     }, [currentRecording, itemLinkQuery, playback]);
-    let workflowTranscripts: readonly { source: string }[];
-    if (transcripts) {
-        workflowTranscripts = transcripts;
-    } else if (currentTranscription?.text) {
-        workflowTranscripts = [
-            { source: currentTranscription.source ?? "riffado" },
-        ];
-    } else {
-        workflowTranscripts = [];
-    }
+    const workflowTranscripts = parts?.variants ?? [];
     const workflowTranscript = preferredTranscript(workflowTranscripts)?.source;
-    const workflowLearnTranscript = preferredLearnTranscript(
+    const learnTranscript = preferredLearnTranscript(
         workflowTranscripts,
         processing?.phases.learn?.inputs?.contentSourceId,
-    )?.source;
+    );
     const hasTranscript =
-        currentRecording?.hasTranscript ??
-        Boolean(
-            currentTranscription?.text ||
-                transcripts?.some((transcript) => transcript.text),
+        parts?.contentStatus === "ready"
+            ? workflowTranscripts.some(({ text }) => text)
+            : currentRecording?.hasTranscript || processing?.outputs.transcript;
+
+    const itemId = currentRecording?.id;
+    const knowledgeOpen = knowledgeItem === itemId;
+    const hasSummary =
+        processing?.outputs.summary ?? currentRecording?.hasSummary;
+    const showTranscriptionPanel =
+        !unavailable && (!parts?.audioReaped || hasTranscript || hasSummary);
+    const pendingTranscriptReason =
+        parts?.contentStatus === "loading"
+            ? i18n("Loading…")
+            : i18n("Unavailable");
+    const widgets = processing ? deriveWorkflowWidgets(processing) : null;
+    const learnAvailable =
+        parts?.variantsReady &&
+        learnTranscript &&
+        (learnTranscript.source === "plaud" ||
+            learnTranscript.source === "riffado") &&
+        !isUntimed(learnTranscript.turns ?? []) &&
+        !transcriptReadOnly &&
+        widgets?.learn.visible !== false;
+    const summaryAvailable =
+        (hasSummary && parts?.contentStatus !== "loading") ||
+        (parts?.variantsReady &&
+            hasTranscript &&
+            widgets?.summary.visible !== false);
+    const openTranscriptWidget = (widget: TranscriptWidget) => {
+        if (!itemId) return;
+        openWidget(
+            `recording-${widget}-${itemId}`,
+            widget === "summary" ? workflowTranscript : learnTranscript?.source,
         );
+    };
+    const openLearnReview = () => openTranscriptWidget("learn-review");
+    const playNextRecording = () => {
+        const index = visibleRecordings.findIndex(({ id }) => id === itemId);
+        if (index < 0) return;
+        const next = visibleRecordings[index + 1];
+        if (next) onSelectRecording(next);
+    };
 
     return (
         <PlaybackProvider playback={playback}>
             <RecordingCutProvider
                 recording={
-                    currentRecording ?? {
+                    playbackRecording ?? {
                         id: "",
                         filename: "",
                         duration: 0,
@@ -249,19 +281,17 @@ function WorkstationDetailContent({
                         isOwn: false,
                     }
                 }
-                transcripts={
-                    transcripts ??
-                    (currentTranscription?.text ? [currentTranscription] : [])
-                }
+                transcripts={workflowTranscripts}
+                transcriptsReady={Boolean(
+                    parts?.variantsReady &&
+                        parts.cutAt === (currentRecording?.cutAt ?? null),
+                )}
                 transcribing={
                     isCurrentTranscribing ||
                     processing?.jobs.transcription != null
                 }
                 shared={recordingShared}
-                onChanged={() => {
-                    onArtifactsChanged();
-                    onTranscriptStale?.();
-                }}
+                onChanged={onArtifactsChanged}
             >
                 <div
                     className={cn(
@@ -269,12 +299,6 @@ function WorkstationDetailContent({
                         hiddenOnMobile && "hidden",
                     )}
                 >
-                    {/*
-              Mobile back affordance. Returns to the list view without
-              dropping the selected recording -- reopening shows the
-              same detail. Hidden on lg+ where both panes are visible
-              at once.
-            */}
                     <Button
                         variant="ghost"
                         size="sm"
@@ -290,13 +314,8 @@ function WorkstationDetailContent({
                                 recording={currentRecording}
                                 onRenamed={onRenamed}
                                 shared={recordingShared}
-                                // The title follows the transcript's rule: the
-                                // organization account renames it on the
-                                // Organization view, the owner on their own.
                                 titleReadOnly={transcriptReadOnly}
-                                knowledgeOpen={
-                                    knowledgeItem === currentRecording.id
-                                }
+                                knowledgeOpen={knowledgeOpen}
                                 onKnowledge={() =>
                                     setKnowledgeItem((open) =>
                                         open === currentRecording.id
@@ -311,9 +330,6 @@ function WorkstationDetailContent({
                                           0)
                                 }
                                 action={
-                                    // Erasing and deleting are the owner's, on their
-                                    // own view; a shared recording leaves the
-                                    // Organization first.
                                     currentRecording.view === "org" ||
                                     currentRecording.view ===
                                         "received" ? undefined : (
@@ -326,7 +342,7 @@ function WorkstationDetailContent({
                                     )
                                 }
                             />
-                            {knowledgeItem === currentRecording.id && (
+                            {knowledgeOpen && (
                                 <KnowledgePanel
                                     key={`${currentRecording.id}:${currentRecording.view}`}
                                     scope={{
@@ -352,9 +368,9 @@ function WorkstationDetailContent({
                                 />
                             )}
                             <div
-                                hidden={knowledgeItem === currentRecording.id}
+                                hidden={knowledgeOpen}
                                 className={
-                                    knowledgeItem === currentRecording.id
+                                    knowledgeOpen
                                         ? "hidden"
                                         : "flex flex-col gap-6"
                                 }
@@ -419,24 +435,22 @@ function WorkstationDetailContent({
                                                 retranscribe,
                                             )
                                         }
-                                        onLearn={() =>
-                                            openWidget(
-                                                `recording-learn-review-${currentRecording.id}`,
-                                                workflowLearnTranscript,
-                                            )
-                                        }
+                                        onLearn={openLearnReview}
                                         onSummary={() =>
-                                            openWidget(
-                                                `recording-summary-${currentRecording.id}`,
-                                                workflowTranscript,
-                                            )
+                                            openTranscriptWidget("summary")
                                         }
-                                        onReviewLearn={() =>
-                                            openWidget(
-                                                `recording-learn-review-${currentRecording.id}`,
-                                                workflowLearnTranscript,
-                                            )
-                                        }
+                                        onReviewLearn={openLearnReview}
+                                        transcriptActionDisabled={{
+                                            learn: learnAvailable
+                                                ? undefined
+                                                : pendingTranscriptReason,
+                                            summary: summaryAvailable
+                                                ? undefined
+                                                : pendingTranscriptReason,
+                                            busy:
+                                                parts?.contentStatus ===
+                                                "loading",
+                                        }}
                                         onReviewTasks={() =>
                                             openWidget(
                                                 `recording-task-review-${currentRecording.id}`,
@@ -460,61 +474,50 @@ function WorkstationDetailContent({
                                     {({ agenda, nextMeeting }) => (
                                         <>
                                             {agenda}
-                                            {audioAvailable && (
-                                                <RecordingPlayer
-                                                    ref={playerRef}
-                                                    recording={currentRecording}
-                                                    initialPlaybackSpeed={
-                                                        initialPlaybackSpeed
-                                                    }
-                                                    initialVolume={
-                                                        initialVolume
-                                                    }
-                                                    initialAutoPlayNext={
-                                                        initialAutoPlayNext
-                                                    }
-                                                    scrubberStyle={
-                                                        scrubberStyle
-                                                    }
-                                                    onEnded={() => {
-                                                        const currentIndex =
-                                                            visibleRecordings.findIndex(
-                                                                (r) =>
-                                                                    r.id ===
-                                                                    currentRecording.id,
-                                                            );
-                                                        if (
-                                                            currentIndex >= 0 &&
-                                                            currentIndex <
-                                                                visibleRecordings.length -
-                                                                    1
-                                                        ) {
-                                                            onSelectRecording(
-                                                                visibleRecordings[
-                                                                    currentIndex +
-                                                                        1
-                                                                ],
-                                                            );
+                                            {audioAvailable &&
+                                                playbackRecording && (
+                                                    <RecordingPlayer
+                                                        ref={playerRef}
+                                                        recording={
+                                                            playbackRecording
                                                         }
-                                                    }}
-                                                />
-                                            )}
+                                                        cachedPeaks={
+                                                            parts?.peaks
+                                                        }
+                                                        peaksIdentity={
+                                                            parts?.peaksIdentity
+                                                        }
+                                                        initialPlaybackSpeed={
+                                                            initialPlaybackSpeed
+                                                        }
+                                                        initialVolume={
+                                                            initialVolume
+                                                        }
+                                                        initialAutoPlayNext={
+                                                            initialAutoPlayNext
+                                                        }
+                                                        scrubberStyle={
+                                                            scrubberStyle
+                                                        }
+                                                        onEnded={
+                                                            playNextRecording
+                                                        }
+                                                    />
+                                                )}
                                             <TrimProposalCard
                                                 processing={processing}
                                                 userId={userId}
                                             />
-                                            {!currentRecording.audioReaped ||
-                                            hasTranscript ? (
+                                            {showTranscriptionPanel && (
                                                 <TranscriptionPanel
                                                     key={currentRecording.id}
-                                                    recording={currentRecording}
+                                                    recording={
+                                                        playbackRecording ??
+                                                        currentRecording
+                                                    }
                                                     itemLinkQuery={
                                                         itemLinkQuery
                                                     }
-                                                    transcription={
-                                                        currentTranscription
-                                                    }
-                                                    transcripts={transcripts}
                                                     isTranscribing={
                                                         isCurrentTranscribing
                                                     }
@@ -522,16 +525,20 @@ function WorkstationDetailContent({
                                                     onTranscribeComplete={
                                                         onTranscribeComplete
                                                     }
-                                                    onTranscriptStale={
-                                                        onTranscriptStale
-                                                    }
+                                                    onTranscriptStale={() => {
+                                                        invalidateItemProcessing(
+                                                            currentRecording.id,
+                                                            "reload",
+                                                        );
+                                                        onArtifactsChanged();
+                                                    }}
                                                     readOnly={
                                                         transcriptReadOnly
                                                     }
                                                     shared={recordingShared}
                                                     processing={processing}
                                                 />
-                                            ) : null}
+                                            )}
                                             {nextMeeting}
                                         </>
                                     )}

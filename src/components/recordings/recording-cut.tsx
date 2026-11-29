@@ -66,6 +66,7 @@ interface CutState {
     cancel: () => void;
     setEdge: (edge: "start" | "end", ms: number) => void;
     reset: (edge: "start" | "end") => void;
+    browserTranscribing: boolean;
     setBrowserTranscribing: (running: boolean) => void;
     setActiveTurns: (turns: TranscriptTurn[] | null) => void;
     confirm: () => void;
@@ -80,6 +81,7 @@ export function useRecordingCut() {
 export function RecordingCutProvider({
     recording,
     transcripts,
+    transcriptsReady = true,
     transcribing,
     shared,
     onChanged,
@@ -90,6 +92,7 @@ export function RecordingCutProvider({
         turns?: TranscriptTurn[] | null;
         version?: { transcriptionId: string; revision: number };
     }[];
+    transcriptsReady?: boolean;
     transcribing: boolean;
     shared: boolean;
     onChanged: () => void;
@@ -100,7 +103,21 @@ export function RecordingCutProvider({
     const [open, setOpen] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [cutting, setCutting] = useState(false);
-    const [browserTranscribing, setBrowserTranscribing] = useState(false);
+    const [browserTranscriptions, setBrowserTranscriptions] = useState<
+        ReadonlySet<string>
+    >(new Set());
+    const browserTranscribing = browserTranscriptions.has(recording.id);
+    const setBrowserTranscribing = useCallback(
+        (running: boolean) => {
+            setBrowserTranscriptions((current) => {
+                const next = new Set(current);
+                if (running) next.add(recording.id);
+                else next.delete(recording.id);
+                return next;
+            });
+        },
+        [recording.id],
+    );
     const [confirming, setConfirming] = useState(false);
     const [proposalPreview, setProposalPreview] = useState<CutRange | null>(
         null,
@@ -136,13 +153,17 @@ export function RecordingCutProvider({
             !transcript.turns?.length ||
             transcript.turns.some((turn) => turn.endMs <= turn.startMs),
     );
-    const disabledReason = cutting
-        ? i18n("Cutting…")
-        : transcribing || browserTranscribing
-          ? i18n("Wait for transcription to finish before cutting.")
-          : untimed
-            ? i18n("This transcript has no turn times, so it cannot be cut.")
-            : null;
+    let disabledReason: string | null = null;
+    if (cutting) disabledReason = i18n("Cutting…");
+    else if (transcribing || browserTranscribing)
+        disabledReason = i18n(
+            "Wait for transcription to finish before cutting.",
+        );
+    else if (!transcriptsReady) disabledReason = i18n("Loading…");
+    else if (untimed)
+        disabledReason = i18n(
+            "This transcript has no turn times, so it cannot be cut.",
+        );
     const changedRef = useRef(onChanged);
     changedRef.current = onChanged;
     const discoveryVersion = useRef(0);
@@ -217,7 +238,7 @@ export function RecordingCutProvider({
         [],
     );
     const refresh = useCallback(() => {
-        invalidateItemProcessing(recording.id);
+        invalidateItemProcessing(recording.id, "clear");
         changedRef.current();
     }, [recording.id]);
     const watchCut = useCallback(
@@ -236,8 +257,9 @@ export function RecordingCutProvider({
                 clearTimeout(deadline);
                 controller.abort();
                 if (message) showFailure(message, watchedIdentity);
-                else if (identityRef.current === watchedIdentity) {
-                    setCutting(false);
+                else {
+                    if (identityRef.current === watchedIdentity)
+                        setCutting(false);
                     refresh();
                 }
             };
@@ -386,7 +408,6 @@ export function RecordingCutProvider({
         setError(null);
         setOpen(false);
         setCutting(false);
-        setBrowserTranscribing(false);
         setConfirming(false);
         setRange({ startMs: 0, endMs: recording.duration });
         setActiveTurns(transcripts[0]?.turns ?? null);
@@ -467,6 +488,7 @@ export function RecordingCutProvider({
         reset: (edge) =>
             setEdge(edge, edge === "start" ? 0 : recording.duration),
         setActiveTurns,
+        browserTranscribing,
         setBrowserTranscribing,
         confirm: () => setConfirming(true),
     };

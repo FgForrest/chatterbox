@@ -98,8 +98,6 @@ function transcript(source: string, revision = 1) {
 
 const props = {
     currentRecording: item,
-    currentTranscription: undefined,
-    transcripts: [transcript("plaud"), transcript("riffado")],
     isCurrentTranscribing: false,
     visibleRecordings: [item],
     onTranscribe: vi.fn(),
@@ -185,6 +183,23 @@ function server(reply?: Reply, initial: Projection = projection()) {
         if (response) return response;
         if (url.includes("processing=1"))
             return Response.json({ processing: current });
+        if (url.includes("content=1")) {
+            return Response.json({
+                variants: Object.entries(current.versions.transcripts).map(
+                    ([source, version]) =>
+                        transcript(source, Number(version.split("-").at(-1))),
+                ),
+                cutAt: null,
+                transcriptReapedAt: null,
+                correctionVersions: current.versions.corrections,
+            });
+        }
+        if (url.endsWith("/peaks"))
+            return Response.json({
+                peaks: null,
+                cutAt: null,
+                audioReapedAt: null,
+            });
         return Response.json({
             profiles: [],
             tasks: [],
@@ -270,7 +285,6 @@ it("reads each recording part once on a cold open and once when its version chan
         <WorkstationDetailPane
             {...props}
             currentRecording={{ ...item, view: undefined, hasSummary: true }}
-            transcripts={[transcript("riffado")]}
         />,
     );
     await waitFor(() =>
@@ -311,7 +325,7 @@ it("reads each recording part once on a cold open and once when its version chan
     expect(requests().map((calls) => calls.length)).toEqual(parts.map(() => 2));
 });
 
-it("defaults to Custom during a workflow with Plaud first in the props", async () => {
+it("defaults to Custom during a workflow with Plaud first in the response", async () => {
     server();
     render(<WorkstationDetailPane {...props} />);
     await screen.findByLabelText("Workflow");
@@ -325,7 +339,7 @@ it("shows the workflow default throughout a cold open with Plaud preferred", asy
     });
     server((url) => (url.includes("processing=1") ? pending : undefined));
     render(<WorkstationDetailPane {...props} />);
-    expect(screen.getByText("riffado transcript 1")).toBeTruthy();
+    expect(await screen.findByText("riffado transcript 1")).toBeTruthy();
     await act(async () =>
         sendProjection(Response.json({ processing: projection() })),
     );
@@ -375,33 +389,23 @@ it.each([
         versions: { ...base.versions, transcripts: { plaud: "plaud-1" } },
     };
     const remote = server(undefined, initial);
-    const plaud = transcript("plaud");
-    const custom = transcript("riffado");
-    const detail = (transcripts: TranscriptOption[]) => (
-        <WorkstationDetailPane {...props} transcripts={transcripts} />
-    );
-    const view = render(detail([plaud]));
-    await screen.findByLabelText("Workflow");
-    expect(screen.getByText("plaud transcript 1")).toBeTruthy();
+    render(<WorkstationDetailPane {...props} />);
+    expect(await screen.findByText("plaud transcript 1")).toBeTruthy();
 
     const updated = { ...base, legacy: finished };
     await remote.update(updated);
-    expect(screen.getByText("plaud transcript 1")).toBeTruthy();
-    view.rerender(detail([plaud, custom]));
     expect(screen.getByText("riffado transcript 1")).toBeTruthy();
 
     await remote.update({ ...updated, versions: initial.versions });
-    view.rerender(detail([plaud]));
     expect(screen.getByText("plaud transcript 1")).toBeTruthy();
     await remote.update(updated);
-    view.rerender(detail([plaud, custom]));
     expect(screen.getByText("plaud transcript 1")).toBeTruthy();
 });
 
 it("keeps the picked Plaud tab when Custom disappears and returns during a workflow", async () => {
     const base = projection();
     const remote = server(undefined, base);
-    const view = render(<WorkstationDetailPane {...props} />);
+    render(<WorkstationDetailPane {...props} />);
     await screen.findByLabelText("Workflow");
     expect(screen.getByText("riffado transcript 1")).toBeTruthy();
     fireEvent.click(screen.getByText("Plaud", { selector: "button" }));
@@ -411,14 +415,7 @@ it("keeps the picked Plaud tab when Custom disappears and returns during a workf
         ...base,
         versions: { ...base.versions, transcripts: { plaud: "plaud-1" } },
     });
-    view.rerender(
-        <WorkstationDetailPane
-            {...props}
-            transcripts={[transcript("plaud")]}
-        />,
-    );
     await remote.update(base);
-    view.rerender(<WorkstationDetailPane {...props} />);
     expect(screen.getByText("plaud transcript 1")).toBeTruthy();
 });
 
@@ -428,18 +425,12 @@ it("keeps the Plaud setting when Custom arrives without a workflow", async () =>
         ...base,
         versions: { ...base.versions, transcripts: { plaud: "plaud-1" } },
     });
-    const view = render(
-        <WorkstationDetailPane
-            {...props}
-            transcripts={[transcript("plaud")]}
-        />,
-    );
+    render(<WorkstationDetailPane {...props} />);
     await act(async () => {});
     expect(screen.queryByLabelText("Workflow")).toBeNull();
     expect(screen.getByText("plaud transcript 1")).toBeTruthy();
 
     await remote.update(base);
-    view.rerender(<WorkstationDetailPane {...props} />);
     expect(screen.queryByLabelText("Workflow")).toBeNull();
     expect(screen.getByText("plaud transcript 1")).toBeTruthy();
 });
@@ -484,6 +475,51 @@ it("opens the Plaud Learn review while Custom is the preferred transcript", asyn
     expect(await screen.findByText(/Plaud proposal/)).toBeTruthy();
 });
 
+it("enables the Learn review action when the pending content read resolves", async () => {
+    const queued = Promise.withResolvers<Response>();
+    const base = projection();
+    server(
+        (url) => {
+            if (url.includes("content=1")) return queued.promise;
+            if (url.includes("/review?source=plaud"))
+                return Response.json(review("Queued review"));
+        },
+        {
+            ...base,
+            phases: {
+                ...base.phases,
+                learn: {
+                    ...reviewPhase,
+                    inputs: {
+                        contentId: "plaud",
+                        contentRevision: 1,
+                        contentSourceId: "plaud",
+                    },
+                },
+            },
+        },
+    );
+    render(<WorkstationDetailPane {...props} />);
+    const workflow = within(await screen.findByLabelText("Workflow"));
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(
+        workflow.getByRole<HTMLButtonElement>("button", {
+            name: /review.*loading/i,
+        }).disabled,
+    ).toBe(true);
+    await act(async () =>
+        queued.resolve(
+            Response.json({
+                variants: [transcript("plaud"), transcript("riffado")],
+                cutAt: null,
+                transcriptReapedAt: null,
+            }),
+        ),
+    );
+    fireEvent.click(workflow.getByRole("button", { name: /review/i }));
+    expect(await screen.findByText(/Queued review/)).toBeTruthy();
+});
+
 it("refreshes once for a newer title and renders the title from RSC props", async () => {
     const base = projection();
     const remote = server();
@@ -493,7 +529,7 @@ it("refreshes once for a newer title and renders the title from RSC props", asyn
         <WorkstationDetailPane
             {...props}
             currentRecording={recording}
-            onTranscriptStale={refresh}
+            onArtifactsChanged={refresh}
         />
     );
     const view = render(renderRow(row));
@@ -540,8 +576,7 @@ it("keeps a picked tab and the card instance through a first summary, revision s
             organizationEventRevision={1}
         />,
     );
-    expect(screen.getByText("plaud transcript 1")).toBeTruthy();
-    expect(mounts.transcript).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("plaud transcript 1")).toBeTruthy();
     expect(mounts.player).toHaveBeenCalledTimes(1);
 });
 
@@ -575,7 +610,6 @@ it("replaces a private topic read on an Organization row swap", async () => {
     );
     const options = {
         ...props,
-        transcripts: [{ ...transcript("riffado"), topics: [privateTopic] }],
     };
     const rendered = render(<WorkstationDetailPane {...options} />);
     expect(await screen.findAllByText(privateTopic.title)).toHaveLength(2);
@@ -625,151 +659,56 @@ function review(id?: string) {
     };
 }
 
-it("holds Learn while the RSC transcript is behind, then reads the new run as soon as it appears", async () => {
+it("holds Learn on the displayed revision until the new transcript read settles", async () => {
     let answer = review("old proposal");
+    let pending: ReturnType<typeof Promise.withResolvers<Response>> | undefined;
     const refresh = vi.fn();
     const base = projection();
     const initial = {
         ...base,
         versions: { ...base.versions, transcripts: { riffado: "riffado-1" } },
     };
-    const remote = server(
-        (url) => (url.includes("/review?") ? Response.json(answer) : undefined),
-        initial,
-    );
-    const views = {
-        ...props,
-        transcripts: [transcript("riffado")],
-        onTranscriptStale: refresh,
-    };
-    const row = { ...item, titleVersion: "title-1" };
-    const rendered = render(
-        <WorkstationDetailPane {...views} currentRecording={row} />,
-    );
-    await waitFor(() =>
-        expect(
-            remote.fetch.mock.calls.some(([url]) => url.includes("/review?")),
-        ).toBe(true),
-    );
+    const remote = server((url) => {
+        if (url.includes("/review?")) return Response.json(answer);
+        if (url.includes("content=1")) return pending?.promise;
+    }, initial);
+    render(<WorkstationDetailPane {...props} onArtifactsChanged={refresh} />);
+    expect(await screen.findByText("riffado transcript 1")).toBeTruthy();
     act(() => openWidget(`recording-learn-review-${item.id}`, "riffado"));
     expect(await screen.findByText(/old proposal/)).toBeTruthy();
-
-    const rewritten = {
+    const reads = () =>
+        remote.fetch.mock.calls.filter(([url]) => url.includes("/review?"))
+            .length;
+    const before = reads();
+    pending = Promise.withResolvers<Response>();
+    answer = review("new proposal");
+    await remote.update({
         ...initial,
         versions: {
             ...initial.versions,
             item: "item-2",
             transcripts: { riffado: "riffado-2" },
-            learn: {},
-        },
-    };
-    answer = review();
-    await remote.update(rewritten);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/old proposal/)).toBeTruthy();
-    await remote.update(rewritten);
-    expect(refresh).toHaveBeenCalledTimes(1);
-
-    rendered.rerender(
-        <WorkstationDetailPane
-            {...views}
-            currentRecording={row}
-            transcripts={[transcript("riffado", 2)]}
-        />,
-    );
-    expect(screen.queryByText(/old proposal/)).toBeNull();
-    answer = review("new proposal");
-    await remote.update({
-        ...rewritten,
-        versions: {
-            ...rewritten.versions,
-            item: "item-3",
             learn: { riffado: "run-2" },
         },
     });
+    expect(reads()).toBe(before);
+    expect(screen.getByText("riffado transcript 1")).toBeTruthy();
+    await act(async () =>
+        pending?.resolve(
+            Response.json({
+                variants: [transcript("riffado", 2)],
+                cutAt: null,
+                transcriptReapedAt: null,
+            }),
+        ),
+    );
+    expect(await screen.findByText("riffado transcript 2")).toBeTruthy();
     expect(await screen.findByText(/new proposal/)).toBeTruthy();
     expect(screen.queryByText(/old proposal/)).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
 });
 
-it("releases panel reads immediately when the projected transcript was deleted", async () => {
-    vi.useFakeTimers();
-    let answer = review("old proposal");
-    const refresh = vi.fn();
-    const remote = server((url) =>
-        url.includes("/review?") ? Response.json(answer) : undefined,
-    );
-    render(
-        <WorkstationDetailPane
-            {...props}
-            currentRecording={{ ...item, titleVersion: "title-1" }}
-            onTranscriptStale={refresh}
-        />,
-    );
-    await act(async () => {});
-    act(() => openWidget(`recording-learn-review-${item.id}`, "riffado"));
-    expect(screen.getByText(/old proposal/)).toBeTruthy();
-    answer = review();
-    const base = projection();
-    await remote.update({
-        ...base,
-        versions: {
-            ...base.versions,
-            item: "deleted",
-            transcripts: { plaud: "plaud-1" },
-            learn: {},
-        },
-    });
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/old proposal/)).toBeNull();
-    await act(async () => vi.advanceTimersByTimeAsync(15_000));
-    expect(refresh).toHaveBeenCalledTimes(1);
-});
-
-it("retries a missing RSC refresh once, releases reads, and handles a later version", async () => {
-    vi.useFakeTimers();
-    const refresh = vi.fn();
-    const remote = server((url) =>
-        url.includes("/review?") ? Response.json(review()) : undefined,
-    );
-    render(
-        <WorkstationDetailPane
-            {...props}
-            currentRecording={{ ...item, titleVersion: "title-1" }}
-            onTranscriptStale={refresh}
-        />,
-    );
-    await act(async () => {});
-    const reads = () =>
-        remote.fetch.mock.calls.filter(([url]) =>
-            url.includes("/review?source=riffado"),
-        ).length;
-    const base = projection();
-    let previousReads = reads();
-    for (const revision of [2, 3]) {
-        await remote.update({
-            ...base,
-            versions: {
-                ...base.versions,
-                item: `item-${revision}`,
-                transcripts: {
-                    plaud: "plaud-1",
-                    riffado: `riffado-${revision}`,
-                },
-                learn: { riffado: `run-${revision}` },
-            },
-        });
-        expect(refresh).toHaveBeenCalledTimes(2 * revision - 3);
-        await act(async () => vi.advanceTimersByTimeAsync(9_999));
-        expect(reads()).toBe(previousReads);
-        await act(async () => vi.advanceTimersByTimeAsync(1));
-        expect(refresh).toHaveBeenCalledTimes(2 * revision - 2);
-        expect(reads()).toBe(++previousReads);
-    }
-    await act(async () => vi.advanceTimersByTimeAsync(15_000));
-    expect(refresh).toHaveBeenCalledTimes(4);
-});
-
-it("dedupes a speaker revision mismatch with the later processing projection", async () => {
+it("uses the content endpoint after a speaker revision mismatch", async () => {
     const base = projection();
     const newer = {
         ...base,
@@ -790,16 +729,9 @@ it("dedupes a speaker revision mismatch with the later processing projection", a
             });
         }
     });
-    render(
-        <WorkstationDetailPane
-            {...props}
-            currentRecording={{ ...item, titleVersion: "title-1" }}
-            onTranscriptStale={refresh}
-        />,
-    );
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    await remote.update(newer);
-    expect(refresh).toHaveBeenCalledTimes(1);
+    render(<WorkstationDetailPane {...props} onArtifactsChanged={refresh} />);
+    expect(await screen.findByText("riffado transcript 2")).toBeTruthy();
+    expect(refresh).not.toHaveBeenCalled();
 });
 
 it("waits for a Learn draft before applying a version-triggered reload", async () => {
@@ -814,12 +746,7 @@ it("waits for a Learn draft before applying a version-triggered reload", async (
             return pending;
         if (url.includes("/review?")) return Response.json(answer);
     });
-    render(
-        <WorkstationDetailPane
-            {...props}
-            transcripts={[transcript("riffado")]}
-        />,
-    );
+    render(<WorkstationDetailPane {...props} />);
     await screen.findByLabelText("Workflow");
     act(() => openWidget(`recording-learn-review-${item.id}`, "riffado"));
     const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", {
@@ -884,12 +811,7 @@ it("refetches speaker names and language on their versions and retains them on e
                       canChange: true,
                   });
     });
-    render(
-        <WorkstationDetailPane
-            {...props}
-            transcripts={[transcript("riffado")]}
-        />,
-    );
+    render(<WorkstationDetailPane {...props} />);
     expect(await screen.findByText(name)).toBeTruthy();
     expect(await screen.findByText("Czech")).toBeTruthy();
     const next = (n: number) => {

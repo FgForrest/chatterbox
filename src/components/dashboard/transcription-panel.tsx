@@ -86,18 +86,6 @@ import {
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import type { Recording } from "@/types/recording";
 
-export interface Transcription {
-    text?: string;
-    language?: string;
-    source?: string;
-    provider?: string;
-    model?: string;
-    /** Provider-reported turns, when the transcript was stored with them. */
-    turns?: TranscriptTurn[] | null;
-    /** Topics detected on this transcript, anchored to `turns`. */
-    topics?: TranscriptTopic[] | null;
-}
-
 /** A transcript variant for a single source (Plaud, the user's own, etc.). */
 export interface TranscriptOption {
     source: string;
@@ -121,8 +109,6 @@ export interface TranscriptOption {
 interface TranscriptionPanelProps {
     recording: Recording;
     itemLinkQuery?: string;
-    /** Back-compat single transcript. Used only when `transcripts` is absent. */
-    transcription?: Transcription;
     /** All transcripts for the recording, one per source, primary first. When
      * more than one is present a source switcher is shown. */
     transcripts?: TranscriptOption[];
@@ -134,10 +120,6 @@ interface TranscriptionPanelProps {
     ) => void;
     /** Refresh handler called after a browser-side transcription completes. */
     onTranscribeComplete?: () => void;
-    /**
-     * Reload the page's transcripts: the one on screen was replaced, e.g.
-     * re-transcribed in another tab.
-     */
     onTranscriptStale?: () => void;
     /**
      * The viewer is neither the owner nor a curator of the shared recording.
@@ -149,32 +131,7 @@ interface TranscriptionPanelProps {
     processing?: ItemProcessingPresentation | null;
 }
 
-/**
- * Normalise the two transcript-shaped props into one list.
- *
- * `source` and `model` must survive the single-transcript path: they are what
- * `TranscriptView` reads to decide whether the text was diarized, so
- * defaulting them here instead of carrying them through silently downgrades a
- * dialog to plain text.
- */
-export function toTranscriptList(
-    transcripts: TranscriptOption[] | undefined,
-    transcription: Transcription | undefined,
-): TranscriptOption[] {
-    if (transcripts && transcripts.length > 0) return transcripts;
-    if (!transcription?.text) return [];
-    return [
-        {
-            source: transcription.source ?? "riffado",
-            text: transcription.text,
-            language: transcription.language,
-            provider: transcription.provider,
-            model: transcription.model,
-            turns: transcription.turns,
-            topics: transcription.topics,
-        },
-    ];
-}
+const EMPTY_TRANSCRIPTS: readonly TranscriptOption[] = [];
 
 function transcriptFingerprint(
     transcript: TranscriptOption | undefined,
@@ -194,6 +151,30 @@ function transcriptFingerprint(
     return (hash >>> 0).toString(36);
 }
 
+function transcriptReadKey(transcript: TranscriptOption | undefined) {
+    if (!transcript?.version) return transcriptFingerprint(transcript);
+    const { transcriptionId, revision } = transcript.version;
+    return `${transcriptionId}@${revision}`;
+}
+
+function scrollToTranscriptElement(
+    section: HTMLElement | null,
+    selector: string,
+) {
+    const target = section?.querySelector(selector);
+    if (!section || !(target instanceof HTMLElement)) return;
+    const chapterBar = section.querySelector<HTMLElement>("[data-chapter-bar]");
+    section.scrollTo({
+        top:
+            section.scrollTop +
+            target.getBoundingClientRect().top -
+            section.getBoundingClientRect().top -
+            (chapterBar?.offsetHeight ?? 0) -
+            8,
+        behavior: "smooth",
+    });
+}
+
 /** Distinct speaker tags in first-appearance order for one transcript. */
 export function transcriptSpeakerTags(
     transcript: TranscriptOption | undefined,
@@ -208,7 +189,6 @@ export function transcriptSpeakerTags(
 export function TranscriptionPanel({
     recording,
     itemLinkQuery,
-    transcription,
     transcripts,
     isTranscribing,
     onTranscribe,
@@ -222,7 +202,11 @@ export function TranscriptionPanel({
     const cut = useRecordingCut();
     const i18n = useExtracted();
     const name = useProductName();
-    const transcriptList = toTranscriptList(transcripts, transcription);
+    const detail = useItemDetail();
+    const parts = detail?.recordingParts;
+    const transcriptList = parts?.variants ?? transcripts ?? EMPTY_TRANSCRIPTS;
+    const contentLoading = parts?.contentStatus === "loading";
+    const contentError = parts?.contentStatus === "error";
     const linkedWidget = useLinkedRecordingWidget(recording.id, itemLinkQuery);
     const linkedTaskReview =
         linkedWidget === "tasks" && (processing?.taskReviewWaiting ?? 0) > 0;
@@ -231,14 +215,14 @@ export function TranscriptionPanel({
     const transcriptionRunning =
         isTranscribing || serverTranscriptionJob !== null;
     const knownTranscriptExists =
-        serverHasTranscript || recording.hasTranscript === true;
+        parts?.contentStatus === "ready"
+            ? transcriptList.length > 0
+            : serverHasTranscript || recording.hasTranscript === true;
     const widgets = processing ? deriveWorkflowWidgets(processing) : null;
     const view = useItemContentView(recording.view, shared);
     const orgView = view === "org";
 
-    const detail = useItemDetail();
-    const usesRenderedVersions =
-        detail !== null && recording.titleVersion !== undefined;
+    const usesItemStore = detail !== null;
     const [localSource, setLocalSource] = useState<string>();
     const selectSource = detail?.selectTranscript ?? setLocalSource;
     const activeSource = detail?.transcriptSource ?? localSource;
@@ -260,9 +244,17 @@ export function TranscriptionPanel({
     );
     if (linkedWidget === "learn") activeTranscript ??= learnTranscript;
     activeTranscript ??= transcriptList[0];
+    const hasSavedSummary = processing?.outputs.summary ?? recording.hasSummary;
+    const [shownSummaryItem, setShownSummaryItem] = useState<string>();
     const showSummary =
-        Boolean(activeTranscript?.text) &&
-        (!widgets || widgets.summary.visible || linkedWidget === "summary");
+        (hasSavedSummary &&
+            (!contentLoading || shownSummaryItem === recording.id)) ||
+        (Boolean(activeTranscript?.text) &&
+            (!widgets ||
+                widgets.summary.visible ||
+                linkedWidget === "summary"));
+    if (showSummary && shownSummaryItem !== recording.id)
+        setShownSummaryItem(recording.id);
     useEffect(() => {
         cut?.setActiveTurns(activeTranscript?.turns ?? null);
     }, [cut?.setActiveTurns, activeTranscript?.turns]);
@@ -289,11 +281,14 @@ export function TranscriptionPanel({
         )
             setOpeningReviewSource(null);
     }, [activeTranscript?.source, openingReviewSource]);
-    const transcriptOpen = widgets?.workflowVisible
-        ? !widgets.transcript.collapsed || workflowTranscriptExpanded
-        : transcriptExpanded;
+    const transcriptOpen =
+        contentError ||
+        (widgets?.workflowVisible
+            ? !widgets.transcript.collapsed || workflowTranscriptExpanded
+            : transcriptExpanded);
     const transcriptQuiet = Boolean(
-        widgets?.workflowVisible &&
+        !contentError &&
+            widgets?.workflowVisible &&
             widgets.transcript.collapsed &&
             !workflowTranscriptExpanded,
     );
@@ -314,7 +309,7 @@ export function TranscriptionPanel({
         (candidate) => candidate.text,
     );
     useEffect(() => {
-        if (usesRenderedVersions) return;
+        if (usesItemStore) return;
         const serverJobFinished =
             previousServerTranscriptionJob.current !== null &&
             serverTranscriptionJob === null;
@@ -339,7 +334,7 @@ export function TranscriptionPanel({
         serverHasTranscript,
         serverTranscriptionJob,
         transcriptMissing,
-        usesRenderedVersions,
+        usesItemStore,
     ]);
     const canHavePlaudSummary =
         recording.view !== "org" &&
@@ -349,32 +344,21 @@ export function TranscriptionPanel({
         () => transcriptSpeakerTags(activeTranscript),
         [activeTranscript],
     );
-    // Which transcript text is on screen: its stored version when the page
-    // loaded one, else a hash of the text.
     const activeTranscriptKey = useMemo(
-        () =>
-            activeTranscript?.version
-                ? `${activeTranscript.version.transcriptionId}@${activeTranscript.version.revision}`
-                : transcriptFingerprint(activeTranscript),
+        () => transcriptReadKey(activeTranscript),
         [activeTranscript],
     );
     const activeTranscriptPending =
-        detail?.pendingTranscripts.has(activeTranscript?.source ?? "") ?? false;
-    // Topics are anchored to timed turns and written onto the transcript
-    // row, by whoever may change it: its owner on the private view, the
-    // organization account on the Organization view while shared.
-    const canDetectTopics =
-        !readOnly &&
+        parts?.pendingTranscripts.has(activeTranscript?.source ?? "") ?? false;
+    const timedTranscriptSource =
         (activeTranscript?.source === "plaud" ||
             activeTranscript?.source === "riffado") &&
-        (activeTranscript.turns?.length ?? 0) > 0;
-    // Learn reads timed turns, on a transcript the viewer may change: the
-    // owner's on the private view, the organization account's on the
-    // Organization view (the server decides whether Learn is available).
+        (activeTranscript.turns?.length ?? 0) > 0
+            ? activeTranscript.source
+            : null;
+    const canDetectTopics = !readOnly && timedTranscriptSource !== null;
     const canLearn =
         canDetectTopics && !isUntimed(activeTranscript?.turns ?? []);
-    // Bumped when what automatic Learn held back is queued or made, so the
-    // topics and the summary look for it again.
     const [followUpRevision, setFollowUpRevision] = useState(0);
     const {
         topics,
@@ -389,6 +373,7 @@ export function TranscriptionPanel({
         followUpRevision,
         activeTranscriptPending,
         activeTranscriptKey,
+        activeTranscript?.version,
     );
     const transcriptSectionRef = useRef<HTMLElement>(null);
     const speakerCursorRef = useRef<{
@@ -399,10 +384,8 @@ export function TranscriptionPanel({
     const [speakerJump, setSpeakerJump] = useState<{ index: number } | null>(
         null,
     );
-    // A fresh object per jump, so jumping to the same topic twice scrolls
-    // and highlights twice.
+    // A fresh object triggers a scroll even when the topic index repeats.
     const [topicJump, setTopicJump] = useState<{ index: number } | null>(null);
-    // The ready review's proposals, shown in the transcript it was made on.
     const reviewKey = `${recording.id}:${activeTranscript?.source}:${activeTranscriptKey}`;
     const [learnMarks, setLearnMarks] = useState<{
         key: string;
@@ -422,17 +405,9 @@ export function TranscriptionPanel({
     // revision, so the speaker tags mount afresh to read them again.
     const [reviewsFinished, setReviewsFinished] = useState(0);
 
-    // The transcript's corrections, read edited by default. Only a Plaud or
-    // Riffado transcript with stored turns has any; a mix has none.
-    const correctionSource =
-        (activeTranscript?.source === "plaud" ||
-            activeTranscript?.source === "riffado") &&
-        (activeTranscript.turns?.length ?? 0) > 0
-            ? activeTranscript.source
-            : null;
-    const correctionsUrl = correctionSource
+    const correctionsUrl = timedTranscriptSource
         ? withRecordingView(
-              `/api/recordings/${recording.id}/corrections?source=${correctionSource}`,
+              `/api/recordings/${recording.id}/corrections?source=${timedTranscriptSource}`,
               view,
           )
         : null;
@@ -440,15 +415,30 @@ export function TranscriptionPanel({
     const [showOriginal, setShowOriginal] = useState(false);
     const correctionsVersion = useItemPartVersion(
         "corrections",
-        correctionSource,
+        timedTranscriptSource,
     );
-    const { data: shownCorrections } = useItemPartFetch<{
+    const { data: correctionRead } = useItemPartFetch<{
         corrections?: OverlayCorrection[];
         canUndo?: boolean;
-    }>(correctionsUrl, correctionsVersion, `${reviewKey}:corrections`, {
-        paused: activeTranscriptPending,
-        refreshKey: `${reviewsFinished}:${correctionsRead}`,
-    });
+        transcriptionId?: string;
+        revision?: number;
+    }>(
+        correctionsUrl,
+        correctionsVersion,
+        `${reviewKey}:${view ?? "private"}:corrections`,
+        {
+            paused: activeTranscriptPending,
+            refreshKey: `${reviewsFinished}:${correctionsRead}`,
+        },
+    );
+    const shownCorrections =
+        activeTranscript?.version &&
+        correctionRead?.transcriptionId !== undefined &&
+        (correctionRead.transcriptionId !==
+            activeTranscript.version.transcriptionId ||
+            correctionRead.revision !== activeTranscript.version.revision)
+            ? null
+            : correctionRead;
     const undoCorrection = useCallback(
         async (correctionId: string) => {
             const response = await fetch(
@@ -480,43 +470,19 @@ export function TranscriptionPanel({
     };
     useEffect(() => {
         if (!topicJump || !transcriptExpanded) return;
-        const section = transcriptSectionRef.current;
-        const heading = section?.querySelector(
+        scrollToTranscriptElement(
+            transcriptSectionRef.current,
             `[data-topic-index="${topicJump.index}"]`,
         );
-        if (section && heading instanceof HTMLElement) {
-            section.scrollTo({
-                top:
-                    section.scrollTop +
-                    heading.getBoundingClientRect().top -
-                    section.getBoundingClientRect().top -
-                    (section.querySelector<HTMLElement>("[data-chapter-bar]")
-                        ?.offsetHeight ?? 0) -
-                    8,
-                behavior: "smooth",
-            });
-        }
         const timer = setTimeout(() => setTopicJump(null), 2000);
         return () => clearTimeout(timer);
     }, [topicJump, transcriptExpanded]);
     useEffect(() => {
         if (!speakerJump || !transcriptExpanded) return;
-        const section = transcriptSectionRef.current;
-        const turn = section?.querySelector(
+        scrollToTranscriptElement(
+            transcriptSectionRef.current,
             `[data-turn-index="${speakerJump.index}"]`,
         );
-        if (section && turn instanceof HTMLElement) {
-            section.scrollTo({
-                top:
-                    section.scrollTop +
-                    turn.getBoundingClientRect().top -
-                    section.getBoundingClientRect().top -
-                    (section.querySelector<HTMLElement>("[data-chapter-bar]")
-                        ?.offsetHeight ?? 0) -
-                    8,
-                behavior: "smooth",
-            });
-        }
         const timer = setTimeout(() => setSpeakerJump(null), 2000);
         return () => clearTimeout(timer);
     }, [speakerJump, transcriptExpanded]);
@@ -627,20 +593,13 @@ export function TranscriptionPanel({
         () => transcriptSpeakerTags(summaryTranscript),
         [summaryTranscript],
     );
-    let summaryAttributionKey = "";
-    if (summaryTranscript) {
-        let summaryTranscriptKey: string;
-        if (summaryTranscript.version) {
-            const { transcriptionId, revision } = summaryTranscript.version;
-            summaryTranscriptKey = `${transcriptionId}@${revision}`;
-        } else {
-            summaryTranscriptKey = transcriptFingerprint(summaryTranscript);
-        }
-        summaryAttributionKey = `${recording.id}:${summaryTranscript.source}:${summaryTranscriptKey}`;
-    }
+    const summaryAttributionKey = summaryTranscript
+        ? `${recording.id}:${summaryTranscript.source}:${transcriptReadKey(summaryTranscript)}`
+        : "";
     const summaryTranscriptPending =
-        detail?.pendingTranscripts.has(summaryTranscript?.source ?? "") ??
-        false;
+        !(contentError && hasSavedSummary) &&
+        (parts?.pendingTranscripts.has(summaryTranscript?.source ?? "") ??
+            false);
     const summarySpeakersVersion = useItemPartVersion(
         "speakers",
         summaryTranscript?.source,
@@ -678,9 +637,6 @@ export function TranscriptionPanel({
     const summarySpeakerAttributions =
         attributionsByKey[summaryAttributionKey] ?? {};
 
-    // The title, summary and topics automatic Learn held back are made by
-    // jobs a finished review queues: followed here, since nothing the page
-    // started makes them.
     const {
         held: heldForReview,
         correcting,
@@ -690,28 +646,30 @@ export function TranscriptionPanel({
         enabled: canLearn && recording.isOwn !== false,
         onChange: () => {
             setFollowUpRevision((count) => count + 1);
-            // The correction pass may have corrected it meanwhile.
             setCorrectionsRead((count) => count + 1);
-            if (!usesRenderedVersions) onTranscriptStale?.();
+            if (!usesItemStore) onTranscriptStale?.();
         },
     });
-    const learnSummaryHold = !heldForReview
-        ? null
-        : processing?.latestLearnRun?.status === "queued" ||
-            processing?.latestLearnRun?.status === "running"
-          ? "running"
-          : correcting ||
-              (processing?.phases.learn?.state === "running" &&
-                  processing.phases.learn.reason === "correcting")
-            ? "correcting"
-            : (processing?.learnFindingsWaiting ?? 0) > 0
-              ? "review"
-              : null;
+    let learnSummaryHold: "running" | "correcting" | "review" | null = null;
+    if (heldForReview) {
+        const runStatus = processing?.latestLearnRun?.status;
+        const learn = processing?.phases.learn;
+        if (runStatus === "queued" || runStatus === "running") {
+            learnSummaryHold = "running";
+        } else if (
+            correcting ||
+            (learn?.state === "running" && learn.reason === "correcting")
+        ) {
+            learnSummaryHold = "correcting";
+        } else if ((processing?.learnFindingsWaiting ?? 0) > 0) {
+            learnSummaryHold = "review";
+        }
+    }
     const handleReviewFinished = useCallback(() => {
         setReviewsFinished((count) => count + 1);
         followReleased();
-        if (!usesRenderedVersions) onTranscriptStale?.();
-    }, [followReleased, onTranscriptStale, usesRenderedVersions]);
+        if (!usesItemStore) onTranscriptStale?.();
+    }, [followReleased, onTranscriptStale, usesItemStore]);
 
     useWorkflowWidgetOpen(
         !widgets || widgets.transcript.visible ? transcriptWidgetId : undefined,
@@ -768,7 +726,7 @@ export function TranscriptionPanel({
                                           setFollowUpRevision(
                                               (count) => count + 1,
                                           );
-                                          if (!usesRenderedVersions)
+                                          if (!usesItemStore)
                                               onTranscriptStale?.();
                                       }}
                                       onTranscribe={onTranscribe}
@@ -831,7 +789,7 @@ export function TranscriptionPanel({
                     )}
                 </p>
             )}
-            {(!widgets || widgets.transcript.visible) && (
+            {(!widgets || widgets.transcript.visible || contentError) && (
                 <div className="flex flex-col gap-3">
                     <RecordingCutPanel />
                     <WorkflowWidget
@@ -1056,6 +1014,35 @@ export function TranscriptionPanel({
                         }
                     >
                         {!activeTranscript?.text &&
+                            !transcriptionRunning &&
+                            contentLoading && (
+                                <output className="flex flex-col items-center justify-center py-12">
+                                    <span className="animate-spin size-8 border-2 border-primary border-t-transparent rounded-full mb-4" />
+                                    <span className="text-sm text-muted-foreground">
+                                        {i18n("Loading…")}
+                                    </span>
+                                </output>
+                            )}
+                        {contentError && (
+                            <div
+                                role="alert"
+                                className="flex items-center gap-3"
+                            >
+                                <span className="text-sm text-muted-foreground">
+                                    {i18n("Unavailable")}
+                                </span>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={detail?.revalidateTranscript}
+                                >
+                                    {i18n("Retry")}
+                                </Button>
+                            </div>
+                        )}
+                        {!activeTranscript?.text &&
+                            !contentLoading &&
+                            !contentError &&
                             !knownTranscriptExists &&
                             !transcriptionRunning &&
                             !readOnly && (
@@ -1262,10 +1249,13 @@ export function TranscriptionPanel({
                         kind="audio"
                         canChange={!readOnly}
                         contentText={summaryTranscript?.text}
-                        canSummarize={Boolean(
-                            summaryTranscript ||
-                                (orgView && transcriptList.length > 0),
-                        )}
+                        canSummarize={
+                            !contentError &&
+                            Boolean(
+                                summaryTranscript ||
+                                    (orgView && transcriptList.length > 0),
+                            )
+                        }
                         view={view}
                         source={summarySource}
                         canSwitchSource={canHavePlaudSummary}

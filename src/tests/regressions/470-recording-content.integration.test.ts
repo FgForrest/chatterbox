@@ -11,7 +11,12 @@ import {
     vi,
 } from "vitest";
 import DashboardPage from "@/app/(app)/dashboard/page";
-import { GET as getPeaks } from "@/app/api/recordings/[id]/peaks/route";
+import DemoDashboardPage from "@/app/(app)/dev/demo-dashboard/page";
+import {
+    PUT as generatePeaks,
+    GET as getPeaks,
+    POST as savePeaks,
+} from "@/app/api/recordings/[id]/peaks/route";
 import { GET as getRecording } from "@/app/api/recordings/[id]/route";
 import type { Workstation } from "@/components/dashboard/workstation";
 import { claimDueJobs } from "@/db/queries/async-jobs";
@@ -33,7 +38,7 @@ import {
 } from "@/db/schema";
 import {
     buildDemoRecordings,
-    buildDemoTranscriptions,
+    demoRecordingTranscript,
 } from "@/lib/demo/fixtures";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
@@ -79,6 +84,11 @@ const mocks = vi.hoisted(() => {
         waveform: vi.fn(),
     };
 });
+
+vi.mock("next-intl/server", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    getNow: async () => new Date(0),
+}));
 
 vi.mock("@/db", () => ({ db: mocks.db, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
@@ -275,16 +285,18 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             .where(eq(itemShares.itemId, id));
     }
 
-    async function pageVariants(view: RecordingView) {
+    async function pageProps() {
         const page = await DashboardPage();
         const workstation: unknown = page.props.children;
         if (!isValidElement<ComponentProps<typeof Workstation>>(workstation)) {
             throw new Error("Dashboard did not render the workstation");
         }
-        const library =
-            view === "org"
-                ? workstation.props.organizationLibrary
-                : workstation.props;
+        return workstation.props;
+    }
+
+    async function pageVariants(view: RecordingView) {
+        const props = await pageProps();
+        const library = view === "org" ? props.organizationLibrary : props;
         return JSON.parse(JSON.stringify(library?.transcriptVariants?.get(id)));
     }
 
@@ -577,6 +589,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         expect(retained.variants).toEqual(await pageVariants("org"));
         expect(await ok(await readPeaks())).toEqual({
             peaks: retainedPeaks,
+            audioMd5: "b".repeat(32),
             cutAt: retained.cutAt,
             audioReapedAt: null,
         });
@@ -590,6 +603,8 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         const loadOverlays = vi.spyOn(overlays, "loadSearchOverlayRows");
         expect(await ok(await readContent("private"))).toEqual({
             variants: [],
+            correctionScope: "private",
+            preferredSource: "riffado",
             cutAt: null,
             transcriptReapedAt: timestamp.toISOString(),
         });
@@ -602,6 +617,8 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             .where(eq(transcriptions.recordingId, id));
         expect(await ok(await readContent("private"))).toEqual({
             variants: [],
+            correctionScope: "private",
+            preferredSource: "riffado",
             cutAt: null,
             transcriptReapedAt: null,
         });
@@ -654,6 +671,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
     it("reads cached peaks and returns null on a cache miss or an audio reap without generating", async () => {
         expect(await ok(await readPeaks())).toEqual({
             peaks,
+            audioMd5: "a".repeat(32),
             cutAt: null,
             audioReapedAt: null,
         });
@@ -663,6 +681,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             .where(eq(recordings.id, id));
         expect(await ok(await readPeaks())).toEqual({
             peaks: null,
+            audioMd5: "a".repeat(32),
             cutAt: null,
             audioReapedAt: null,
         });
@@ -672,6 +691,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             .where(eq(recordings.id, id));
         expect(await ok(await readPeaks())).toEqual({
             peaks: null,
+            audioMd5: "a".repeat(32),
             cutAt: null,
             audioReapedAt: timestamp.toISOString(),
         });
@@ -681,9 +701,225 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         expect(mocks.waveform).not.toHaveBeenCalled();
     });
 
+    it("serializes the same audio checksum on each list row and peaks read after audio replacement", async () => {
+        await fileInOrganization();
+        await shareWithMember();
+        for (const checksum of ["a".repeat(32), "b".repeat(32)]) {
+            const samples = checksum.startsWith("a") ? peaks : [0.9, 0.1];
+            await database.db
+                .update(recordings)
+                .set({ fileMd5: checksum, waveformPeaks: samples })
+                .where(eq(recordings.id, id));
+            for (const viewer of ["owner", "member"]) {
+                mocks.caller.id = viewer;
+                const props = await pageProps();
+                const row = props.recordings.find((row) => row.id === id);
+                expect(row).toMatchObject({ audioMd5: checksum, cutAt: null });
+                expect(
+                    props.organizationLibrary?.recordings.find(
+                        (row) => row.id === id,
+                    ),
+                ).toMatchObject({ audioMd5: checksum, cutAt: null });
+                expect(await ok(await readPeaks())).toMatchObject({
+                    audioMd5: checksum,
+                    cutAt: null,
+                    peaks: samples,
+                });
+            }
+        }
+    });
+
+    it("versions link visibility in both responses while Almanac renames leave readText unchanged", async () => {
+        await fileInOrganization();
+        const db = database.db;
+        await db.insert(people).values([
+            {
+                id: "link-target",
+                userId: "org",
+                displayName: encryptText("Example person"),
+            },
+            {
+                id: "merged-target",
+                userId: "org",
+                displayName: encryptText("Another person"),
+            },
+        ]);
+        await db.insert(transcriptCorrections).values([
+            {
+                userId: "org",
+                transcriptionId: "alternate",
+                transcriptRevision: 3,
+                turnIndex: 0,
+                charStart: 0,
+                charEnd: 7,
+                heard: encryptText("Opening"),
+                heardHmac: "opening-hash",
+                kind: "link",
+                targetPersonId: "link-target",
+            },
+            {
+                userId: "org",
+                transcriptionId: "alternate",
+                transcriptRevision: 3,
+                turnIndex: 0,
+                charStart: 1,
+                charEnd: 7,
+                heard: encryptText("pening"),
+                heardHmac: "overlap-hash",
+                kind: "fix",
+                replacement: encryptText("verlap"),
+            },
+        ]);
+        const read = async (view: RecordingView) => {
+            const content = await ok(await readContent(view));
+            const response = await getRecording(
+                new Request(
+                    `http://localhost/api/recordings/${id}?processing=1&view=${view}`,
+                ),
+                { params: Promise.resolve({ id }) },
+            );
+            expect(response.status).toBe(200);
+            expect(
+                (await response.json()).processing.versions.corrections,
+            ).toEqual(content.correctionVersions);
+            return content;
+        };
+        const before = await read("private");
+        await db
+            .update(people)
+            .set({ displayName: encryptText("Renamed person") })
+            .where(eq(people.id, "link-target"));
+        expect((await read("org")).correctionVersions).toEqual(
+            before.correctionVersions,
+        );
+        expect(await read("private")).toEqual(before);
+        expect(
+            before.variants.find(
+                ({ source }: { source: string }) => source === "alternate",
+            ),
+        ).not.toHaveProperty("readText");
+        await db
+            .update(people)
+            .set({ mergedIntoId: "merged-target" })
+            .where(eq(people.id, "link-target"));
+        for (const view of ["private", "org"] as const) {
+            const changed = await read(view);
+            expect(changed.correctionVersions.alternate).not.toBe(
+                before.correctionVersions.alternate,
+            );
+            expect(
+                changed.variants.find(
+                    ({ source }: { source: string }) => source === "alternate",
+                ),
+            ).toHaveProperty(
+                "readText",
+                expect.stringContaining("Overlap words."),
+            );
+        }
+    });
+
+    it("projects transcript and correction versions for every returned source", async () => {
+        const readProjection = async (view: RecordingView) => {
+            const response = await getRecording(
+                new Request(
+                    `http://localhost/api/recordings/${id}?processing=1&view=${view}`,
+                ),
+                { params: Promise.resolve({ id }) },
+            );
+            expect(response.status).toBe(200);
+            return (await response.json()).processing.versions;
+        };
+        for (const view of ["private", "org"] as const) {
+            if (view === "org") await fileInOrganization();
+            const content = await ok(await readContent(view));
+            const projection = await readProjection(view);
+            expect(projection.transcripts).toEqual(
+                Object.fromEntries(
+                    content.variants.map(
+                        (variant: {
+                            source: string;
+                            contentVersion: string;
+                        }) => [variant.source, variant.contentVersion],
+                    ),
+                ),
+            );
+            expect(projection.corrections).toEqual(content.correctionVersions);
+            expect(projection.transcriptPreference).toBe(
+                content.preferredSource,
+            );
+        }
+    });
+
+    it.each([
+        "cut",
+        "cut marker only",
+        "reap",
+    ] as const)("rejects waveform writes that finish after %s", async (change) => {
+        const db = database.db;
+        await db
+            .update(recordings)
+            .set({ waveformPeaks: null })
+            .where(eq(recordings.id, id));
+        const buckets = Array.from({ length: 32 }, () => 0.5);
+        const params = { params: Promise.resolve({ id }) };
+        const clientWrite = (audioCutAt: string | null, audioMd5: string) =>
+            savePeaks(
+                new Request(`http://localhost/api/recordings/${id}/peaks`, {
+                    method: "POST",
+                    body: JSON.stringify({
+                        peaks: buckets,
+                        audioCutAt,
+                        audioMd5,
+                    }),
+                }),
+                params,
+            );
+        const started = Promise.withResolvers<void>();
+        const generated = Promise.withResolvers<number[]>();
+        mocks.storage.mockResolvedValue({
+            downloadFile: async () => Buffer.from("audio"),
+        });
+        mocks.waveform.mockImplementation(() => {
+            started.resolve();
+            return generated.promise;
+        });
+        const write = generatePeaks(
+            new Request(`http://localhost/api/recordings/${id}/peaks`, {
+                method: "PUT",
+            }),
+            params,
+        );
+        await started.promise;
+        await db
+            .update(recordings)
+            .set(
+                change === "cut"
+                    ? { cutAt: timestamp, fileMd5: "b".repeat(32) }
+                    : change === "cut marker only"
+                      ? { cutAt: timestamp }
+                      : { audioReapedAt: timestamp },
+            )
+            .where(eq(recordings.id, id));
+        generated.resolve(buckets);
+        expect((await write).status).toBe(409);
+        expect((await clientWrite(null, "a".repeat(32))).status).toBe(409);
+        const [row] = await db
+            .select({ peaks: recordings.waveformPeaks })
+            .from(recordings)
+            .where(eq(recordings.id, id));
+        expect(row.peaks).toBeNull();
+        if (change !== "reap") {
+            const current = await clientWrite(
+                timestamp.toISOString(),
+                (change === "cut" ? "b" : "a").repeat(32),
+            );
+            expect(await current.json()).toEqual({ stored: true });
+        }
+    });
+
     it("serves demo fixtures only to authenticated callers outside production", async () => {
         const withTranscript = "demo-q4-board-meeting";
-        const fixture = buildDemoTranscriptions().get(withTranscript);
+        const fixture = demoRecordingTranscript(withTranscript);
         const row = buildDemoRecordings(timestamp).find(
             (item) => item.id === withTranscript,
         );
@@ -695,9 +931,16 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             (await ok(await readContent("private", "demo-sequoia-call")))
                 .variants,
         ).toEqual([]);
-        expect((await ok(await readPeaks(withTranscript))).peaks).toEqual(
-            row?.waveformPeaks,
-        );
+        expect(row?.hasTranscript).toBe(true);
+        expect(row).not.toHaveProperty("waveformPeaks");
+        expect(
+            (await ok(await readPeaks(withTranscript))).peaks.length,
+        ).toBeGreaterThan(0);
+        const page = await DemoDashboardPage();
+        const demoProps: ComponentProps<typeof Workstation> = page.props;
+        expect(demoProps.recordings[0]).not.toHaveProperty("waveformPeaks");
+        expect(page.props).not.toHaveProperty("transcriptions");
+        expect(page.props).not.toHaveProperty("transcriptVariants");
         mocks.session.mockRejectedValueOnce(
             new AppError(ErrorCode.UNAUTHORIZED, "Unauthorized", 401),
         );

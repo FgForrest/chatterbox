@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { useRecordingCut } from "@/components/recordings/recording-cut";
 import { Button } from "@/components/ui/button";
+import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import { transcribeInBrowser } from "@/lib/transcription/browser-transcriber";
 import type { TranscriptionModel } from "@/types/transcription";
 
@@ -107,6 +108,7 @@ export function TranscribeInBrowserButton({
                 );
             }
 
+            invalidateItemProcessing(recordingId, "reload");
             toast.success(i18n("Transcribed in browser"));
             onComplete();
         } catch (err) {
@@ -121,7 +123,7 @@ export function TranscribeInBrowserButton({
         }
     }, [recordingId, model, onComplete, i18n, setBrowserTranscribing]);
 
-    const busy = phase !== "idle";
+    const busy = phase !== "idle" || cut?.browserTranscribing;
 
     return (
         <Button
@@ -136,7 +138,9 @@ export function TranscribeInBrowserButton({
             {busy ? (
                 <>
                     <Loader2 className="size-4 mr-2 animate-spin" />
-                    {PHASE_LABEL[phase as Exclude<Phase, "idle">]}
+                    {phase === "idle"
+                        ? i18n("Transcribing audio…")
+                        : PHASE_LABEL[phase]}
                 </>
             ) : (
                 <>

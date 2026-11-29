@@ -75,6 +75,7 @@ interface CommandPaletteProps {
     dateTimeFormat: DateTimeFormat;
     onSelectRecording?: (r: Recording) => void;
     onOpenSearchHit?: (hit: ChatterSearchHit) => boolean;
+    onItemHover?: (row: Recording | null) => void;
     onSync: () => void;
     onUpload: () => void;
     onOpenSettings: () => void;
@@ -115,6 +116,7 @@ export function CommandPalette({
     dateTimeFormat,
     onSelectRecording = noop,
     onOpenSearchHit,
+    onItemHover,
     onSync,
     onUpload,
     onOpenSettings,
@@ -260,9 +262,30 @@ export function CommandPalette({
         };
     }, [open, searchChatter, otherScope, searchQuery, requestKey]);
 
+    const handleOpenChange = (next: boolean) => {
+        if (!next) onItemHover?.(null);
+        onOpenChange(next);
+    };
     const runAction = (fn: () => void) => () => {
-        onOpenChange(false);
+        handleOpenChange(false);
         setTimeout(fn, 0);
+    };
+
+    const hoverSearchHit = (hit: ChatterSearchHit | null) => {
+        if (!onItemHover) return;
+        if (!hit) {
+            onItemHover(null);
+            return;
+        }
+        const view = hit.view ?? "private";
+        const rows =
+            view === "org" && organizationRecordings.length > 0
+                ? organizationRecordings
+                : recordings;
+        const row = rows.find(
+            (row) => row.id === hit.id && (row.view ?? "private") === view,
+        );
+        onItemHover(row ?? null);
     };
 
     const visibleRecordings = useMemo(
@@ -361,7 +384,7 @@ export function CommandPalette({
     };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog open={open} onOpenChange={handleOpenChange}>
             <DialogContent
                 className="top-[15vh] max-h-[80dvh] -translate-y-0 max-w-xl gap-0 overflow-hidden p-0"
                 showCloseButton={false}
@@ -505,6 +528,7 @@ export function CommandPalette({
                                             onTranscribeRecording
                                         }
                                         runAction={runAction}
+                                        onItemHover={onItemHover}
                                     />
                                 )}
                             </>
@@ -514,6 +538,7 @@ export function CommandPalette({
                             scope={scope}
                             transcribeTargets={transcribeTargets}
                             onTranscribe={onTranscribeRecording}
+                            onHoverChatter={hoverSearchHit}
                             onSelectChatter={(hit) =>
                                 runAction(() => {
                                     if (!onOpenSearchHit?.(hit)) push(hit.href);

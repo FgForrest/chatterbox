@@ -42,7 +42,11 @@ async function readTopics(
     source: TopicSource,
 ) {
     const [row] = await db
-        .select({ topics: transcriptions.topics })
+        .select({
+            topics: transcriptions.topics,
+            transcriptionId: transcriptions.id,
+            revision: transcriptions.revision,
+        })
         .from(transcriptions)
         .where(
             and(
@@ -52,7 +56,11 @@ async function readTopics(
             ),
         )
         .limit(1);
-    return readTranscriptTopics(row);
+    return {
+        topics: readTranscriptTopics(row),
+        transcriptionId: row?.transcriptionId,
+        revision: row?.revision,
+    };
 }
 
 /**
@@ -92,7 +100,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
         matchingTopicsJob ??
         (pipelineJob?.userId === access.contentUserId ? pipelineJob : null);
     return NextResponse.json({
-        topics: await readTopics(access.contentUserId, id, source),
+        ...(await readTopics(access.contentUserId, id, source)),
         jobId: job?.id ?? null,
         ...(job ? { jobKind: job.kind } : {}),
     });
@@ -146,7 +154,6 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
     if (row.status === "failed") {
         throw appErrorFromJobFailure(row.errorCode, row.lastError);
     }
-    return NextResponse.json({
-        topics: (await readTopics(access.contentUserId, id, source)) ?? [],
-    });
+    const stored = await readTopics(access.contentUserId, id, source);
+    return NextResponse.json({ ...stored, topics: stored.topics ?? [] });
 });

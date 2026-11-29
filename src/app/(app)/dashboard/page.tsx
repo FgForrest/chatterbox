@@ -122,6 +122,7 @@ async function loadOrganizationLibrary(
                     startTime: chatterItems.occurredAt,
                     filesize: recordings.filesize,
                     deviceSn: recordings.deviceSn,
+                    audioMd5: recordings.fileMd5,
                     waveformPeaks: recordings.waveformPeaks,
                     audioReapedAt: recordings.audioReapedAt,
                     cutAt: recordings.cutAt,
@@ -291,6 +292,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                         startTime: chatterItems.occurredAt,
                         filesize: recordings.filesize,
                         deviceSn: recordings.deviceSn,
+                        audioMd5: recordings.fileMd5,
                         waveformPeaks: recordings.waveformPeaks,
                         // So the player can say "audio was removed by your
                         // retention policy" instead of rendering a dead <audio>

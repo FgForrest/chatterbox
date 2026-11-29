@@ -105,6 +105,7 @@ export function RecordingsGroup({
     inFlightActions,
     dateTimeFormat,
     onSelectRecording,
+    onItemHover,
     onTranscribeRecording,
     runAction,
 }: {
@@ -113,6 +114,7 @@ export function RecordingsGroup({
     inFlightActions: Map<string, "transcribing" | "summarizing">;
     dateTimeFormat: DateTimeFormat;
     onSelectRecording: (r: Recording) => void;
+    onItemHover?: (r: Recording | null) => void;
     onTranscribeRecording: (id: string) => void;
     runAction: (fn: () => void) => () => void;
 }) {
@@ -199,6 +201,10 @@ export function RecordingsGroup({
                     <Command.Item
                         key={value}
                         value={value}
+                        onPointerEnter={(event) => {
+                            if (event.pointerType !== "touch") onItemHover?.(r);
+                        }}
+                        onPointerLeave={() => onItemHover?.(null)}
                         onSelect={runAction(() => onSelectRecording(r))}
                     >
                         <Row

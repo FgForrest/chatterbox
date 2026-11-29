@@ -29,6 +29,7 @@ export function PaletteSearchResults({
     onTranscribe,
     onSelect,
     onSelectChatter,
+    onHoverChatter,
 }: {
     results: AppSearchResults;
     scope: AppSearchScope;
@@ -36,6 +37,7 @@ export function PaletteSearchResults({
     onTranscribe: (id: string) => void;
     onSelect: (href: string) => void;
     onSelectChatter: (hit: ChatterSearchHit) => void;
+    onHoverChatter?: (hit: ChatterSearchHit | null) => void;
 }) {
     const i18n = useExtracted();
     const format = useFormatter();
@@ -58,6 +60,11 @@ export function PaletteSearchResults({
                                 keywords={["server-match"]}
                                 key={value}
                                 value={value}
+                                onPointerEnter={(event) => {
+                                    if (event.pointerType !== "touch")
+                                        onHoverChatter?.(hit);
+                                }}
+                                onPointerLeave={() => onHoverChatter?.(null)}
                                 onSelect={() => onSelectChatter(hit)}
                             >
                                 <Row

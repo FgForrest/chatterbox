@@ -60,6 +60,7 @@ export function RecordingRow({
     dateTimeFormat,
     now,
     onSelect,
+    onItemHover,
     onDelete,
     shared = false,
     registerRef,
@@ -83,6 +84,7 @@ export function RecordingRow({
     dateTimeFormat: DateTimeFormat;
     now?: Date;
     onSelect: (recording: Recording) => void;
+    onItemHover?: (recording: Recording | null) => void;
     onDelete: (recording: Recording) => Promise<void>;
     shared?: boolean;
     registerRef: (id: string, el: HTMLButtonElement | null) => void;
@@ -207,6 +209,10 @@ export function RecordingRow({
                         ? "copyMove"
                         : "copy";
                 }}
+                onPointerEnter={(event) => {
+                    if (event.pointerType !== "touch") onItemHover?.(recording);
+                }}
+                onPointerLeave={() => onItemHover?.(null)}
                 onClick={() => onSelect(recording)}
                 className={cn(
                     "w-full text-left transition-colors hover:bg-accent/60",

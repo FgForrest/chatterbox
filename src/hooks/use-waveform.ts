@@ -6,15 +6,18 @@ import {
     DEFAULT_BUCKETS,
     decodePeaks,
 } from "@/lib/audio/waveform";
+import { recordingAudioUrl } from "@/lib/recordings/read-identity";
 
 type Status = "idle" | "decoding" | "ready" | "error" | "skipped";
 
 interface UseWaveformArgs {
     recordingId: string;
-    audioIdentity?: string;
+    audioMd5?: string;
+    identity?: string;
+    cutAt?: string | null;
     durationMs: number;
-    /** Peaks already known server-side. When truthy, we skip decode. */
-    initialPeaks: number[] | null;
+    /** Undefined while pending, null for a confirmed cache miss. */
+    cachedPeaks: number[] | null | undefined;
     /**
      * When false, decode does not auto-start regardless of duration.
      * Used while the user has the manual button visible for long
@@ -49,93 +52,90 @@ function readPeaks(value: unknown): number[] {
     return value.peaks;
 }
 
-/**
- * Decode + cache the waveform for a single recording. Idempotent across
- * tab focus changes and recording switches; in-flight network fetches
- * are aborted via AbortController on switch / unmount, but the CPU-bound
- * `decodePeaks()` itself is not interruptible — once decoding starts we
- * let it finish and drop the result if the recording id has changed or
- * the component unmounted (the stale-result guards below). In practice
- * the decode is bounded by AUTO_DECODE_MAX_MS and runs off-main-thread
- * in modern browsers, so the wasted work is small.
- */
+/** Decode and cache peaks after a confirmed miss for the current audio identity. */
 export function useWaveform({
     recordingId,
-    audioIdentity,
+    cutAt = null,
     durationMs,
-    initialPeaks,
+    audioMd5,
+    identity = JSON.stringify([recordingId, audioMd5, cutAt]),
+    cachedPeaks,
     autoStart = true,
 }: UseWaveformArgs): UseWaveformResult {
-    const [peaks, setPeaks] = useState<number[] | null>(initialPeaks);
-    const [status, setStatus] = useState<Status>(
-        initialPeaks ? "ready" : "idle",
+    const [generated, setGenerated] = useState<{
+        identity: string;
+        peaks: number[] | null;
+        status: Status;
+    }>();
+    const current = useRef({ identity, cachedPeaks });
+    current.current = { identity, cachedPeaks };
+    const active = useRef<{ identity: string; controller: AbortController }>(
+        null,
     );
 
-    // Track the in-flight recording id so a late-arriving decode result
-    // for a previously-selected recording doesn't clobber the current
-    // one's peaks.
-    const identity = `${recordingId}:${audioIdentity ?? ""}`;
-    const currentIdRef = useRef(identity);
-    const abortRef = useRef<AbortController | null>(null);
-
-    // Reset state when the selected recording changes. The previous
-    // decode (if any) is aborted to free CPU + memory. We intentionally
-    // omit `initialPeaks` from the dep list — its identity changes per
-    // render but its value is a stable per-recording server response;
-    // reacting to it would loop after we POST peaks back and the
-    // parent's router.refresh() re-supplies them.
-    // biome-ignore lint/correctness/useExhaustiveDependencies: see comment above
+    useEffect(
+        () => () => {
+            if (active.current?.identity === identity)
+                active.current.controller.abort();
+        },
+        [identity],
+    );
+    const canDecode = cachedPeaks === null;
     useEffect(() => {
-        currentIdRef.current = identity;
-        abortRef.current?.abort();
-        abortRef.current = null;
-        setPeaks(initialPeaks);
-        setStatus(initialPeaks ? "ready" : "idle");
-    }, [identity]);
-
-    // Unmount cleanup: abort any in-flight fetch so we don't keep
-    // bytes flowing into a component that's gone. The recording-switch
-    // effect above only fires on dep change — it does not run on the
-    // final unmount, so without this hook a decode started seconds
-    // before unmount would still resolve and call setPeaks on a
-    // dead component (React 19 swallows the warning, but the network
-    // and CPU work is still wasted).
-    useEffect(() => {
-        return () => {
-            abortRef.current?.abort();
-            abortRef.current = null;
-        };
-    }, []);
+        if (canDecode) return;
+        active.current?.controller.abort();
+        setGenerated(undefined);
+    }, [canDecode]);
 
     const runDecode = useCallback(async () => {
-        const id = recordingId;
-        const decodedIdentity = identity;
+        if (
+            current.current.identity !== identity ||
+            current.current.cachedPeaks !== null
+        )
+            return;
         const controller = new AbortController();
-        abortRef.current?.abort();
-        abortRef.current = controller;
+        active.current?.controller.abort();
+        active.current = { identity, controller };
+        const isCurrent = () =>
+            !controller.signal.aborted &&
+            current.current.identity === identity &&
+            current.current.cachedPeaks === null;
 
-        setStatus("decoding");
+        setGenerated({ identity, peaks: null, status: "decoding" });
+        const peaksUrl = `/api/recordings/${encodeURIComponent(recordingId)}/peaks`;
         try {
-            const res = await fetch(`/api/recordings/${id}/audio`, {
-                signal: controller.signal,
-            });
+            const res = await fetch(
+                recordingAudioUrl(recordingId, cutAt, audioMd5),
+                {
+                    signal: controller.signal,
+                },
+            );
             if (!res.ok) throw new Error(`Audio fetch failed: ${res.status}`);
+            const audioCutAt = res.headers?.get("X-Recording-Cut-At") || null;
+            const decodedMd5 = res.headers?.get("X-Audio-Md5");
+            if (audioCutAt !== cutAt || (audioMd5 && decodedMd5 !== audioMd5))
+                throw new Error("Recording audio changed");
             const buf = await res.arrayBuffer();
-            if (controller.signal.aborted) return;
+            if (!isCurrent()) return;
 
             let decoded: number[];
             let shouldPersist = true;
             try {
                 ({ peaks: decoded } = await decodePeaks(buf, DEFAULT_BUCKETS));
             } catch (decodeError) {
+                if (!isCurrent()) return;
                 shouldPersist = false;
                 console.warn(
                     "Browser waveform decode failed; using server fallback:",
                     decodeError,
                 );
-                const fallback = await fetch(`/api/recordings/${id}/peaks`, {
+                const fallback = await fetch(peaksUrl, {
                     method: "PUT",
                     signal: controller.signal,
+                    headers: {
+                        "X-Recording-Cut-At": audioCutAt ?? "",
+                        ...(decodedMd5 ? { "X-Audio-Md5": decodedMd5 } : {}),
+                    },
                 });
                 if (!fallback.ok) {
                     throw new Error(
@@ -144,45 +144,53 @@ export function useWaveform({
                 }
                 decoded = readPeaks(await fallback.json());
             }
-            if (controller.signal.aborted) return;
-            // Stale-result guard: if the user switched recordings while
-            // we were decoding, drop the result rather than overwrite
-            // the new selection's peaks.
-            if (currentIdRef.current !== decodedIdentity) return;
+            if (!isCurrent()) return;
+            setGenerated({ identity, peaks: decoded, status: "ready" });
 
-            setPeaks(decoded);
-            setStatus("ready");
-
-            if (shouldPersist) {
-                fetch(`/api/recordings/${id}/peaks`, {
+            if (shouldPersist && decodedMd5) {
+                void fetch(peaksUrl, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ peaks: decoded }),
-                }).catch(() => {});
+                    body: JSON.stringify({
+                        peaks: decoded,
+                        audioCutAt,
+                        audioMd5: decodedMd5,
+                    }),
+                    signal: controller.signal,
+                })
+                    .then((response) => {
+                        if (
+                            isCurrent() &&
+                            (response.status === 409 || response.status === 410)
+                        )
+                            setGenerated({
+                                identity,
+                                peaks: null,
+                                status: "error",
+                            });
+                    })
+                    .catch(() => {});
             }
         } catch (err) {
-            if (controller.signal.aborted) return;
-            if (currentIdRef.current !== decodedIdentity) return;
-            // Log to console for self-host debugging but never toast —
-            // waveform absence is a graceful degradation, not an error
-            // the user needs to act on.
+            if (!isCurrent()) return;
             console.warn("Waveform decode failed:", err);
-            setStatus("error");
+            setGenerated({ identity, peaks: null, status: "error" });
         }
-    }, [recordingId, identity]);
+    }, [recordingId, cutAt, audioMd5, identity]);
 
-    // Auto-start: short recordings decode automatically; longer ones
-    // wait for a user gesture (the "Generate waveform" button).
+    const local = generated?.identity === identity ? generated : undefined;
+    const peaks = (canDecode ? local?.peaks : cachedPeaks) ?? null;
+    let status: Status = "idle";
+    if (peaks) status = "ready";
+    else if (canDecode) {
+        status =
+            local?.status ??
+            (durationMs > AUTO_DECODE_MAX_MS ? "skipped" : "idle");
+    }
+
     useEffect(() => {
-        if (!autoStart) return;
-        if (peaks) return;
-        if (status !== "idle") return;
-        if (durationMs > AUTO_DECODE_MAX_MS) {
-            setStatus("skipped");
-            return;
-        }
-        runDecode();
-    }, [autoStart, peaks, status, durationMs, runDecode]);
+        if (autoStart && canDecode && status === "idle") void runDecode();
+    }, [autoStart, canDecode, status, runDecode]);
 
     return { peaks, status, decode: runDecode };
 }

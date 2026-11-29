@@ -121,14 +121,6 @@ const task: TaskView = {
     canMerge: false,
 };
 const props = {
-    currentTranscription: undefined,
-    transcripts: [
-        {
-            source: "riffado",
-            text: turns.map((turn) => turn.text).join(" "),
-            turns,
-        },
-    ],
     isCurrentTranscribing: false,
     visibleRecordings: [recording],
     onTranscribe: vi.fn(),
@@ -153,6 +145,24 @@ beforeEach(() => {
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: string) => {
+            if (url.includes("content=1"))
+                return Response.json({
+                    variants: [
+                        {
+                            source: "riffado",
+                            text: turns.map((turn) => turn.text).join(" "),
+                            turns,
+                        },
+                    ],
+                    cutAt: null,
+                    transcriptReapedAt: null,
+                });
+            if (url.endsWith("/peaks"))
+                return Response.json({
+                    peaks: null,
+                    cutAt: null,
+                    audioReapedAt: null,
+                });
             if (url.includes("/tasks"))
                 return Response.json({
                     canEdit: true,
