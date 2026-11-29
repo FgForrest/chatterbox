@@ -14,10 +14,16 @@ export type MeetingCalendarSnapshot = Omit<
 >;
 const TTL_MS = 10 * 60 * 1000;
 
-/** Store only the event context preparation needs, including server-only room matching data. */
-export function encryptCalendarSnapshot(event: CalendarEventCandidate) {
+function snapshotFromEvent(
+    event: CalendarEventCandidate,
+): MeetingCalendarSnapshot {
     const { description: _description, ...snapshot } = event;
-    return encryptJsonField(snapshot);
+    return snapshot;
+}
+
+/** Store event context for preparation and recorder room matching. */
+export function encryptCalendarSnapshot(event: CalendarEventCandidate) {
+    return encryptJsonField(snapshotFromEvent(event));
 }
 
 /** Read event data without interpreting participation metadata as a Calendar event. */
@@ -48,7 +54,15 @@ export function calendarSnapshotWithEditors(
  * returns the cached snapshot.
  */
 export async function readMeetingCalendarSnapshot(
-    agenda: typeof meetingAgendas.$inferSelect,
+    agenda: Pick<
+        typeof meetingAgendas.$inferSelect,
+        | "id"
+        | "userId"
+        | "calendarEventId"
+        | "calendarSnapshot"
+        | "calendarRefreshedAt"
+        | "recordingItemId"
+    >,
     { requireRoom = false } = {},
 ): Promise<MeetingCalendarSnapshot | null> {
     if (!agenda.calendarEventId) return null;
@@ -124,7 +138,7 @@ export async function readMeetingCalendarSnapshot(
             agenda.userId,
             agenda.calendarEventId,
         );
-        const { description: _description, ...snapshot } = event;
+        const snapshot = snapshotFromEvent(event);
         const changed = JSON.stringify(cached) !== JSON.stringify(snapshot);
         const [updated] = await db
             .update(meetingAgendas)
@@ -136,7 +150,7 @@ export async function readMeetingCalendarSnapshot(
                       }
                     : {}),
                 calendarSnapshot: calendarSnapshotWithEditors(
-                    encryptCalendarSnapshot(event),
+                    encryptJsonField(snapshot),
                 ),
             })
             .where(

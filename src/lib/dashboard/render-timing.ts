@@ -1,32 +1,18 @@
-export type TranscriptScope = "own" | "organization" | "received";
+import type { FolderOrganization } from "@/types/folder";
+import type { Recording } from "@/types/recording";
 
-function libraryCounts() {
-    return {
-        rows: 0,
-        variants: 0,
-        textChars: 0,
-        turnTextChars: 0,
-        readTextChars: 0,
-    };
+function propBytes(value: unknown) {
+    return Buffer.byteLength(
+        JSON.stringify(value, (_key, entry) =>
+            entry instanceof Map ? Array.from(entry) : entry,
+        ),
+        "utf8",
+    );
 }
 
 function addFinite(total: number, value: number): number {
-    if (!Number.isFinite(value)) return total;
     const sum = total + value;
     return Number.isFinite(sum) ? sum : total;
-}
-
-/** Count only string text in stored transcript turns. */
-export function countTurnTextChars(
-    turns: readonly { text?: unknown }[] | null,
-): number {
-    return (
-        turns?.reduce(
-            (length, turn) =>
-                length + (typeof turn.text === "string" ? turn.text.length : 0),
-            0,
-        ) ?? 0
-    );
 }
 
 /** Per-render wall times and content-free counts at the dashboard prop boundary. */
@@ -37,48 +23,44 @@ export class DashboardRenderTiming {
         ownQueriesMs: 0,
         reviewIdsMs: 0,
         mailRowsMs: 0,
-        ownOverlaysMs: 0,
-        ownDecryptionMs: 0,
         organizationLibraryMs: 0,
         organizationQueriesMs: 0,
-        organizationOverlaysMs: 0,
-        organizationDecryptionMs: 0,
         receivedLibraryMs: 0,
         receivedQueriesMs: 0,
-        receivedOverlaysMs: 0,
-        receivedDecryptionMs: 0,
         meetingsMs: 0,
         foldersSharesMs: 0,
         settingsPlaudMs: 0,
         curatorMs: 0,
         propAssemblyMs: 0,
+        propBytesMs: 0,
     };
     private readonly counts = {
-        own: libraryCounts(),
-        organization: libraryCounts(),
-        received: libraryCounts(),
+        own_rows: 0,
+        organization_rows: 0,
+        received_rows: 0,
     };
     private mailRows = 0;
+    private propStats: Record<string, number> = {};
 
-    private start(stage: keyof DashboardRenderTiming["durations"]): () => void {
-        const startedAt = performance.now();
-        return () => {
-            this.durations[stage] = addFinite(
-                this.durations[stage],
-                performance.now() - startedAt,
-            );
-        };
+    private recordDuration(
+        stage: keyof DashboardRenderTiming["durations"],
+        startedAt: number,
+    ): void {
+        this.durations[stage] = addFinite(
+            this.durations[stage],
+            performance.now() - startedAt,
+        );
     }
 
     async measure<T>(
         stage: keyof DashboardRenderTiming["durations"],
         run: () => PromiseLike<T> | T,
     ): Promise<T> {
-        const finish = this.start(stage);
+        const startedAt = performance.now();
         try {
             return await run();
         } finally {
-            finish();
+            this.recordDuration(stage, startedAt);
         }
     }
 
@@ -86,34 +68,65 @@ export class DashboardRenderTiming {
         stage: keyof DashboardRenderTiming["durations"],
         run: () => T,
     ): T {
-        const finish = this.start(stage);
+        const startedAt = performance.now();
         try {
             return run();
         } finally {
-            finish();
+            this.recordDuration(stage, startedAt);
         }
     }
 
-    countRows(scope: TranscriptScope, rows: number): void {
-        const counts = this.counts[scope];
-        counts.rows = addFinite(counts.rows, rows);
+    countRows(scope: "own" | "organization" | "received", rows: number): void {
+        const key = `${scope}_rows` as const;
+        this.counts[key] = addFinite(this.counts[key], rows);
     }
 
     countMail(rows: number): void {
         this.mailRows = addFinite(this.mailRows, rows);
     }
 
-    countVariant(
-        scope: TranscriptScope,
-        textChars: number,
-        turnTextChars: number,
-        readTextChars: number,
-    ): void {
-        const counts = this.counts[scope];
-        counts.variants++;
-        counts.textChars = addFinite(counts.textChars, textChars);
-        counts.turnTextChars = addFinite(counts.turnTextChars, turnTextChars);
-        counts.readTextChars = addFinite(counts.readTextChars, readTextChars);
+    countProps(props: {
+        recordings: readonly Recording[];
+        organizationLibrary: { recordings: readonly Recording[] } | null;
+        initialMeetings: readonly unknown[];
+        initialFolderOrganization: FolderOrganization;
+        initialInvitations: readonly unknown[];
+        initialSettings: unknown;
+    }): void {
+        this.propStats = this.measureSync("propBytesMs", () => {
+            const {
+                recordings,
+                organizationLibrary,
+                initialMeetings,
+                initialFolderOrganization: { folders, assignments },
+                initialInvitations,
+                initialSettings,
+                ...other
+            } = props;
+            const ownRecordings: Recording[] = [];
+            const receivedRecordings: Recording[] = [];
+            recordings.forEach((recording) => {
+                if (recording.view === "received")
+                    receivedRecordings.push(recording);
+                else ownRecordings.push(recording);
+            });
+            return {
+                meetings: initialMeetings.length,
+                folders: folders.length,
+                assignments: assignments.length,
+                invitations: initialInvitations.length,
+                ownBytes: propBytes(ownRecordings),
+                organizationBytes: propBytes(organizationLibrary),
+                receivedBytes: propBytes(receivedRecordings),
+                meetingsBytes: propBytes(initialMeetings),
+                foldersBytes: propBytes(folders),
+                assignmentsBytes: propBytes(assignments),
+                invitationsBytes: propBytes(initialInvitations),
+                settingsBytes: propBytes(initialSettings),
+                otherBytes: propBytes(other),
+                totalBytes: propBytes(props),
+            };
+        });
     }
 
     log(failed: boolean): void {
@@ -124,10 +137,11 @@ export class DashboardRenderTiming {
         const fields = Object.entries(durations).map(
             ([key, ms]) => `${key}=${ms.toFixed(1)}`,
         );
-        for (const [scope, counts] of Object.entries(this.counts)) {
-            for (const [key, value] of Object.entries(counts)) {
-                fields.push(`${scope}_${key}=${value}`);
-            }
+        for (const [key, value] of Object.entries({
+            ...this.counts,
+            ...this.propStats,
+        })) {
+            fields.push(`${key}=${value}`);
         }
         fields.push(`mailRows=${this.mailRows}`, `failed=${failed ? 1 : 0}`);
         console.info(`[dashboard] render ${fields.join(" ")}`);

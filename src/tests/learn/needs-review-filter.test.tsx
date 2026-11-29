@@ -23,7 +23,6 @@ function recording(id: string, filename: string, needsReview = false) {
         hasTranscript: true,
         hasSummary: false,
         audioReaped: false,
-        waveformPeaks: null,
         ...(needsReview ? { needsReview: true } : {}),
     } as Recording;
 }

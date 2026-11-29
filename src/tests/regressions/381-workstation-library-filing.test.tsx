@@ -173,7 +173,6 @@ const props: ComponentProps<typeof Workstation> = {
             startTime: "2026-11-01T12:00:00Z",
         },
     ],
-    transcriptions: new Map(),
     initialSettings: {
         ...INITIAL_SETTINGS_DEFAULTS,
         onboardingCompleted: true,
@@ -184,8 +183,6 @@ const props: ComponentProps<typeof Workstation> = {
     initialFolderOrganization: { folders: [root, folder], assignments: [] },
     organizationLibrary: {
         recordings: [],
-        transcriptions: new Map(),
-        transcriptVariants: new Map(),
     },
 };
 beforeEach(() => {
@@ -249,26 +246,12 @@ it.each([
         view: "received" as const,
         filename: `Withheld ${kind}`,
     };
-    const content = {
-        source: "whisper",
-        text: "Owner's private transcript",
-        turns: [
-            {
-                speaker: "Owner's speaker",
-                text: "Owner content",
-                startMs: 0,
-                endMs: 10,
-            },
-        ],
-    };
     window.history.replaceState({}, "", "/dashboard?folder=locked");
     mount({
         userId: "org",
         isOrgAccount: true,
         canCurate: true,
         recordings: [received],
-        transcriptions: new Map([[own.id, content]]),
-        transcriptVariants: new Map([[own.id, [content]]]),
     });
     fireEvent.click(
         await screen.findByRole("button", { name: received.filename }),

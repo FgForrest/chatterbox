@@ -219,18 +219,17 @@ export async function matchRecorderAgendas(
     const meetCode = typeof identity === "string" ? identity : null;
     const code = normalizeRecorderMeetCode(meetCode);
     if (meetCode && code !== meetCode.toLowerCase()) return [];
-    const rows = await listMeetings(userId, {
+    const window = {
         from: new Date(at.getTime() - 24 * 3600000),
         to: new Date(at.getTime() + 15 * 60000),
         includePast: true,
         excludeAbsorbed: true,
-    });
+    };
+    const rows = await listMeetings(userId, window);
     const viewer = await meetingViewer(userId);
     const agendas = await listMeetingRows(userId, viewer.orgUserId, {
-        from: new Date(at.getTime() - 24 * 3600000),
-        to: new Date(at.getTime() + 15 * 60000),
-        includePast: true,
-        excludeAbsorbed: true,
+        ...window,
+        includeCalendarSnapshot: true,
     });
     const byId = new Map(agendas.map((row) => [row.agenda.id, row.agenda]));
     scheduleRefresh?.(async () => {

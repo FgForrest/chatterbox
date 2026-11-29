@@ -1,8 +1,8 @@
 ---
 title: Read dashboard content per item
 date: 2026-11-29
-updated: 2026-11-29 19:23
-status: partially-implemented
+updated: 2026-11-29 19:35
+status: accepted
 kind: optimization
 issues: [470]
 prs: [471, 473, 474]
@@ -16,8 +16,8 @@ relates: []
 
 The dashboard page's data boundary is list metadata. The open recording's item store owns reads
 of transcript variants and cached waveform peaks, and the list and palette search transcript
-content on the server. The client cutover removes the last consumers of the legacy page fields.
-The following #470 slice removes those fields from the server payload.
+content on the server. Initial renders and dashboard refreshes use the same server projection
+for the own, Organization and received libraries.
 
 ## Why
 
@@ -64,6 +64,11 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
 
 ## Key technical details
 
+- The server projection reads recording metadata, scoped presence flags and search revision
+  markers. The search marker includes transcript and summary revisions and applicable confirmed
+  correction metadata. The page decrypts titles and other display metadata. Meeting rows carry
+  dates, authors, editors, counts and placements. Mail rows carry subject, sender and flags.
+  The page can render before transcript, waveform, mail body and agenda detail reads finish.
 - The store starts content and cached peaks reads in parallel. Content is keyed by viewer,
   item, row view, correction scope, received share ID and version, cut marker, and transcript
   reap marker. The owner's private row uses the Organization's corrections while shared.
@@ -113,12 +118,19 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
   suites). The 29 tests of `470-recording-content.integration.test.ts` cover content versions,
   response scopes, transcript flags and the waveform write fences, including a cut-marker-only
   change.
+- `470-dashboard-payload.integration.test.ts` seeds 160 distinct recordings in Postgres, with
+  20 appearing in both the own and Organization lists. It checks the same SQL projection on
+  render and refresh and serializes the actual Workstation props as UTF-8 JSON with Map entries.
+  It rejects transcript and waveform content fields, caps each library row at 1 KiB and caps the
+  complete props at 150 KiB. The fixture measured 126,060 bytes total and 748 bytes for the largest row.
+- **Before/after Bun measurement pending.** Add the matched baseline and slice 4b results here,
+  including decoded and compressed response bytes, dashboard stage timings, and time to a usable
+  list and ready item detail.
 
 ## Consequences & open follow-ups
 
-- The server still serializes the legacy transcript and peaks fields in slice 4a. The next #470
-  slice removes the fields, adds the dashboard payload budget test, and measures payload and timing
-  on the same workload.
+- The metadata snapshot still grows with the library, meetings and folder placements. A recording
+  in both the own and Organization libraries contributes a row to each.
 - A mail reply that only matches a quote from an original in another folder can be missed in
   folders with more than 100 items. The search PR documents this limit.
 
@@ -133,4 +145,4 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
 ## Timeline
 
 - **2026-11-29** Search and per-item server reads merged in #473 and #474. Slice 4a implements the
-  client boundary.
+  client boundary. Slice 4b completes the server projection and adds the payload budget test.

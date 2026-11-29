@@ -268,9 +268,6 @@ const panel: CategorizationPanelPresentation = {
 };
 const props: ComponentProps<typeof Workstation> = {
     recordings: [filed, unfiled],
-    transcriptions: new Map([
-        [filed.id, { text: "Planning transcript", source: "riffado" }],
-    ]),
     initialSettings: {
         dateTimeFormat: "relative",
         recordingListSortOrder: "newest",
@@ -405,8 +402,6 @@ const arrivalProps: ComponentProps<typeof Workstation> = {
     recordings: [...props.recordings, mail],
     organizationLibrary: {
         recordings: [shared],
-        transcriptions: new Map(),
-        transcriptVariants: new Map(),
     },
     initialFolderOrganization: {
         folders: [privateFolder, orgFolder],
@@ -463,8 +458,6 @@ async function deliverArrivals(rerender: (ui: ReactNode) => void) {
                         ...arrivals.filter((item) => item.view === "org"),
                         { ...shared },
                     ],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
                 initialFolderOrganization={{
                     ...arrivalProps.initialFolderOrganization,

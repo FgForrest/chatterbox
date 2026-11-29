@@ -66,14 +66,14 @@ export type MeetingDetail = Omit<
 export type MeetingPoint = MeetingDetail["points"][number];
 export type MeetingTask = MeetingDetail["tasks"][number];
 type MeetingRow = Json<Awaited<ReturnType<typeof listMeetings>>[number]>;
-export type MeetingRowData = Omit<
-    MeetingRow,
-    "received" | "recorded" | "own"
-> & {
-    own?: boolean;
-    received?: boolean;
-    recorded?: boolean;
-};
+type OptionalMeetingRowField =
+    | "received"
+    | "recorded"
+    | "own"
+    | "calendarEventId"
+    | "calendarSeriesId";
+export type MeetingRowData = Omit<MeetingRow, OptionalMeetingRowField> &
+    Partial<Pick<MeetingRow, OptionalMeetingRowField>>;
 export type CalendarChoices = Json<
     Awaited<ReturnType<typeof meetingCalendarEvents>>
 >;

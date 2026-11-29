@@ -285,8 +285,6 @@ function openMail(
     );
     const props = {
         recordings: [mail],
-        transcriptions: new Map(),
-        transcriptVariants: new Map(),
         initialSettings: {
             dateTimeFormat: "relative",
             recordingListSortOrder: "oldest",
@@ -314,8 +312,6 @@ function openMail(
             recordings: initial.access.shared
                 ? [{ ...mail, view: "org" as const }]
                 : [],
-            transcriptions: new Map(),
-            transcriptVariants: new Map(),
         },
     } satisfies ComponentProps<typeof Workstation>;
     render(

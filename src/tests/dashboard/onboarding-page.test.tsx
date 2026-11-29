@@ -71,9 +71,6 @@ vi.mock("@/lib/folders/folders", () => ({
     listFolderOrganization: async () => ({ folders: [], assignments: [] }),
 }));
 vi.mock("@/lib/hosted/admin/guard", () => ({ isAdminEmail: () => false }));
-vi.mock("@/lib/learn/llm-input", () => ({
-    confirmedOverlays: async () => new Map(),
-}));
 vi.mock("@/lib/learn/pending", () => ({ recordingsNeedingReview: review }));
 vi.mock("@/lib/learn/render", () => ({ readTextOf: () => null }));
 vi.mock("@/lib/meetings/service", () => ({ listMeetings: async () => [] }));
@@ -151,7 +148,6 @@ describe("layout onboarding seed", () => {
                                             duration: 1000,
                                             filesize: 10,
                                             deviceSn: "local",
-                                            waveformPeaks: null,
                                             audioReapedAt: null,
                                             transcriptReapedAt: null,
                                             summaryReapedAt: null,
@@ -182,7 +178,6 @@ describe("layout onboarding seed", () => {
                                                 deviceSn: "demo",
                                                 ownerName: "Alex Morgan",
                                                 ownerEmail: "alex@example.com",
-                                                waveformPeaks: null,
                                                 audioReapedAt: null,
                                                 transcriptReapedAt: null,
                                                 summaryReapedAt: null,
@@ -285,9 +280,12 @@ describe("layout onboarding seed", () => {
         const layoutConfig = appChromeConfig();
         const render = DashboardPage();
         await reviewStarted;
-        expect(readiness).toHaveBeenCalledOnce();
-        finishReadiness({ plaud: "connected" });
-        finishReview(new Set());
+        try {
+            await vi.waitFor(() => expect(readiness).toHaveBeenCalledOnce());
+        } finally {
+            finishReadiness({ plaud: "connected" });
+            finishReview(new Set());
+        }
         await Promise.all([layoutConfig, render]);
     });
     it("passes outgoing person sharing markers to the owner's rows", async () => {
