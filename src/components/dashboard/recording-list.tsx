@@ -197,8 +197,9 @@ export function RecordingList({
             params.append("itemId", id);
         return params.toString();
     }, [recordings, scopedToFolder]);
+    const minQuery = searchScopes.has("content") ? 2 : 1;
     const requestKey =
-        searchQuery.length >= 2 && searchViewKey
+        searchQuery.length >= minQuery && searchViewKey
             ? JSON.stringify([
                   searchQuery,
                   searchScopeKey,

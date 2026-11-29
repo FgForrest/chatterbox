@@ -7,7 +7,6 @@ import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
 import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { secretAddressMasker } from "@/lib/mail/redact";
 import { getOrgUserId } from "@/lib/org/config";
-import { runContentScan } from "@/lib/search/content-scan";
 import {
     foldForSearch,
     type ItemSearchHit,
@@ -27,6 +26,7 @@ import type { TaskViewer } from "@/lib/tasks/access";
 import { type CallerTaskQuery, listCallerTasks } from "@/lib/tasks/tasks";
 
 const RESULT_LIMIT = 50;
+const CHATTER_DEADLINE_MS = 1_500;
 const TASK_PAGE_SIZE = 100;
 const TASK_SCAN_LIMIT = 1000;
 const TASK_DEADLINE_MS = 5_000;
@@ -171,6 +171,8 @@ export async function searchChatter(
     signal?: AbortSignal,
     isCurator = false,
 ): Promise<{ hits: ChatterSearchHit[]; limited: boolean }> {
+    const started = performance.now();
+    signal?.throwIfAborted();
     const orgUserId = await getOrgUserId();
     signal?.throwIfAborted();
     const received = receivedItemCondition(userId, chatterItems.id, isCurator);
@@ -191,6 +193,8 @@ export async function searchChatter(
     const hits: ChatterSearchHit[] = [];
     let before: string | null = null;
     for (;;) {
+        if (performance.now() - started >= CHATTER_DEADLINE_MS)
+            return { hits, limited: true };
         const page = await searchItemPage({
             viewerUserId: userId,
             viewerIsCurator: isCurator,
@@ -302,31 +306,30 @@ async function decorateChatter(
     }));
 }
 
-/** The application palette's sections, each with the viewer's visibility rules. */
+/** The palette's sections with the viewer's visibility rules; callers admit Chatter scopes through `runContentScan`. */
 export async function searchApp(
     viewer: TaskViewer,
     scope: AppSearchScope | "almanac-tasks",
     query: string,
     signal?: AbortSignal,
 ): Promise<AppSearchResults> {
-    const [chatter, almanac, tasks] = await Promise.all([
+    const chatterSearch =
         scope === "chatter" || scope === "all"
-            ? runContentScan(viewer.userId, undefined, signal, (scanSignal) =>
-                  searchChatter(
-                      viewer.userId,
-                      query,
-                      scanSignal,
-                      viewer.isCurator,
-                  ),
-              )
-            : null,
+            ? searchChatter(viewer.userId, query, signal, viewer.isCurator)
+            : null;
+    const [chatter, almanac, tasks] = await Promise.all([
+        chatterSearch,
         scope === "almanac" || scope === "all" || scope === "almanac-tasks"
             ? searchAlmanac(viewer.userId, query, signal)
             : null,
         scope === "tasks" || scope === "all" || scope === "almanac-tasks"
             ? searchTasks(viewer, query, signal)
             : null,
-    ]);
+    ]).catch(async (error) => {
+        // The caller's scan slot must outlive the Chatter read.
+        await chatterSearch?.catch(() => {});
+        throw error;
+    });
     return {
         chatter: chatter?.hits ?? [],
         almanac: almanac?.hits ?? [],

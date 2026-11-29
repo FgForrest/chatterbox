@@ -120,17 +120,42 @@ describe("app search bounds", () => {
         expect(mocks.rows).not.toHaveBeenCalled();
         expect(mocks.knowledge).not.toHaveBeenCalled();
     });
-    it("continues through empty pages until a Chatter hit or the end of the scan", async () => {
-        mocks.items
-            .mockResolvedValueOnce({
+    it("keeps Chatter work tracked when another section fails", async () => {
+        const finished = Promise.withResolvers<{
+            hits: [];
+            complete: true;
+            continueBefore: null;
+        }>();
+        const started = Promise.withResolvers<void>();
+        const error = new Error("Almanac failed");
+        mocks.items.mockImplementationOnce(() => {
+            started.resolve();
+            return finished.promise;
+        });
+        mocks.knowledge.mockRejectedValueOnce(error);
+        const settled = vi.fn();
+        const search = searchApp(viewer, "all", "needle").catch(settled);
+        await started.promise;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(settled).not.toHaveBeenCalled();
+        finished.resolve({ hits: [], complete: true, continueBefore: null });
+        await search;
+        expect(settled).toHaveBeenCalledWith(error);
+    });
+    it("continues through empty pages and past a partial hit within the Chatter deadline", async () => {
+        vi.spyOn(performance, "now").mockReturnValue(0);
+        for (let page = 1; page <= 6; page++) {
+            mocks.items.mockResolvedValueOnce({
                 hits: [],
                 complete: false,
-                continueBefore: "second",
-            })
+                continueBefore: String(page),
+            });
+        }
+        mocks.items
             .mockResolvedValueOnce({
                 hits: [{ id: "item-0", matches: { private: "needle" } }],
                 complete: false,
-                continueBefore: "third",
+                continueBefore: "7",
             })
             .mockResolvedValueOnce({
                 hits: [],
@@ -149,9 +174,35 @@ describe("app search bounds", () => {
             ]),
         ).toEqual([
             [null, 50],
-            ["second", 50],
-            ["third", 49],
+            ["1", 50],
+            ["2", 50],
+            ["3", 50],
+            ["4", 50],
+            ["5", 50],
+            ["6", 50],
+            ["7", 49],
         ]);
+    });
+    it("returns the last finished Chatter page's hits when the deadline passes", async () => {
+        let now = 0;
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        mocks.items.mockImplementation(async ({ before }) => {
+            now += 400;
+            return {
+                hits:
+                    before === "3"
+                        ? [{ id: "item-0", matches: { private: "needle" } }]
+                        : [],
+                complete: false,
+                continueBefore: String(Number(before) + 1),
+            };
+        });
+        const result = await searchApp(viewer, "chatter", "needle");
+        expect(result.chatter.map(({ id, snippet }) => [id, snippet])).toEqual([
+            ["item-0", "needle"],
+        ]);
+        expect(result.limited).toBe(true);
+        expect(mocks.items).toHaveBeenCalledTimes(4);
     });
     it("stops paging once the Chatter section fills", async () => {
         const result = await searchApp(viewer, "chatter", "Matching");

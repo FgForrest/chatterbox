@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { searchApp } from "@/lib/search/app-search";
-import { ContentScanBusy } from "@/lib/search/content-scan";
+import { ContentScanBusy, runContentScan } from "@/lib/search/content-scan";
 import { paletteRateLimit } from "@/lib/search/palette-rate-limit";
 import { requireTaskViewer } from "@/lib/tasks/route-helpers";
 
@@ -22,16 +22,28 @@ export const GET = apiHandler(async (request) => {
         );
     }
     if (request.signal.aborted) return new NextResponse(null, { status: 499 });
-    const rateLimitResponse = await paletteRateLimit(
-        viewer.userId,
-        scope === "all" || scope === "chatter",
-    );
-    if (rateLimitResponse) return rateLimitResponse;
-    try {
+    const includesChatter = scope === "all" || scope === "chatter";
+    const search = async (signal: AbortSignal) => {
+        const rateLimitResponse = await paletteRateLimit(
+            viewer.userId,
+            includesChatter,
+        );
+        if (rateLimitResponse) return rateLimitResponse;
+        signal.throwIfAborted();
         return NextResponse.json(
-            await searchApp(viewer, scope, query, request.signal),
+            await searchApp(viewer, scope, query, signal),
             { headers: { "Cache-Control": "private, no-store" } },
         );
+    };
+    try {
+        return includesChatter
+            ? await runContentScan(
+                  viewer.userId,
+                  undefined,
+                  request.signal,
+                  search,
+              )
+            : await search(request.signal);
     } catch (error) {
         if (
             request.signal.aborted ||

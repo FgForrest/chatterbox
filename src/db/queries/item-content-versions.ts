@@ -31,6 +31,7 @@ export function itemTitleVersion() {
     return sql<string>`md5(${chatterItems.title}::text)`;
 }
 
+/** Select summary IDs and revisions for each item's search version. */
 export const summarySearchVersionColumns = {
     itemId: aiEnhancements.itemId,
     id: aiEnhancements.id,

@@ -199,18 +199,6 @@ export function CommandPalette({
     }
     if (scope === "all") placeholder = i18n("Search everywhere…");
 
-    let searchMessage = null;
-    if (shortQuery) {
-        searchMessage = i18n("Enter at least 2 characters to search content.");
-    } else if (loading) {
-        searchMessage = i18n("Searching…");
-    } else if (failed) {
-        searchMessage = i18n("Could not search. Try again.");
-    } else if (results.limited) {
-        searchMessage = i18n(
-            "More results may be available. Refine your search.",
-        );
-    }
     useEffect(() => {
         if (!open) return;
         setScope(pageScope);
@@ -294,16 +282,18 @@ export function CommandPalette({
             .sort((a, b) => b.score - a.score)
             .map(({ recording }) => recording);
     }, [showChatter, searchQuery, recordings]);
-    const chatterResults = useMemo(() => {
-        const hits = new Map(results.chatter.map((hit) => [hit.id, hit]));
-        const combined = new Map<string, ChatterSearchHit>();
-        for (const recording of localTitleMatches) {
-            if (combined.size >= CHATTER_SEARCH_LIMIT) break;
-            if (combined.has(recording.id)) continue;
-            const view = recording.view ?? "private";
-            combined.set(
-                recording.id,
-                hits.get(recording.id) ?? {
+    const { hits: chatterResults, limited: localTitlesLimited } =
+        useMemo(() => {
+            const hits = new Map(results.chatter.map((hit) => [hit.id, hit]));
+            let limited = false;
+            for (const recording of localTitleMatches) {
+                if (hits.has(recording.id)) continue;
+                if (hits.size >= CHATTER_SEARCH_LIMIT) {
+                    limited = true;
+                    break;
+                }
+                const view = recording.view ?? "private";
+                hits.set(recording.id, {
                     id: recording.id,
                     title: recording.filename,
                     snippet: null,
@@ -312,15 +302,23 @@ export function CommandPalette({
                         `/dashboard?recording=${encodeURIComponent(recording.id)}`,
                         view,
                     ),
-                },
-            );
-        }
-        for (const hit of hits.values()) {
-            if (combined.size >= CHATTER_SEARCH_LIMIT) break;
-            combined.set(hit.id, hit);
-        }
-        return [...combined.values()];
-    }, [localTitleMatches, results.chatter]);
+                });
+            }
+            return { hits: [...hits.values()], limited };
+        }, [localTitleMatches, results.chatter]);
+
+    let searchMessage = null;
+    if (shortQuery) {
+        searchMessage = i18n("Enter at least 2 characters to search content.");
+    } else if (loading) {
+        searchMessage = i18n("Searching…");
+    } else if (failed) {
+        searchMessage = i18n("Could not search. Try again.");
+    } else if (results.limited || localTitlesLimited) {
+        searchMessage = i18n(
+            "More results may be available. Refine your search.",
+        );
+    }
 
     const transcribeTargets = useMemo(() => {
         const hits = new Set(
@@ -444,16 +442,19 @@ export function CommandPalette({
                         <output className="px-3 text-xs text-muted-foreground">
                             {searchMessage}
                         </output>
-                        {!loading && !shortQuery && !failed && (
-                            <Command.Empty>
-                                {i18n("No matches.")}{" "}
-                                <div className="cmd-empty-hint">
-                                    {i18n(
-                                        "Try searching by something you talked about.",
-                                    )}
-                                </div>
-                            </Command.Empty>
-                        )}
+                        {!loading &&
+                            !shortQuery &&
+                            !failed &&
+                            !results.limited && (
+                                <Command.Empty>
+                                    {i18n("No matches.")}{" "}
+                                    <div className="cmd-empty-hint">
+                                        {i18n(
+                                            "Try searching by something you talked about.",
+                                        )}
+                                    </div>
+                                </Command.Empty>
+                            )}
 
                         {showChatter && (
                             <>
