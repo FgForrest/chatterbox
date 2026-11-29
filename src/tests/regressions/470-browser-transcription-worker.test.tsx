@@ -6,6 +6,7 @@ import {
     fireEvent,
     render,
     screen,
+    within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TranscribeInBrowserButton } from "@/components/dashboard/transcribe-in-browser-button";
@@ -134,6 +135,69 @@ it("releases the browser run when audio fetch aborts", async () => {
     expect(transcribe().disabled).toBe(false);
     expect(cut().disabled).toBe(false);
     expect(TestWorker.instances).toHaveLength(0);
+});
+
+it("scopes browser transcription and the cut guard to each mounted recording", async () => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("audio")),
+    );
+    render(
+        <>
+            <section aria-label="First recording">
+                <Pane id="first-browser-recording" />
+            </section>
+            <section aria-label="Second recording">
+                <Pane id="second-browser-recording" />
+            </section>
+        </>,
+    );
+    const first = within(
+        screen.getByRole("region", { name: "First recording" }),
+    );
+    const second = within(
+        screen.getByRole("region", { name: "Second recording" }),
+    );
+    const transcribeOptions = { name: "Transcribe in browser" };
+    const cutOptions = { name: /cut the start and end/i };
+    const blockedCut = { name: /wait for transcription/i };
+
+    await act(async () =>
+        fireEvent.click(first.getByRole("button", transcribeOptions)),
+    );
+    expect(
+        first.getByRole<HTMLButtonElement>("button", {
+            name: /decoding audio/i,
+        }).disabled,
+    ).toBe(true);
+    expect(
+        first.getByRole<HTMLButtonElement>("button", blockedCut).disabled,
+    ).toBe(true);
+    expect(
+        second.getByRole<HTMLButtonElement>("button", transcribeOptions)
+            .disabled,
+    ).toBe(false);
+    expect(
+        second.getByRole<HTMLButtonElement>("button", cutOptions).disabled,
+    ).toBe(false);
+
+    await act(async () =>
+        fireEvent.click(second.getByRole("button", transcribeOptions)),
+    );
+    expect(TestWorker.instances).toHaveLength(2);
+    const [firstWorker, secondWorker] = TestWorker.instances;
+    await act(async () => firstWorker.fail());
+    expect(
+        first.getByRole<HTMLButtonElement>("button", transcribeOptions)
+            .disabled,
+    ).toBe(false);
+    expect(
+        first.getByRole<HTMLButtonElement>("button", cutOptions).disabled,
+    ).toBe(false);
+    expect(
+        second.getByRole<HTMLButtonElement>("button", blockedCut).disabled,
+    ).toBe(true);
+    await act(async () => secondWorker.fail());
 });
 
 it.each([
