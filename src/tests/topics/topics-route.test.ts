@@ -24,6 +24,7 @@ vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/sharing/access", () => ({
+    recordingReadCondition: vi.fn(),
     requestedRecordingView: (request: Request) =>
         new URL(request.url).searchParams.get("view") === "org"
             ? "org"
@@ -47,12 +48,20 @@ import { getActiveJob } from "@/db/queries/async-jobs";
 import { pipelineMayQueue } from "@/lib/pipeline/pending";
 
 describe("GET /api/recordings/[id]/topics", () => {
+    const transcript = {
+        topics: null,
+        transcriptionId: "transcript-1",
+        revision: 0,
+    };
+
     beforeEach(() => {
         vi.clearAllMocks();
         selectMock.mockReturnValue({
             from: vi.fn().mockReturnValue({
-                where: vi.fn().mockReturnValue({
-                    limit: vi.fn().mockResolvedValue([{ topics: null }]),
+                leftJoin: vi.fn().mockReturnValue({
+                    where: vi.fn().mockReturnValue({
+                        limit: vi.fn().mockResolvedValue([transcript]),
+                    }),
                 }),
             }),
         });
@@ -85,7 +94,7 @@ describe("GET /api/recordings/[id]/topics", () => {
         );
 
         expect(await response.json()).toEqual({
-            topics: null,
+            ...transcript,
             jobId: "pipeline-job-1",
             jobKind: "pipeline.advance",
         });
@@ -125,7 +134,7 @@ describe("GET /api/recordings/[id]/topics", () => {
         );
 
         expect(await response.json()).toEqual({
-            topics: null,
+            ...transcript,
             jobId: null,
         });
         expect(pipelineMayQueue).toHaveBeenCalledWith(
@@ -161,7 +170,7 @@ describe("GET /api/recordings/[id]/topics", () => {
         );
 
         expect(await response.json()).toEqual({
-            topics: null,
+            ...transcript,
             jobId: null,
         });
         expect(pipelineMayQueue).toHaveBeenCalledWith(
@@ -191,8 +200,8 @@ describe("GET /api/recordings/[id]/topics", () => {
             { params: Promise.resolve({ id: "recording-1" }) },
         );
 
-        expect(await response.json()).toMatchObject({
-            topics: null,
+        expect(await response.json()).toEqual({
+            ...transcript,
             jobId: "topics-job-1",
             jobKind: "topics",
         });

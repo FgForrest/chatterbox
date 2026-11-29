@@ -657,7 +657,11 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         const before = await ok(await readContent("private"));
         await fileInOrganization();
         const range = { startMs: 3000, endMs: 6000 };
-        await requestRecordingCut("owner", id, range);
+        await requestRecordingCut("owner", id, {
+            ...range,
+            cutAt: null,
+            audioMd5: "a".repeat(32),
+        });
         const [job] = await claimDueJobs("recording.cut", 1);
         const retainedPeaks = [0.4, 0.6];
         await database.db.transaction((tx) =>

@@ -170,7 +170,7 @@ export async function commitRecordingCut(
         userId,
         payload.recordingId,
         payload,
-        jobId,
+        { jobId },
     );
     if (payload.trimProposalId) {
         const proposal = decryptJsonField<StoredTrimProposal>(

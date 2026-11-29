@@ -27,6 +27,7 @@ const recording: Recording = {
     filename: "Meeting",
     startTime: "2026-11-01T10:00:00Z",
     deviceSn: "local",
+    audioMd5: "a".repeat(32),
 };
 const turns = [
     { speaker: "S1", startMs: 0, endMs: 2000, text: "Opening." },
@@ -170,6 +171,8 @@ describe("#327 refused and failed cuts remain visible", () => {
         expect(JSON.parse(post?.[1].body)).toEqual({
             startMs: 2000,
             endMs: 8000,
+            cutAt: null,
+            audioMd5: recording.audioMd5,
         });
     });
     it("restores the queued range after a reload before reopening a failed cut", async () => {
