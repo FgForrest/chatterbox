@@ -119,7 +119,7 @@ export function RecordingCutProvider({
     const [activeTurns, setActiveTurns] = useState<TranscriptTurn[] | null>(
         transcripts[0]?.turns ?? null,
     );
-    const identity = `${recording.id}:${recording.view ?? "private"}:${recording.cutAt ?? ""}`;
+    const identity = `${recording.id}:${recording.view ?? "private"}:${recording.cutAt ?? ""}:${recording.audioMd5 ?? ""}`;
     const [currentIdentity, setCurrentIdentity] = useState(identity);
     const identityRef = useRef(identity);
     identityRef.current = identity;
@@ -369,6 +369,8 @@ export function RecordingCutProvider({
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                         ...range,
+                        cutAt: recording.cutAt ?? null,
+                        audioMd5: recording.audioMd5,
                         ...(proposalId.current
                             ? { trimProposalId: proposalId.current }
                             : {}),

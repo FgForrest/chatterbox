@@ -592,6 +592,8 @@ ${reply}`,
         await requestRecordingCut("owner", "recording", {
             startMs: 3000,
             endMs: 10000,
+            cutAt: null,
+            audioMd5: "a".repeat(32),
             trimProposalId: proposal?.id,
             revisions: [
                 { id: "transcript", revision: 0 },
@@ -643,6 +645,8 @@ ${reply}`,
             requestRecordingCut("owner", "recording", {
                 startMs: 3000,
                 endMs: 10000,
+                cutAt: null,
+                audioMd5: "a".repeat(32),
                 trimProposalId: proposal?.id,
                 revisions: [{ id: "transcript", revision: 0 }],
             }),
@@ -758,12 +762,25 @@ ${reply}`,
     it("does not release while a cut is active and rejects stale proposal confirmation", async () => {
         await run();
         const proposal = (await current()).proposal;
-        await requestRecordingCut("owner", "recording", {
+        const request = {
             startMs: 3000,
             endMs: 10000,
+            cutAt: null,
+            audioMd5: "a".repeat(32),
             revisions: [{ id: "transcript", revision: 0 }],
             trimProposalId: proposal?.id,
+        };
+        await expect(
+            requestRecordingCut("owner", "recording", {
+                ...request,
+                cutAt: "2026-11-03T12:00:00.000Z",
+            }),
+        ).rejects.toMatchObject({
+            statusCode: 409,
+            message:
+                "The recording or transcript changed. Reload it and choose the cut again.",
         });
+        await requestRecordingCut("owner", "recording", request);
         expect(
             await db().transaction((tx) =>
                 resolveTrimInTx(tx, {
@@ -879,6 +896,8 @@ ${reply}`,
             await requestRecordingCut("owner", "recording", {
                 startMs: 3000,
                 endMs: 10000,
+                cutAt: null,
+                audioMd5: "a".repeat(32),
                 trimProposalId: proposal?.id,
                 revisions: [{ id: "transcript", revision: 0 }],
             });
@@ -1267,6 +1286,8 @@ ${reply}`,
         await requestRecordingCut("owner", "recording", {
             startMs: 3000,
             endMs: 10000,
+            cutAt: null,
+            audioMd5: "a".repeat(32),
             revisions: [{ id: "transcript", revision: 0 }],
         });
         const [summary] = await claimDueJobs("summary", 1);
@@ -1623,6 +1644,8 @@ ${reply}`,
             requestRecordingCut("other", "restored", {
                 startMs: 3000,
                 endMs: 10000,
+                cutAt: null,
+                audioMd5: "a".repeat(32),
                 trimProposalId: archived.proposal?.id,
             }),
         ).rejects.toThrow("changed or expired");

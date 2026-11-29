@@ -24,7 +24,8 @@ import { sharingOrgUserId } from "@/lib/sharing/writer";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 
 export { RECORDING_CUT_KIND } from "@/lib/recordings/cut-kind";
-export const cutRequestSchema = z.object({
+
+const cutRangeSchema = z.object({
     trimProposalId: z.string().min(1).optional(),
     startMs: z.number().int().nonnegative(),
     endMs: z.number().int().positive(),
@@ -32,7 +33,12 @@ export const cutRequestSchema = z.object({
         .array(z.object({ id: z.string(), revision: z.number().int() }))
         .optional(),
 });
-export const cutPayloadSchema = cutRequestSchema.extend({
+const cutAudioSchema = z.object({
+    cutAt: z.string().nullable().optional(),
+    audioMd5: z.string().optional(),
+});
+export const cutRequestSchema = cutRangeSchema.extend(cutAudioSchema.shape);
+export const cutPayloadSchema = cutRangeSchema.extend({
     recordingId: z.string().min(1),
     encryptedStoragePath: z.string().min(1),
     fileMd5: z.string(),
@@ -48,13 +54,21 @@ export const cutPayloadSchema = cutRequestSchema.extend({
 export type CutPayload = z.infer<typeof cutPayloadSchema>;
 export type CutTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+function cutChanged() {
+    return new AppError(
+        ErrorCode.CONFLICT,
+        "The recording or transcript changed. Reload it and choose the cut again.",
+        409,
+    );
+}
+
 /** Check the recording and all transcripts under the same lock as their writers. */
 export async function loadCutInTx(
     tx: CutTx,
     userId: string,
     recordingId: string,
     range: CutRange,
-    jobId?: string,
+    options: { jobId: string } | { audio: z.infer<typeof cutAudioSchema> },
 ) {
     const [recording] = await tx
         .select()
@@ -74,6 +88,12 @@ export async function loadCutInTx(
             "Recording not found",
             404,
         );
+    if (
+        "audio" in options &&
+        (options.audio.cutAt !== (recording.cutAt?.toISOString() ?? null) ||
+            options.audio.audioMd5 !== recording.fileMd5)
+    )
+        throw cutChanged();
     if (!validCutRange(range, recording.duration))
         throw new AppError(
             ErrorCode.INVALID_INPUT,
@@ -91,7 +111,9 @@ export async function loadCutInTx(
                 ]),
                 inArray(asyncJobs.kind, ["transcription", RECORDING_CUT_KIND]),
                 inArray(asyncJobs.status, ["pending", "processing"]),
-                jobId ? ne(asyncJobs.id, jobId) : undefined,
+                "jobId" in options
+                    ? ne(asyncJobs.id, options.jobId)
+                    : undefined,
             ),
         )
         .limit(1);
@@ -139,11 +161,11 @@ export async function loadCutInTx(
     return { recording, transcripts };
 }
 
-/** Queue one owner-authorized destructive cut, binding it to the displayed revisions. */
+/** Queue an owner-authorized cut against the displayed audio and transcript revisions. */
 export async function requestRecordingCut(
     userId: string,
     recordingId: string,
-    range: z.infer<typeof cutRequestSchema>,
+    { cutAt, audioMd5, ...range }: z.infer<typeof cutRequestSchema>,
 ) {
     const orgUserId = await sharingOrgUserId();
     if (userId === orgUserId)
@@ -158,6 +180,7 @@ export async function requestRecordingCut(
             userId,
             recordingId,
             range,
+            { audio: { cutAt, audioMd5 } },
         );
         if (range.trimProposalId) {
             const [processing] = await tx
@@ -206,13 +229,8 @@ export async function requestRecordingCut(
                                 shown.revision === row.revision,
                         ),
                 ))
-        ) {
-            throw new AppError(
-                ErrorCode.CONFLICT,
-                "The recording or transcript changed. Reload it and choose the cut again.",
-                409,
-            );
-        }
+        )
+            throw cutChanged();
         const payload: CutPayload = {
             ...range,
             recordingId,

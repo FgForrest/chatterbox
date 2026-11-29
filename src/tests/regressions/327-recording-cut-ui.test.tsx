@@ -76,6 +76,7 @@ const recording: Recording = {
     filename: "Meeting",
     startTime: "2026-10-01T10:00:00Z",
     deviceSn: "SN-test",
+    audioMd5: "a".repeat(32),
 };
 const fetchMock = vi.fn();
 const changed = vi.fn();
@@ -251,6 +252,37 @@ describe("shared recording cut mode", () => {
         ).toBe(false);
     });
 
+    it("closes the cut confirmation when the displayed checksum changes", () => {
+        const renderCut = (audioMd5: string | undefined) => (
+            <PlaybackProvider playback={playback}>
+                <RecordingCutProvider
+                    recording={{ ...recording, audioMd5 }}
+                    transcripts={[{ turns }]}
+                    transcribing={false}
+                    shared={false}
+                    onChanged={changed}
+                >
+                    <RecordingCutButton />
+                    <RecordingCutPanel />
+                </RecordingCutProvider>
+            </PlaybackProvider>
+        );
+        const { rerender } = render(renderCut(recording.audioMd5));
+        fireEvent.click(
+            screen.getByRole("button", { name: "Cut the start and end" }),
+        );
+        typeTime("From", "00:03");
+        fireEvent.click(screen.getByRole("button", { name: "Cut…" }));
+        expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+        rerender(renderCut("b".repeat(32)));
+
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(
+            screen.queryByRole("region", { name: "Cut recording" }),
+        ).toBeNull();
+    });
+
     it("accepts typed boundaries and previews the removed text", () => {
         view();
         fireEvent.click(
@@ -400,9 +432,12 @@ describe("shared recording cut mode", () => {
         expect(screen.queryByText(/retention/i)).toBeNull();
     });
     it.each([
-        "completed",
-        "failed",
-    ])("submits the destructive cut and clears progress after the job %s", async (status) => {
+        { status: "completed", cutAt: null },
+        { status: "failed", cutAt: "2026-11-03T12:00:00.000Z" },
+    ])("submits the displayed audio identity and clears progress after the job $status", async ({
+        status,
+        cutAt,
+    }) => {
         vi.useFakeTimers();
         const post = Promise.withResolvers<Response>();
         let polls = 0;
@@ -423,7 +458,7 @@ describe("shared recording cut mode", () => {
                 return Response.json({ job: null });
             },
         );
-        view();
+        view({ cutAt });
         await act(async () => {});
         fireEvent.click(
             within(screen.getByTestId("transcript")).getByRole("button"),
@@ -440,7 +475,12 @@ describe("shared recording cut mode", () => {
             {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ startMs: 3000, endMs: 6000 }),
+                body: JSON.stringify({
+                    startMs: 3000,
+                    endMs: 6000,
+                    cutAt,
+                    audioMd5: recording.audioMd5,
+                }),
             },
         );
         expect(playback.pause).toHaveBeenCalledOnce();

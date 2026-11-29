@@ -166,7 +166,7 @@ vi.mock("@/lib/ai/usage-attempt", () => ({
 }));
 
 import { POST } from "@/app/api/recordings/[id]/cut/route";
-import { claimDueJobs } from "@/db/queries/async-jobs";
+import { claimDueJobs, completeJob } from "@/db/queries/async-jobs";
 import {
     decryptJsonField,
     decryptText,
@@ -229,6 +229,7 @@ const turns: TranscriptTurn[] = [
     },
 ];
 const range = { startMs: 3000, endMs: 8000 };
+const audio = { cutAt: null, audioMd5: "a".repeat(32) };
 describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
     let database: TestPostgresDatabase;
     beforeAll(async () => {
@@ -292,13 +293,13 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             })),
         );
     });
-    const post = async (body: unknown = range) => {
+    const post = async (body: object = range) => {
         const log = vi.spyOn(console, "info");
         const response = await POST(
             new Request("http://localhost/api/recordings/recording/cut", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
+                body: JSON.stringify({ ...audio, ...body }),
             }),
             { params: Promise.resolve({ id: "recording" }) },
         );
@@ -326,6 +327,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
     }
     async function queued(cutRange = range) {
         const result = await requestRecordingCut("owner", "recording", {
+            ...audio,
             ...cutRange,
         });
         await database.db
@@ -426,6 +428,70 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
     it("queues one durable owner cut and refuses a second", async () => {
         expect((await post()).status).toBe(202);
         expect((await post()).status).toBe(409);
+    });
+    async function expectStaleAudio(response: Response) {
+        expect(response.status).toBe(409);
+        await expect(response.json()).resolves.toMatchObject({
+            error: "The recording or transcript changed. Reload it and choose the cut again.",
+        });
+    }
+    it("refuses a second tab's still-valid range after an audio-only cut completes", async () => {
+        const db = database.db;
+        await db.delete(transcriptions);
+        const stale = { startMs: 1000, endMs: 4000, revisions: [] };
+        const response = await post({ ...stale, ...range });
+        expect(response.status).toBe(202);
+        const { jobId } = await response.json();
+        const [job] = await claimDueJobs(recordingCutJobHandler.kind, 1);
+        expect(job.id).toBe(jobId);
+        await commit({
+            id: job.id,
+            payload: recordingCutJobHandler.parsePayload(job.payload),
+        });
+        await completeJob({ jobId, claimToken: job.claimToken });
+
+        const [recording] = await db.select().from(recordings);
+        expect(recording).toMatchObject({
+            cutAt: expect.any(Date),
+            duration: preparedAudio.duration,
+            fileMd5: preparedAudio.md5,
+        });
+        await expectStaleAudio(await post(stale));
+        const current = await post({
+            ...stale,
+            cutAt: recording.cutAt?.toISOString(),
+            audioMd5: recording.fileMd5,
+        });
+        expect(current.status).toBe(202);
+    });
+    it("refuses a changed cut marker with matching checksum and transcript revisions", async () => {
+        await database.db
+            .update(recordings)
+            .set({ cutAt: new Date("2026-11-03T12:00:00.000Z") });
+        await expectStaleAudio(
+            await post({
+                ...range,
+                revisions: [
+                    { id: "plaud", revision: 0 },
+                    { id: "riffado", revision: 0 },
+                ],
+            }),
+        );
+        expect(await database.db.select().from(asyncJobs)).toEqual([]);
+    });
+    it("refuses a replaced checksum when the recording is still uncut", async () => {
+        await database.db.delete(transcriptions);
+        await database.db.update(recordings).set({ fileMd5: "b".repeat(32) });
+        await expectStaleAudio(await post({ ...range, revisions: [] }));
+        expect(await database.db.select().from(asyncJobs)).toEqual([]);
+    });
+    it.each([
+        { cutAt: undefined },
+        { audioMd5: undefined },
+        { cutAt: undefined, audioMd5: undefined },
+    ])("refuses a request missing audio identity fields %#", async (missing) => {
+        await expectStaleAudio(await post({ ...range, ...missing }));
+        expect(await database.db.select().from(asyncJobs)).toEqual([]);
     });
     it.each([
         "receiver",
