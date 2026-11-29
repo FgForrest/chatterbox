@@ -12,6 +12,7 @@ import {
 import { useExtracted } from "next-intl";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useLocale } from "use-intl/react";
 import { useConfirm } from "@/components/confirm-dialog";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
 import { Button } from "@/components/ui/button";
@@ -85,6 +86,7 @@ export function ReceivedFolderDialog({
 }) {
     const i18n = useExtracted();
     const folderRefusal = useFolderRefusal();
+    const locale = useLocale();
     const label = useFolderLabel();
     const refresh = useDashboardRefresh();
     const nameId = useId();
@@ -103,8 +105,9 @@ export function ReceivedFolderDialog({
                 ),
                 "",
                 label,
+                locale,
             ),
-        [folders, label],
+        [folders, label, locale],
     );
     const save = async () => {
         if (

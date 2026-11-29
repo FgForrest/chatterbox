@@ -3,6 +3,7 @@ import {
     effectiveRecordingCounts,
 } from "@/lib/folders/hierarchy";
 import { folderDisplayPath } from "@/lib/folders/labels";
+import { compareFolders } from "@/lib/folders/order";
 import type {
     RecordingFolder,
     RecordingFolderAssignment,
@@ -27,6 +28,7 @@ export function libraryNavigation(
     assignments: RecordingFolderAssignment[],
     recordings: Pick<Recording, "id" | "startTime" | "view">[],
     label: (folder: RecordingFolder) => string,
+    locale = "en",
 ): FolderNavigation {
     return {
         counts: effectiveRecordingCounts(
@@ -38,7 +40,7 @@ export function libraryNavigation(
                 .map((item) => item.id),
         ),
         activity: folderActivity(folders, assignments, recordings),
-        entries: matchFolders(folders, "", label),
+        entries: matchFolders(folders, "", label, locale),
     };
 }
 
@@ -83,11 +85,13 @@ export function normalizeFolderQuery(value: string): string {
 
 export function orderedFolders(
     folders: readonly RecordingFolder[],
+    locale: string,
 ): RecordingFolder[] {
+    const collator = new Intl.Collator(locale);
     return [...folders].sort((a, b) => {
         if (a.parentId === null && b.parentId === null && a.scope !== b.scope)
             return a.scope === "personal" ? -1 : 1;
-        return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+        return compareFolders(a, b, collator);
     });
 }
 
@@ -108,9 +112,10 @@ export function matchFolders(
     folders: readonly RecordingFolder[],
     query: string,
     label: (folder: RecordingFolder) => string = (folder) => folder.name,
+    locale = "en",
 ): FolderMatch[] {
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
-    const ordered = orderedFolders(folders);
+    const ordered = orderedFolders(folders, locale);
     const result = ordered.map((folder) => {
         const path = folder.parentId
             ? folderDisplayPath(
@@ -179,8 +184,9 @@ export function visibleFolderLevel(
     currentPath: ReadonlySet<string>,
     limit: number,
     showAll = false,
+    locale = "en",
 ): RecordingFolder[] {
-    const ordered = orderedFolders(level);
+    const ordered = orderedFolders(level, locale);
     if (showAll || level.length <= 10) return ordered;
     const active = [...ordered].sort(
         (a, b) => (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0),

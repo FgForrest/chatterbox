@@ -45,6 +45,7 @@ import {
     exportRevocationPending,
     withExportRevocationCleanup,
 } from "@/lib/folder-exports/revocations";
+import { compareFolders } from "@/lib/folders/order";
 import { assertPersonSharedFolderAllowsChildren } from "@/lib/folders/person-shared-leaf";
 import {
     assertRestrictedFolderContainer,
@@ -1243,6 +1244,7 @@ export async function moveFolder(input: {
     folderId: string;
     parentId: string;
     beforeId?: string | null;
+    locale?: string;
     canCurate?: boolean;
     /** The version the caller last saw; a mismatch is a 409. */
     version?: number;
@@ -1369,24 +1371,24 @@ export async function moveFolder(input: {
                             );
                     }
 
-                    const siblings = folders
+                    const collator = new Intl.Collator(input.locale ?? "en");
+                    const orderedIds = folders
                         .filter(
                             (item) =>
                                 item.parentId === parent.id &&
                                 item.id !== folder.id,
                         )
-                        .sort(
-                            (left, right) =>
-                                left.sortOrder - right.sortOrder ||
-                                decryptText(left.name).localeCompare(
-                                    decryptText(right.name),
-                                ),
-                        );
-                    let insertionIndex = siblings.length;
+                        .map((item) => ({
+                            ...item,
+                            name: decryptText(item.name),
+                        }))
+                        .sort((left, right) =>
+                            compareFolders(left, right, collator),
+                        )
+                        .map(({ id }) => id);
+                    let insertionIndex = orderedIds.length;
                     if (input.beforeId != null) {
-                        insertionIndex = siblings.findIndex(
-                            (item) => item.id === input.beforeId,
-                        );
+                        insertionIndex = orderedIds.indexOf(input.beforeId);
                         if (insertionIndex < 0) {
                             throw new AppError(
                                 ErrorCode.INVALID_INPUT,
@@ -1395,18 +1397,15 @@ export async function moveFolder(input: {
                             );
                         }
                     }
-                    siblings.splice(insertionIndex, 0, {
-                        ...folder,
-                        parentId: parent.id,
-                    });
+                    orderedIds.splice(insertionIndex, 0, folder.id);
 
-                    for (const [index, sibling] of siblings.entries()) {
+                    for (const [index, siblingId] of orderedIds.entries()) {
                         await tx
                             .update(recordingFolders)
                             .set({
                                 parentId: parent.id,
                                 sortOrder: index * FOLDER_ORDER_STEP,
-                                ...(sibling.id === folder.id
+                                ...(siblingId === folder.id
                                     ? {
                                           updatedAt: new Date(),
                                           version: folder.version + 1,
@@ -1415,29 +1414,19 @@ export async function moveFolder(input: {
                             })
                             .where(
                                 and(
-                                    eq(recordingFolders.id, sibling.id),
+                                    eq(recordingFolders.id, siblingId),
                                     eq(recordingFolders.userId, target.ownerId),
                                 ),
                             );
                     }
 
-                    const movedIndex = siblings.findIndex(
-                        (sibling) => sibling.id === folder.id,
-                    );
-                    if (movedIndex < 0) {
-                        throw new AppError(
-                            ErrorCode.INTERNAL_ERROR,
-                            "Folder position could not be saved",
-                            500,
-                        );
-                    }
                     return {
                         scope: target.scope,
                         folder: serializeFolder(
                             {
                                 ...folder,
                                 parentId: parent.id,
-                                sortOrder: movedIndex * FOLDER_ORDER_STEP,
+                                sortOrder: insertionIndex * FOLDER_ORDER_STEP,
                                 version: folder.version + 1,
                             },
                             target.scope,

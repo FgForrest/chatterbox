@@ -8,6 +8,7 @@ import {
     moveFolder,
     renameFolder,
 } from "@/lib/folders/folders";
+import { resolveLocale } from "@/lib/i18n/config";
 
 type IdContext = { params: Promise<{ id: string }> };
 
@@ -87,6 +88,10 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
             folderId: id,
             parentId: body.parentId,
             beforeId: body.beforeId as string | null | undefined,
+            locale: resolveLocale(
+                session.user.uiLocale,
+                request.headers.get("accept-language"),
+            ),
             version,
             canCurate,
         });

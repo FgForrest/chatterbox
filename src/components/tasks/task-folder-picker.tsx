@@ -1,6 +1,7 @@
 "use client";
 
 import { useExtracted } from "next-intl";
+import { useLocale } from "use-intl/react";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
 import { useFolderLabel } from "@/hooks/use-folder-label";
 import { folderDisplayPath } from "@/lib/folders/labels";
@@ -26,6 +27,7 @@ export function TaskFolderPicker({
     fallbackName?: string;
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const label = useFolderLabel();
     const privateFolders = privateTreeFolders(folders);
     const byId = new Map(privateFolders.map((folder) => [folder.id, folder]));
@@ -39,6 +41,7 @@ export function TaskFolderPicker({
                 ),
                 "",
                 label,
+                locale,
             )}
             value={value ?? ""}
             variant="pill"

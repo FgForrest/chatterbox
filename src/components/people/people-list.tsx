@@ -10,7 +10,7 @@ import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { InlineEditorTrigger } from "@/components/ui/inline-editor-trigger";
 import { Input } from "@/components/ui/input";
-import { formatDateTime } from "@/lib/format-date";
+import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
 import { initials } from "@/lib/utils";
 
 export interface PersonSummary {
@@ -29,6 +29,7 @@ export interface PersonSummary {
 export function PeopleList({ people }: { people: PersonSummary[] }) {
     const i18n = useExtracted();
     const locale = useLocale();
+    const formatDateTime = useDateTimeFormatter();
     const productName = useProductName();
     const router = useRouter();
     const [query, setQuery] = useState("");

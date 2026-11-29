@@ -1,8 +1,8 @@
 "use client";
 
 import { FileText, GraduationCap, ListTree } from "lucide-react";
-import { useExtracted } from "next-intl";
-import { useEffect, useMemo, useState } from "react";
+import { useExtracted, useLocale } from "next-intl";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ProfileEditor } from "@/components/settings/profile-editor";
 import { ProfilesSettingsLink } from "@/components/settings/profiles-settings-link";
@@ -34,6 +34,10 @@ import {
 } from "@/lib/ai/prompt-templates";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import {
+    recordingLanguageName,
+    TRANSCRIPTION_LANGUAGE_CODES,
+} from "@/lib/recordings/language";
+import {
     normalizeTopicPromptConfig,
     TOPIC_TEMPLATE_KIND,
 } from "@/lib/topics/topic-presets";
@@ -44,44 +48,11 @@ export function TranscriptionSection({
     mode?: "transcription" | "topics" | "learning";
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const titlePresetCopy = useTitlePresetCopy();
     const topicPresetCopy = useTopicPresetCopy();
     const { isLoadingSettings, isSavingSettings, setIsLoadingSettings } =
         useSettings();
-    const languageOptions = useMemo(
-        () => [
-            { label: i18n("Auto-detect"), value: null },
-            { label: i18n("English"), value: "en" },
-            { label: i18n("Spanish"), value: "es" },
-            { label: i18n("French"), value: "fr" },
-            { label: i18n("German"), value: "de" },
-            { label: i18n("Italian"), value: "it" },
-            { label: i18n("Portuguese"), value: "pt" },
-            { label: i18n("Dutch"), value: "nl" },
-            { label: i18n("Swedish"), value: "sv" },
-            { label: i18n("Danish"), value: "da" },
-            { label: i18n("Norwegian"), value: "no" },
-            { label: i18n("Finnish"), value: "fi" },
-            { label: i18n("Polish"), value: "pl" },
-            { label: i18n("Czech"), value: "cs" },
-            { label: i18n("Ukrainian"), value: "uk" },
-            { label: i18n("Russian"), value: "ru" },
-            { label: i18n("Romanian"), value: "ro" },
-            { label: i18n("Hungarian"), value: "hu" },
-            { label: i18n("Greek"), value: "el" },
-            { label: i18n("Turkish"), value: "tr" },
-            { label: i18n("Arabic"), value: "ar" },
-            { label: i18n("Hebrew"), value: "he" },
-            { label: i18n("Hindi"), value: "hi" },
-            { label: i18n("Indonesian"), value: "id" },
-            { label: i18n("Vietnamese"), value: "vi" },
-            { label: i18n("Thai"), value: "th" },
-            { label: i18n("Chinese"), value: "zh" },
-            { label: i18n("Japanese"), value: "ja" },
-            { label: i18n("Korean"), value: "ko" },
-        ],
-        [i18n],
-    );
     const [defaultTranscriptionLanguage, setDefaultTranscriptionLanguage] =
         useState<string | null>(null);
     const [importPlaudContent, setImportPlaudContent] = useState(false);
@@ -449,12 +420,12 @@ export function TranscriptionSection({
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            {languageOptions.map((option) => (
-                                <SelectItem
-                                    key={option.value ?? "auto"}
-                                    value={option.value ?? "auto"}
-                                >
-                                    {option.label}
+                            <SelectItem value="auto">
+                                {i18n("Auto-detect")}
+                            </SelectItem>
+                            {TRANSCRIPTION_LANGUAGE_CODES.map((code) => (
+                                <SelectItem key={code} value={code}>
+                                    {recordingLanguageName(code, locale)}
                                 </SelectItem>
                             ))}
                         </SelectContent>

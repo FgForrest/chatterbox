@@ -5,6 +5,7 @@ import { Search, Users } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useExtracted } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocale } from "use-intl/react";
 import {
     ActionsGroup,
     Kbd,
@@ -102,13 +103,14 @@ export function CommandPalette({
 }: CommandPaletteProps) {
     const i18n = useExtracted();
     const { push } = useRouter();
+    const locale = useLocale();
     const folderLabel = useFolderLabel();
     const { recentFolders } = useLibraryPreferences();
     const [scope, setScope] = useState<AppSearchScope>(pageScope);
     const [query, setQuery] = useState("");
     const indexedFolders = useMemo(
-        () => folderEntries ?? matchFolders(folders, "", folderLabel),
-        [folderEntries, folders, folderLabel],
+        () => folderEntries ?? matchFolders(folders, "", folderLabel, locale),
+        [folderEntries, folders, folderLabel, locale],
     );
     const folderResults = useMemo(() => {
         const entries = matchFolderEntries(indexedFolders, query, folderLabel);

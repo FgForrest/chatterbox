@@ -33,7 +33,7 @@ export function PeopleSection({
 }) {
     const i18n = useExtracted();
     const accusativeName = useProductName("accusative");
-    const { data, range, minutes, usd, count } = view;
+    const { data, range, minutes, usd, count, locale } = view;
     const ranking = useMemo(() => unpackRanking(data.ranking), [data.ranking]);
     const [peopleBy, setPeopleBy] = useState<
         "minutes" | "mail" | "resolved" | "cost"
@@ -59,6 +59,7 @@ export function PeopleSection({
         if (index === 3) return usd(value);
         return count(value);
     }
+    const collator = new Intl.Collator(locale);
     const peopleRows: RankedRow[] = data.members
         .map(([memberName, you], i) => ({
             key: String(i),
@@ -74,7 +75,7 @@ export function PeopleSection({
             })),
         }))
         .filter((row) => row.value > 0)
-        .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+        .sort((a, b) => b.value - a.value || collator.compare(a.name, b.name));
 
     return (
         <Panel

@@ -5,7 +5,7 @@ import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import {
     formatBytes,
     formatNumber,
-    formatRelative,
+    RelativeDate,
 } from "../_components/metrics";
 
 export const dynamic = "force-dynamic";
@@ -110,10 +110,10 @@ export default async function AdminUsersPage({
                                     </Link>
                                 </td>
                                 <td className="px-3 py-2 text-muted-foreground">
-                                    {formatRelative(u.createdAt)}
+                                    <RelativeDate value={u.createdAt} />
                                 </td>
                                 <td className="px-3 py-2 text-muted-foreground">
-                                    {formatRelative(u.lastSync)}
+                                    <RelativeDate value={u.lastSync} />
                                 </td>
                                 <td className="px-3 py-2 text-right">
                                     {formatNumber(u.recordingCount)}

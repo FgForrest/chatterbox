@@ -8,18 +8,22 @@ const baseState = {
     grace: null,
     subscription: null,
 };
+const now = new Date("2026-11-29T12:00:00Z");
 
 describe("resolveBillingBannerMode", () => {
     it("treats a grandfathered user inside the transition window as active", () => {
         const transitionUntil = new Date(
-            Date.now() + 10 * 24 * 60 * 60 * 1000,
+            now.getTime() + 10 * 24 * 60 * 60 * 1000,
         ).toISOString();
 
         expect(
-            resolveBillingBannerMode({
-                ...baseState,
-                planTransitionUntil: transitionUntil,
-            }),
+            resolveBillingBannerMode(
+                {
+                    ...baseState,
+                    planTransitionUntil: transitionUntil,
+                },
+                now,
+            ),
         ).toEqual({
             kind: "transition",
             daysLeft: 10,
@@ -30,10 +34,15 @@ describe("resolveBillingBannerMode", () => {
 
     it("locks a grandfathered user only after the transition window", () => {
         expect(
-            resolveBillingBannerMode({
-                ...baseState,
-                planTransitionUntil: new Date(Date.now() - 1_000).toISOString(),
-            }),
+            resolveBillingBannerMode(
+                {
+                    ...baseState,
+                    planTransitionUntil: new Date(
+                        now.getTime() - 1_000,
+                    ).toISOString(),
+                },
+                now,
+            ),
         ).toEqual({ kind: "locked" });
     });
 });

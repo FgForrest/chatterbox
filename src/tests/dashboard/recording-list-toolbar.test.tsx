@@ -7,6 +7,7 @@ import {
     screen,
     waitFor,
 } from "@testing-library/react";
+import { useNow, useTimeZone } from "use-intl/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordingList } from "@/components/dashboard/recording-list";
 import type { Recording } from "@/types/recording";
@@ -28,6 +29,8 @@ vi.mock("next-intl", () => ({
                 .replace("{state}", String(values?.state ?? ""));
         },
     useLocale: () => "en",
+    useNow,
+    useTimeZone,
 }));
 
 vi.mock("@/components/dashboard/recording-row", () => ({

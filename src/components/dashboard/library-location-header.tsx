@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useMemo, useState } from "react";
+import { useLocale } from "use-intl/react";
 import {
     ReceivedFolderDialog,
     ReceivedFolderMenu,
@@ -94,6 +95,7 @@ export function LibraryLocationHeader({
     shownCount?: number;
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const label = useFolderLabel();
     const { recentFolders } = useLibraryPreferences();
     const [attachmentEdit, setAttachmentEdit] = useState<
@@ -104,8 +106,8 @@ export function LibraryLocationHeader({
     const data = useMemo(
         () =>
             navigation ??
-            libraryNavigation(folders, assignments, recordings, label),
-        [navigation, folders, assignments, recordings, label],
+            libraryNavigation(folders, assignments, recordings, label, locale),
+        [navigation, folders, assignments, recordings, label, locale],
     );
     if (part === "tiles" && variant === "rail") return null;
     const pathIds = folder
@@ -134,6 +136,7 @@ export function LibraryLocationHeader({
         pathIds,
         6,
         allLocation === (folder?.id ?? "recent"),
+        locale,
     );
     const tile = (item: RecordingFolder) => (
         <button
