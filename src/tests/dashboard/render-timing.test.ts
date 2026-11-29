@@ -37,7 +37,7 @@ it("logs one line with only the allowed numeric fields", async () => {
                 }),
             ),
         ).rejects.toBe(error);
-        timing.log();
+        timing.log(true);
 
         expect(info.mock.calls).toEqual([
             [
@@ -53,7 +53,7 @@ it("logs one line with only the allowed numeric fields", async () => {
                     "organization_rows=1 organization_variants=1 organization_textChars=9 " +
                     "organization_turnTextChars=7 organization_readTextChars=8 " +
                     "received_rows=0 received_variants=0 received_textChars=0 " +
-                    "received_turnTextChars=0 received_readTextChars=0 mailRows=4",
+                    "received_turnTextChars=0 received_readTextChars=0 mailRows=4 failed=1",
             ],
         ]);
     } finally {
@@ -88,12 +88,12 @@ it("ignores invalid numeric inputs when logging counts", () => {
         );
         timing.countMail(3);
         timing.countMail(Number.NaN);
-        timing.log();
+        timing.log(false);
 
         expect(info).toHaveBeenCalledWith(
             expect.stringContaining(
                 "received_rows=1 received_variants=2 received_textChars=6 " +
-                    "received_turnTextChars=4 received_readTextChars=2 mailRows=3",
+                    "received_turnTextChars=4 received_readTextChars=2 mailRows=3 failed=0",
             ),
         );
     } finally {

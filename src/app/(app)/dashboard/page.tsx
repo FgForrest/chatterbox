@@ -1,4 +1,5 @@
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { unstable_rethrow } from "next/navigation";
 import { Workstation } from "@/components/dashboard/workstation";
 import { PersonSharingProvider } from "@/components/sharing/person-sharing";
 import { db } from "@/db";
@@ -347,11 +348,13 @@ async function loadOrganizationLibrary(
 
 export default async function DashboardPage() {
     const timing = new DashboardRenderTiming();
-    try {
-        return await renderDashboard(timing);
-    } finally {
-        timing.log();
-    }
+    const page = await renderDashboard(timing).catch((error: unknown) => {
+        unstable_rethrow(error);
+        timing.log(true);
+        throw error;
+    });
+    timing.log(false);
+    return page;
 }
 
 async function renderDashboard(timing: DashboardRenderTiming) {

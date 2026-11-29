@@ -116,7 +116,7 @@ export class DashboardRenderTiming {
         counts.readTextChars = addFinite(counts.readTextChars, readTextChars);
     }
 
-    log(): void {
+    log(failed: boolean): void {
         const durations = {
             ...this.durations,
             totalMs: addFinite(0, performance.now() - this.startedAt),
@@ -129,7 +129,7 @@ export class DashboardRenderTiming {
                 fields.push(`${scope}_${key}=${value}`);
             }
         }
-        fields.push(`mailRows=${this.mailRows}`);
+        fields.push(`mailRows=${this.mailRows}`, `failed=${failed ? 1 : 0}`);
         console.info(`[dashboard] render ${fields.join(" ")}`);
     }
 }
