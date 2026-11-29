@@ -5,7 +5,7 @@ updated: 2026-11-29 20:25
 status: accepted
 kind: optimization
 issues: [470]
-prs: [471, 473, 474, 478]
+prs: [471, 473, 474, 478, 480]
 areas: [src/app/(app)/dashboard, src/components/items, src/components/dashboard, src/lib/pipeline/presentation.ts, src/lib/recordings/content.ts, src/lib/search/item-search.ts, src/app/api/items/search]
 supersedes: [2026-11-20-one-store-per-open-item]
 superseded-by: []
