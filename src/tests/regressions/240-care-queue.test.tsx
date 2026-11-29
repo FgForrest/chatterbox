@@ -47,8 +47,24 @@ vi.mock("next-intl", async (original) => {
                     id,
                 ]),
             );
-            return (message: string, values?: TranslationValues) =>
-                translate(ids.get(message) ?? message, values);
+            return (
+                source:
+                    | string
+                    | {
+                          id?: string;
+                          message: string;
+                          values?: TranslationValues;
+                      },
+                values?: TranslationValues,
+            ) =>
+                typeof source === "string"
+                    ? translate(ids.get(source) ?? source, values)
+                    : translate(
+                          source.id ??
+                              ids.get(source.message) ??
+                              source.message,
+                          source.values,
+                      );
         },
     };
 });
@@ -120,6 +136,7 @@ describe.each(["Care", "folder"] as const)("%s problem fixes", (variant) => {
     }
     it("shows evidence and fixes using the same server action", async () => {
         mount();
+        expect(screen.getByText("means")).toBeTruthy();
         expect(screen.getByText("Velnaro").getAttribute("href")).toBe(
             "/almanac/things/subject",
         );

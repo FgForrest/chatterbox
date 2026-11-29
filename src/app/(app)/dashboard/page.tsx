@@ -303,7 +303,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                       recordings: serializeLibrary(
                           orgLibrary,
                           viewerId,
-                          viewerIsOrgAccount ? reviewIds : undefined,
+                          reviewIds,
                       ),
                   }
                 : null,

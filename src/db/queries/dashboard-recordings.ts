@@ -77,7 +77,8 @@ function recordingSearchVersion(view: RecordingView, orgUserId: string | null) {
         (select jsonb_agg(jsonb_build_array(
             ${transcriptions.id}, ${transcriptions.revision}, ${correctionSearchVersion(view, orgUserId)}
         ) order by ${transcriptions.id})
-         from ${transcriptions} where ${matchingTranscript}),
+         from ${transcriptions}
+         where ${matchingTranscript} and ${chatterItems.contentReapedAt} is null),
         (select jsonb_agg(jsonb_build_array(${aiEnhancements.id}, ${aiEnhancements.revision})
             order by ${aiEnhancements.id})
          from ${aiEnhancements} where ${matchingSummary})

@@ -10,6 +10,7 @@ import {
     aiEnhancements,
     chatterItems,
     itemShares,
+    learnRuns,
     mailContents,
     mailMessages,
     mailParticipants,
@@ -21,6 +22,7 @@ import {
     users,
 } from "@/db/schema";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
+import { searchItems } from "@/lib/search/item-search";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -77,6 +79,7 @@ const recordingId = (index: number) =>
     `recording-${String(index).padStart(12, "0")}`;
 const ownFolder = "personal-project-folder";
 const orgFolder = "organization-project-folder";
+const pendingItemIds = [147, 148, 149].map(recordingId);
 
 async function seedLibrary(db: TestDatabase) {
     await db.insert(users).values([
@@ -145,6 +148,14 @@ async function seedLibrary(db: TestDatabase) {
             version: 2,
         })),
     );
+    await db.insert(itemShares).values(
+        pendingItemIds.map((itemId) => ({
+            itemId,
+            userId: "colleague",
+            receiverUserId: "viewer",
+            state: "pending" as const,
+        })),
+    );
 
     for (let from = 0; from < audio.length; from += 10) {
         await db.insert(transcriptions).values(
@@ -193,6 +204,21 @@ async function seedLibrary(db: TestDatabase) {
             model: "fixture-model",
             summary: encryptText(bodyMarker),
         })),
+    );
+    await db.insert(learnRuns).values(
+        [audio[0], audio[90]].map(
+            ({ id, userId }): typeof learnRuns.$inferInsert => ({
+                itemId: id,
+                userId,
+                scopeUserId: "org",
+                transcriptionId: `transcript-${id}`,
+                transcriptRevision: 3,
+                vocabularyVersion: 0,
+                view: "org",
+                trigger: "auto",
+                status: "ready",
+            }),
+        ),
     );
 
     const mail = ["viewer", "colleague", "colleague"].map((userId, index) => ({
@@ -402,6 +428,9 @@ describe.skipIf(!url)("dashboard metadata payload", () => {
         expect(
             props.initialFolderOrganization.assignments.length,
         ).toBeGreaterThan(170);
+        expect(
+            props.initialInvitations?.map(({ itemId }) => itemId).sort(),
+        ).toEqual(pendingItemIds);
 
         const rowSizes = [...own, ...org, ...received].map(serializedBytes);
         const largestRow = Math.max(...rowSizes);
@@ -451,4 +480,55 @@ describe.skipIf(!url)("dashboard metadata payload", () => {
         });
         expect(serializedBytes(refreshed)).toBeLessThanOrEqual(150 * 1024);
     }, 30_000);
+
+    it("keeps the owner's pending Learn review on both copies of a shared recording", async () => {
+        const { recordings, organizationLibrary } = await renderPage();
+        const ownId = recordingId(0);
+        expect(recordings.find(({ id }) => id === ownId)).toMatchObject({
+            needsReview: true,
+        });
+        expect(
+            organizationLibrary?.recordings.find(({ id }) => id === ownId),
+        ).toMatchObject({ needsReview: true, isOwn: true });
+        const colleagueRow = organizationLibrary?.recordings.find(
+            ({ id }) => id === recordingId(90),
+        );
+        expect(colleagueRow).toMatchObject({ isOwn: false });
+        expect(colleagueRow).not.toHaveProperty("needsReview");
+    });
+
+    it("changes the search fingerprint when only the transcript reap marker changes", async () => {
+        const itemId = recordingId(1);
+        const row = async () =>
+            (await renderPage()).recordings.find(({ id }) => id === itemId);
+        const search = () =>
+            searchItems({
+                viewerUserId: "viewer",
+                view: ["private"],
+                query: "obsah pracovního",
+                scopes: ["content"],
+                itemIds: [itemId],
+            });
+        const before = await row();
+        expect(before).toMatchObject({
+            hasTranscript: true,
+            searchContentVersion: expect.any(String),
+        });
+        expect((await search()).hits).toMatchObject([{ id: itemId }]);
+        await database.db
+            .update(chatterItems)
+            .set({ contentReapedAt: at })
+            .where(eq(chatterItems.id, itemId));
+        expect((await search()).hits).toEqual([]);
+        const after = await row();
+        expect(after).toMatchObject({
+            filename: before?.filename,
+            hasTranscript: false,
+            transcriptReapedAt: at.toISOString(),
+            searchContentVersion: expect.any(String),
+        });
+        expect(after?.searchContentVersion).not.toBe(
+            before?.searchContentVersion,
+        );
+    });
 });
