@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { useExtracted } from "next-intl";
+import { useExtracted, useNow } from "next-intl";
 import { getExtracted } from "next-intl/server";
 import { RIFFADO_REPO_URL } from "@/components/landing/github-stars-pill";
 import { LandingNav } from "@/components/landing/landing-nav";
@@ -143,10 +143,7 @@ function formatReleaseDate(iso: string): string {
  * island. Returns null if the parse fails or the date is in the
  * future, so callers can choose to render nothing in those cases.
  */
-function formatRelativeTime(
-    iso: string,
-    now: Date = new Date(),
-): string | null {
+function formatRelativeTime(iso: string, now: Date): string | null {
     const [yearStr, monthStr, dayStr] = iso.split("-");
     const year = Number(yearStr);
     const month = Number(monthStr) - 1;
@@ -177,7 +174,7 @@ function ReleaseSection({ release }: { release: PublicChangelogRelease }) {
     // The `version` field on the data stays for maintainer cross-reference
     // with CHANGELOG.md but is not rendered.
     const anchor = release.date;
-    const relative = formatRelativeTime(release.date);
+    const relative = formatRelativeTime(release.date, useNow());
     return (
         <section id={anchor} aria-labelledby={`${anchor}-heading`}>
             <header className="mb-6 pb-3 border-b border-border/40 flex flex-wrap items-baseline gap-x-3 gap-y-1">

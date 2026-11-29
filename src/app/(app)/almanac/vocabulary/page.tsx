@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getExtracted } from "next-intl/server";
+import { getExtracted, getLocale } from "next-intl/server";
 import { VocabularyList } from "@/components/people/vocabulary-list";
 import { requireAuth } from "@/lib/auth-server";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
@@ -35,6 +35,7 @@ export default async function VocabularyPage({
         vocabularyVisibleTo(userId),
     ]);
     const ownLayer = organization ? "org" : "private";
+    const collator = new Intl.Collator(await getLocale());
     const targets = [...vocabulary.entityTypes, ...vocabulary.relationTypes]
         .filter((type) => type.layer === "core" || type.layer === ownLayer)
         // Entities never become people.
@@ -48,7 +49,7 @@ export default async function VocabularyPage({
                     : labels.relation(type.key, type.label),
             core: type.layer === "core",
         }))
-        .sort((a, b) => a.label.localeCompare(b.label));
+        .sort((a, b) => collator.compare(a.label, b.label));
     const entityTypeLabels = Object.fromEntries(
         vocabulary.entityTypes.map((type) => [
             type.key,

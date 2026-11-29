@@ -401,6 +401,58 @@ pozdějšímu zařazení. Dokončené nahrávky jsou součástí běžných arch
 Obnovení nedokončeného přenosu po obnově serveru vyžaduje původní databázi
 a šifrovací klíč serveru.
 
+### Místnosti agend rekordéru
+
+`GET /api/v1/recorder/config` vrací `features.agendaRoomIds: 1` vedle
+`features.agendaRooms: 1`. Nový příznak označuje podporu volitelného
+kanonického parametru `room` v těchto požadavcích.
+
+| Požadavek | Kam uvést `room` |
+| --- | --- |
+| `GET /api/v1/recorder/agendas/match` | Parametr dotazu vedle `at` |
+| `POST /api/v1/recorder/agendas/presence` | Tělo JSON vedle volitelného `agendaId` |
+| `DELETE /api/v1/recorder/agendas/presence` | Tělo JSON |
+| `POST /api/v1/recording-sessions` a `POST /api/v1/recording-sessions/sealed` | Tělo JSON |
+
+Použijte formát `<platforma>:<id>`, například `zoom:01234567890`. Podporované
+předpony jsou `meet`, `zoom`, `teams`, `webex`, `slack`, `whereby` a `jitsi`.
+Formát je stejný jako u oznámení o probíhajícím nahrávání níže. Původní
+`meetCode`, například `abc-defg-hij`, dál funguje a používá stejný klíč jako
+`meet:abc-defg-hij`. Pokud odešlete obě pole, musí označovat stejnou místnost
+Meet. Neplatné `room` nebo neshoda polí vrátí `400 INVALID_INPUT`.
+Úspěšná odpověď na dotaz s parametrem `room` obsahuje
+`"matchedBy": "room"` a v poli `room` vrací identifikátor z dotazu.
+Před použitím výsledku ověřte obě pole. Dokud server místnost události
+v Kalendáři neurčí, například když je Kalendář Google odpojený, zastupuje ji
+původní kód Meetu z události. Dotaz na tuto místnost Meet je přesná shoda
+a událost bez kódu Meetu odpovídá v každé místnosti podle času.
+Pokud server přesnou shodu nenajde, může vrátit agendy podle času.
+
+Odpovědi na dotazy na shodu i konfiguraci obsahují hlavičku
+`Cache-Control: no-store`. Pokud potvrzení chybí nebo uvádí jinou místnost,
+rozšíření odpověď zahodí, ihned zopakuje dotaz v původním formátu a obnoví
+konfiguraci. Původní formát platí pro dané spárování. Při prvním dotazu
+na shodu po pěti minutách rozšíření znovu zkusí kanonický formát.
+
+Hlášení přítomnosti vyžaduje identifikátor místnosti. Aktivní členové
+Organizace ve vlastním nasazení mohou najít vazby ostatních aktivních členů
+na místnosti a dostávat pozvánky z místností. Ostatní uživatelé mohou vyhledat
+vlastní vazby. U obou metod `/api/v1/recorder/agendas/{id}/people` přidejte
+`?roomIds=1`, pokud server oznamuje podporu kanonických identifikátorů.
+Bez tohoto parametru se lidé hledají podle původního kódu Meetu z události Kalendáře.
+
+Pro vyhledávání shod s parametrem `room` platí limit 120 požadavků za minutu
+na účet napříč klíči rekordéru a 1 200 za minutu na známou IP adresu klienta.
+Pro hlášení přítomnosti s polem `room` je limit 64 požadavků za minutu na účet
+a 640 za minutu na známou IP adresu. Metody POST a DELETE čerpají stejný limit.
+Tyto limity platí navíc k obecným limitům API. Požadavky s původním `meetCode`
+nebo bez identifikátoru místnosti podléhají jen obecným limitům API.
+Při odpovědi `429 RATE_LIMITED` vyčkejte po dobu
+uvedenou v hlavičce `Retry-After`. Kanonický
+identifikátor se posílá v parametru dotazu a může zůstat v šifrovaném snímku
+události Kalendáře. Klíče místností v relacích nahrávání a údajích o
+přítomnosti používají otisk s tajným klíčem.
+
 ### Kdo právě nahrává v místnosti
 
 `features.roomRecorders: 1` je k dispozici ve vlastním nasazení v režimu

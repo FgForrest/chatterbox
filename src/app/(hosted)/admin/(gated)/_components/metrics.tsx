@@ -1,3 +1,4 @@
+import { useNow } from "next-intl";
 import { cn } from "@/lib/utils";
 
 export function MetricCard({
@@ -173,10 +174,10 @@ export function formatDate(
     });
 }
 
-export function formatRelative(d: Date | null | undefined): string {
+export function formatRelative(d: Date | null | undefined, now: Date): string {
     const date = toValidDate(d);
     if (!date) return "never";
-    const diffMs = Date.now() - date.getTime();
+    const diffMs = now.getTime() - date.getTime();
     const sec = Math.floor(diffMs / 1000);
     if (sec < 60) return `${sec}s ago`;
     const min = Math.floor(sec / 60);
@@ -187,4 +188,8 @@ export function formatRelative(d: Date | null | undefined): string {
     if (day < 30) return `${day}d ago`;
     const mo = Math.floor(day / 30);
     return `${mo}mo ago`;
+}
+
+export function RelativeDate({ value }: { value: Date | null | undefined }) {
+    return formatRelative(value, useNow());
 }

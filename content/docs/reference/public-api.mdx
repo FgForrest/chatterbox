@@ -377,6 +377,54 @@ for filing later. Finalized recordings appear in archives as usual. Resuming
 an unfinished upload after a restore requires the original database and
 encryption secret.
 
+### Recorder agenda rooms
+
+`GET /api/v1/recorder/config` advertises `features.agendaRoomIds: 1` alongside
+`features.agendaRooms: 1`. The new flag enables the optional canonical `room`
+parameter in these requests.
+
+| Request | Where to send `room` |
+| --- | --- |
+| `GET /api/v1/recorder/agendas/match` | Query parameter alongside `at` |
+| `POST /api/v1/recorder/agendas/presence` | JSON body alongside the optional `agendaId` |
+| `DELETE /api/v1/recorder/agendas/presence` | JSON body |
+| `POST /api/v1/recording-sessions` and `POST /api/v1/recording-sessions/sealed` | JSON body |
+
+Use `<platform>:<id>`, for example `zoom:01234567890`. The supported prefixes
+are `meet`, `zoom`, `teams`, `webex`, `slack`, `whereby`, and `jitsi`.
+The format is the same as for live room recorders below. A legacy `meetCode`
+such as `abc-defg-hij` continues to work and uses the same room key as
+`meet:abc-defg-hij`. If you send both fields, they must identify the same
+Meet room. An invalid `room` or conflicting fields return `400 INVALID_INPUT`.
+Successful match responses for requests with `room` include
+`"matchedBy": "room"` and echo the requested identifier in `room`. Verify both
+fields before using the result. Until the server classifies a Calendar event's
+room, for example while Google Calendar is disconnected, the event's legacy Meet
+code stands for its room. A request for that Meet room is an exact match, and
+an event without a Meet code matches any room by time. With no exact match, the
+server can return timed agendas.
+
+Match and config responses carry `Cache-Control: no-store`. If the acknowledgement
+is missing or names a different room, the extension discards the response, retries
+immediately using the legacy format, and refreshes config. It keeps the fallback
+for that pairing and probes canonical support on the next room match after five minutes.
+
+Presence requires a room identifier. Active members of a self-hosted Organization
+can discover other active members' room bindings and receive room invitations.
+Other callers can match their own room bindings. For both methods of
+`/api/v1/recorder/agendas/{id}/people`, send `?roomIds=1` when the server
+advertises canonical support. Requests without it use the Calendar event's legacy
+Meet code for the people lookup.
+
+Match requests with `room` allow 120 requests per minute per account across
+recorder keys and 1,200 per minute per known client IP. Presence requests with
+`room` allow 64 per minute per account and 640 per minute per known client IP,
+shared across POST and DELETE. These limits come on top of the general API
+limits. Requests with a legacy `meetCode` or without a room identifier use only
+the general API limits. On `429 RATE_LIMITED`, wait for the duration in `Retry-After`. The canonical
+identifier is sent in the match query and can be retained in encrypted Calendar
+snapshots. Session and presence room keys use a keyed hash.
+
 ### Live room recorders
 
 `features.roomRecorders: 1` is available in self-hosted Organization mode.

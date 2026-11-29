@@ -189,11 +189,13 @@ beside the meeting. This needs extension 0.9.0 or later and a server with
 agendas; on an older server the extension says that agendas will appear after
 the server is updated.
 
-- **Matching.** A Google Meet tab matches the agenda of its Calendar event by
-  the room code; other platforms match by time. The extension sends only the
-  room code and the time, never page content or the tab address. It offers
-  agendas that are running or start within fifteen minutes; several matches
-  offer a choice.
+- **Matching.** Extension 0.10.0 and a supporting server match a meeting tab
+  to its Calendar agenda by room on all supported platforms. A Calendar event
+  with no recognizable room or with several different rooms can match by time.
+  The extension sends the room identifier and time to your paired server.
+  Timed matches include agendas that are running or start within fifteen minutes.
+  Several matches offer a choice. Earlier servers match by room on Meet and
+  by time on the other platforms.
 - **Side panel.** On a tab with a matching agenda, the toolbar icon opens the
   agenda in the browser's side panel, together with the recording controls;
   a second click closes it. Recording starts from the panel's consent button,
@@ -244,9 +246,9 @@ mail or a typed URL still match by room code.
 show a participant notice only when you or the server operator supplied custom text. The consent
 button and the notice in Options remain.
 
-### Room agendas and sharing from the panel (0.9.9)
+### Room agendas and sharing from the panel
 
-On supporting servers, Google Meet also finds agendas chosen in the same room by an
+On supporting servers, the recorder also finds agendas chosen in the same room by an
 open panel or a live recording, even when they were chosen manually and have no
 Calendar event. You see only agendas you may read. A line below the time names the
 colleague who chose the agenda while recording the meeting. If several matches open the
@@ -258,9 +260,7 @@ Its title, owner and list of agenda recorders are hidden. You can record without
 The owner sees eligible people from the same Chatterbox server who have the panel open
 in that meeting and cannot see the agenda, only when the agenda is tied to that meeting's
 own Google Calendar event. The Calendar link read through the owner's connected Google
-account is the relationship the server trusts. A recording session, panel presence or another
-caller-declared room code does not qualify. Without that event and its Meet room, the list is
-empty and no share card appears. An open meeting tab alone does not count.
+account must identify a single supported room.
 Only the owner sees this card, before or during recording. **Share** invites one person;
 **Share with all (n)** appears for several people. A sent invitation shows its pending
 state until the person accepts, then that row disappears.
@@ -273,11 +273,11 @@ and opens it for co-editing. If you already see the agenda through an accepted f
 share, the web's optional extra filing rule still applies. Sharing does not grant access
 to the recording or to private task evidence.
 
-The open panel reports the Meet room and selected agenda once a minute. The server
-stores a keyed hash of the room code. Closing the panel or leaving Meet stops updates;
-presence may remain visible until it expires within about three minutes of the last update.
-Stale rows are removed by hourly housekeeping. Person sharing needs a self-hosted server with an Organization. Older
-servers keep existing matching and show no new room sharing controls.
+The open panel reports the room and any explicitly selected agenda once a minute.
+The server stores a keyed hash of the room identifier. Closing the panel or leaving
+the meeting stops updates. Presence expires within about three minutes of the last update.
+Hourly housekeeping removes stale rows. Person sharing needs a self-hosted server with an Organization. Older servers with
+room support offer these features for Meet.
 
 ## Microphone
 

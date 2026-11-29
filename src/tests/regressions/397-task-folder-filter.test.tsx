@@ -4,16 +4,32 @@ import {
     act,
     cleanup,
     fireEvent,
+    type RenderHookOptions,
     render,
-    renderHook,
+    renderHook as renderHookWithOptions,
     screen,
     waitFor,
 } from "@testing-library/react";
+import { IntlProvider } from "use-intl/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskList } from "@/components/tasks/task-list";
 import { useTaskListData } from "@/hooks/use-task-list-data";
 import type { TaskListItem, TaskTab } from "@/lib/tasks/tasks";
 import type { RecordingFolder } from "@/types/folder";
+
+function renderHook<Result, Props>(
+    callback: (props: Props) => Result,
+    options?: RenderHookOptions<Props>,
+) {
+    return renderHookWithOptions(callback, {
+        wrapper: ({ children }) => (
+            <IntlProvider locale="en" timeZone="UTC">
+                {children}
+            </IntlProvider>
+        ),
+        ...options,
+    });
+}
 
 const { navigation, translate } = vi.hoisted(() => ({
     navigation: { params: new URLSearchParams(), replace: vi.fn() },

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiHandler } from "@/lib/errors";
-import { recorderRoomKey } from "@/lib/meetings/room-key";
+import { recorderRoomKeyFor } from "@/lib/meetings/room-key";
 import { readProcessing } from "@/lib/pipeline/state";
 import {
     MAX_CHUNK_BYTES,
@@ -35,7 +35,7 @@ export const POST = apiHandler(async (request: Request) => {
             ? { ...raw, agendaId: raw.liveAgendaId }
             : raw,
     );
-    const roomKey = recorderRoomKey(input.meetCode);
+    const roomKey = recorderRoomKeyFor(input.room);
     if (roomKey) input.metadata.roomKey = roomKey;
 
     const { session, replayed } = await createSealedRecordingSession(

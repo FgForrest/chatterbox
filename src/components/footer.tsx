@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useExtracted, useLocale } from "next-intl";
+import { useExtracted, useFormatter, useLocale, useNow } from "next-intl";
 import { Suspense } from "react";
 import { Github } from "@/components/icons/icons";
 import { WaveformLogo } from "@/components/icons/waveform-logo";
@@ -26,7 +26,7 @@ export function Footer() {
     const i18n = useExtracted();
     const locale = useLocale();
     const name = deploymentProductName(locale);
-    const currentYear = new Date().getFullYear();
+    const currentYear = useFormatter().dateTime(useNow(), { year: "numeric" });
 
     return (
         <footer className="border-t border-border/40 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">

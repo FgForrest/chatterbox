@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useExtracted, useLocale } from "next-intl";
+import { useExtracted, useFormatter, useLocale, useNow } from "next-intl";
 import { BrandWordmark } from "@/components/icons/brand-wordmark";
 import { Github, X } from "@/components/icons/icons";
 import { NewsletterForm } from "@/components/marketing/newsletter-form";
@@ -56,7 +56,7 @@ export function LandingFooter() {
     const i18n = useExtracted();
     const locale = useLocale();
     const name = deploymentProductName(locale);
-    const currentYear = new Date().getFullYear();
+    const currentYear = useFormatter().dateTime(useNow(), { year: "numeric" });
     const columns: FooterColumn[] = [
         {
             title: i18n("Product"),

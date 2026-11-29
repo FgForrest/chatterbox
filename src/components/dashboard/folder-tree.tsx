@@ -16,7 +16,7 @@ import {
     Users,
     X,
 } from "lucide-react";
-import { useExtracted } from "next-intl";
+import { useExtracted, useLocale } from "next-intl";
 import { type DragEvent, useEffect, useMemo, useState } from "react";
 import { FolderAccessRequest } from "@/components/sharing/folder-access-request";
 import { FolderRestrictionContactsDialog } from "@/components/sharing/folder-restriction-contacts-dialog";
@@ -61,6 +61,7 @@ import {
     matchFolderEntries,
     visibleFolderLevel,
 } from "@/lib/folders/navigation";
+import { compareFolders } from "@/lib/folders/order";
 import { canCreateSubfolder } from "@/lib/folders/permissions";
 import { cn } from "@/lib/utils";
 import type {
@@ -125,6 +126,7 @@ export function FolderTree({
     onCollapse,
 }: FolderTreeProps) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const sharingEnabled = usePersonSharing();
     const { writable } = useRestrictedFolders();
     const [restrictedDialog, setRestrictedDialog] = useState<{
@@ -150,8 +152,14 @@ export function FolderTree({
     const data = useMemo(
         () =>
             navigation ??
-            libraryNavigation(folders, assignments, recordings, folderLabel),
-        [navigation, folders, assignments, recordings, folderLabel],
+            libraryNavigation(
+                folders,
+                assignments,
+                recordings,
+                folderLabel,
+                locale,
+            ),
+        [navigation, folders, assignments, recordings, folderLabel, locale],
     );
     const activity = data.activity;
     const countByFolder = data.counts;
@@ -189,19 +197,16 @@ export function FolderTree({
             children.push(folder);
             result.set(folder.parentId, children);
         }
+        const collator = new Intl.Collator(locale);
         for (const children of result.values()) {
             children.sort((left, right) => {
                 const rootOrder = { private: 0, public: 1, custom: 2 };
                 const kindDiff = rootOrder[left.kind] - rootOrder[right.kind];
-                return (
-                    kindDiff ||
-                    left.sortOrder - right.sortOrder ||
-                    left.name.localeCompare(right.name)
-                );
+                return kindDiff || compareFolders(left, right, collator);
             });
         }
         return result;
-    }, [folders]);
+    }, [folders, locale]);
 
     useEffect(() => {
         if (preferences.expanded) setExpanded(new Set(preferences.expanded));
@@ -779,6 +784,7 @@ export function FolderTree({
             currentPath,
             8,
             !!query.trim() || allLevels.has(parentId),
+            locale,
         );
         return (
             <>

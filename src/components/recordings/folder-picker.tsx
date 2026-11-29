@@ -2,6 +2,7 @@
 
 import { useExtracted } from "next-intl";
 import { type ReactNode, type RefObject, useId, useMemo } from "react";
+import { useLocale } from "use-intl/react";
 import { NewFolderForm } from "@/components/pipeline/new-folder-form";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
 import { useFolderLabel } from "@/hooks/use-folder-label";
@@ -47,6 +48,7 @@ export function FolderPicker({
     closeOnSelect?: boolean;
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const label = useFolderLabel();
     const id = useId();
     const { rememberFolder } = useLibraryPreferences();
@@ -61,8 +63,9 @@ export function FolderPicker({
                 ),
                 "",
                 label,
+                locale,
             ),
-        [folders, organizationOnly, scope, label],
+        [folders, organizationOnly, scope, label, locale],
     );
     const parents = entries.filter(({ folder }) =>
         canCreateSubfolder(folder, canCurate),

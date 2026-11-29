@@ -6,11 +6,14 @@ import { getSettings } from "./settings.js";
 import { formatMeetingTime } from "./meeting-time.js";
 import { claimMeetingNotification } from "./meeting-notifications.js";
 import { meetCode } from "./meet-code.js";
+import { meetingRoom } from "./meeting-room.js";
 
 export const AGENDA_ALARM_PREFIX = "agenda:";
 export const AGENDA_CACHE_KEY = "recorderAgendas";
 export const AGENDA_PANEL_KEY = "recorderAgendaPanel";
 export const AGENDA_SELECTION_KEY = "recorderAgendaSelection";
+/** Error code of a canonical match the server did not acknowledge; the worker then falls back to the legacy format for that pairing. */
+export const ROOM_MATCH_UNACKNOWLEDGED = "room-match-unacknowledged";
 
 /** Storage context for a tab or the fallback window. */
 export function agendaPanelKey(tabId) {
@@ -20,11 +23,46 @@ export function agendaPanelKey(tabId) {
 /** Whether the paired server explicitly supports recorder agendas. */
 export function supportsAgendas(settings) {
     return Boolean(
-        settings.dataUseAcknowledgedAt &&
+        settings?.dataUseAcknowledgedAt &&
             settings.hasApiKey &&
             settings.serverUrl &&
             settings.serverDefaults?.agendas === true,
     );
+}
+
+/** Room features are opt-in for each paired server. */
+export function supportsAgendaRooms(settings) {
+    return supportsAgendas(settings) && settings.serverDefaults?.agendaRooms === 1;
+}
+
+/** Canonical rooms require their own capability alongside the legacy room feature. */
+export function supportsAgendaRoomIds(settings) {
+    return supportsAgendaRooms(settings) && settings.serverDefaults.agendaRoomIds === 1 &&
+        settings.serverDefaults.agendaRoomProbeAt == null;
+}
+
+/** The meeting identity used by the agenda panel and the worker. */
+export function agendaRoom(settings, url) {
+    return supportsAgendaRoomIds(settings) ? meetingRoom(url) : meetCode(url);
+}
+
+/** Whether this tab can match a room or recover canonical matching after a rollback. */
+export function canMatchAgendaRoom(settings, url) {
+    return supportsAgendaRooms(settings) && Boolean(
+        agendaRoom(settings, url) || (settings.serverDefaults.agendaRoomProbeAt != null && meetingRoom(url)),
+    );
+}
+
+function agendaMatchFormat(settings) {
+    if (supportsAgendaRoomIds(settings)) return "room";
+    if (supportsAgendaRooms(settings)) return "meetCode";
+    if (supportsAgendas(settings)) return "time";
+    return null;
+}
+
+/** The pairing and negotiated format of an agenda match. */
+export function agendaMatchScope(settings) {
+    return JSON.stringify([settings?.serverUrl, settings?.connectionId, agendaMatchFormat(settings)]);
 }
 
 function supportsAgendaPath(settings, path) {
@@ -87,21 +125,29 @@ export function saveAgendaEdit(id, path, body) {
         Number.isSafeInteger(result.version) } : undefined);
 }
 
-/** Call an agenda route only after capability detection. */
-export async function agendaRequest(path = "", init = {}, options) {
-    const settings = await getSettings();
-    if (!supportsAgendaPath(settings, path)) throw new Error(t("agendaUnsupported"));
+/**
+ * Call an agenda route only after capability detection. `expectedRoomSettings` pins the call to
+ * that pairing and match scope: the answer rejects with `agendaUnsupported` when either differs
+ * once it arrives. People lookups add `?roomIds=1` on canonical-room servers.
+ */
+export async function agendaRequest(path = "", init = {}, options, expectedRoomSettings) {
+    const settings = expectedRoomSettings ?? await getSettings();
+    const supported = (value) => supportsAgendaPath(value, path) &&
+        (!expectedRoomSettings || agendaMatchScope(value) === agendaMatchScope(expectedRoomSettings));
+    if (!supported(settings)) throw new Error(t("agendaUnsupported"));
+    const peoplePath = /^\/[^/]+\/people$/.test(path) && supportsAgendaRoomIds(settings)
+        ? `${path}?roomIds=1` : path;
     const response = await pairingRequest(
-        `/api/v1/recorder/agendas${path}`,
+        `/api/v1/recorder/agendas${peoplePath}`,
         init,
-        (value) => supportsAgendaPath(value, path),
+        supported,
         settings,
         { validate: agendaResponseValidator(path), ...options },
     );
     const body = await response.json();
     const current = await getSettings();
     if (
-        !supportsAgendaPath(current, path) ||
+        !supported(current) ||
         current.serverUrl !== settings.serverUrl ||
         current.connectionId !== settings.connectionId
     )
@@ -122,26 +168,30 @@ export function currentAgendas(rows, now = Date.now()) {
     });
 }
 
-/** Match server-side, sending only a Meet room code, never a tab URL. */
+/** Match server-side using the paired server's room format. */
 export async function matchAgendas(tabUrl, now = Date.now(), init = {}) {
     return (await matchAgendaRoom(tabUrl, now, init)).data;
 }
 
-/** Additive room metadata is consumed only when this server advertised support. */
-export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, options) {
-    const settings = await getSettings();
+/**
+ * Additive room metadata is consumed only when this server advertised support. `expectedSettings`
+ * pins the match to that pairing and scope. A canonical request whose answer lacks
+ * `matchedBy: "room"` or echoes another `room` rejects with `code: ROOM_MATCH_UNACKNOWLEDGED`.
+ */
+export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, { probeCanonical = false, ...options } = {}, expectedSettings) {
+    const settings = expectedSettings ?? await getSettings();
     if (!supportsAgendas(settings)) return { data: [], restricted: false, invitations: [] };
     const query = new URLSearchParams({ at: new Date(now).toISOString() });
-    if (tabUrl) {
-        const url = new URL(tabUrl);
-        if (url.hostname === "meet.google.com") {
-            const code = meetCode(url);
-            if (!code) return { data: [], restricted: false, invitations: [] };
-            query.set("meetCode", code.toLowerCase());
-        }
-    }
-    const body = await agendaRequest(`/match?${query}`, init, options);
-    const rooms = settings.serverDefaults?.agendaRooms === 1 && Boolean(tabUrl && meetCode(tabUrl));
+    const url = tabUrl ? new URL(tabUrl) : null;
+    const useCanonical = probeCanonical || supportsAgendaRoomIds(settings);
+    const identity = url ? (useCanonical ? meetingRoom(url) : meetCode(url)) : null;
+    const canonical = useCanonical && Boolean(identity);
+    if (identity) query.set(canonical ? "room" : "meetCode", identity);
+    else if (url?.hostname === "meet.google.com") return { data: [], restricted: false, invitations: [] };
+    const body = await agendaRequest(`/match?${query}`, { ...init, cache: "no-store" }, options, settings);
+    if (canonical && (body.matchedBy !== "room" || body.room !== identity))
+        throw Object.assign(new Error(t("agendaFailed")), { code: ROOM_MATCH_UNACKNOWLEDGED });
+    const rooms = supportsAgendaRooms(settings) && Boolean(identity);
     const data = body.data;
     return {
         data: rooms ? data.filter(row => row.roomBound === true || currentAgendas([row], now).length) : currentAgendas(data, now),
@@ -151,15 +201,15 @@ export async function matchAgendaRoom(tabUrl, now = Date.now(), init = {}, optio
 }
 
 /** Offer nearby manual choices alongside every current automatic time match. */
-export async function agendaChoices(now = Date.now(), agendaIds = [], { onError = () => {} } = {}) {
-    if (!supportsAgendas(await getSettings())) return [];
+export async function agendaChoices(now = Date.now(), agendaIds = [], { onError = () => {}, roomMatches, settings } = {}) {
+    if (!supportsAgendas(settings ?? await getSettings())) return [];
     const query = new URLSearchParams({
         from: new Date(now - 86400000).toISOString(),
         to: new Date(now + 86400000).toISOString(),
     });
     const [matched, listed] = await Promise.allSettled([
-        matchAgendas(undefined, now),
-        agendaRequest(`?${query}`),
+        roomMatches ?? matchAgendaRoom(undefined, now, {}, undefined, settings).then(({ data }) => data),
+        agendaRequest(`?${query}`, {}, undefined, settings),
     ]);
     if (matched.status === "rejected" && listed.status === "rejected")
         throw matched.reason;
@@ -341,10 +391,17 @@ export async function remindAgenda(id) {
     });
 }
 
-/** Open from the original user gesture; use the same page in a window on refusal. */
+function panelSelection(context, agendaIds) {
+    return context.selection ?? { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId };
+}
+
+/**
+ * Open from the original user gesture; use the same page in a window on refusal. A
+ * `context.selection` is stored as the panel context in place of one derived from `agendaIds`.
+ */
 export function openAgendaPanel(context = {}, agendaIds = []) {
     const key = agendaPanelKey(context.tabId);
-    const panelContext = { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId };
+    const panelContext = panelSelection(context, agendaIds);
     let opened;
     let enabled;
     try {
@@ -378,9 +435,9 @@ export function openAgendaPanel(context = {}, agendaIds = []) {
         });
 }
 
-/** Show the agenda in a separate window after Chrome refuses a side panel. */
+/** Show the agenda in a separate window after Chrome refuses a side panel, storing `context.selection` as given. */
 export async function openAgendaWindow(context = {}, agendaIds = [], key = agendaPanelKey()) {
-    await chrome.storage.session.set({ [key]: { agendaIds, choose: agendaIds.length !== 1, tabId: context.matchTabId ?? context.tabId } });
+    await chrome.storage.session.set({ [key]: panelSelection(context, agendaIds) });
     const anchor = await chrome.windows
         .getLastFocused({ windowTypes: ["normal"] })
         .catch(() => null);

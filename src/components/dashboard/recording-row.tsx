@@ -58,6 +58,7 @@ export function RecordingRow({
     isCompact,
     rowPadding,
     dateTimeFormat,
+    now,
     onSelect,
     onDelete,
     shared = false,
@@ -80,6 +81,7 @@ export function RecordingRow({
     isCompact: boolean;
     rowPadding: string;
     dateTimeFormat: DateTimeFormat;
+    now?: Date;
     onSelect: (recording: Recording) => void;
     onDelete: (recording: Recording) => Promise<void>;
     shared?: boolean;
@@ -104,7 +106,7 @@ export function RecordingRow({
 }) {
     const i18n = useExtracted();
     const locale = useLocale();
-    const formatDateTime = useDateTimeFormatter();
+    const formatDateTime = useDateTimeFormatter(now);
     const confirm = useConfirm();
     const personSharing = usePersonSharing();
     const refresh = usePersonSharingRefresh();

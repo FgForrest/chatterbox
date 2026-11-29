@@ -4,6 +4,16 @@ export type AppLocale = (typeof locales)[number];
 
 export const defaultLocale: AppLocale = "en";
 
+/** Resolve the UI locale from the saved preference and request header. */
+export function resolveLocale(
+    preference: string | null | undefined,
+    acceptLanguage: string | null,
+): AppLocale {
+    return (
+        normalizeLocale(preference) ?? localeFromAcceptLanguage(acceptLanguage)
+    );
+}
+
 export function isSupportedLocale(value: unknown): value is AppLocale {
     return typeof value === "string" && locales.includes(value as AppLocale);
 }

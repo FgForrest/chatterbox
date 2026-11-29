@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useExtracted, useFormatter } from "next-intl";
 import { useId, useMemo, useState } from "react";
+import { useLocale } from "use-intl/react";
 import {
     type CreatedFolder,
     NewFolderForm,
@@ -65,6 +66,7 @@ export function ReceivedItemDialog({
 }) {
     const i18n = useExtracted();
     const format = useFormatter();
+    const locale = useLocale();
     const label = useFolderLabel();
     const { rememberFolder } = useLibraryPreferences();
     const id = useId();
@@ -92,8 +94,9 @@ export function ReceivedItemDialog({
                 ),
                 "",
                 label,
+                locale,
             ),
-        [folders, created, label],
+        [folders, created, label, locale],
     );
     const paths = item.visibleInFolders;
     const names = paths.map((folder) => folder.name).join(", ");

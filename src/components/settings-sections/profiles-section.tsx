@@ -11,7 +11,7 @@ import {
     User,
     Users,
 } from "lucide-react";
-import { useExtracted, useLocale } from "next-intl";
+import { useExtracted, useFormatter } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/confirm-dialog";
@@ -142,7 +142,7 @@ function errorMessage(body: unknown, fallback: string): string {
 
 export function ProfilesSection() {
     const i18n = useExtracted();
-    const locale = useLocale();
+    const format = useFormatter();
     const confirm = useConfirm();
     const [search, setSearch] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -774,10 +774,10 @@ export function ProfilesSection() {
                                                                                 {i18n(
                                                                                     "Archived {date}",
                                                                                     {
-                                                                                        date: new Date(
-                                                                                            profile.archivedAt,
-                                                                                        ).toLocaleDateString(
-                                                                                            locale,
+                                                                                        date: format.dateTime(
+                                                                                            new Date(
+                                                                                                profile.archivedAt,
+                                                                                            ),
                                                                                             {
                                                                                                 dateStyle:
                                                                                                     "medium",

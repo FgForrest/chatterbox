@@ -170,7 +170,7 @@ export async function storePairing({
     if (!(await hasHostAccess(originOf(serverUrl))))
         throw new Error(t("serverAccessDenied"));
     const cleanUrl = String(serverUrl).replace(/\/+$/, "");
-    const previousDefaults = await withPairingBinding(async () => {
+    const { previousDefaults, expectedPairing } = await withPairingBinding(async () => {
         const pending = (await listPendingCaptures()).filter(({ meta }) =>
             !meta?.pairing?.accountId || !meta.stoppedAt ||
             (meta.protocol !== 2 && meta.createOutcome === "unknown"));
@@ -205,14 +205,17 @@ export async function storePairing({
             await storeToken(String(apiKey));
         }
         await chrome.storage.local.set({ [STORAGE_KEYS.serverUrl]: cleanUrl });
-        return originOf(current.serverUrl) === originOf(cleanUrl) ? current.serverDefaults : null;
+        return {
+            previousDefaults: originOf(current.serverUrl) === originOf(cleanUrl) ? current.serverDefaults : null,
+            expectedPairing: await getSettings(),
+        };
     });
     await unregisterPairingScripts();
-    await refreshServerConfig({ previousDefaults }).catch((error) =>
+    await refreshServerConfig({ previousDefaults, expectedPairing }).catch((error) =>
         console.warn("[recorder] config fetch after pairing failed:", error),
     );
     await confirmPairing(
-        { serverUrl: cleanUrl, connectionId: (await getSettings()).connectionId, apiKey: String(apiKey) },
+        { serverUrl: cleanUrl, connectionId: expectedPairing.connectionId, apiKey: String(apiKey) },
         await getInstallationId(),
     ).catch((error) =>
         console.warn(
@@ -226,22 +229,36 @@ export async function storePairing({
  * Fetch `/api/v1/recorder/config` and store it as `serverDefaults`.
  * @returns {Promise<boolean>} whether a config was stored
  */
-export async function refreshServerConfig({ previousDefaults = null } = {}) {
-    const settings = await getSettings();
-    if (
-        !settings.dataUseAcknowledgedAt ||
-        !settings.serverUrl ||
-        !settings.hasApiKey
-    ) return false;
-    const auth = {
-        serverUrl: settings.serverUrl,
-        connectionId: settings.connectionId,
-        apiKey: await readToken(),
-    };
-    const config = await getRecorderConfig(auth, { observe: false }).catch(async (error) => {
-        await reportConnection(auth, error, { config: true });
-        throw error;
+export async function refreshServerConfig({ previousDefaults = null, expectedPairing = null } = {}) {
+    const snapshot = await withPairingBinding(async () => {
+        const settings = await getSettings();
+        if (
+            !settings.dataUseAcknowledgedAt ||
+            !settings.serverUrl ||
+            !settings.hasApiKey ||
+            (expectedPairing && !sameConnection(expectedPairing, settings))
+        ) return null;
+        const auth = {
+            serverUrl: settings.serverUrl,
+            connectionId: settings.connectionId,
+            apiKey: await readToken(),
+        };
+        if (!auth.apiKey) return null;
+        // Dispatch under the lock and release it before waiting for the response.
+        const pending = getRecorderConfig(auth, { observe: false }).then(
+            (config) => ({ config }),
+            (error) => ({ error }),
+        );
+        return { settings, auth, pending };
     });
+    if (!snapshot) return false;
+    const { settings, auth, pending } = snapshot;
+    const result = await pending;
+    if ("error" in result) {
+        await reportConnection(auth, result.error, { config: true });
+        throw result.error;
+    }
+    const { config } = result;
     const stored = await withPairingBinding(async () => {
         const latest = await getSettings();
         if (!latest.dataUseAcknowledgedAt || !sameConnection(settings, latest)) return false;
@@ -259,6 +276,10 @@ export async function refreshServerConfig({ previousDefaults = null } = {}) {
                 agendaText: config.features?.agendaText === 1 ? 1 : 0,
                 sessionAgenda: config.features?.sessionAgenda === true,
                 agendaRooms: config.features?.agendaRooms === 1 ? 1 : 0,
+                agendaRoomIds: config.features?.agendaRoomIds === 1 ? 1 : 0,
+                ...(latest.serverDefaults?.agendaRoomProbeAt == null ? {} : {
+                    agendaRoomProbeAt: latest.serverDefaults.agendaRoomProbeAt,
+                }),
                 roomRecorders: config.features?.roomRecorders === 1 ? 1 : 0,
                 encryptedRecordingProtocol: config.encrypted_recording_protocol,
                 ...offline,

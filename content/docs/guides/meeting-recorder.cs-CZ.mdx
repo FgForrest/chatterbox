@@ -196,11 +196,13 @@ Když v Klepně připravíte ke schůzce agendu (viz
 schůzky. Potřebuje k tomu verzi 0.9.0 nebo novější a server s podporou agend;
 u staršího serveru rozšíření oznámí, že se agendy objeví po jeho aktualizaci.
 
-- **Rozpoznání.** Karta Google Meet se spáruje s agendou své události
-  v Kalendáři podle kódu místnosti, ostatní platformy podle času. Rozšíření
-  posílá jen kód místnosti a čas, nikdy obsah stránky ani adresu karty. Nabízí
-  agendy, které právě probíhají nebo začínají do patnácti minut; při více
-  shodách nabídne výběr.
+- **Rozpoznání.** Rozšíření 0.10.0 s podporovaným serverem spáruje kartu schůzky
+  s agendou z Kalendáře podle místnosti na všech podporovaných platformách.
+  Událost bez rozpoznané místnosti nebo s více různými místnostmi se může
+  spárovat podle času. Rozšíření posílá propojenému serveru identifikátor
+  místnosti a čas. Při párování podle času nabízí agendy, které právě probíhají
+  nebo začínají do patnácti minut. Při více shodách nabídne výběr. Starší
+  servery párují podle místnosti u Meetu a podle času u ostatních platforem.
 - **Boční panel.** Na kartě s odpovídající agendou otevře ikona na liště agendu
   v bočním panelu prohlížeče spolu s ovládáním nahrávání; druhým kliknutím
   panel zavřete. Nahrávání spustíte tlačítkem souhlasu v panelu a klávesová
@@ -253,9 +255,9 @@ Volba **Připomínat schůzky** v **Možnostech** pošle ke každé schůzce nej
 a panel ukazují upozornění účastníkům pouze tehdy, když vlastní text nastavil provozovatel
 nebo vy. Tlačítko souhlasu i upozornění v Možnostech zůstávají.
 
-### Agendy v místnosti a sdílení z panelu (0.9.9)
+### Agendy v místnosti a sdílení z panelu
 
-Na podporovaném serveru Google Meet najde také agendy vybrané v téže místnosti
+Na podporovaném serveru rekordér najde také agendy vybrané v téže místnosti
 otevřeným panelem nebo probíhající nahrávkou, i když byly vybrány ručně a nemají
 událost v Kalendáři. Vidíte jen agendy, ke kterým máte přístup. Pod časem se objeví
 jméno kolegy, který agendu vybral a schůzku nahrává. Pokud více shod automaticky otevře
@@ -266,10 +268,9 @@ U soukromé agendy otevře ikona panel se stavem **Agenda s vámi není sdílen�
 Název, vlastník a seznam lidí nahrávajících tuto agendu zůstanou skryté. Můžete nahrávat bez agendy nebo
 vybrat vlastní. Vlastník vidí způsobilé lidi ze stejného serveru Klepny, kteří
 mají na téže schůzce otevřený panel a agendu nevidí, pouze pokud je agenda navázaná
-na vlastní událost této schůzky v Google Kalendáři. Server důvěřuje vazbě na Kalendář,
-kterou načítá přes připojený účet Google vlastníka agendy. Nahrávací relace, přítomnost
-v panelu ani jiný kód místnosti zadaný klientem nestačí. Bez této události a její místnosti
-Meet je seznam lidí prázdný a karta sdílení se neukáže. Samotná karta se schůzkou nestačí. Kartu sdílení vidí jen vlastník, před nahráváním i během něj.
+na vlastní událost této schůzky v Google Kalendáři. Událost načtená přes připojený
+účet vlastníka musí odkazovat na jedinou podporovanou místnost. Kartu sdílení
+vidí jen vlastník, před nahráváním i během něj.
 **Nasdílet** pozve jednoho člověka; pro více lidí se ukáže **Nasdílet všem (n)**.
 Po odeslání řádek ukazuje čekání na přijetí; po přijetí zmizí.
 
@@ -281,11 +282,11 @@ a otevře ji ke spoluúpravám. Pokud ji už vidíte přes přijaté sdílení s
 platí stejné pravidlo volitelného dalšího zařazení jako na webu. Sdílení agendy
 neuděluje přístup k nahrávce ani k soukromým podkladům úkolů.
 
-Otevřený panel hlásí místnost Meetu a vybranou agendu každou minutu. Server
-ukládá jen otisk kódu místnosti s tajným klíčem. Zavření panelu nebo opuštění Meetu
-zastaví hlášení. Přítomnost může zůstat viditelná, než přibližně do tří minut od posledního
-hlášení vyprší. Zastaralé řádky odstraňuje hodinový úklid. Sdílení s lidmi vyžaduje vlastní server
-s Organizací. Starší servery dál párují jako dosud a nové sdílení v panelu neukazují.
+Otevřený panel hlásí místnost a případnou výslovně vybranou agendu každou
+minutu. Server ukládá otisk identifikátoru místnosti s tajným klíčem. Zavření
+panelu nebo opuštění schůzky zastaví hlášení. Přítomnost vyprší přibližně
+do tří minut od posledního hlášení. Zastaralé řádky odstraňuje hodinový úklid. Sdílení s lidmi vyžaduje vlastní server
+s Organizací. Starší servery s podporou místností tyto funkce nabízejí u Meetu.
 
 ## Mikrofon
 

@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProfileEditor } from "@/components/settings/profile-editor";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
+import { recordingLanguageName } from "@/lib/recordings/language";
 import csCzMessages from "../../../messages/cs-CZ.json";
 import enMessages from "../../../messages/en.json";
 
@@ -59,6 +66,22 @@ const profiles = {
     },
 };
 
+function expectLanguageOptions(label: string, autoLabel: string) {
+    const select = screen.getByRole("combobox", { name: label });
+    const options = within(select).getAllByRole<HTMLOptionElement>("option");
+    expect(options.find((option) => option.value === "auto")?.textContent).toBe(
+        autoLabel,
+    );
+    expect(options.find((option) => option.value === "cs")?.textContent).toBe(
+        "čeština",
+    );
+    for (const option of options.filter((option) => option.value !== "auto")) {
+        expect(option.textContent).toBe(
+            recordingLanguageName(option.value, "cs-CZ"),
+        );
+    }
+}
+
 describe("profile editor Czech labels", () => {
     afterEach(() => {
         cleanup();
@@ -109,7 +132,10 @@ describe("profile editor Czech labels", () => {
                 name: "Spouštět automaticky",
             }),
         ).toHaveLength(6);
+        expectLanguageOptions("Jazyk výstupu", "Automaticky (podle obsahu)");
         fireEvent.click(screen.getByRole("tab", { name: "Pokročilé" }));
+        expectLanguageOptions("Jazyk", "Automatické rozpoznání");
+        expectLanguageOptions("Jazyk výstupu", "Automaticky (podle obsahu)");
         expect(
             screen.getAllByRole("switch", {
                 name: "Spouštět automaticky",

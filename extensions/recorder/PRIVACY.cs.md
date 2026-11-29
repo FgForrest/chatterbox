@@ -53,8 +53,13 @@ kliknutím na ikonu na liště. Připomínky
 a nabídku v liště lze vypnout samostatně. Serverům bez podpory agend neposílá
 žádné požadavky na agendy a nahrávání funguje jako dosud.
 
-Při párování Google Meetu proces na pozadí odesílá pouze kód místnosti z adresy
-karty a aktuální čas na propojený server. U ostatních platforem páruje podle času.
+Při párování podporované schůzky proces na pozadí odesílá na propojený server
+pouze kanonický identifikátor místnosti odvozený z adresy karty a aktuální čas.
+Identifikátor obsahuje platformu a její ID místnosti, například `zoom:01234567890`.
+Proces jej posílá v parametru dotazu a může ho uchovat v dočasném úložišti
+relace rozšíření pro párování místnosti a probíhající nahrávání. Server může
+identifikátor uchovat v šifrovaném snímku události Kalendáře u agendy.
+U starších serverů proces odesílá kód místnosti Meetu a ostatní platformy páruje podle času.
 Odkazy pro připojení ke schůzce přicházejí pouze prostřednictvím níže popsané funkce Kalendáře. Rozšíření nesbírá obsah
 stránek ani další zvuk. Izolovaná lišta zobrazuje údaje agendy ze serveru a posílá
 jen ovládací zprávy procesu na pozadí; klíč se stránce schůzky nezpřístupňuje.
@@ -67,32 +72,34 @@ můžete vypnout v Možnostech.
 
 ## Agendy v místnosti a sdílení z panelu
 
-Pokud server podporuje agendy v místnosti, při spuštění nahrávání na Google Meetu se
-s relací odešle i ověřený kód místnosti. Otevřený panel na kartě Meetu odesílá tento
-kód při otevření, změně výběru a každou minutu. ID agendy připojí jen při výslovném
+Pokud server podporuje kanonické identifikátory místností, může relace probíhajícího
+nahrávání na podporované platformě obsahovat ověřený identifikátor místnosti.
+Panel jej odesílá při otevření, změně výběru a každou minutu. ID agendy připojí jen při výslovném
 výběru v tomto panelu nebo přes Připojit. Automaticky nalezenou či sledovanou agendu
 nesděluje jako vlastní výběr.
-Proces na pozadí odvozuje kód z dané karty; celou adresu nikdy neposílá. Server ukládá
-pouze HMAC-SHA256 otisk kódu s klíčem odvozeným ze svého stávajícího tajemství.
+Proces na pozadí odvozuje identifikátor z dané karty a celou adresu vynechává.
+V relacích nahrávání a údajích o přítomnosti server ukládá HMAC-SHA256 otisk
+identifikátoru s klíčem odvozeným ze svého stávajícího tajemství.
 Zavření panelu nebo odchod ze schůzky zastaví hlášení. Přítomnost může zůstat viditelná
 a ovlivňovat párování i seznam lidí, než přibližně do tří minut od posledního hlášení vyprší.
 Zastaralé řádky odstraňuje hodinový úklid. Samostatný čas zápisu zachová
 dvacetisekundový limit obnovování pro uživatele.
 
-Vlastník agendy vidí jména způsobilých lidí ze stejného serveru, kteří mají na stejné
+Ve vlastním nasazení v režimu Organizace vidí vlastník agendy jména aktivních členů, kteří mají na stejné
 schůzce otevřený panel nahrávání a agendu nevidí, pouze pokud je agenda navázaná na
-vlastní událost této schůzky v Google Kalendáři. Server důvěřuje vazbě na Kalendář,
-kterou načítá přes připojený účet Google vlastníka agendy. Nahrávací relace, přítomnost
-v panelu ani jiný kód místnosti zadaný klientem nestačí. Bez této události a její místnosti
-Meet je seznam lidí prázdný a karta sdílení se neukáže. Samotná otevřená karta Meetu nestačí.
-Seznam dostává jen vlastník a jen on z panelu posílá pozvánky. Člověk bez přístupu
-zjistí jen to, že existuje nesdílená agenda, bez jejího názvu, ID, vlastníka či seznamu lidí,
+vlastní událost této schůzky v Google Kalendáři, načtenou přes připojený účet
+Google vlastníka. Při použití kanonických identifikátorů musí událost
+odkazovat na jedinou podporovanou místnost. Původní vyhledávání používá kód
+Meetu z události.
+Seznam dostává jen vlastník a jen on z panelu posílá pozvánky. Aktivní člen bez přístupu
+zjistí jen to, že existuje agenda s omezeným přístupem, bez jejího názvu, ID, vlastníka či seznamu lidí,
 kteří ji nahrávají. Pozvánka svému příjemci zpřístupní název agendy, plánovaný čas a jméno
 sdílejícího. Přijetí použije vybranou vlastní soukromou složku a stejná pravidla
 přístupu a zařazení jako web; odmítnutí přístup neudělí. Údaje pozvánek a lidí zůstávají
-v paměti panelu nebo v dočasném úložišti relace rozšíření. Starším serverům se kódy
-s nahrávkou ani přítomnost panelu neposílají a nové sdílení se nezobrazí. Dosavadní
-párování s Kalendářem může kód místnosti nadále odesílat, jak je popsáno výše.
+v paměti panelu nebo v dočasném úložišti relace rozšíření. U starších serverů
+s podporou místností obsahují požadavky na relaci a hlášení přítomnosti kód
+místnosti Meetu. Párování s Kalendářem může tento kód posílat i serverům
+se základní podporou agend.
 
 ## Kdo nahrává tuto schůzku
 

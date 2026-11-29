@@ -17,13 +17,15 @@ import {
     type TaskMergeOptions,
     TaskRequestError,
 } from "@/components/tasks/task-api";
-import { localToday } from "@/components/tasks/task-fields";
 import { useTaskMergeFailure } from "@/components/tasks/task-merge-feedback";
+import { useViewerTimeZone } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { useOrgEvents } from "@/hooks/use-org-events";
 import { useTaskFolderTree } from "@/hooks/use-task-folder-tree";
 import { tabEventOrigin } from "@/lib/events/tab-origin";
 import { descendantFolderIds } from "@/lib/folders/hierarchy";
 import { privateTreeFolders } from "@/lib/folders/private-tree";
+import { dateInTimeZone } from "@/lib/format-date";
 import { taskFilterFolders } from "@/lib/tasks/folder-filter";
 import {
     createTaskListState,
@@ -72,6 +74,10 @@ export function useTaskListData({
     filterFolders?: boolean;
 }) {
     const i18n = useExtracted();
+    const timeZone = useViewerTimeZone();
+    const dateBasedDue = due === "overdue" || due === "week";
+    const now = useLiveNow(dateBasedDue ? 60_000 : false);
+    const today = dateBasedDue ? dateInTimeZone(now, timeZone) : null;
     const showMergeFailure = useTaskMergeFailure();
     const folderScope = `${tab}:${allOrganization}`;
     const [taskFolders, setTaskFolders] = useState(new Map<string, string[]>());
@@ -131,10 +137,8 @@ export function useTaskListData({
         if (filterFolders) search.set("folders", "true");
         if (folder !== ALL) search.set("folder", folder);
         if (assignee !== ALL) search.set("assignee", assignee);
-        if (due !== ALL) {
-            search.set("due", due);
-            search.set("today", localToday());
-        }
+        if (due !== ALL) search.set("due", due);
+        if (today) search.set("today", today);
         return search.toString();
     }, [
         tab,
@@ -143,6 +147,7 @@ export function useTaskListData({
         folder,
         assignee,
         due,
+        today,
         allOrganization,
         filterFolders,
     ]);

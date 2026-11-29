@@ -61,7 +61,9 @@ export function uploadFolderOptions(
     folders: readonly RecordingFolder[],
     includeOrganization: boolean,
     folderLabel: (folder: RecordingFolder) => string,
+    locale = "en",
 ): UploadFolderOption[] {
+    const collator = new Intl.Collator(locale);
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
     return folders
         .filter(
@@ -79,7 +81,7 @@ export function uploadFolderOptions(
                     ? 0
                     : left.scope === "personal"
                       ? -1
-                      : 1) || left.path.localeCompare(right.path),
+                      : 1) || collator.compare(left.path, right.path),
         );
 }
 

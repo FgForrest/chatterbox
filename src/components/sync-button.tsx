@@ -8,7 +8,8 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { formatDateTime } from "@/lib/format-date";
+import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { cn } from "@/lib/utils";
 
 /**
@@ -20,12 +21,12 @@ import { cn } from "@/lib/utils";
  * ago". Loses some precision in exchange for a button that doesn't
  * dominate the toolbar.
  */
-function compactAgo(from: Date, locale: string): string {
+function compactAgo(from: Date, locale: string, now: Date): string {
     // Guard against `new Date(invalid)` reaching us — `getTime()` would
     // return NaN and every downstream branch would render "NaN m ago".
     const ts = from.getTime();
     if (!Number.isFinite(ts)) return "";
-    const diffMs = Date.now() - ts;
+    const diffMs = now.getTime() - ts;
     const formatter = new Intl.RelativeTimeFormat(locale, {
         numeric: "auto",
         style: "narrow",
@@ -87,6 +88,8 @@ export function SyncButton({
 }: SyncButtonProps) {
     const i18n = useExtracted();
     const locale = useLocale();
+    const now = useLiveNow(lastSyncTime || nextSyncTime ? 60_000 : false);
+    const formatDateTime = useDateTimeFormatter(now);
     const failed = !isAutoSyncing && lastSyncResult?.success === false;
 
     const label = (() => {
@@ -95,7 +98,7 @@ export function SyncButton({
         if (lastSyncTime) {
             try {
                 return i18n("Synced {time}", {
-                    time: compactAgo(lastSyncTime, locale),
+                    time: compactAgo(lastSyncTime, locale, now),
                 });
             } catch {
                 return i18n("Synced recently");
@@ -115,7 +118,7 @@ export function SyncButton({
         }
         if (!isAutoSyncing && nextSyncTime) {
             try {
-                const diff = nextSyncTime.getTime() - Date.now();
+                const diff = nextSyncTime.getTime() - now.getTime();
                 if (diff < 60000) {
                     parts.push(i18n("Next auto-sync soon"));
                 } else {
