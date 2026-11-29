@@ -355,17 +355,24 @@ async function decodeBatch(
             ...row,
             segments: decryptJsonField<ContentSegment[]>(row.segments) ?? [],
         }));
-    const knownByOwner = new Map<string, Set<string>>();
+    const outsideBatchByOwner = new Map<string, Set<string>>();
     for (const row of decryptedContents) {
         for (const segment of row.segments) {
-            if (segment.role !== "quoted" || !segment.knownItemId) continue;
-            const ids = knownByOwner.get(row.userId) ?? new Set<string>();
+            if (
+                segment.role !== "quoted" ||
+                !segment.knownItemId ||
+                viewsOf.has(segment.knownItemId)
+            )
+                continue;
+            const ids =
+                outsideBatchByOwner.get(row.userId) ?? new Set<string>();
             ids.add(segment.knownItemId);
-            knownByOwner.set(row.userId, ids);
+            outsideBatchByOwner.set(row.userId, ids);
         }
     }
+    // Originals outside the batch use point-in-time visibility, like the live-view recheck.
     const originals =
-        knownByOwner.size > 0
+        outsideBatchByOwner.size > 0
             ? await db
                   .select({
                       id: chatterItems.id,
@@ -376,7 +383,7 @@ async function decodeBatch(
                   .where(
                       and(
                           or(
-                              ...[...knownByOwner].map(([userId, ids]) =>
+                              ...[...outsideBatchByOwner].map(([userId, ids]) =>
                                   and(
                                       eq(chatterItems.userId, userId),
                                       inArray(chatterItems.id, [...ids]),
@@ -410,12 +417,22 @@ async function decodeBatch(
     for (const row of decryptedContents) {
         const byView = viewContentTexts.get(row.itemId) ?? {};
         for (const view of viewsOf.get(row.itemId) ?? []) {
-            const knownIds = new Set(
-                [...(knownByOwner.get(row.userId) ?? [])].filter((id) => {
-                    const original = originalsById.get(id);
-                    return original?.userId === row.userId && original[view];
-                }),
-            );
+            const knownIds = new Set<string>();
+            for (const { role, knownItemId: id } of row.segments) {
+                if (role !== "quoted" || !id) continue;
+                const snapshotViews = viewsOf.get(id);
+                if (snapshotViews) {
+                    if (
+                        ownerOf.get(id) === row.userId &&
+                        snapshotViews.includes(view)
+                    )
+                        knownIds.add(id);
+                    continue;
+                }
+                const original = originalsById.get(id);
+                if (original?.userId === row.userId && original[view])
+                    knownIds.add(id);
+            }
             byView[view] = [
                 ...(byView[view] ?? []),
                 ...searchableMailParts(row.segments, knownIds).map(

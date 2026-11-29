@@ -579,6 +579,48 @@ describeWithDatabase("searching the pile (PostgreSQL)", () => {
         expect(await ids("u-eva", "juniper", "org")).toEqual([reply]);
     });
 
+    it("keeps a quoted match when the original gains Organization visibility after the batch snapshot", async () => {
+        const quoted = "The cypress shipment is ready.";
+        const original = await deliver(
+            janMailboxAddress,
+            "Shipment",
+            quoted,
+            undefined,
+            { messageId: "snapshot-original" },
+        );
+        const reply = await deliver(
+            janMailboxAddress,
+            "Shipment reply",
+            `Acknowledged.\n\n> ${quoted}`,
+            undefined,
+            { inReplyTo: "snapshot-original" },
+        );
+        await share(reply);
+        const search = () =>
+            searchItems({
+                viewerUserId: "u-jan",
+                view: ["private", "org"],
+                query: "cypress shipment",
+                scopes: ["content"],
+                itemIds: [original, reply],
+            });
+        const snapshot = afterSnapshot(() => share(original));
+        try {
+            const result = await search();
+            expect(result.scanned).toBe(2);
+            const matches = new Map(
+                result.hits.map((hit) => [hit.id, hit.matches]),
+            );
+            expect(matches.get(original)).toEqual({ private: quoted });
+            expect(matches.get(reply)).toEqual({ org: quoted });
+            expect((await search()).hits).toMatchObject([
+                { id: original, matches: { private: quoted, org: quoted } },
+            ]);
+        } finally {
+            snapshot.mockRestore();
+        }
+    });
+
     it("cuts app search snippets at word boundaries in both libraries", async () => {
         const text = `${"amber lanterns shimmer gently ".repeat(12)}snippetneedle ${"violet ribbons flutter softly ".repeat(12)}`;
         const mail = await deliver(

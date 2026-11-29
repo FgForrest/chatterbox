@@ -36,6 +36,25 @@ const viewer = {
     isCurator: false,
 };
 const results = { chatter: [], almanac: [], tasks: [], limited: false };
+
+async function withOccupiedScanSlots(check: () => Promise<void>) {
+    const unsettled = Promise.withResolvers<void>();
+    const active = Array.from({ length: 2 }, () =>
+        runContentScan(
+            viewer.userId,
+            undefined,
+            undefined,
+            () => unsettled.promise,
+        ),
+    );
+    try {
+        await check();
+    } finally {
+        unsettled.resolve();
+        await Promise.all(active);
+    }
+}
+
 beforeEach(() => {
     vi.clearAllMocks();
     mocks.viewer.mockResolvedValue(viewer);
@@ -108,6 +127,7 @@ describe("GET /api/app-search", () => {
         );
         expect(response.status).toBe(429);
         expect(Number(response.headers.get("Retry-After"))).toBeGreaterThan(0);
+        expect(response.headers.get("Cache-Control")).toBe("private, no-store");
         expect(mocks.bucket).toHaveBeenCalledWith("app-search:alice", {
             limit: 10,
             windowMs: 60_000,
@@ -118,16 +138,7 @@ describe("GET /api/app-search", () => {
         "chatter",
         "all",
     ])("returns a busy 429 without consuming a token for %s", async (scope) => {
-        const unsettled = Promise.withResolvers<void>();
-        const active = Array.from({ length: 2 }, () =>
-            runContentScan(
-                viewer.userId,
-                undefined,
-                undefined,
-                () => unsettled.promise,
-            ),
-        );
-        try {
+        await withOccupiedScanSlots(async () => {
             const response = await GET(
                 new Request(
                     `http://localhost/api/app-search?scope=${scope}&q=hello`,
@@ -135,15 +146,13 @@ describe("GET /api/app-search", () => {
             );
             expect(response.status).toBe(429);
             expect(response.headers.get("Retry-After")).toBe("1");
+            expect(response.headers.get("X-Search-Busy")).toBe("1");
             expect(response.headers.get("Cache-Control")).toBe(
                 "private, no-store",
             );
             expect(mocks.bucket).not.toHaveBeenCalled();
             expect(mocks.search).not.toHaveBeenCalled();
-        } finally {
-            unsettled.resolve();
-            await Promise.all(active);
-        }
+        });
     });
     it("requires a signed-in, authorized viewer", async () => {
         mocks.viewer.mockRejectedValue(
@@ -196,6 +205,7 @@ describe("GET /api/items/search", () => {
         );
         expect(response.status).toBe(429);
         expect(Number(response.headers.get("Retry-After"))).toBeGreaterThan(0);
+        expect(response.headers.get("Cache-Control")).toBe("private, no-store");
         expect(mocks.bucket).toHaveBeenCalledWith("app-search:alice", {
             limit: 10,
             windowMs: 60_000,
@@ -243,6 +253,24 @@ describe("GET /api/items/search", () => {
         expect(response.status).toBe(429);
         expect(response.headers.get("Retry-After")).toBe("1");
         expect(response.headers.get("X-Search-Busy")).toBe("1");
+    });
+
+    it("returns a busy 429 in palette mode without consuming a token", async () => {
+        await withOccupiedScanSlots(async () => {
+            const response = await GET_ITEMS(
+                new Request(
+                    "http://localhost/api/items/search?mode=palette&q=hello",
+                ),
+            );
+            expect(response.status).toBe(429);
+            expect(response.headers.get("Retry-After")).toBe("1");
+            expect(response.headers.get("X-Search-Busy")).toBe("1");
+            expect(response.headers.get("Cache-Control")).toBe(
+                "private, no-store",
+            );
+            expect(mocks.bucket).not.toHaveBeenCalled();
+            expect(mocks.chatter).not.toHaveBeenCalled();
+        });
     });
 
     it("treats a superseded scan as a canceled request", async () => {

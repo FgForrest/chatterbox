@@ -171,6 +171,7 @@ describe("boundedScan", () => {
             maxResults,
             deadlineMs: 3_500,
             before: null,
+            stopBeforeBatch: true,
             finishBatchAfterDeadline: true,
         });
         expect(outcome).toEqual({
