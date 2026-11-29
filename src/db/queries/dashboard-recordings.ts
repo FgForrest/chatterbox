@@ -73,6 +73,7 @@ function correctionSearchVersion(
 }
 
 function recordingSearchVersion(view: RecordingView, orgUserId: string | null) {
+    // Mirrors item search's reads: every transcript source, and summary rows without a reap check.
     return sql<string>`md5(jsonb_build_array(
         (select jsonb_agg(jsonb_build_array(
             ${transcriptions.id}, ${transcriptions.revision}, ${correctionSearchVersion(view, orgUserId)}
@@ -116,6 +117,7 @@ export function listDashboardRecordingRows(
                 where ${matchingTranscript}
                   and ${inArray(transcriptions.source, TRANSCRIPT_SOURCE_ORDER)}
             )`,
+            // Reaping deletes the summary rows and a new summary clears summaryReapedAt in the same transaction.
             hasSummary: sql<boolean>`exists (select 1 from ${aiEnhancements} where ${matchingSummary})`,
             searchContentVersion: recordingSearchVersion(view, orgUserId),
         })
