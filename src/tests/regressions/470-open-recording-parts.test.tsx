@@ -5,6 +5,7 @@ import {
     cleanup,
     fireEvent,
     render,
+    renderHook,
     screen,
     waitFor,
 } from "@testing-library/react";
@@ -597,6 +598,50 @@ it("rekeys content when only the requested row view changes", async () => {
 function peakReply(peaks: number[] | null = [0.1], audioMd5?: string) {
     return Response.json({ peaks, audioMd5, cutAt: null, audioReapedAt: null });
 }
+
+it("lets the decoded peaks save finish after cached peaks arrive", async () => {
+    const saving = Promise.withResolvers<Response>();
+    const audioMd5 = "a".repeat(32);
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "POST"
+            ? saving.promise
+            : new Response("audio", { headers: { "X-Audio-Md5": audioMd5 } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { result, rerender } = renderHook<
+        ReturnType<typeof useWaveform>,
+        number[] | null
+    >(
+        (cachedPeaks) =>
+            useWaveform({
+                recordingId: row.id,
+                audioMd5,
+                durationMs: row.duration,
+                cachedPeaks,
+            }),
+        { initialProps: null },
+    );
+    await waitFor(() => expect(result.current.peaks).toEqual([0.2, 0.8]));
+    expect(fetchMock).toHaveBeenCalledWith(
+        `/api/recordings/${row.id}/peaks`,
+        expect.objectContaining({
+            method: "POST",
+            body: JSON.stringify({
+                peaks: [0.2, 0.8],
+                audioCutAt: null,
+                audioMd5,
+            }),
+        }),
+    );
+    const post = fetchMock.mock.calls.find(
+        ([, init]) => init?.method === "POST",
+    );
+
+    rerender([0.9]);
+    expect(post?.[1]?.signal?.aborted ?? false).toBe(false);
+    await act(async () => saving.resolve(new Response(null, { status: 409 })));
+    expect(result.current).toMatchObject({ peaks: [0.9], status: "ready" });
+});
 
 it("keeps locally generated peaks from the shared Organization row to the unshared private row", async () => {
     vi.useFakeTimers();

@@ -148,6 +148,7 @@ export function useWaveform({
             setGenerated({ identity, peaks: decoded, status: "ready" });
 
             if (shouldPersist && decodedMd5) {
+                // Let the save finish after view changes because the server checks audio identity.
                 void fetch(peaksUrl, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -156,7 +157,6 @@ export function useWaveform({
                         audioCutAt,
                         audioMd5: decodedMd5,
                     }),
-                    signal: controller.signal,
                 })
                     .then((response) => {
                         if (
