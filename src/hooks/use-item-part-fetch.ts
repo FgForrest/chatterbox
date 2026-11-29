@@ -30,6 +30,8 @@ interface PartFetchOptions<T> {
     paused?: boolean;
     refreshKey?: string | number;
     fallbackRevision?: string | number;
+    acceptScope?: (data: T) => boolean;
+    refreshScope?: () => void | Promise<void>;
     onLoad?: (data: T, signal: AbortSignal) => void;
     load?: (
         url: string,
@@ -185,9 +187,13 @@ export function useItemPartFetch<T>(
     const currentOptions = useRef(options);
     currentOptions.current = options;
     const pending = useRef<PartRead<T> | null>(null);
+    const [scopeRetry, setScopeRetry] = useState<{
+        request: PartRequest;
+        signal: AbortSignal;
+    }>();
 
     const startRead = useCallback(
-        (target: PartRequest) => {
+        (target: PartRequest, retryScope = true) => {
             pending.current?.controller.abort();
             const controller = new AbortController();
             const previous = currentState.current;
@@ -233,6 +239,17 @@ export function useItemPartFetch<T>(
                         deadline,
                     );
                     if (!isCurrent()) return null;
+                    if (currentOptions.current?.acceptScope?.(data) === false) {
+                        if (retryScope) {
+                            await currentOptions.current.refreshScope?.();
+                            if (isCurrent())
+                                setScopeRetry({
+                                    request: target,
+                                    signal: controller.signal,
+                                });
+                        }
+                        throw new Error("Item part scope changed");
+                    }
                     updateState({
                         request: target,
                         data,
@@ -326,6 +343,17 @@ export function useItemPartFetch<T>(
         startRead,
         updateState,
     ]);
+
+    useEffect(() => {
+        if (
+            paused ||
+            scopeRetry?.request !== request ||
+            scopeRetry.signal.aborted
+        )
+            return;
+        const retry = startRead(request, false);
+        return () => retry.controller.abort();
+    }, [paused, request, scopeRetry, startRead]);
 
     const matchesScope = useCallback(
         (target: PartRequest) =>

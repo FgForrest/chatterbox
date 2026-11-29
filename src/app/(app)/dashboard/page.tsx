@@ -67,6 +67,7 @@ import { getUserSettings } from "@/lib/settings/user-settings";
 import { sharedRecordingCondition } from "@/lib/sharing/access";
 import { listMyFolderInvitations } from "@/lib/sharing/folder-shares";
 import { listMyInvitations } from "@/lib/sharing/person-shares";
+import { preferredTranscript } from "@/lib/transcription/preferred-source";
 import { serializeRecording } from "@/types/recording";
 
 function countTranscriptVariant(
@@ -180,7 +181,6 @@ async function loadOrganizationLibrary(
         },
     );
     timing.countRows(scope, rows.length);
-    const transcriptIds = new Set(transcriptRows.map((row) => row.recordingId));
     const overlays =
         transcriptRows.length > 0 && !received
             ? await timing.measure("organizationOverlaysMs", () =>
@@ -213,7 +213,11 @@ async function loadOrganizationLibrary(
                     ...serializeRecording(
                         { ...row, filename: decryptText(row.filename) },
                         {
-                            hasTranscript: transcriptIds.has(row.id),
+                            hasTranscript:
+                                !transcriptReapedAt &&
+                                preferredTranscript(
+                                    variants.get(row.id) ?? [],
+                                ) !== undefined,
                             hasSummary: summaries.has(row.id),
                             needsReview: reviewIds.has(row.id),
                             audioReaped: audioReapedAt !== null,
@@ -375,7 +379,6 @@ async function renderDashboard(timing: DashboardRenderTiming) {
     // as "its own" is the Organization view, loaded below.
     const ownRecordings = viewerIsOrgAccount ? [] : userRecordings;
     const ownTranscriptions = viewerIsOrgAccount ? [] : userTranscriptions;
-    const transcriptIds = new Set(ownTranscriptions.map((t) => t.recordingId));
     timing.countRows("own", ownRecordings.length);
     const reviewIds = await timing.measure("reviewIdsMs", () =>
         recordingsNeedingReview(session.user.id),
@@ -430,7 +433,11 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                 ...serializeRecording(
                     { ...r, filename: decryptText(r.filename) },
                     {
-                        hasTranscript: transcriptIds.has(r.id),
+                        hasTranscript:
+                            !transcriptReapedAt &&
+                            preferredTranscript(
+                                transcriptVariants.get(r.id) ?? [],
+                            ) !== undefined,
                         hasSummary: summaries.has(r.id),
                         needsReview: reviewIds.has(r.id),
                         audioReaped: audioReapedAt !== null,

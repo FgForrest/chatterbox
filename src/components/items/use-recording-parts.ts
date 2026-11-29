@@ -108,10 +108,11 @@ export function useRecordingParts(
         row?.audioReapedAt,
         markers?.audioReapedAt,
     );
+    const audioDownloadedAt = row?.audioDownloadedAt;
     const knownAudioReap =
         latestAudioReap &&
-        row?.audioDownloadedAt &&
-        row.audioDownloadedAt > latestAudioReap
+        audioDownloadedAt &&
+        audioDownloadedAt > latestAudioReap
             ? null
             : latestAudioReap;
     const readRow = row && {
@@ -214,10 +215,15 @@ export function useRecordingParts(
         knownTranscriptReap,
         candidate?.transcriptReapedAt,
     );
+    const peaksData = peaks.data;
+    const peaksReap = peaksData?.audioReapedAt;
+    const stalePeaksReap = Boolean(
+        peaksReap && audioDownloadedAt && audioDownloadedAt > peaksReap,
+    );
     const audioReaped = Boolean(
         (row?.audioReapedAt === undefined && row?.audioReaped) ||
             knownAudioReap ||
-            peaks.data?.audioReapedAt,
+            (peaksReap && !stalePeaksReap),
     );
     const expected = versions && versionKey(versions);
     const preferredSource = versions?.transcriptPreference;
@@ -255,13 +261,12 @@ export function useRecordingParts(
         };
         const newerProjection =
             previous.identity === contentIdentity &&
-            previous.expected !== undefined &&
             expected !== undefined &&
             (previous.expected !== expected ||
                 previous.preferredSource !== preferredSource);
-        const needsRead =
-            content.status === "error" ? newerProjection : !matches;
-        if (!needsRead || mismatchRead.current === mismatch) return;
+        if (content.status === "error") {
+            if (!newerProjection) return;
+        } else if (matches || mismatchRead.current === mismatch) return;
         mismatchRead.current = mismatch;
         void content.reload();
     }, [
@@ -276,33 +281,38 @@ export function useRecordingParts(
         shouldRead,
     ]);
 
-    const refreshedCut = useRef<string | undefined>(undefined);
-    const peaksCut = peaks.data?.cutAt ?? null;
-    const peaksCutMismatch = JSON.stringify([peaksIdentity, cutAt]);
+    const refreshedPeaks = useRef<string | undefined>(undefined);
+    const peaksCut = peaksData?.cutAt ?? null;
+    const stalePeaksCut =
+        cutAt !== null && (peaksCut === null || peaksCut < cutAt);
+    const peaksMismatch = JSON.stringify([
+        peaksIdentity,
+        cutAt,
+        stalePeaksReap ? audioDownloadedAt : null,
+    ]);
     useEffect(() => {
         if (
             !shouldRead ||
             denied ||
             audioReaped ||
-            !peaks.data ||
+            !peaksData ||
             peaks.status !== "ready" ||
-            !cutAt ||
-            (peaksCut !== null && peaksCut >= cutAt) ||
-            refreshedCut.current === peaksCutMismatch
+            (!stalePeaksCut && !stalePeaksReap) ||
+            refreshedPeaks.current === peaksMismatch
         )
             return;
-        refreshedCut.current = peaksCutMismatch;
+        refreshedPeaks.current = peaksMismatch;
         void peaks.reload();
     }, [
         shouldRead,
         denied,
         audioReaped,
-        peaks.data,
+        peaksData,
         peaks.status,
         peaks.reload,
-        peaksCut,
-        cutAt,
-        peaksCutMismatch,
+        stalePeaksCut,
+        stalePeaksReap,
+        peaksMismatch,
     ]);
 
     useEffect(() => {
@@ -372,7 +382,6 @@ export function useRecordingParts(
         (content.status === "ready" && mismatchRead.current === mismatch)
     )
         contentStatus = "error";
-    const peaksData = peaks.data;
     const peaksMatchRow =
         !row ||
         !peaksData ||
@@ -393,7 +402,7 @@ export function useRecordingParts(
                   "peaks",
               )
             : null;
-    const reportedAudio = denied ? null : peaksData;
+    const reportedAudio = denied || stalePeaksReap ? null : peaksData;
     const cachedPeaks =
         !denied &&
         !audioReaped &&
@@ -413,12 +422,17 @@ export function useRecordingParts(
             transcriptReapedAt === knownTranscriptReap
         )
             loader.remember(itemId, contentKey, "content", candidate);
-        if (peaks.status === "ready" && peaksData) {
+        if (peaks.status === "ready" && reportedAudio) {
             if (reportedPeaksKey) {
                 reconciledPeaksKey.current = reportedPeaksKey;
-                loader.remember(itemId, reportedPeaksKey, "peaks", peaksData);
+                loader.remember(
+                    itemId,
+                    reportedPeaksKey,
+                    "peaks",
+                    reportedAudio,
+                );
             } else if (cachedPeaks !== undefined && cutAt === knownCut) {
-                loader.remember(itemId, peaksKey, "peaks", peaksData);
+                loader.remember(itemId, peaksKey, "peaks", reportedAudio);
             }
         }
     }, [
@@ -434,7 +448,7 @@ export function useRecordingParts(
         loader,
         contentKey,
         peaks.status,
-        peaksData,
+        reportedAudio,
         cachedPeaks,
         peaksKey,
         reportedPeaksKey,

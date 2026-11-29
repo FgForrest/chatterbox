@@ -1221,7 +1221,7 @@ export async function loadPrivateItemProcessing(
         placements,
         intents,
         outputs: {
-            transcript: transcripts.length > 0,
+            transcript: preferredContent !== undefined,
             summary: summaries.some(({ hasSummary }) => hasSummary),
             learn: learnDone,
         },

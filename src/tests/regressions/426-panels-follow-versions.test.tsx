@@ -200,13 +200,22 @@ function server(reply?: Reply, initial: Projection = projection()) {
                 cutAt: null,
                 audioReapedAt: null,
             });
+        if (url.includes("/corrections?"))
+            return Response.json({
+                correctionScope: current.access.contentView,
+                corrections: [],
+            });
+        if (url.includes("/speakers?"))
+            return Response.json({
+                speakerScope: current.access.contentView,
+                speakers: [],
+            });
         return Response.json({
             profiles: [],
             tasks: [],
             proposals: [],
             updates: [],
             matches: [],
-            speakers: [],
         });
     });
     vi.stubGlobal("fetch", fetch);
@@ -256,8 +265,8 @@ it("reads each recording part once on a cold open and once when its version chan
             parts[0],
             { summary: "The schedule is confirmed.", source: "riffado" },
         ],
-        [parts[1], { corrections: [] }],
-        [parts[2], { speakers: [] }],
+        [parts[1], { correctionScope: "private", corrections: [] }],
+        [parts[2], { speakerScope: "private", speakers: [] }],
         [parts[3], { confirmedLanguage: "cs", canChange: true }],
         [parts[4], review()],
         [parts[5], { topics: [] }],
@@ -723,6 +732,7 @@ it("uses the content endpoint after a speaker revision mismatch", async () => {
         if (url.includes("/speakers?source=riffado")) {
             remote.set(newer);
             return Response.json({
+                speakerScope: "private",
                 transcriptionId: "riffado",
                 revision: 2,
                 speakers: [],

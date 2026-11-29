@@ -238,6 +238,34 @@ it("revalidates a warm correction version that disagrees and avoids reads on unr
     ).toBe(true);
 });
 
+it("retries a 503 when the first processing projection arrives", async () => {
+    const firstProjection = Promise.withResolvers<Response>();
+    let contentReads = 0;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.includes("processing=1")) return firstProjection.promise;
+            if (url.endsWith("/peaks")) return peakReply();
+            return ++contentReads === 1
+                ? new Response(null, { status: 503 })
+                : Response.json(content(2));
+        }),
+    );
+    const { result } = renderItemDetail({ ...options, initialData: undefined });
+    await act(async () => {});
+    expect(result.current.recordingParts.contentStatus).toBe("error");
+    expect(contentReads).toBe(1);
+
+    await act(async () =>
+        firstProjection.resolve(Response.json({ processing: projection(2) })),
+    );
+    expect(result.current.recordingParts.contentStatus).toBe("ready");
+    expect(result.current.recordingParts.variants[0]?.text).toBe(
+        "Transcript 2",
+    );
+    expect(contentReads).toBe(2);
+});
+
 it("discards late reads after switching items and clears received content on access loss", async () => {
     const late = Promise.withResolvers<Response>();
     const received: Recording = { ...other, view: "received", isOwn: false };
@@ -798,6 +826,65 @@ it("restores the player from refreshed audio metadata while the projection still
         pane.result.current.projection?.recordingMarkers?.audioReapedAt,
     ).toBe(cutAt);
     expect(pane.result.current.recordingParts.audioReaped).toBe(false);
+    expect(pane.result.current.recordingParts.peaks).toEqual([0.8]);
+});
+
+it.each([
+    true,
+    false,
+])("ignores a stale peaks reap marker after audio is restored (reply pending: %s)", async (pending) => {
+    const before = {
+        ...row,
+        audioMd5: "a".repeat(32),
+        cutAt: null,
+        audioReapedAt: null,
+        audioDownloadedAt: "2026-11-29T14:55:00.000Z",
+    };
+    const after = {
+        ...before,
+        audioDownloadedAt: "2026-11-29T15:05:00.000Z",
+    };
+    const stale = Promise.withResolvers<Response>();
+    const fresh = Promise.withResolvers<Response>();
+    let peaksReads = 0;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+            url.endsWith("/peaks")
+                ? ++peaksReads === 1
+                    ? stale.promise
+                    : fresh.promise
+                : Response.json(content()),
+        ),
+    );
+    const refreshDashboard = vi.fn();
+    const open = { ...options, recording: before, refreshDashboard };
+    const pane = renderItemDetail(open);
+    const resolveStale = () =>
+        act(async () =>
+            stale.resolve(
+                Response.json({
+                    peaks: null,
+                    audioMd5: before.audioMd5,
+                    cutAt: null,
+                    audioReapedAt: cutAt,
+                }),
+            ),
+        );
+    if (!pending) {
+        await resolveStale();
+        expect(pane.result.current.recordingParts.audioReaped).toBe(true);
+        expect(refreshDashboard).toHaveBeenCalledTimes(1);
+        refreshDashboard.mockClear();
+    }
+    pane.rerender({ ...open, recording: after });
+    if (pending) await resolveStale();
+    expect(pane.result.current.recordingParts.audioReaped).toBe(false);
+    expect(pane.result.current.recordingParts.peaks).toBeUndefined();
+    expect(peaksReads).toBe(2);
+    expect(refreshDashboard).not.toHaveBeenCalled();
+
+    await act(async () => fresh.resolve(peakReply([0.8], after.audioMd5)));
     expect(pane.result.current.recordingParts.peaks).toEqual([0.8]);
 });
 

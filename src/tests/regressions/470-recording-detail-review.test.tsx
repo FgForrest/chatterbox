@@ -352,15 +352,21 @@ it("removes Organization corrections immediately on withdrawal, even if the priv
 });
 
 it.each([
-    "corrections",
-    "speakers",
-] as const)("discards a wrong-scope %s reply and refreshes the projection", async (part) => {
+    ["corrections", "changed"],
+    ["speakers", "changed"],
+    ["corrections", "unchanged"],
+    ["speakers", "unchanged"],
+    ["corrections", "still wrong"],
+    ["speakers", "still wrong"],
+] as const)("recovers from a wrong-scope %s reply when the scope is %s", async (part, outcome) => {
     const crossed = Promise.withResolvers<Response>();
     const refreshed = Promise.withResolvers<Response>();
-    let shared = false;
+    let refreshing = false;
+    const shared = outcome === "changed";
+    let reads = 0;
     const fetchMock = vi.fn(async (url: string) => {
         if (url.includes("processing=1"))
-            return shared
+            return refreshing
                 ? refreshed.promise
                 : Response.json({ processing: projection() });
         if (url.includes("content=1"))
@@ -368,7 +374,7 @@ it.each([
                 variants: [variant],
                 cutAt: null,
                 transcriptReapedAt: null,
-                correctionScope: shared ? "org" : "private",
+                correctionScope: refreshing && shared ? "org" : "private",
             });
         if (url.endsWith("/peaks"))
             return Response.json({
@@ -377,21 +383,23 @@ it.each([
                 audioReapedAt: null,
             });
         const scope = url.includes("view=org") ? "org" : "private";
-        if (url.includes(`/${part}?`))
-            return scope === "private"
-                ? crossed.promise
-                : response("Verified name");
+        if (url.includes(`/${part}?`)) {
+            if (++reads === 1) return crossed.promise;
+            return outcome === "still wrong"
+                ? response("Wrong scope name", "org")
+                : response("Verified name", scope);
+        }
         if (url.includes("/corrections?"))
             return Response.json({ correctionScope: scope, corrections: [] });
         if (url.includes("/speakers?"))
             return Response.json({ speakerScope: scope, speakers: [] });
         return Response.json({});
     });
-    function response(name: string) {
+    function response(name: string, scope: "private" | "org") {
         const result =
             part === "corrections"
                 ? {
-                      correctionScope: "org",
+                      correctionScope: scope,
                       corrections: [
                           {
                               id: "overlay",
@@ -406,7 +414,7 @@ it.each([
                       ],
                   }
                 : {
-                      speakerScope: "org",
+                      speakerScope: scope,
                       speakers: [
                           {
                               label: "Speaker 1",
@@ -440,22 +448,31 @@ it.each([
         fetchMock.mock.calls.filter(([url]) => url.includes("processing=1"))
             .length;
     const before = processingReads();
-    shared = true;
-    await act(async () => crossed.resolve(response("Wrong scope name")));
+    refreshing = true;
+    await act(async () => crossed.resolve(response("Wrong scope name", "org")));
     expect(screen.queryByText("Wrong scope name")).toBeNull();
     expect(transcript.getByText("Raw voice")).toBeTruthy();
     expect(processingReads()).toBeGreaterThan(before);
+    expect(reads).toBe(1);
     await act(async () =>
         refreshed.resolve(
-            Response.json({ processing: projection({ shared: true }) }),
+            Response.json({ processing: projection({ shared }) }),
         ),
     );
+    if (outcome === "still wrong") {
+        expect(reads).toBe(2);
+        expect(processingReads()).toBe(before + 1);
+        expect(screen.queryByText("Wrong scope name")).toBeNull();
+        expect(transcript.getByText("Raw voice")).toBeTruthy();
+        return;
+    }
     expect(await screen.findByText("Verified name")).toBeTruthy();
     expect(
         fetchMock.mock.calls.some(
             ([url]) => url.includes(`/${part}?`) && url.includes("view=org"),
         ),
-    ).toBe(true);
+    ).toBe(shared);
+    if (!shared) expect(reads).toBe(2);
 });
 
 it("uses projection-only Organization recording events for shared items in this tab and other tabs", async () => {
@@ -718,22 +735,33 @@ it("refreshes row actions once for a same-title transcription and once for a cut
     expect(mocks.router.refresh).toHaveBeenCalledTimes(2);
 });
 
-it("opens a recording with only an alternate transcript without refreshing its dashboard row", async () => {
+it("keeps the manual Transcribe action and skips a dashboard refresh for an alternate-only item", async () => {
     const alternate = {
         ...variant,
         source: "alternate",
         turns: null,
         text: "Stored alternate transcript",
     };
-    const initial = projection();
+    const initial = projection({ transcript: false });
     const remote = serve(
-        {
+        processingFixture({
             ...initial,
+            legacy: false,
+            manualOnly: true,
+            phases: {
+                categorize: { state: "done", generation: 1, at: cutAt },
+                transcribe: {
+                    state: "waiting",
+                    reason: "needs_transcript",
+                    generation: 1,
+                    at: cutAt,
+                },
+            },
             versions: {
                 ...initial.versions,
                 transcripts: { alternate: alternate.contentVersion },
             },
-        },
+        }),
         () =>
             Response.json({
                 variants: [alternate],
@@ -741,8 +769,14 @@ it("opens a recording with only an alternate transcript without refreshing its d
                 transcriptReapedAt: null,
             }),
     );
-    dashboard({ ...row, hasTranscript: true });
+    dashboard(row);
     expect(await screen.findByText(alternate.text)).toBeTruthy();
+    expect(
+        within(screen.getByLabelText("Workflow")).getByRole<HTMLButtonElement>(
+            "button",
+            { name: "Transcribe" },
+        ).disabled,
+    ).toBe(false);
     expect(
         remote.fetchMock.mock.calls.filter(([url]) =>
             url.includes("content=1"),

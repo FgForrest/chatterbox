@@ -23,45 +23,73 @@ function formatMiB(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
 }
 
+function waitForWorker<T>(
+    lifetime: AbortSignal,
+    run: (
+        resolve: (value: T) => void,
+        reject: (error: unknown) => void,
+        signal: AbortSignal,
+    ) => void | Promise<void>,
+): Promise<T> {
+    const operation = new AbortController();
+    const signal = AbortSignal.any([lifetime, operation.signal]);
+    return new Promise<T>((resolve, reject) => {
+        lifetime.throwIfAborted();
+        lifetime.addEventListener("abort", () => reject(lifetime.reason), {
+            once: true,
+            signal: operation.signal,
+        });
+        void Promise.resolve(run(resolve, reject, signal)).catch(reject);
+    }).finally(() => operation.abort());
+}
+
 export class BrowserTranscriber {
-    private worker: Worker | null = null;
+    private worker: {
+        instance: Worker;
+        lifetime: AbortController;
+        ready: Promise<void>;
+    } | null = null;
     private isReady = false;
 
     /** Initialize the transcription worker. */
     async initialize(): Promise<void> {
-        if (this.worker) {
-            return;
-        }
-
-        return new Promise((resolve, reject) => {
-            try {
-                const worker = new Worker(
-                    new URL("./worker.ts", import.meta.url),
-                    { type: "module" },
-                );
-
-                const onReady = (event: MessageEvent) => {
-                    if (event.data?.type === "ready") {
-                        worker.removeEventListener("message", onReady);
-                        this.isReady = true;
-                        resolve();
-                    }
-                };
-
-                worker.addEventListener("message", onReady);
-                worker.addEventListener("error", (error) => {
-                    reject(
-                        new Error(
-                            `Worker initialization failed: ${error.message}`,
-                        ),
-                    );
-                });
-
-                this.worker = worker;
-            } catch (error) {
-                reject(error);
-            }
+        if (this.worker) return this.worker.ready;
+        const instance = new Worker(new URL("./worker.ts", import.meta.url), {
+            type: "module",
         });
+        const lifetime = new AbortController();
+        const ready = waitForWorker<void>(
+            lifetime.signal,
+            (resolve, _, signal) => {
+                instance.addEventListener(
+                    "message",
+                    (event) => {
+                        if (event.data?.type === "ready") {
+                            this.isReady = true;
+                            resolve();
+                        }
+                    },
+                    { signal },
+                );
+            },
+        );
+        this.worker = { instance, lifetime, ready };
+        instance.addEventListener(
+            "error",
+            (event) => {
+                const failure = this.isReady
+                    ? event.message
+                        ? new Error(event.message)
+                        : event
+                    : new Error(
+                          `Worker initialization failed: ${event.message}`,
+                      );
+                lifetime.abort(failure);
+                this.terminate();
+            },
+            { signal: lifetime.signal },
+        );
+        return ready;
     }
 
     /**
@@ -76,8 +104,7 @@ export class BrowserTranscriber {
         model: TranscriptionModel = "whisper-base",
         onProgress?: (status: string) => void,
     ): Promise<TranscriptionResult> {
-        const worker = this.worker;
-        if (!worker || !this.isReady) {
+        if (!this.worker || !this.isReady) {
             throw new Error(
                 "Transcriber not initialized. Call initialize() first.",
             );
@@ -89,56 +116,54 @@ export class BrowserTranscriber {
             );
         }
 
-        onProgress?.("decoding-audio");
-        let samples: Float32Array;
-        try {
-            samples = await decodeAudioToMono16k(audioFile);
-        } catch (error) {
-            throw new Error(
-                error instanceof Error
-                    ? `Failed to decode audio in the browser: ${error.message}`
-                    : "Failed to decode audio in the browser",
-            );
-        }
-
-        if (this.worker !== worker || !this.isReady) {
-            throw new Error("Transcription worker was terminated");
-        }
-
-        return new Promise((resolve, reject) => {
-            const messageHandler = (event: MessageEvent) => {
-                const { type, text, detectedLanguage, error, status } =
-                    event.data ?? {};
-
-                if (type === "progress" && onProgress) {
-                    onProgress(status);
-                } else if (type === "complete") {
-                    worker.removeEventListener("message", messageHandler);
-                    resolve({ text, detectedLanguage });
-                } else if (type === "error") {
-                    worker.removeEventListener("message", messageHandler);
-                    reject(new Error(error));
+        const { instance, lifetime } = this.worker;
+        return waitForWorker<TranscriptionResult>(
+            lifetime.signal,
+            async (resolve, reject, signal) => {
+                onProgress?.("decoding-audio");
+                let samples: Float32Array;
+                try {
+                    samples = await decodeAudioToMono16k(audioFile);
+                } catch (error) {
+                    throw new Error(
+                        error instanceof Error
+                            ? `Failed to decode audio in the browser: ${error.message}`
+                            : "Failed to decode audio in the browser",
+                    );
                 }
-            };
-
-            worker.addEventListener("message", messageHandler);
-            worker.postMessage(
-                {
-                    type: "transcribe",
-                    samples,
-                    model: MODEL_MAP[model],
-                },
-                [samples.buffer],
-            );
-        });
+                signal.throwIfAborted();
+                instance.addEventListener(
+                    "message",
+                    (event) => {
+                        const { type, text, detectedLanguage, error, status } =
+                            event.data ?? {};
+                        if (type === "progress") onProgress?.(status);
+                        else if (type === "complete")
+                            resolve({ text, detectedLanguage });
+                        else if (type === "error") reject(new Error(error));
+                    },
+                    { signal },
+                );
+                instance.postMessage(
+                    {
+                        type: "transcribe",
+                        samples,
+                        model: MODEL_MAP[model],
+                    },
+                    [samples.buffer],
+                );
+            },
+        );
     }
 
     /** Clean up the worker. */
     terminate(): void {
         if (this.worker) {
-            this.worker.terminate();
+            const { instance, lifetime } = this.worker;
             this.worker = null;
             this.isReady = false;
+            lifetime.abort();
+            instance.terminate();
         }
     }
 }

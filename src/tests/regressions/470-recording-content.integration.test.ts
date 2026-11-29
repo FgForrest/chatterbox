@@ -19,13 +19,17 @@ import {
     POST as savePeaks,
 } from "@/app/api/recordings/[id]/peaks/route";
 import { GET as getRecording } from "@/app/api/recordings/[id]/route";
-import { GET as getSpeakers } from "@/app/api/recordings/[id]/speakers/route";
+import {
+    GET as getSpeakers,
+    PUT as putSpeakers,
+} from "@/app/api/recordings/[id]/speakers/route";
 import type { Workstation } from "@/components/dashboard/workstation";
 import { claimDueJobs } from "@/db/queries/async-jobs";
 import { transcriptPartVersion } from "@/db/queries/item-content-versions";
 import {
     chatterItems,
     folderShares,
+    itemProcessing,
     itemShares,
     mailMessages,
     people,
@@ -45,6 +49,7 @@ import {
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import * as overlays from "@/lib/learn/llm-input";
+import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import { requestRecordingCut } from "@/lib/recordings/cut";
 import {
     commitRecordingCut,
@@ -413,6 +418,36 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         });
         mocks.caller.id = "owner";
         await expectScope("private", "private");
+    });
+
+    it.each([
+        "private",
+        "org",
+    ] as const)("reports the %s speaker scope on a successful PUT", async (view) => {
+        if (view === "org") await fileInOrganization();
+        const response = await putSpeakers(
+            new Request(
+                `http://localhost/api/recordings/${id}/speakers?source=riffado&view=${view}`,
+                {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        label: "S1",
+                        displayName: "Example Speaker",
+                        transcriptionId: "riffado",
+                        revision: 3,
+                    }),
+                },
+            ),
+            { params: Promise.resolve({ id }) },
+        );
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+            speakerScope: view,
+            transcriptionId: "riffado",
+            revision: 3,
+            speakers: [{ personName: "Example Speaker", status: "confirmed" }],
+        });
     });
 
     it("resolves the target of a link correction and preserves the spoken text on the route and page", async () => {
@@ -933,17 +968,56 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             .delete(transcriptions)
             .where(eq(transcriptions.id, "plaud"));
         await fileInOrganization();
+        await shareWithMember();
         const props = await pageProps();
         for (const view of ["private", "org"] as const) {
             const library = view === "org" ? props.organizationLibrary : props;
             const row = library?.recordings.find((entry) => entry.id === id);
             const projection = await readProjection(view);
-            expect(row?.hasTranscript).toBe(true);
+            expect(row?.hasTranscript).toBe(false);
             expect(projection.outputs.transcript).toBe(row?.hasTranscript);
             expect(Object.keys(projection.versions.transcripts)).toEqual([
                 "alternate",
             ]);
         }
+        mocks.caller.id = "member";
+        expect(
+            (await pageProps()).recordings.find((entry) => entry.id === id)
+                ?.hasTranscript,
+        ).toBe(false);
+    });
+
+    it("projects a manual Transcribe action when only an alternate transcript is stored", async () => {
+        const db = database.db;
+        await db.delete(transcriptions).where(eq(transcriptions.id, "riffado"));
+        await db.delete(transcriptions).where(eq(transcriptions.id, "plaud"));
+        await db.insert(itemProcessing).values({
+            itemId: id,
+            userId: "owner",
+            view: "private",
+            manualOnly: true,
+            phases: {
+                categorize: {
+                    state: "done",
+                    generation: 1,
+                    at: timestamp.toISOString(),
+                },
+                transcribe: {
+                    state: "waiting",
+                    reason: "needs_transcript",
+                    generation: 1,
+                    at: timestamp.toISOString(),
+                },
+            },
+        });
+        const projection = await readProjection("private");
+        expect(projection.steps.transcribe).toMatchObject({
+            state: "manual",
+            actions: ["transcribe"],
+        });
+        expect(deriveWorkflowStatus(projection, "audio").status?.action).toBe(
+            "transcribe",
+        );
     });
 
     it.each([

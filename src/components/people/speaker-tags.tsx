@@ -58,7 +58,9 @@ interface SpeakerTagsProps {
      */
     shownVersion?: TranscriptVersionRef;
     /** The transcript on screen was replaced: reload the page's transcripts. */
-    onStale?: (reason: "transcript" | "sharing" | "scope") => void;
+    onStale?: (
+        reason: "transcript" | "sharing" | "scope",
+    ) => void | Promise<void>;
     /**
      * Show the names without changing them: the Organization manages the
      * speakers of a shared recording.
@@ -236,14 +238,12 @@ export function SpeakerTags({
         useItemPartFetch<SpeakersResponse>(speakersUrl, version, identity, {
             paused: transcriptPending,
             fallbackRevision: refreshKey,
+            acceptScope: (body) => body.speakerScope === expectedScope,
+            refreshScope: () => onStaleRef.current?.("scope"),
             onLoad: applyResponse,
         });
 
     function applyResponse(body: SpeakersResponse) {
-        if (body.speakerScope !== expectedScope) {
-            onStaleRef.current?.("scope");
-            return;
-        }
         if (
             shownVersion &&
             typeof body.transcriptionId === "string" &&
@@ -332,7 +332,11 @@ export function SpeakerTags({
         }
 
         const body = (await response.json()) as SpeakersResponse;
-        if (currentScope.current === scope && setSpeakerData(body)) {
+        if (currentScope.current !== scope) return true;
+        if (body.speakerScope !== expectedScope) {
+            await onStaleRef.current?.("scope");
+            if (currentScope.current === scope) await load();
+        } else if (setSpeakerData(body)) {
             applyResponse(body);
             invalidateItemProcessing(recordingId);
         }

@@ -74,7 +74,6 @@ import {
 } from "@/lib/knowledge/speaker-label-rules";
 import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
 import type { OverlayCorrection } from "@/lib/learn/render";
-import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
 import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
@@ -225,8 +224,8 @@ export function TranscriptionPanel({
     const expectedCorrectionScope =
         view === "received" ? parts?.receivedCorrectionScope : expectedScope;
     const refreshPartScope = () => {
-        if (detail) invalidateItemProcessing(recording.id);
-        else onTranscriptStale?.();
+        if (detail) return detail.refresh();
+        onTranscriptStale?.();
     };
     const orgView = view === "org";
 
@@ -439,12 +438,12 @@ export function TranscriptionPanel({
         {
             paused: activeTranscriptPending,
             refreshKey: `${reviewsFinished}:${correctionsRead}`,
-            onLoad: (body) => {
-                if (body.correctionScope !== expectedCorrectionScope) {
-                    if (view === "received" && detail)
-                        detail.revalidateTranscript();
-                    else refreshPartScope();
-                }
+            acceptScope: (body) =>
+                body.correctionScope === expectedCorrectionScope,
+            refreshScope: () => {
+                if (view === "received" && detail)
+                    detail.revalidateTranscript();
+                else return refreshPartScope();
             },
         },
     );
@@ -636,11 +635,9 @@ export function TranscriptionPanel({
         summaryAttributionKey,
         {
             paused: summaryTranscriptPending,
+            acceptScope: (body) => body.speakerScope === expectedScope,
+            refreshScope: refreshPartScope,
             onLoad: (body) => {
-                if (body.speakerScope !== expectedScope) {
-                    refreshPartScope();
-                    return;
-                }
                 const shown = summaryTranscript?.version;
                 if (
                     shown &&
@@ -1129,7 +1126,8 @@ export function TranscriptionPanel({
                                 }
                                 shownVersion={activeTranscript.version}
                                 onStale={(reason) => {
-                                    if (reason === "scope") refreshPartScope();
+                                    if (reason === "scope")
+                                        return refreshPartScope();
                                     else if (reason === "sharing" || !detail)
                                         onTranscriptStale?.();
                                     else detail.revalidateTranscript();
