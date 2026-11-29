@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { unstable_rethrow } from "next/navigation";
 import { Workstation } from "@/components/dashboard/workstation";
@@ -7,6 +6,7 @@ import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
 import { recordingHasAgenda } from "@/db/queries/agenda-presence";
 import {
+    audioSearchVersion,
     itemTitleVersion,
     summarySearchVersionColumns,
     summarySearchVersions,
@@ -88,24 +88,6 @@ function primaryVariants(
     return new Map(
         Array.from(variants, ([recordingId, list]) => [recordingId, list[0]]),
     );
-}
-
-function audioSearchVersion(
-    variants: readonly TranscriptVariant[] | undefined,
-    summaries: readonly string[] | undefined,
-): string {
-    const hash = createHash("sha256");
-    hash.update(JSON.stringify(summaries ?? []));
-    for (const { version, readText } of [...(variants ?? [])].sort(
-        (left, right) =>
-            left.version.transcriptionId.localeCompare(
-                right.version.transcriptionId,
-            ),
-    )) {
-        hash.update(JSON.stringify([version, readText?.length]));
-        if (readText !== undefined) hash.update(readText);
-    }
-    return hash.digest("base64url");
 }
 
 async function loadOrganizationLibrary(
