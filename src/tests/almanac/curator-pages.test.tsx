@@ -37,6 +37,7 @@ vi.mock("next-intl", () => ({
 }));
 vi.mock("next-intl/server", () => ({
     getExtracted: async () => (message: string) => message,
+    getLocale: async () => "en",
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireAuth: async () => ({

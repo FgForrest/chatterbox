@@ -3,6 +3,7 @@
 import { Trash2 } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { type ComponentProps, useMemo, useState } from "react";
+import { useLocale } from "use-intl/react";
 import { useConfirm } from "@/components/confirm-dialog";
 import { FolderDefaultProfiles } from "@/components/dashboard/folder-default-profiles";
 import {
@@ -73,6 +74,7 @@ function OwnedFolderSettingsPanel({
 }) {
     const i18n = useExtracted();
     const sharingEnabled = usePersonSharing();
+    const locale = useLocale();
     const label = useFolderLabel();
     const confirm = useConfirm();
     const [name, setName] = useState(folder.name);
@@ -104,7 +106,7 @@ function OwnedFolderSettingsPanel({
     const inheritedExportFolder = folders.find(
         (item) => item.id === exportStatus.inheritedFolderId,
     );
-    const entries = matchFolders(folders, "", label);
+    const entries = matchFolders(folders, "", label, locale);
     const path = joinFolderPath(
         entries.find((entry) => entry.folder.id === folder.id)?.path,
         label(folder),

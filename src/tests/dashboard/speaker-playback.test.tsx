@@ -83,6 +83,7 @@ function renderPendingSpeakerReview(playback?: TranscriptPlayback) {
                       }
                     : url.includes("/speakers")
                       ? {
+                            speakerScope: "private",
                             transcriptionId: "tx-1",
                             revision: 1,
                             speakers: [],
@@ -130,6 +131,7 @@ describe("speaker playback navigation", () => {
                         JSON.stringify(
                             url.includes("/speakers")
                                 ? {
+                                      speakerScope: "private",
                                       transcriptionId: "tx-1",
                                       revision: 1,
                                       speakers: [
@@ -174,6 +176,7 @@ describe("speaker playback navigation", () => {
             }
             if (url.includes("/speakers")) {
                 return Response.json({
+                    speakerScope: "private",
                     transcriptionId: "tx-1",
                     revision: 1,
                     speakers:
@@ -447,7 +450,12 @@ it("gives an unattributed placeholder turn its own colour", async () => {
         vi.fn(async (url: string) =>
             Response.json(
                 url.includes("/speakers")
-                    ? { transcriptionId: "tx-1", revision: 1, speakers: [] }
+                    ? {
+                          speakerScope: "private",
+                          transcriptionId: "tx-1",
+                          revision: 1,
+                          speakers: [],
+                      }
                     : { topics: null },
             ),
         ),
@@ -492,6 +500,7 @@ it("cycles all confirmed voices chronologically with matching transcript colours
             Response.json(
                 url.includes("/speakers")
                     ? {
+                          speakerScope: "private",
                           transcriptionId: "tx-1",
                           revision: 1,
                           speakers: ["speaker_0", "speaker_1"].map((label) => ({

@@ -18,6 +18,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import { plaudConnectionBannerState } from "@/lib/plaud/connection-expiry";
 import { PLAUD_SERVERS, type PlaudServerKey } from "@/lib/plaud/servers";
@@ -55,7 +56,8 @@ export function PlaudAccountSection({
 }: PlaudAccountSectionProps = {}) {
     const i18n = useExtracted();
     const locale = useLocale();
-    const formatDateTime = useDateTimeFormatter();
+    const now = useLiveNow();
+    const formatDateTime = useDateTimeFormatter(now);
     const name = useProductName();
     const localizedRegionLabel = (
         server: PlaudServerKey | undefined,
@@ -179,7 +181,7 @@ export function PlaudAccountSection({
     const connectionState = plaudConnectionBannerState({
         needsReconnect: info?.needsReconnect === true,
         sessionExpiresAt: sessionEnd,
-        now: Date.now(),
+        now: now.getTime(),
     });
     const endsOn =
         sessionEnd && !Number.isNaN(sessionEnd.getTime())

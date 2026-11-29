@@ -366,10 +366,16 @@ export function useTranscriptionSummary({
             }
         }
 
-        if (changed && !recordingChanged) {
+        if (changed && !recordingChanged && version === undefined) {
             setSummaryFetchKey((key) => key + 1);
         }
-    }, [recordingId, summarySource, summaryIdentity, transcriptionText]);
+    }, [
+        recordingId,
+        summarySource,
+        summaryIdentity,
+        transcriptionText,
+        version,
+    ]);
 
     /**
      * Adopt a summary job that is already running.

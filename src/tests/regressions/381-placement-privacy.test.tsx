@@ -119,7 +119,6 @@ function showList(props: Partial<ComponentProps<typeof RecordingList>> = {}) {
         <ConfirmDialogProvider>
             <RecordingList
                 recordings={[recording]}
-                transcriptions={new Map()}
                 currentRecording={null}
                 pendingUploads={[]}
                 inFlightActions={new Map()}

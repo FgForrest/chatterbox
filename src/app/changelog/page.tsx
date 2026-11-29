@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { useExtracted } from "next-intl";
+import { useExtracted, useNow } from "next-intl";
 import { getExtracted } from "next-intl/server";
 import { RIFFADO_REPO_URL } from "@/components/landing/github-stars-pill";
 import { LandingNav } from "@/components/landing/landing-nav";
@@ -116,45 +116,19 @@ export default function ChangelogPage() {
     );
 }
 
-function formatReleaseDate(iso: string): string {
-    // UTC-safe formatting -- we never want "April 15" to render as
-    // "April 14" in a negative-offset locale.
-    const [yearStr, monthStr, dayStr] = iso.split("-");
-    const year = Number(yearStr);
-    const month = Number(monthStr) - 1;
-    const day = Number(dayStr);
-    if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day))
-        return iso;
-    const d = new Date(Date.UTC(year, month, day));
-    return d.toLocaleDateString("en-US", {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-        timeZone: "UTC",
-    });
-}
-
-/**
- * Coarse relative-time label rendered next to the absolute date.
- * Hosted users don't carry the current date in their head -- the
- * relative tag tells them at-a-glance whether a release is fresh or
- * months old. Server-computed at request time (the page is not
- * cached) so it stays roughly accurate without an additional client
- * island. Returns null if the parse fails or the date is in the
- * future, so callers can choose to render nothing in those cases.
- */
-function formatRelativeTime(
-    iso: string,
-    now: Date = new Date(),
-): string | null {
+function releaseTimestamp(iso: string): number | null {
     const [yearStr, monthStr, dayStr] = iso.split("-");
     const year = Number(yearStr);
     const month = Number(monthStr) - 1;
     const day = Number(dayStr);
     if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day))
         return null;
-    const then = Date.UTC(year, month, day);
-    const diffMs = now.getTime() - then;
+    return Date.UTC(year, month, day);
+}
+
+function formatReleaseAge(timestamp: number | null, now: Date): string | null {
+    if (timestamp === null) return null;
+    const diffMs = now.getTime() - timestamp;
     if (diffMs < 0) return null;
     const DAY_MS = 24 * 60 * 60 * 1000;
     const days = Math.floor(diffMs / DAY_MS);
@@ -171,13 +145,20 @@ function formatRelativeTime(
 }
 
 function ReleaseSection({ release }: { release: PublicChangelogRelease }) {
-    // Version numbers don't mean anything to a hosted user -- they don't
-    // pick a version, they just experience the app over time. The date is
-    // the user-meaningful unit, so it becomes the heading and the anchor.
-    // The `version` field on the data stays for maintainer cross-reference
-    // with CHANGELOG.md but is not rendered.
     const anchor = release.date;
-    const relative = formatRelativeTime(release.date);
+    const timestamp = releaseTimestamp(release.date);
+    // Computed per request: caching the page would keep a stale age past midnight.
+    const relative = formatReleaseAge(timestamp, useNow());
+    // Release dates are calendar days and must render as the same day in every time zone.
+    const dateLabel =
+        timestamp === null
+            ? release.date
+            : new Date(timestamp).toLocaleDateString("en-US", {
+                  month: "long",
+                  day: "numeric",
+                  year: "numeric",
+                  timeZone: "UTC",
+              });
     return (
         <section id={anchor} aria-labelledby={`${anchor}-heading`}>
             <header className="mb-6 pb-3 border-b border-border/40 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -189,9 +170,7 @@ function ReleaseSection({ release }: { release: PublicChangelogRelease }) {
                         href={`#${anchor}`}
                         className="rounded-sm hover:text-foreground/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                     >
-                        <time dateTime={release.date}>
-                            {formatReleaseDate(release.date)}
-                        </time>
+                        <time dateTime={release.date}>{dateLabel}</time>
                     </Link>
                 </h2>
                 {relative ? (

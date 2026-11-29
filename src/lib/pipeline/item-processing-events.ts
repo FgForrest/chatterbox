@@ -9,14 +9,21 @@ function pruneInvalidations(now: number): void {
     }
 }
 
+type ContentInvalidation = "reload" | "clear";
+
 /** Ask every mounted projection of an item to refetch until its state moves. */
-export function invalidateItemProcessing(itemId: string): void {
+export function invalidateItemProcessing(
+    itemId: string,
+    content?: ContentInvalidation,
+): void {
     const now = Date.now();
     pruneInvalidations(now);
     invalidatedAt.set(itemId, now);
     if (typeof window === "undefined") return;
     window.dispatchEvent(
-        new CustomEvent(ITEM_PROCESSING_INVALIDATED, { detail: { itemId } }),
+        new CustomEvent(ITEM_PROCESSING_INVALIDATED, {
+            detail: { itemId, content },
+        }),
     );
 }
 
@@ -32,12 +39,26 @@ export function recentItemProcessingInvalidation(
 /** Listen for processing invalidations for one item. */
 export function onItemProcessingInvalidated(
     itemId: string,
-    listener: (at: number) => void,
+    listener: (at: number, content?: ContentInvalidation) => void,
+): () => void {
+    return onAnyItemProcessingInvalidated((id, content) => {
+        if (id === itemId) listener(Date.now(), content);
+    });
+}
+
+/** Listen for invalidations of open or prewarmed items. */
+export function onAnyItemProcessingInvalidated(
+    listener: (itemId: string, content?: ContentInvalidation) => void,
 ): () => void {
     const handle = (event: Event) => {
-        const detail = (event as CustomEvent<{ itemId?: unknown }>).detail;
-        if (detail?.itemId !== itemId) return;
-        listener(Date.now());
+        const detail = (
+            event as CustomEvent<{
+                itemId?: unknown;
+                content?: ContentInvalidation;
+            }>
+        ).detail;
+        if (typeof detail?.itemId === "string")
+            listener(detail.itemId, detail.content);
     };
     window.addEventListener(ITEM_PROCESSING_INVALIDATED, handle);
     return () =>

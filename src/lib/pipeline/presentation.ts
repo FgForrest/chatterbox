@@ -6,6 +6,7 @@ import {
     itemTitleVersion,
     loadTranscriptOverlayVersions,
     summaryRemarksVersion,
+    transcriptCorrectionVersion,
     transcriptPartVersion,
     transcriptTopicsVersion,
 } from "@/db/queries/item-content-versions";
@@ -31,6 +32,7 @@ import {
     recordingFolders,
     recordings,
     transcriptions,
+    userSettings,
     users,
 } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
@@ -81,10 +83,7 @@ import { assertMayChange } from "@/lib/sharing/writer";
 import { SUMMARY_JOB_KIND } from "@/lib/summary/summary-job";
 import { waitingTaskDecisions } from "@/lib/tasks/waiting-review";
 import { TOPICS_JOB_KIND } from "@/lib/topics/topics-job";
-import {
-    preferredTranscript,
-    TRANSCRIPT_SOURCE_ORDER,
-} from "@/lib/transcription/preferred-source";
+import { preferredTranscript } from "@/lib/transcription/preferred-source";
 import { TRANSCRIPTION_JOB_KIND } from "@/lib/transcription/transcription-job";
 import type { FolderKind } from "@/types/folder";
 
@@ -117,6 +116,11 @@ export interface ItemProcessingPresentation {
     access?: ItemProcessingAccess;
     versions?: ItemProcessingVersions;
     trimProposal?: StoredTrimProposal | null;
+    recordingMarkers?: {
+        cutAt: string | null;
+        audioReapedAt: string | null;
+        transcriptReapedAt: string | null;
+    };
     itemId: string;
     kind: "audio" | "mail";
     legacy: boolean;
@@ -183,6 +187,7 @@ interface ItemProcessingAccess {
 }
 
 interface ItemProcessingVersions {
+    transcriptPreference?: string;
     item: string;
     folders: string;
     tasks: string;
@@ -449,6 +454,7 @@ export async function loadPrivateItemProcessing(
             kind: chatterItems.kind,
             shared: sql<boolean>`${shared}`,
             summaryDueAt: chatterItems.summaryDueAt,
+            cutAt: recordings.cutAt,
             audioReapedAt: recordings.audioReapedAt,
             contentReapedAt: chatterItems.contentReapedAt,
             hasPriorOutput: audioHasPriorOutput(db, ownerUserId, itemId),
@@ -467,6 +473,7 @@ export async function loadPrivateItemProcessing(
             profileName: processingProfiles.name,
             profileDeletedAt: processingProfiles.deletedAt,
             viewerLocale: users.uiLocale,
+            preferredTranscriptSource: userSettings.preferredTranscriptSource,
             profileScope: processingProfiles.scope,
             profileRevisionId: processingProfileRevisions.id,
             profileSettings: processingProfileRevisions.settings,
@@ -480,6 +487,7 @@ export async function loadPrivateItemProcessing(
             ),
         )
         .leftJoin(users, eq(users.id, viewerUserId))
+        .leftJoin(userSettings, eq(userSettings.userId, viewerUserId))
         .leftJoin(
             itemProcessing,
             and(
@@ -712,7 +720,7 @@ export async function loadPrivateItemProcessing(
                     eq(learnReviewItems.kind, "speaker"),
                 ),
             ),
-        item.kind === "audio"
+        item.kind === "audio" && !item.contentReapedAt
             ? db
                   .select({
                       id: transcriptions.id,
@@ -726,9 +734,6 @@ export async function loadPrivateItemProcessing(
                       and(
                           eq(transcriptions.recordingId, itemId),
                           eq(transcriptions.userId, ownerUserId),
-                          inArray(transcriptions.source, [
-                              ...TRANSCRIPT_SOURCE_ORDER,
-                          ]),
                       ),
                   )
             : Promise.resolve([]),
@@ -847,6 +852,7 @@ export async function loadPrivateItemProcessing(
             transcripts.map((row) => row.id),
             item.shared,
             isOwner || restrictedViewer.isCurator,
+            orgUserId,
         ),
     ]);
     const placements = placementRows.flatMap((folder) => {
@@ -1053,11 +1059,10 @@ export async function loadPrivateItemProcessing(
             topics,
         );
         const corrections = overlays.corrections.find((row) => row.id === id);
-        correctionVersions[source] = version(
+        correctionVersions[source] = transcriptCorrectionVersion(
             id,
             revision,
-            corrections?.count ?? 0,
-            corrections?.updatedAt,
+            corrections,
         );
         const speakers = overlays.speakers.find((row) => row.id === id);
         speakerVersions[source] = version(
@@ -1153,6 +1158,12 @@ export async function loadPrivateItemProcessing(
         title: item.title,
         ...(content ? { content: version(content.id, content.revision) } : {}),
         transcripts: transcriptVersions,
+        ...(item.kind === "audio"
+            ? {
+                  transcriptPreference:
+                      item.preferredTranscriptSource ?? "plaud",
+              }
+            : {}),
         summaries: summaryVersions,
         learn,
         corrections: correctionVersions,
@@ -1191,6 +1202,16 @@ export async function loadPrivateItemProcessing(
             ),
         },
         ...(ownerTrim ? { trimProposal } : {}),
+        ...(item.kind === "audio"
+            ? {
+                  recordingMarkers: {
+                      cutAt: item.cutAt?.toISOString() ?? null,
+                      audioReapedAt: item.audioReapedAt?.toISOString() ?? null,
+                      transcriptReapedAt:
+                          item.contentReapedAt?.toISOString() ?? null,
+                  },
+              }
+            : {}),
         itemId,
         kind: item.kind,
         legacy,
@@ -1200,7 +1221,7 @@ export async function loadPrivateItemProcessing(
         placements,
         intents,
         outputs: {
-            transcript: transcripts.length > 0,
+            transcript: preferredContent !== undefined,
             summary: summaries.some(({ hasSummary }) => hasSummary),
             learn: learnDone,
         },

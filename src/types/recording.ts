@@ -11,6 +11,7 @@ export interface RecordingQueryResult {
     id: string;
     filename: string;
     titleVersion?: string;
+    audioMd5?: string;
     duration: number;
     startTime: Date;
     filesize: number;
@@ -32,6 +33,8 @@ export interface MailListInfo {
 
 export type Recording = Omit<RecordingQueryResult, "startTime"> & {
     startTime: string;
+    /** Version of the searchable content shown by this dashboard row. */
+    searchContentVersion?: string;
     /** What kind of item this row is; absent means a recording. */
     kind?: "audio" | "mail";
     /** Set on mail rows: `filename` is then the subject. */
@@ -46,12 +49,6 @@ export type Recording = Omit<RecordingQueryResult, "startTime"> & {
     /** A Learn review waits for the viewer on it. */
     needsReview?: boolean;
     /**
-     * Coarse normalized amplitude peaks ([0, 1]) for waveform rendering.
-     * Decoded client-side on first listen and cached server-side. Null
-     * when never decoded; an empty array would be invalid (treat as null).
-     */
-    waveformPeaks?: number[] | null;
-    /**
      * True when the retention sweep has deleted this recording's audio.
      * The row survives a sweep, so the UI has to distinguish "no audio
      * because it was deliberately removed" from "audio that should be
@@ -59,6 +56,7 @@ export type Recording = Omit<RecordingQueryResult, "startTime"> & {
      */
     audioReaped?: boolean;
     audioReapedAt?: string | null;
+    audioDownloadedAt?: string | null;
     cutAt?: string | null;
     transcriptReapedAt?: string | null;
     summaryReapedAt?: string | null;
@@ -80,17 +78,16 @@ export type Recording = Omit<RecordingQueryResult, "startTime"> & {
     };
 };
 
-// Helper to serialize a recording query result. Optional fields let
-// callers that don't compute flags (sync worker, v1 API) skip them.
+/** Serialize list dates and include view metadata for shared recordings. */
 export function serializeRecording(
     recording: RecordingQueryResult,
     flags?: {
         hasTranscript?: boolean;
         hasSummary?: boolean;
         needsReview?: boolean;
-        waveformPeaks?: number[] | null;
         audioReaped?: boolean;
         audioReapedAt?: Date | null;
+        audioDownloadedAt?: Date | null;
         cutAt?: Date | null;
         transcriptReapedAt?: Date | null;
         summaryReapedAt?: Date | null;
@@ -107,16 +104,12 @@ export function serializeRecording(
         ...(flags?.needsReview ? { needsReview: true } : {}),
         audioReaped: flags?.audioReaped ?? false,
         audioReapedAt: flags?.audioReapedAt?.toISOString() ?? null,
+        ...(flags?.audioDownloadedAt && {
+            audioDownloadedAt: flags.audioDownloadedAt.toISOString(),
+        }),
         cutAt: flags?.cutAt?.toISOString() ?? null,
         transcriptReapedAt: flags?.transcriptReapedAt?.toISOString() ?? null,
         summaryReapedAt: flags?.summaryReapedAt?.toISOString() ?? null,
-        // Empty arrays would be invalid per the field contract ("null
-        // when never decoded"); collapse them to null at the
-        // serialization boundary so consumers never have to special-case
-        // `peaks.length === 0`.
-        waveformPeaks: flags?.waveformPeaks?.length
-            ? flags.waveformPeaks
-            : null,
         ...(flags?.view === "org" || flags?.view === "received"
             ? {
                   view: flags.view,

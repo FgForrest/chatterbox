@@ -555,3 +555,35 @@ it("counts a hung read as a failure and starts the queued refresh after 20 secon
     await act(async () => next.resolve(Response.json({ processing: initial })));
     expect(result.current.status).toBe("ready");
 });
+
+it("starts both audio parts only after the detail becomes visible", async () => {
+    const initial = processing(60_000, "item-detail-closed");
+    const tuning = {
+        itemId: initial.itemId,
+        kind: "audio" as const,
+        initialData: initial,
+        recording: {
+            id: initial.itemId,
+            filename: "Planning notes",
+            duration: 2000,
+            filesize: 10,
+            deviceSn: "local",
+            startTime: new Date(0).toISOString(),
+        },
+    };
+    const fetchMock = vi.fn(async (url: string) =>
+        Response.json(
+            url.endsWith("/peaks")
+                ? { peaks: null, cutAt: null, audioReapedAt: null }
+                : { variants: [], cutAt: null, transcriptReapedAt: null },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = renderItemDetail({ ...tuning, detailVisible: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => rerender({ ...tuning, detailVisible: true }));
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        `/api/recordings/${initial.itemId}?content=1`,
+        `/api/recordings/${initial.itemId}/peaks`,
+    ]);
+});

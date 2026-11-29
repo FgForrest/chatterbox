@@ -76,6 +76,7 @@ const recording: Recording = {
     filename: "Meeting",
     startTime: "2026-10-01T10:00:00Z",
     deviceSn: "SN-test",
+    audioMd5: "a".repeat(32),
 };
 const fetchMock = vi.fn();
 const changed = vi.fn();
@@ -112,8 +113,8 @@ function view(
                         recording={{
                             ...recording,
                             ...overrides,
-                            waveformPeaks: [0.1, 1],
                         }}
+                        cachedPeaks={[0.1, 1]}
                     />
                 </div>
                 <div data-testid="transcript">
@@ -223,6 +224,65 @@ describe("shared recording cut mode", () => {
             screen.queryByRole("region", { name: "Cut recording" }),
         ).toBeNull();
     });
+    it("disables cutting until the current transcript variant set resolves", () => {
+        const renderCut = (transcriptsReady: boolean) => (
+            <PlaybackProvider playback={playback}>
+                <RecordingCutProvider
+                    recording={recording}
+                    transcripts={[]}
+                    transcriptsReady={transcriptsReady}
+                    transcribing={false}
+                    shared={false}
+                    onChanged={changed}
+                >
+                    <RecordingCutButton />
+                </RecordingCutProvider>
+            </PlaybackProvider>
+        );
+        const { rerender } = render(renderCut(false));
+        const pending = screen.getByRole<HTMLButtonElement>("button", {
+            name: "Loading…",
+        });
+        expect(pending.disabled).toBe(true);
+        rerender(renderCut(true));
+        expect(
+            screen.getByRole<HTMLButtonElement>("button", {
+                name: "Cut the start and end",
+            }).disabled,
+        ).toBe(false);
+    });
+
+    it("closes the cut confirmation when the displayed checksum changes", () => {
+        const renderCut = (audioMd5: string | undefined) => (
+            <PlaybackProvider playback={playback}>
+                <RecordingCutProvider
+                    recording={{ ...recording, audioMd5 }}
+                    transcripts={[{ turns }]}
+                    transcribing={false}
+                    shared={false}
+                    onChanged={changed}
+                >
+                    <RecordingCutButton />
+                    <RecordingCutPanel />
+                </RecordingCutProvider>
+            </PlaybackProvider>
+        );
+        const { rerender } = render(renderCut(recording.audioMd5));
+        fireEvent.click(
+            screen.getByRole("button", { name: "Cut the start and end" }),
+        );
+        typeTime("From", "00:03");
+        fireEvent.click(screen.getByRole("button", { name: "Cut…" }));
+        expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+        rerender(renderCut("b".repeat(32)));
+
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+        expect(
+            screen.queryByRole("region", { name: "Cut recording" }),
+        ).toBeNull();
+    });
+
     it("accepts typed boundaries and previews the removed text", () => {
         view();
         fireEvent.click(
@@ -372,9 +432,12 @@ describe("shared recording cut mode", () => {
         expect(screen.queryByText(/retention/i)).toBeNull();
     });
     it.each([
-        "completed",
-        "failed",
-    ])("submits the destructive cut and clears progress after the job %s", async (status) => {
+        { status: "completed", cutAt: null },
+        { status: "failed", cutAt: "2026-11-03T12:00:00.000Z" },
+    ])("submits the displayed audio identity and clears progress after the job $status", async ({
+        status,
+        cutAt,
+    }) => {
         vi.useFakeTimers();
         const post = Promise.withResolvers<Response>();
         let polls = 0;
@@ -395,7 +458,7 @@ describe("shared recording cut mode", () => {
                 return Response.json({ job: null });
             },
         );
-        view();
+        view({ cutAt });
         await act(async () => {});
         fireEvent.click(
             within(screen.getByTestId("transcript")).getByRole("button"),
@@ -412,7 +475,12 @@ describe("shared recording cut mode", () => {
             {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ startMs: 3000, endMs: 6000 }),
+                body: JSON.stringify({
+                    startMs: 3000,
+                    endMs: 6000,
+                    cutAt,
+                    audioMd5: recording.audioMd5,
+                }),
             },
         );
         expect(playback.pause).toHaveBeenCalledOnce();
@@ -895,9 +963,9 @@ describe("shared recording cut mode", () => {
             <RecordingPlayer
                 recording={{
                     ...recording,
-                    waveformPeaks: [0.1, 1],
                     cutAt: null,
                 }}
+                cachedPeaks={[0.1, 1]}
             />,
         );
         expect(screen.getByTestId("waveform-peaks").textContent).toBe(
@@ -908,53 +976,58 @@ describe("shared recording cut mode", () => {
                 recording={{
                     ...recording,
                     duration: 5000,
-                    waveformPeaks: [0.8, 0.4],
                     cutAt: "2026-11-03T12:00:00Z",
                 }}
+                cachedPeaks={[0.8, 0.4]}
             />,
         );
         expect(screen.getByTestId("waveform-peaks").textContent).toBe(
             "[0.8,0.4]",
         );
     });
-    it("aborts old waveform fetches on a cut while ignoring same-identity peak props", async () => {
+    it("aborts old waveform fetches on a cut and adopts late peaks for the current audio", async () => {
         const pending = Promise.withResolvers<Response>();
         fetchMock.mockReturnValue(pending.promise);
         const { result, rerender } = renderHook(
             ({
-                audioIdentity,
-                initialPeaks,
+                cutAt,
+                cachedPeaks,
             }: {
-                audioIdentity: string;
-                initialPeaks: number[] | null;
+                cutAt: string;
+                cachedPeaks: number[] | null | undefined;
             }) =>
                 useWaveform({
                     recordingId: "recording",
-                    audioIdentity,
+                    cutAt,
                     durationMs: 10000,
-                    initialPeaks,
+                    cachedPeaks,
                     autoStart: false,
                 }),
             {
                 initialProps: {
-                    audioIdentity: "original",
-                    initialPeaks: null as number[] | null,
+                    cutAt: "original",
+                    cachedPeaks: undefined as number[] | null | undefined,
                 },
             },
         );
         act(() => {
             result.current.decode();
         });
+        expect(fetchMock).not.toHaveBeenCalled();
+        rerender({ cutAt: "original", cachedPeaks: null });
+        act(() => {
+            result.current.decode();
+        });
         const signal = fetchMock.mock.calls[0][1].signal as AbortSignal;
-        rerender({ audioIdentity: "cut", initialPeaks: [0.2, 0.9] });
+        rerender({ cutAt: "cut", cachedPeaks: [0.2, 0.9] });
         expect(signal.aborted).toBe(true);
         expect(result.current.peaks).toEqual([0.2, 0.9]);
-        rerender({ audioIdentity: "cut", initialPeaks: [0.5] });
-        expect(result.current.peaks).toEqual([0.2, 0.9]);
+        rerender({ cutAt: "cut", cachedPeaks: [0.5] });
+        expect(result.current.peaks).toEqual([0.5]);
         await act(async () => {
             pending.resolve(new Response(new ArrayBuffer(8)));
         });
-        expect(result.current.peaks).toEqual([0.2, 0.9]);
+        expect(result.current.peaks).toEqual([0.5]);
         expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 });

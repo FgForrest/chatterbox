@@ -641,7 +641,6 @@ describe("folder knowledge panel", () => {
 const workstationProps: ComponentProps<typeof Workstation> = {
     userId: "member",
     recordings: [recording],
-    transcriptions: new Map(),
     initialSettings: INITIAL_SETTINGS_DEFAULTS,
     plaudNeedsReconnect: false,
     isHosted: false,
@@ -865,8 +864,6 @@ describe("dashboard folder knowledge navigation", () => {
                 {...workstationProps}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
                 initialFolderOrganization={{
                     folders,

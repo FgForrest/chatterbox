@@ -2,8 +2,8 @@
 
 import { CalendarClock, FolderInput } from "lucide-react";
 import { useExtracted, useFormatter } from "next-intl";
-import { useEffect, useState } from "react";
 import { FolderRowLabels } from "@/components/dashboard/folder-row-labels";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { cn } from "@/lib/utils";
 import type { RecordingFolder } from "@/types/folder";
 import { prewarmAgenda } from "./api";
@@ -24,18 +24,27 @@ export function MeetingRow({
 }) {
     const i18n = useExtracted();
     const format = useFormatter();
-    const [now, setNow] = useState(Date.now());
-    useEffect(() => {
-        if (meeting.recordingItemId || meeting.state !== "live") return;
-        const timer = setInterval(() => setNow(Date.now()), 60000);
-        return () => clearInterval(timer);
-    }, [meeting.state, meeting.recordingItemId]);
+    const recorded = meeting.recorded || Boolean(meeting.recordingItemId);
+    const showLiveDuration = !recorded && meeting.state === "live";
+    const now = useLiveNow(showLiveDuration);
     const liveMinutes = meeting.liveStartedAt
         ? Math.max(
               0,
-              Math.floor((now - Date.parse(meeting.liveStartedAt)) / 60000),
+              Math.floor(
+                  (now.getTime() - Date.parse(meeting.liveStartedAt)) / 60_000,
+              ),
           )
         : 0;
+    let status: string;
+    if (recorded) {
+        status = i18n("Recorded");
+    } else if (showLiveDuration) {
+        status = i18n("In progress");
+    } else if (meeting.state === "held") {
+        status = i18n("Agenda without recording");
+    } else {
+        status = i18n("Preparing");
+    }
     return (
         <button
             type="button"
@@ -80,16 +89,8 @@ export function MeetingRow({
                         />
                     )}
                     <span className="rounded-full bg-meeting/10 px-2 py-0.5 text-meeting">
-                        {meeting.recorded || meeting.recordingItemId
-                            ? i18n("Recorded")
-                            : meeting.state === "live"
-                              ? i18n("In progress")
-                              : meeting.state === "held"
-                                ? i18n("Agenda without recording")
-                                : i18n("Preparing")}
-                        {!meeting.recorded &&
-                            !meeting.recordingItemId &&
-                            meeting.state === "live" &&
+                        {status}
+                        {showLiveDuration &&
                             meeting.liveStartedAt &&
                             ` · ${String(Math.floor(liveMinutes / 60)).padStart(2, "0")}:${String(liveMinutes % 60).padStart(2, "0")}`}
                     </span>

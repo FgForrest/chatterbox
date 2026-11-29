@@ -2,6 +2,7 @@
 
 import { useExtracted } from "next-intl";
 import { useState } from "react";
+import { useLocale } from "use-intl/react";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
 import {
     type AudiencePerson,
@@ -54,6 +55,7 @@ export function FolderActionDialog({
     isOrgAccount?: boolean;
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const label = useFolderLabel();
     const { writable } = useRestrictedFolders();
     const [restricted, setRestricted] = useState(false);
@@ -62,7 +64,7 @@ export function FolderActionDialog({
     const [parentId, setParentId] = useState(folder.parentId ?? "");
     const [saving, setSaving] = useState(false);
     const subtree = descendantFolderIds(folders, folder.id);
-    const entries = matchFolders(folders, "", label).filter(
+    const entries = matchFolders(folders, "", label, locale).filter(
         (entry) =>
             !entry.folder.receivedFolder &&
             !entry.folder.sharedWithPeople &&

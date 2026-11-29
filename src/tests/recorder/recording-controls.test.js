@@ -488,6 +488,33 @@ describe.each([
         if (variant === "panel")
             expect(document.querySelector("header").hidden).toBe(true);
     });
+    it.each([
+        [
+            "https://acme.webex.com/wbxmjs/joinservice/sites/acme/meeting/download/abc123",
+            "webex",
+            "recordThis",
+        ],
+        ["https://teams.microsoft.com/_#/call/abc", "teams", "recordThis"],
+        ["https://zoom.us/j/01234567890", undefined, "noMeeting"],
+    ])("offers recording %s by in-call detection on a canonical-room server", async (url, platformHint, hint) => {
+        local.serverDefaults = {
+            agendas: true,
+            agendaRooms: 1,
+            agendaRoomIds: 1,
+        };
+        chrome.tabs.get.mockResolvedValue({ id: 7, url });
+        chrome.tabs.query.mockResolvedValue([{ id: 8, url }]);
+        await mount();
+
+        el("start").click();
+        await settle();
+
+        expect(el("idle-hint").textContent).toBe(hint);
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            type: "start-recording",
+            payload: expect.objectContaining({ platformHint }),
+        });
+    });
     it("keeps the complete next-meeting card in the recording block without requiring an agenda", async () => {
         local.serverDefaults = { nextMeeting: true };
         chrome.storage.session.get = async () => ({

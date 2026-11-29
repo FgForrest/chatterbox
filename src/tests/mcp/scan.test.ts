@@ -148,6 +148,41 @@ describe("boundedScan", () => {
         expect(source.calls).toEqual([null]);
     });
 
+    it.each([
+        { limit: 100, maxResults: 50, scanned: 10 },
+        { limit: 6, maxResults: 50, scanned: 6 },
+        { limit: 100, maxResults: 6, scanned: 6 },
+    ])("finishes a loaded batch past the deadline up to the count bounds ($limit items, $maxResults results)", async ({
+        limit,
+        maxResults,
+        scanned,
+    }) => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-10-07T10:00:00Z"));
+        const source = batches();
+        const outcome = await boundedScan({
+            batches: source.next,
+            stampOf: String,
+            visit: (item) => {
+                vi.setSystemTime(Date.now() + 1_000);
+                return item;
+            },
+            limit,
+            maxResults,
+            deadlineMs: 3_500,
+            before: null,
+            stopBeforeBatch: true,
+            finishBatchAfterDeadline: true,
+        });
+        expect(outcome).toEqual({
+            results: ALL.slice(0, scanned),
+            scanned,
+            complete: false,
+            continueBefore: String(ALL[scanned - 1]),
+        });
+        expect(source.calls).toEqual([null]);
+    });
+
     it("stops once it has enough results", async () => {
         const outcome = await boundedScan({
             batches: batches().next,

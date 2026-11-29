@@ -41,6 +41,7 @@ import { InlineEditorTrigger } from "@/components/ui/inline-editor-trigger";
 import { LinkedText } from "@/components/ui/linked-text";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionTooltip } from "@/components/ui/tooltip";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { hasAgendaContributors } from "@/lib/meetings/attribution";
 import { inviteeNames } from "@/lib/meetings/invitee-names";
 import { moveAgendaPoint } from "@/lib/meetings/point-order";
@@ -123,7 +124,6 @@ export function AgendaBody({
     const [pointsCollapsed, togglePoints] = useAgendaCollapse(id, "points");
     const [olderOpen, setOlderOpen] = useState(false);
     const [attachOpen, setAttachOpen] = useState(false);
-    const [now, setNow] = useState(Date.now());
     const suggestionsReasonId = useId();
     const suggestionsHeadingId = useId();
     const suggestionsSection = useRef<HTMLElement>(null);
@@ -233,11 +233,7 @@ export function AgendaBody({
         );
     }, [recordings, detail?.folderRecordingIds]);
     const live = !readOnly && (variant === "live" || detail?.state === "live");
-    useEffect(() => {
-        if (!live || !active) return;
-        const timer = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(timer);
-    }, [live, active]);
+    const now = useLiveNow(live && active, 1000);
     useEffect(() => {
         if (variant !== "recording" && detail?.redirectTo)
             router.replace(detail.redirectTo);
@@ -1064,7 +1060,7 @@ export function AgendaBody({
                     {live && (
                         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-meeting/30 bg-meeting/5 p-3 text-sm">
                             <time className="font-mono tabular-nums">
-                                {elapsed(detail.liveStartedAt, now)}
+                                {elapsed(detail.liveStartedAt, now.getTime())}
                             </time>
                             <span>
                                 {i18n(

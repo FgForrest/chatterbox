@@ -1,14 +1,18 @@
+import { TZDate, tz } from "@date-fns/tz";
+import { differenceInCalendarDays } from "date-fns/differenceInCalendarDays";
 import { differenceInDays } from "date-fns/differenceInDays";
 import { format } from "date-fns/format";
-import { formatDistanceToNow } from "date-fns/formatDistanceToNow";
-import { isThisYear } from "date-fns/isThisYear";
-import { isToday } from "date-fns/isToday";
-import { isYesterday } from "date-fns/isYesterday";
+import { formatDistance } from "date-fns/formatDistance";
 import { cs } from "date-fns/locale/cs";
 import { enUS } from "date-fns/locale/en-US";
 import type { DateTimeFormat } from "@/types/common";
 
 export type { DateTimeFormat };
+
+/** Return the viewer's calendar date as YYYY-MM-DD. */
+export function dateInTimeZone(date: Date, timeZone: string): string {
+    return format(date, "yyyy-MM-dd", { in: tz(timeZone) });
+}
 
 function dateLocale(locale: string) {
     return locale.toLowerCase().startsWith("cs") ? cs : enUS;
@@ -16,36 +20,37 @@ function dateLocale(locale: string) {
 
 export function formatDateTime(
     date: Date | string,
-    formatType: DateTimeFormat = "relative",
-    locale = "en",
-    timeZone?: string,
+    formatType: DateTimeFormat,
+    locale: string,
+    timeZone: string,
+    now: Date,
 ): string {
-    const dateObj = typeof date === "string" ? new Date(date) : date;
-    const resolvedLocale = dateLocale(locale);
+    const timestamp = typeof date === "string" ? new Date(date) : date;
 
     switch (formatType) {
-        case "relative":
-            return formatDistanceToNow(dateObj, {
-                addSuffix: true,
-                locale: resolvedLocale,
-            });
-        case "absolute":
-            return `${new Intl.DateTimeFormat(locale, {
+        case "absolute": {
+            const calendarDate = new Intl.DateTimeFormat(locale, {
                 year: "numeric",
                 month: locale.toLowerCase().startsWith("cs")
                     ? "numeric"
                     : "short",
                 day: "numeric",
                 timeZone,
-            }).format(
-                dateObj,
-            )} ${new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(dateObj)}`;
+            }).format(timestamp);
+            const clockTime = new Intl.DateTimeFormat(locale, {
+                hour: "numeric",
+                minute: "2-digit",
+                timeZone,
+            }).format(timestamp);
+            return `${calendarDate} ${clockTime}`;
+        }
         case "iso":
-            return dateObj.toISOString();
+            return timestamp.toISOString();
         default:
-            return formatDistanceToNow(dateObj, {
+            // date-fns adjusts for offset changes unless the dates use a fixed offset.
+            return formatDistance(TZDate.tz("UTC", timestamp), now, {
                 addSuffix: true,
-                locale: resolvedLocale,
+                locale: dateLocale(locale),
             });
     }
 }
@@ -53,8 +58,8 @@ export function formatDateTime(
 /** Short localized relative time for compact status surfaces. */
 export function formatCompactRelativeTime(
     date: Date,
-    locale = "en",
-    now = Date.now(),
+    locale: string,
+    now: number,
 ): string {
     const difference = date.getTime() - now;
     const absolute = Math.abs(difference);
@@ -88,26 +93,28 @@ export interface DateGroupLabels {
     earlierThisMonth: string;
 }
 
-/** Recording-list group label: Today / Yesterday / This week / month / Month YYYY. */
-export function dateGroupLabel(
-    date: Date | string,
+/** Create a recording-list group label formatter for the viewer's calendar. */
+export function createDateGroupLabel(
     labels: DateGroupLabels,
-    locale = "en",
-): string {
-    const d = typeof date === "string" ? new Date(date) : date;
-    if (isToday(d)) return labels.today;
-    if (isYesterday(d)) return labels.yesterday;
-    const now = new Date();
-    const days = differenceInDays(now, d);
-    if (days >= 0 && days < 7) return labels.thisWeek;
-    if (
-        d.getMonth() === now.getMonth() &&
-        d.getFullYear() === now.getFullYear()
-    ) {
-        return labels.earlierThisMonth;
-    }
+    locale: string,
+    timeZone: string,
+    now: Date,
+): (date: Date | string) => string {
+    const inTimeZone = tz(timeZone);
+    const today = inTimeZone(now);
     const options = { locale: dateLocale(locale) };
-    return isThisYear(d)
-        ? format(d, "LLLL", options)
-        : format(d, "LLLL yyyy", options);
+    return (value) => {
+        const date = inTimeZone(value);
+        const days = differenceInCalendarDays(today, date);
+        if (days === 0) return labels.today;
+        if (days === 1) return labels.yesterday;
+        const fullDays = differenceInDays(today, date);
+        if (fullDays >= 0 && fullDays < 7) return labels.thisWeek;
+
+        const sameYear = date.getFullYear() === today.getFullYear();
+        if (sameYear && date.getMonth() === today.getMonth()) {
+            return labels.earlierThisMonth;
+        }
+        return format(date, sameYear ? "LLLL" : "LLLL yyyy", options);
+    };
 }

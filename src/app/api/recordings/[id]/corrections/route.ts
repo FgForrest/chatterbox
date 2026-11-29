@@ -88,6 +88,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
         canUndo = false;
     }
     return NextResponse.json({
+        correctionScope: access.shared ? "org" : "private",
         transcriptionId: transcript.id,
         revision: transcript.revision,
         canUndo,

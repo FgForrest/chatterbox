@@ -1,19 +1,17 @@
 "use client";
 
+import { tz } from "@date-fns/tz";
+import { parseISO } from "date-fns/parseISO";
 import { CalendarDays, X } from "lucide-react";
 import { useExtracted, useFormatter } from "next-intl";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LinkedTextField } from "@/components/ui/linked-text-field";
+import { useViewerTimeZone } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
+import { dateInTimeZone } from "@/lib/format-date";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import { splitTextLinks } from "@/lib/text/links";
 import { cn } from "@/lib/utils";
-
-/** Today in the viewer's time zone, `YYYY-MM-DD`. */
-export function localToday(): string {
-    const now = new Date();
-    const offset = now.getTimezoneOffset() * 60_000;
-    return new Date(now.getTime() - offset).toISOString().slice(0, 10);
-}
 
 /**
  * A task's text, edited in place: saved on blur or Enter, put back on
@@ -119,12 +117,16 @@ export function DueDateField({
 }) {
     const i18n = useExtracted();
     const format = useFormatter();
-    const late = overdue && value !== null && value < localToday();
+    const timeZone = useViewerTimeZone();
+    const checkOverdue = overdue && value !== null;
+    const now = useLiveNow(checkOverdue);
+    const late = checkOverdue && value < dateInTimeZone(now, timeZone);
     const shown = value
-        ? format.dateTime(new Date(`${value}T12:00:00`), {
+        ? format.dateTime(parseISO(value, { in: tz(timeZone) }), {
               weekday: "short",
               day: "numeric",
               month: "short",
+              timeZone,
           })
         : null;
 

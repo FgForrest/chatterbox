@@ -2,7 +2,7 @@
 
 import { ArrowLeft, ArrowUpRight, ListChecks, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useExtracted } from "next-intl";
+import { useExtracted, useLocale } from "next-intl";
 import { useRef, useState } from "react";
 import { SharedFolderIcon } from "@/components/sharing/shared-folder-icon";
 import { OwnTaskForm } from "@/components/tasks/own-task-form";
@@ -18,6 +18,7 @@ import { HeadingCount } from "@/components/ui/heading-count";
 import { useFolderLabel } from "@/hooks/use-folder-label";
 import { useTaskListData } from "@/hooks/use-task-list-data";
 import { folderDisplayPath } from "@/lib/folders/labels";
+import { compareFolderPositions } from "@/lib/folders/order";
 import type { TaskListItem } from "@/lib/tasks/tasks";
 import { cn } from "@/lib/utils";
 import type { FolderOrganization, RecordingFolder } from "@/types/folder";
@@ -35,6 +36,7 @@ export function FolderTasksPanel({
     onBack: () => void;
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const label = useFolderLabel();
     const [tab, setTab] = useState<"mine" | "followed" | "all">("all");
     const [state, setState] = useState("open");
@@ -43,6 +45,7 @@ export function FolderTasksPanel({
     const [addSaving, setAddSaving] = useState(false);
     const addTrigger = useRef<HTMLButtonElement>(null);
     const folders = organization.folders;
+    const collator = new Intl.Collator(locale);
     const ordered: RecordingFolder[] = [];
     const visit = (entry: RecordingFolder) => {
         if (
@@ -53,10 +56,7 @@ export function FolderTasksPanel({
         ordered.push(entry);
         for (const child of folders
             .filter((child) => child.parentId === entry.id)
-            .sort(
-                (a, b) =>
-                    a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
-            ))
+            .sort((a, b) => compareFolderPositions(a, b, collator)))
             visit(child);
     };
     visit(folder);

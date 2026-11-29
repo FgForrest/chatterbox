@@ -22,6 +22,8 @@ interface WorkflowStripProps {
     workflow: WorkflowStatus;
     kind?: "audio" | "mail";
     onAction?: (action: WorkflowActionCode) => void;
+    actionDisabledReason?: string;
+    actionBusy?: boolean;
     secondaryAction?: ReactNode;
     readOnly?: boolean;
 }
@@ -216,6 +218,8 @@ export function WorkflowStrip({
     workflow,
     kind = "audio",
     onAction,
+    actionDisabledReason,
+    actionBusy,
     secondaryAction,
     readOnly = false,
 }: WorkflowStripProps) {
@@ -732,6 +736,14 @@ export function WorkflowStrip({
                                 type="button"
                                 size="sm"
                                 className="shrink-0"
+                                disabled={Boolean(actionDisabledReason)}
+                                aria-busy={actionBusy}
+                                aria-label={
+                                    actionDisabledReason
+                                        ? `${actionLabel(workflow.status.action)}, ${actionDisabledReason}`
+                                        : undefined
+                                }
+                                title={actionDisabledReason}
                                 onClick={() =>
                                     workflow.status?.action &&
                                     onAction?.(workflow.status.action)

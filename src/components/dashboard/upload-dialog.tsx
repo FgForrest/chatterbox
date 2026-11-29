@@ -61,7 +61,9 @@ export function uploadFolderOptions(
     folders: readonly RecordingFolder[],
     includeOrganization: boolean,
     folderLabel: (folder: RecordingFolder) => string,
+    locale = "en",
 ): UploadFolderOption[] {
+    const collator = new Intl.Collator(locale);
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
     return folders
         .filter(
@@ -73,14 +75,12 @@ export function uploadFolderOptions(
             ...folder,
             path: folderDisplayPath(folder, byId, folderLabel),
         }))
-        .sort(
-            (left, right) =>
-                (left.scope === right.scope
-                    ? 0
-                    : left.scope === "personal"
-                      ? -1
-                      : 1) || left.path.localeCompare(right.path),
-        );
+        .sort((left, right) => {
+            if (left.scope !== right.scope) {
+                return left.scope === "personal" ? -1 : 1;
+            }
+            return collator.compare(left.path, right.path);
+        });
 }
 
 export function UploadDialog({

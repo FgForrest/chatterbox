@@ -8,6 +8,7 @@ import {
     waitFor,
     within,
 } from "@testing-library/react";
+import { useFormatter } from "use-intl/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
 import { ProfileRowActions } from "@/components/settings/profile-row-actions";
@@ -29,6 +30,7 @@ const { toastError, toastSuccess, translate } = vi.hoisted(() => ({
 
 vi.mock("next-intl", () => ({
     useExtracted: () => translate,
+    useFormatter,
     useLocale: () => "en",
 }));
 vi.mock("sonner", () => ({

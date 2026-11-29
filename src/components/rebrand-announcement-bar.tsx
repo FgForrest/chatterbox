@@ -4,6 +4,7 @@ import { ArrowRight, X } from "lucide-react";
 import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { useEffect, useState } from "react";
+import { useNow } from "use-intl/react";
 
 const STORAGE_KEY = "riffado:rebrand:announcement";
 const EXPIRES_AT = new Date("2026-07-28T00:00:00Z");
@@ -31,6 +32,7 @@ const EXPIRES_AT = new Date("2026-07-28T00:00:00Z");
  */
 export function RebrandAnnouncementBar() {
     const i18n = useExtracted();
+    const now = useNow();
     const [dismissed, setDismissed] = useState(false);
 
     useEffect(() => {
@@ -44,7 +46,7 @@ export function RebrandAnnouncementBar() {
         }
     }, []);
 
-    if (Date.now() > EXPIRES_AT.getTime()) return null;
+    if (now > EXPIRES_AT) return null;
     if (dismissed) return null;
 
     return (

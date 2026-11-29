@@ -19,48 +19,42 @@ import type { ReactNode } from "react";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
 import type { DateTimeFormat } from "@/lib/format-date";
 import { formatDurationMs } from "@/lib/format-duration";
+import type { RecordingView } from "@/lib/sharing/view";
 import type { Recording } from "@/types/recording";
 
 export const RECORDING_CAP = 200;
 
-interface TranscriptionData {
-    text?: string;
-    /** The text as people read it, when corrections change it. */
-    readText?: string;
-    language?: string;
-}
-
-// Mirror of the helper in `recording-list.tsx`; kept local on both sides.
-export function transcriptSnippet(
-    text: string | undefined,
-    maxChars = 140,
-): string | null {
-    if (!text) return null;
-    const stripped = text
-        .replace(/\[[^\]]+\]/g, " ")
-        .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    if (!stripped) return null;
-    if (stripped.length <= maxChars) return stripped;
-    return `${stripped.slice(0, maxChars - 1).trimEnd()}…`;
-}
-
-/** The stable command value shared by a recording row and its keyboard actions. */
-export function recordingPaletteValue(
-    recording: Recording,
-    transcript: TranscriptionData | undefined,
-    matchedQuery?: string,
+/** The stable command value shared by a Chatter hit and its shortcuts. */
+export function chatterPaletteValue(
+    id: string,
+    view: RecordingView = "private",
 ): string {
-    return [
-        recording.filename,
-        recording.id,
-        transcriptSnippet(transcript?.readText ?? transcript?.text),
-        transcript?.readText ? transcriptSnippet(transcript.text) : null,
-        matchedQuery,
-    ]
-        .filter(Boolean)
-        .join(" ");
+    return `chatter:${view}:${id}`;
+}
+
+export function TranscribeAction({
+    title,
+    onTranscribe,
+}: {
+    title: string;
+    onTranscribe: () => void;
+}) {
+    const i18n = useExtracted();
+    return (
+        <button
+            type="button"
+            className="cmd-row-action"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+                event.stopPropagation();
+                onTranscribe();
+            }}
+            aria-label={i18n("Transcribe {name}", { name: title })}
+        >
+            <Sparkles className="size-3" aria-hidden="true" />{" "}
+            {i18n("Transcribe")}
+        </button>
+    );
 }
 
 export function Row({
@@ -96,26 +90,31 @@ export function Kbd({ children }: { children: ReactNode }) {
     return <kbd className="cmd-kbd">{children}</kbd>;
 }
 
+/** Whether a recent recording offers the transcribe shortcut. */
+export function canTranscribeRecent(recording: Recording): boolean {
+    return (
+        recording.kind !== "mail" &&
+        recording.view !== "received" &&
+        !recording.hasTranscript
+    );
+}
+
 export function RecordingsGroup({
     recordings,
-    transcriptions,
     currentRecording,
     inFlightActions,
     dateTimeFormat,
     onSelectRecording,
+    onItemHover,
     onTranscribeRecording,
     runAction,
-    serverMatches,
-    query,
 }: {
-    serverMatches?: ReadonlyMap<string, string | null>;
-    query?: string;
     recordings: Recording[];
-    transcriptions: Map<string, TranscriptionData>;
     currentRecording: Recording | null;
     inFlightActions: Map<string, "transcribing" | "summarizing">;
     dateTimeFormat: DateTimeFormat;
     onSelectRecording: (r: Recording) => void;
+    onItemHover?: (r: Recording | null) => void;
     onTranscribeRecording: (id: string) => void;
     runAction: (fn: () => void) => () => void;
 }) {
@@ -123,18 +122,14 @@ export function RecordingsGroup({
     const locale = useLocale();
     const formatDateTime = useDateTimeFormatter();
     if (recordings.length === 0) return null;
-    const overflowCount = Math.max(0, recordings.length - RECORDING_CAP);
 
     return (
         <Command.Group heading={i18n("Recent")}>
             {recordings.map((r) => {
-                const transcript = transcriptions.get(r.id);
-                // What people read, and found by the words as heard too.
-                const snippet = transcriptSnippet(
-                    transcript?.readText ?? transcript?.text,
-                );
                 const inFlight = inFlightActions.get(r.id);
-                const isCurrent = currentRecording?.id === r.id;
+                const isCurrent =
+                    currentRecording?.id === r.id &&
+                    currentRecording.view === r.view;
 
                 let stateIcon: ReactNode;
                 let stateLabel: string;
@@ -168,52 +163,27 @@ export function RecordingsGroup({
                     dateTimeFormat,
                     locale,
                 );
-                const subtitle: ReactNode = snippet
-                    ? snippet
-                    : durationText
-                      ? `${durationText} · ${timeText}`
-                      : timeText;
-
-                const serverMatched = serverMatches?.has(r.id);
-                const searchValue = recordingPaletteValue(
-                    r,
-                    transcript,
-                    serverMatched ? query : undefined,
-                );
+                const subtitle = durationText
+                    ? `${durationText} · ${timeText}`
+                    : timeText;
+                const value = chatterPaletteValue(r.id, r.view);
 
                 let accessory: ReactNode = null;
-                if (inFlight === "transcribing") {
+                if (inFlight) {
                     accessory = (
                         <span className="cmd-pill">
                             <Loader2 className="size-3 animate-spin" />{" "}
-                            {i18n("Transcribing")}
+                            {inFlight === "transcribing"
+                                ? i18n("Transcribing")
+                                : i18n("Summarizing")}
                         </span>
                     );
-                } else if (inFlight === "summarizing") {
+                } else if (canTranscribeRecent(r)) {
                     accessory = (
-                        <span className="cmd-pill">
-                            <Loader2 className="size-3 animate-spin" />{" "}
-                            {i18n("Summarizing")}
-                        </span>
-                    );
-                } else if (!r.hasTranscript) {
-                    // stopPropagation: cmdk treats inner pointerdown as selection.
-                    accessory = (
-                        <button
-                            type="button"
-                            className="cmd-row-action"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onTranscribeRecording(r.id);
-                            }}
-                            aria-label={i18n("Transcribe {name}", {
-                                name: r.filename,
-                            })}
-                        >
-                            <Sparkles className="size-3" aria-hidden="true" />{" "}
-                            {i18n("Transcribe")}
-                        </button>
+                        <TranscribeAction
+                            title={r.filename}
+                            onTranscribe={() => onTranscribeRecording(r.id)}
+                        />
                     );
                 } else if (isCurrent) {
                     accessory = (
@@ -229,9 +199,12 @@ export function RecordingsGroup({
 
                 return (
                     <Command.Item
-                        key={serverMatched ? `${r.id}:${query}` : r.id}
-                        keywords={serverMatched ? ["server-match"] : []}
-                        value={searchValue}
+                        key={value}
+                        value={value}
+                        onPointerEnter={(event) => {
+                            if (event.pointerType !== "touch") onItemHover?.(r);
+                        }}
+                        onPointerLeave={() => onItemHover?.(null)}
                         onSelect={runAction(() => onSelectRecording(r))}
                     >
                         <Row
@@ -241,18 +214,12 @@ export function RecordingsGroup({
                                 </span>
                             }
                             title={r.filename}
-                            subtitle={serverMatches?.get(r.id) ?? subtitle}
+                            subtitle={subtitle}
                             accessory={accessory}
                         />
                     </Command.Item>
                 );
             })}
-            {overflowCount > 0 && (
-                <div className="cmd-more-hint">
-                    +{overflowCount}{" "}
-                    {i18n("more · refine your search to narrow the list")}
-                </div>
-            )}
         </Command.Group>
     );
 }

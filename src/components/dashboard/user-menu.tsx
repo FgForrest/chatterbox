@@ -17,7 +17,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
 import posthog from "posthog-js";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useHelp } from "@/components/help/help-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,6 +28,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { useTheme } from "@/hooks/use-theme";
 import { signOut } from "@/lib/auth-client";
 import { formatCompactRelativeTime } from "@/lib/format-date";
@@ -77,19 +78,13 @@ export function UserMenu({
 }: UserMenuProps) {
     const i18n = useExtracted();
     const locale = useLocale();
-    const formatDateTime = useDateTimeFormatter();
     const { push, refresh } = useRouter();
     const { openHelp } = useHelp();
     const { theme, setTheme } = useTheme(initialTheme);
     const syncFailed = !isAutoSyncing && lastSyncResult?.success === false;
     const [menuOpen, setMenuOpen] = useState(false);
-    const [now, setNow] = useState(() => Date.now());
-
-    useEffect(() => {
-        if (!menuOpen) return;
-        const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-        return () => window.clearInterval(timer);
-    }, [menuOpen]);
+    const now = useLiveNow(menuOpen, 30_000);
+    const formatDateTime = useDateTimeFormatter(now);
 
     const themeOptions = [
         { value: "light" as const, label: i18n("Light"), icon: Sun },
@@ -98,13 +93,7 @@ export function UserMenu({
     ];
 
     return (
-        <DropdownMenu
-            open={menuOpen}
-            onOpenChange={(open) => {
-                if (open) setNow(Date.now());
-                setMenuOpen(open);
-            }}
-        >
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
                 <Button
                     variant="outline"
@@ -206,7 +195,7 @@ export function UserMenu({
                                         time: formatCompactRelativeTime(
                                             lastSyncTime,
                                             locale,
-                                            now,
+                                            now.getTime(),
                                         ),
                                     })}
                                 {lastSyncTime && nextSyncTime && " · "}
@@ -215,7 +204,7 @@ export function UserMenu({
                                         time: formatCompactRelativeTime(
                                             nextSyncTime,
                                             locale,
-                                            now,
+                                            now.getTime(),
                                         ),
                                     })}
                             </p>

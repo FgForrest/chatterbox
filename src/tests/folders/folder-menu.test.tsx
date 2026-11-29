@@ -162,7 +162,6 @@ function filedResponse(folder: RecordingFolder) {
 
 const props: ComponentProps<typeof Workstation> = {
     recordings: [],
-    transcriptions: new Map(),
     initialSettings: {
         dateTimeFormat: "relative",
         recordingListSortOrder: "newest",

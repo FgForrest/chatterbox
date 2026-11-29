@@ -4,6 +4,7 @@ import { Loader2, MessageSquareText, Sparkles, Trash2 } from "lucide-react";
 import { useExtracted, useLocale } from "next-intl";
 import { useEffect, useId, useState } from "react";
 import { toast } from "sonner";
+import { useTimeZone } from "use-intl/react";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -44,6 +45,7 @@ export function SummaryRemarksDialog({
 }) {
     const i18n = useExtracted();
     const locale = useLocale();
+    const timeZone = useTimeZone();
     const id = useId();
     const [data, setData] = useState<RemarksData | null>(null);
     const [text, setText] = useState("");
@@ -162,7 +164,9 @@ export function SummaryRemarksDialog({
                                                 >
                                                     {new Date(
                                                         remark.createdAt,
-                                                    ).toLocaleString(locale)}
+                                                    ).toLocaleString(locale, {
+                                                        timeZone,
+                                                    })}
                                                 </time>
                                             </p>
                                             <p className="whitespace-pre-wrap break-words text-sm">

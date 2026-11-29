@@ -9,7 +9,11 @@ import {
     UserRound,
 } from "lucide-react";
 import { useExtracted, useFormatter } from "next-intl";
-import { Row } from "@/components/dashboard/command-palette-parts";
+import {
+    chatterPaletteValue,
+    Row,
+    TranscribeAction,
+} from "@/components/dashboard/command-palette-parts";
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 import type {
     AppSearchResults,
@@ -21,102 +25,117 @@ import type {
 export function PaletteSearchResults({
     results,
     scope,
-    localRecordingIds,
+    transcribeTargets,
+    onTranscribe,
     onSelect,
     onSelectChatter,
+    onHoverChatter,
 }: {
     results: AppSearchResults;
     scope: AppSearchScope;
-    localRecordingIds: ReadonlySet<string>;
+    transcribeTargets: ReadonlyMap<string, string>;
+    onTranscribe: (id: string) => void;
     onSelect: (href: string) => void;
     onSelectChatter: (hit: ChatterSearchHit) => void;
+    onHoverChatter?: (hit: ChatterSearchHit | null) => void;
 }) {
     const i18n = useExtracted();
     const format = useFormatter();
     const labels = useVocabularyLabels();
     const heading = (section: string, group: string) =>
         scope === "all" ? `${section} · ${group}` : group;
-    const chatter = results.chatter.filter(
-        (hit) => !localRecordingIds.has(hit.id),
-    );
+    const almanacGroups = [
+        { kind: "person", title: i18n("People") },
+        { kind: "entity", title: i18n("Things") },
+        { kind: "glossary", title: i18n("Glossary") },
+    ] as const;
     return (
         <>
-            {chatter.length > 0 && (
+            {results.chatter.length > 0 && (
                 <Command.Group heading={i18n("Chatter")}>
-                    {chatter.map((hit) => (
-                        <Command.Item
-                            keywords={["server-match"]}
-                            key={hit.id}
-                            value={`chatter:${hit.id}`}
-                            onSelect={() => onSelectChatter(hit)}
-                        >
-                            <Row
-                                icon={<FileText className="size-4" />}
-                                title={hit.title}
-                                subtitle={hit.snippet}
-                            />
-                        </Command.Item>
-                    ))}
+                    {results.chatter.map((hit) => {
+                        const value = chatterPaletteValue(hit.id, hit.view);
+                        return (
+                            <Command.Item
+                                keywords={["server-match"]}
+                                key={value}
+                                value={value}
+                                onPointerEnter={(event) => {
+                                    if (event.pointerType !== "touch")
+                                        onHoverChatter?.(hit);
+                                }}
+                                onPointerLeave={() => onHoverChatter?.(null)}
+                                onSelect={() => onSelectChatter(hit)}
+                            >
+                                <Row
+                                    icon={<FileText className="size-4" />}
+                                    title={hit.title}
+                                    subtitle={hit.snippet}
+                                    accessory={
+                                        transcribeTargets.has(value) && (
+                                            <TranscribeAction
+                                                title={hit.title}
+                                                onTranscribe={() =>
+                                                    onTranscribe(hit.id)
+                                                }
+                                            />
+                                        )
+                                    }
+                                />
+                            </Command.Item>
+                        );
+                    })}
                 </Command.Group>
             )}
-            {(["person", "entity", "glossary"] as const).map((kind) => {
+            {almanacGroups.map(({ kind, title }) => {
                 const hits = results.almanac.filter((hit) => hit.kind === kind);
-                const title =
-                    kind === "person"
-                        ? i18n("People")
-                        : kind === "entity"
-                          ? i18n("Things")
-                          : i18n("Glossary");
                 return (
                     hits.length > 0 && (
                         <Command.Group
                             key={kind}
                             heading={heading(i18n("Almanac"), title)}
                         >
-                            {hits.map((hit) => (
-                                <Command.Item
-                                    keywords={["server-match"]}
-                                    key={`${kind}:${hit.id}:${hit.heard ?? ""}`}
-                                    value={`${kind}:${hit.id}:${hit.heard ?? ""}`}
-                                    onSelect={() => onSelect(hit.href)}
-                                >
-                                    <Row
-                                        icon={
-                                            kind === "person" ? (
-                                                <UserRound className="size-4" />
-                                            ) : (
-                                                <BookOpenText className="size-4" />
-                                            )
-                                        }
-                                        title={
-                                            hit.heard
-                                                ? `${hit.heard} → ${hit.name}`
-                                                : hit.name
-                                        }
-                                        subtitle={
-                                            hit.heard
-                                                ? labels.entityType(
-                                                      hit.typeKey,
-                                                      hit.typeLabel,
-                                                  )
-                                                : [
-                                                      labels.entityType(
-                                                          hit.typeKey,
-                                                          hit.typeLabel,
-                                                      ),
-                                                      hit.description,
-                                                  ]
-                                                      .filter(Boolean)
-                                                      .join(" · ")
-                                        }
-                                        accessory={
-                                            hit.scope === "org"
-                                                ? i18n("Organization")
-                                                : null
-                                        }
-                                    />
-                                </Command.Item>
-                            ))}
+                            {hits.map((hit) => {
+                                const value = `${kind}:${hit.id}:${hit.heard ?? ""}`;
+                                const typeLabel = labels.entityType(
+                                    hit.typeKey,
+                                    hit.typeLabel,
+                                );
+                                const subtitle = hit.heard
+                                    ? typeLabel
+                                    : [typeLabel, hit.description]
+                                          .filter(Boolean)
+                                          .join(" · ");
+                                return (
+                                    <Command.Item
+                                        keywords={["server-match"]}
+                                        key={value}
+                                        value={value}
+                                        onSelect={() => onSelect(hit.href)}
+                                    >
+                                        <Row
+                                            icon={
+                                                kind === "person" ? (
+                                                    <UserRound className="size-4" />
+                                                ) : (
+                                                    <BookOpenText className="size-4" />
+                                                )
+                                            }
+                                            title={
+                                                hit.heard
+                                                    ? `${hit.heard} → ${hit.name}`
+                                                    : hit.name
+                                            }
+                                            subtitle={subtitle}
+                                            accessory={
+                                                hit.scope === "org"
+                                                    ? i18n("Organization")
+                                                    : null
+                                            }
+                                        />
+                                    </Command.Item>
+                                );
+                            })}
                         </Command.Group>
                     )
                 );

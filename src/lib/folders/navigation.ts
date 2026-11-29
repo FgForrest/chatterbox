@@ -3,6 +3,7 @@ import {
     effectiveRecordingCounts,
 } from "@/lib/folders/hierarchy";
 import { folderDisplayPath } from "@/lib/folders/labels";
+import { compareFolders } from "@/lib/folders/order";
 import type {
     RecordingFolder,
     RecordingFolderAssignment,
@@ -27,6 +28,7 @@ export function libraryNavigation(
     assignments: RecordingFolderAssignment[],
     recordings: Pick<Recording, "id" | "startTime" | "view">[],
     label: (folder: RecordingFolder) => string,
+    locale = "en",
 ): FolderNavigation {
     return {
         counts: effectiveRecordingCounts(
@@ -38,7 +40,7 @@ export function libraryNavigation(
                 .map((item) => item.id),
         ),
         activity: folderActivity(folders, assignments, recordings),
-        entries: matchFolders(folders, "", label),
+        entries: matchFolders(folders, "", label, locale),
     };
 }
 
@@ -81,13 +83,15 @@ export function normalizeFolderQuery(value: string): string {
         .trim();
 }
 
-export function orderedFolders(
+function orderedFolders(
     folders: readonly RecordingFolder[],
+    locale: string,
 ): RecordingFolder[] {
+    const collator = new Intl.Collator(locale);
     return [...folders].sort((a, b) => {
         if (a.parentId === null && b.parentId === null && a.scope !== b.scope)
             return a.scope === "personal" ? -1 : 1;
-        return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+        return compareFolders(a, b, collator);
     });
 }
 
@@ -108,10 +112,15 @@ export function matchFolders(
     folders: readonly RecordingFolder[],
     query: string,
     label: (folder: RecordingFolder) => string = (folder) => folder.name,
+    locale = "en",
 ): FolderMatch[] {
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
-    const ordered = orderedFolders(folders);
-    const result = ordered.map((folder) => {
+    const ordered = orderedFolders(folders, locale);
+    const childrenByParent = new Map<string | null, RecordingFolder[]>();
+    const entries = ordered.map((folder) => {
+        const siblings = childrenByParent.get(folder.parentId) ?? [];
+        siblings.push(folder);
+        childrenByParent.set(folder.parentId, siblings);
         const path = folder.parentId
             ? folderDisplayPath(
                   byId.get(folder.parentId) ?? folder,
@@ -127,25 +136,21 @@ export function matchFolders(
             nameMatch: true,
         };
     });
-    const children = new Map<string | null, RecordingFolder[]>();
-    for (const folder of ordered) {
-        const level = children.get(folder.parentId) ?? [];
-        level.push(folder);
-        children.set(folder.parentId, level);
-    }
-    const order = new Map<string, number>();
+    const treeOrder = new Map<string, number>();
     const visit = (parentId: string | null) => {
-        for (const folder of children.get(parentId) ?? []) {
-            if (order.has(folder.id)) continue;
-            order.set(folder.id, order.size);
+        for (const folder of childrenByParent.get(parentId) ?? []) {
+            if (treeOrder.has(folder.id)) continue;
+            treeOrder.set(folder.id, treeOrder.size);
             visit(folder.id);
         }
     };
     visit(null);
-    result.sort(
-        (a, b) => (order.get(a.folder.id) ?? 0) - (order.get(b.folder.id) ?? 0),
+    entries.sort(
+        (a, b) =>
+            (treeOrder.get(a.folder.id) ?? 0) -
+            (treeOrder.get(b.folder.id) ?? 0),
     );
-    return matchFolderEntries(result, query, label);
+    return matchFolderEntries(entries, query, label);
 }
 
 export function folderActivity(
@@ -179,8 +184,9 @@ export function visibleFolderLevel(
     currentPath: ReadonlySet<string>,
     limit: number,
     showAll = false,
+    locale = "en",
 ): RecordingFolder[] {
-    const ordered = orderedFolders(level);
+    const ordered = orderedFolders(level, locale);
     if (showAll || level.length <= 10) return ordered;
     const active = [...ordered].sort(
         (a, b) => (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0),

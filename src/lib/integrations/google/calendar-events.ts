@@ -1,5 +1,6 @@
 import { deploymentProductName } from "@/lib/deployment-brand";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { extractCalendarRoom } from "./calendar-room";
 import {
     GOOGLE_CALENDAR_EVENTS_READONLY_SCOPE,
     GOOGLE_CALENDAR_EVENTS_WRITE_SCOPE,
@@ -27,8 +28,14 @@ export interface CalendarEventCandidate {
     organizer?: { self: boolean; name?: string; email?: string };
     description?: string;
     htmlLink?: string;
-    /** Server-side matching code; recorder join URLs are built from validated codes. */
+    /** Meet code used for speaker context, recorder Join URLs and legacy Meet room matching. */
     meetingCode?: string | null;
+    /**
+     * The single canonical room (`<platform>:<id>`) the event names, or `null` for none or several.
+     * Absent when the event was not classified (snapshots stored before rooms existed, recording
+     * lookups); room matching then falls back to `meetingCode`.
+     */
+    room?: string | null;
 }
 
 interface CalendarEventResponse {
@@ -39,6 +46,7 @@ interface CalendarEventResponse {
         recurrence?: string[];
         organizer?: { self?: boolean; displayName?: string; email?: string };
         description?: string;
+        location?: string;
         htmlLink?: string;
         status?: string;
         start?: { dateTime?: string };
@@ -173,7 +181,7 @@ export async function listCalendarEventsForRecording(input: {
 }
 
 const EVENT_FIELDS =
-    "id,summary,recurringEventId,recurrence,status,description,htmlLink,organizer(self,displayName,email),hangoutLink,conferenceData,start/dateTime,end/dateTime,attendeesOmitted,attendees(displayName,email,responseStatus,resource,self)";
+    "id,summary,recurringEventId,recurrence,status,description,location,htmlLink,organizer(self,displayName,email),hangoutLink,conferenceData,start/dateTime,end/dateTime,attendeesOmitted,attendees(displayName,email,responseStatus,resource,self)";
 
 type GoogleEvent = NonNullable<CalendarEventResponse["items"]>[number];
 
@@ -220,6 +228,7 @@ function upcomingCandidate(
         description: event.description ?? "",
         htmlLink: event.htmlLink,
         meetingCode: extractMeetCode(event),
+        room: extractCalendarRoom(event),
         attendees: event.attendeesOmitted
             ? []
             : (event.attendees ?? [])

@@ -38,28 +38,33 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
 
     const access = await requireRecordingView(session.user.id, id, view);
     if (view === "received") {
+        const orgPeopleOnly =
+            access.shared && access.receivedViaCuratorOnly === true;
         const transcript = await requireTranscript(
             access.ownerUserId,
             id,
             request,
         );
-        const speakers = await getTranscriptSpeakers(
+        const rows = await getTranscriptSpeakers(
             access.ownerUserId,
             transcript.id,
+            { orgPeopleOnly },
         );
+        const speakers = orgPeopleOnly
+            ? orgViewSpeakers(rows, { curator: false })
+            : rows.filter((speaker) => speaker.status === "confirmed");
         return NextResponse.json({
+            speakerScope: "received",
             transcriptionId: transcript.id,
             revision: transcript.revision,
-            speakers: speakers
-                .filter((speaker) => speaker.status === "confirmed")
-                .map((speaker) => ({
-                    label: speaker.label,
-                    personName: speaker.personName,
-                    markedUnknown: speaker.markedUnknown,
-                    status: "confirmed",
-                    personId: null,
-                    confirmedByUserId: null,
-                })),
+            speakers: speakers.map((speaker) => ({
+                label: speaker.label,
+                personName: speaker.personName,
+                markedUnknown: speaker.markedUnknown,
+                status: "confirmed",
+                personId: null,
+                confirmedByUserId: null,
+            })),
         });
     }
     if (access.shared) {
@@ -74,6 +79,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
             { orgPeopleOnly: true },
         );
         return NextResponse.json({
+            speakerScope: "org",
             transcriptionId: transcript.id,
             revision: transcript.revision,
             speakers: await withSpeakerProposalContext(
@@ -97,6 +103,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
     );
 
     return NextResponse.json({
+        speakerScope: "private",
         transcriptionId: transcript.id,
         revision: transcript.revision,
         speakers: await withSpeakerProposalContext(
@@ -365,6 +372,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         orgView ? { orgPeopleOnly: true } : undefined,
     );
     return NextResponse.json({
+        speakerScope: orgView ? "org" : "private",
         transcriptionId: transcript.id,
         revision: transcript.revision,
         speakers: await withSpeakerProposalContext(

@@ -122,7 +122,12 @@ import { insertRecordings } from "@/tests/integration/items";
 import { seededAudioProfileSettings } from "@/tests/profiles/seeded-profile-fixture";
 
 const url = getTestDatabaseUrl();
-const range = { startMs: 2000, endMs: 8000 };
+const range = {
+    startMs: 2000,
+    endMs: 8000,
+    cutAt: null,
+    audioMd5: "a".repeat(32),
+};
 describe.skipIf(!url)(
     "#327 shared cuts and intended-share serialization",
     () => {

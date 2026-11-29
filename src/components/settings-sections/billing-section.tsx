@@ -18,6 +18,8 @@ import { SettingsCard } from "@/components/settings/settings-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useViewerTimeZone } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { formatBytes } from "@/lib/format-bytes";
 import { cn } from "@/lib/utils";
 
@@ -109,14 +111,6 @@ function formatMoney(value: string, currency: string): string {
     } catch {
         return `${value} ${currency}`;
     }
-}
-
-function formatDate(iso: string, locale: string): string {
-    return new Date(iso).toLocaleDateString(locale, {
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-    });
 }
 
 function trimAmount(amount: string): string {
@@ -223,8 +217,20 @@ function UsageMeter({
 export function BillingSection() {
     const i18n = useExtracted();
     const locale = useLocale();
+    const timeZone = useViewerTimeZone();
+    const formatBillingDate = useCallback(
+        (iso: string) =>
+            new Date(iso).toLocaleDateString(locale, {
+                timeZone,
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+            }),
+        [locale, timeZone],
+    );
     const confirm = useConfirm();
     const [state, setState] = useState<BillingState | null>(null);
+    const now = useLiveNow(state !== null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [waiver, setWaiver] = useState(false);
@@ -421,7 +427,7 @@ export function BillingSection() {
                         {i18n("You keep full access")}{" "}
                         {periodEnd
                             ? i18n(" until {date}", {
-                                  date: formatDate(periodEnd, locale),
+                                  date: formatBillingDate(periodEnd),
                               })
                             : i18n(
                                   " until the end of your current paid period",
@@ -451,7 +457,7 @@ export function BillingSection() {
                 },
             });
         },
-        [confirm, load, i18n, locale],
+        [confirm, load, i18n, formatBillingDate],
     );
 
     if (loading) {
@@ -517,9 +523,8 @@ export function BillingSection() {
                     ? i18n(
                           "Your trial ends on {date}. Add a card below to keep your recordings syncing.",
                           {
-                              date: formatDate(
+                              date: formatBillingDate(
                                   state.planTransitionUntil,
-                                  locale,
                               ),
                           },
                       )
@@ -534,15 +539,14 @@ export function BillingSection() {
             planName = i18n("Free");
             const inTransition =
                 state.planTransitionUntil !== null &&
-                new Date(state.planTransitionUntil) > new Date();
+                new Date(state.planTransitionUntil) > now;
             planNote =
                 inTransition && state.planTransitionUntil
                     ? i18n(
                           "You keep full access until {date}. Subscribe before then to avoid interruption.",
                           {
-                              date: formatDate(
+                              date: formatBillingDate(
                                   state.planTransitionUntil,
-                                  locale,
                               ),
                           },
                       )
@@ -644,13 +648,12 @@ export function BillingSection() {
                                 {i18n(
                                     "Your account will be permanently deleted on {date} (in {days, plural, one {# day} other {# days}}). Until then you can still play and export your recordings; syncing and new transcriptions are paused. Subscribe below to keep everything.",
                                     {
-                                        date: formatDate(
+                                        date: formatBillingDate(
                                             state.grace.deletionAt,
-                                            locale,
                                         ),
                                         days: daysBetween(
                                             new Date(state.grace.deletionAt),
-                                            new Date(),
+                                            now,
                                         ),
                                     },
                                 )}
@@ -722,16 +725,14 @@ export function BillingSection() {
                                             : ""}
                                     {cancelPending && sub.canceledAt
                                         ? i18n(" · ends {date}", {
-                                              date: formatDate(
+                                              date: formatBillingDate(
                                                   sub.canceledAt,
-                                                  locale,
                                               ),
                                           })
                                         : sub.nextPaymentAt
                                           ? i18n(" · renews {date}", {
-                                                date: formatDate(
+                                                date: formatBillingDate(
                                                     sub.nextPaymentAt,
-                                                    locale,
                                                 ),
                                             })
                                           : ""}
@@ -786,10 +787,9 @@ export function BillingSection() {
                                 }),
                                 state.usage.monthlyMynahGrantResetAt
                                     ? i18n("resets {date}", {
-                                          date: formatDate(
+                                          date: formatBillingDate(
                                               state.usage
                                                   .monthlyMynahGrantResetAt,
-                                              locale,
                                           ),
                                       })
                                     : null,
@@ -968,7 +968,7 @@ export function BillingSection() {
                                         {i18n(
                                             "Your subscription is set to end on",
                                         )}{" "}
-                                        {formatDate(sub.canceledAt, locale)}
+                                        {formatBillingDate(sub.canceledAt)}
                                         {i18n(
                                             ". You keep full access until then. Resume any time before that date at no extra charge. Your next payment simply continues as scheduled.",
                                         )}

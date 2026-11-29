@@ -590,6 +590,8 @@ describe.skipIf(!databaseUrl)(
             const result = await requestRecordingCut(owner, itemId, {
                 startMs: 0,
                 endMs: 900,
+                cutAt: null,
+                audioMd5: "0".repeat(32),
             });
             const [cut] = await claimDueJobs(recordingCutJobHandler.kind, 1);
             if (!cut || cut.id !== result.id)

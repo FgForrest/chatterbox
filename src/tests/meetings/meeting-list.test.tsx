@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import {
     act,
     cleanup,
@@ -8,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { createRef } from "react";
 import type { TranslationValues } from "use-intl";
+import { useNow, useTimeZone } from "use-intl/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
     RecordingList,
@@ -27,6 +29,8 @@ vi.mock("next-intl", () => ({
                 values,
             ),
     useLocale: () => "en",
+    useNow,
+    useTimeZone,
     useFormatter: () => ({
         dateTime: (value: Date) => value.toISOString().slice(0, 16),
     }),
@@ -94,7 +98,6 @@ function mount() {
                 }),
             ]}
             currentRecording={null}
-            transcriptions={new Map()}
             pendingUploads={[]}
             inFlightActions={new Map()}
             onSelect={onSelect}

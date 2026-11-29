@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { getActiveJob } from "@/db/queries/async-jobs";
-import { transcriptions } from "@/db/schema";
+import { recordings, transcriptions } from "@/db/schema";
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
@@ -11,7 +11,9 @@ import { watchJob } from "@/lib/jobs/watch";
 import { pipelineMayQueue } from "@/lib/pipeline/pending";
 import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import {
+    type ReadableRecordingViewContext,
     recordingJobSubject,
+    recordingReadCondition,
     requestedRecordingView,
     requireRecordingView,
 } from "@/lib/sharing/access";
@@ -37,22 +39,38 @@ function requestedTopicSource(request: Request): TopicSource {
 }
 
 async function readTopics(
-    userId: string,
-    recordingId: string,
+    viewerId: string,
+    access: ReadableRecordingViewContext,
     source: TopicSource,
 ) {
     const [row] = await db
-        .select({ topics: transcriptions.topics })
-        .from(transcriptions)
-        .where(
+        .select({
+            topics: transcriptions.topics,
+            transcriptionId: transcriptions.id,
+            revision: transcriptions.revision,
+        })
+        .from(recordings)
+        .leftJoin(
+            transcriptions,
             and(
-                eq(transcriptions.recordingId, recordingId),
-                eq(transcriptions.userId, userId),
+                eq(transcriptions.recordingId, recordings.id),
+                eq(transcriptions.userId, access.contentUserId),
                 eq(transcriptions.source, source),
             ),
         )
+        .where(recordingReadCondition(viewerId, access))
         .limit(1);
-    return readTranscriptTopics(row);
+    if (!row)
+        throw new AppError(
+            ErrorCode.RECORDING_NOT_FOUND,
+            "Recording not found",
+            404,
+        );
+    return {
+        topics: readTranscriptTopics(row),
+        transcriptionId: row.transcriptionId ?? undefined,
+        revision: row.revision ?? undefined,
+    };
 }
 
 /**
@@ -92,7 +110,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
         matchingTopicsJob ??
         (pipelineJob?.userId === access.contentUserId ? pipelineJob : null);
     return NextResponse.json({
-        topics: await readTopics(access.contentUserId, id, source),
+        ...(await readTopics(session.user.id, access, source)),
         jobId: job?.id ?? null,
         ...(job ? { jobKind: job.kind } : {}),
     });
@@ -146,7 +164,6 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
     if (row.status === "failed") {
         throw appErrorFromJobFailure(row.errorCode, row.lastError);
     }
-    return NextResponse.json({
-        topics: (await readTopics(access.contentUserId, id, source)) ?? [],
-    });
+    const stored = await readTopics(userId, access, source);
+    return NextResponse.json({ ...stored, topics: stored.topics ?? [] });
 });

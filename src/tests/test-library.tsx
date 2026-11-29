@@ -24,6 +24,7 @@ function EnglishLocaleProvider({ children }: PropsWithChildren) {
         <IntlProvider
             locale={defaultLocale}
             messages={messagesForLocale(defaultLocale)}
+            timeZone="UTC"
         >
             <TooltipProvider>{children}</TooltipProvider>
         </IntlProvider>

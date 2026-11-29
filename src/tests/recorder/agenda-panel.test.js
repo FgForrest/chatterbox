@@ -6,18 +6,25 @@ import * as Y from "yjs";
 import { bindAgendaTextInput } from "@/lib/meetings/text-sync";
 import { panelRoomHeartbeat } from "../../../extensions/recorder/lib/agenda-rooms.js";
 import {
+    agendaMatchScope,
     agendaPanelKey,
+    agendaRoom,
     canChooseRecordingAgenda,
+    canMatchAgendaRoom,
+    supportsAgendaRoomIds,
+    supportsAgendaRooms,
 } from "../../../extensions/recorder/lib/agendas.js";
 import { localizeDocument, t } from "../../../extensions/recorder/lib/i18n.js";
 import { renderLinkedText } from "../../../extensions/recorder/lib/linkify.js";
 import { meetCode } from "../../../extensions/recorder/lib/meet-code.js";
+import { meetingTarget } from "../../../extensions/recorder/lib/meeting-target.js";
 import { formatMeetingTime } from "../../../extensions/recorder/lib/meeting-time.js";
 import { detectMeetingPlatform } from "../../../extensions/recorder/lib/platforms.js";
 
 import {
     connectionError,
     isConnectionError,
+    sameConnection,
 } from "../../../extensions/recorder/lib/server-connection.js";
 
 const html = readFileSync("extensions/recorder/agenda/agenda.html", "utf8");
@@ -198,7 +205,8 @@ beforeEach(async () => {
         tabs: { create: vi.fn(async () => {}) },
     });
 });
-afterEach(() => {
+afterEach(async () => {
+    await settle();
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -226,9 +234,15 @@ async function start(doc = document, tabId = 7) {
         "meetCode",
         "renderLinkedText",
         "panelRoomHeartbeat",
+        "agendaRoom",
+        "agendaMatchScope",
+        "canMatchAgendaRoom",
+        "meetingTarget",
+        "supportsAgendaRoomIds",
         "supportsAgendaRooms",
         "mountRoomCards",
         "isConnectionError",
+        "sameConnection",
         "saveAgendaEdit",
         `return (async () => { ${source} })();`,
     );
@@ -239,7 +253,8 @@ async function start(doc = document, tabId = 7) {
             href: `chrome-extension://test/agenda/agenda.html${tabId == null ? "" : `?tab=${tabId}`}`,
         },
         canChooseRecordingAgenda,
-        request,
+        (path, init, ...options) =>
+            init?.method ? request(path, init, ...options) : request(path),
         matches,
         (value) => value.supported,
         localizeDocument,
@@ -264,12 +279,18 @@ async function start(doc = document, tabId = 7) {
         meetCode,
         renderLinkedText,
         panelRoomHeartbeat,
-        (value) => value?.serverDefaults?.agendaRooms === 1,
+        agendaRoom,
+        agendaMatchScope,
+        canMatchAgendaRoom,
+        meetingTarget,
+        supportsAgendaRoomIds,
+        supportsAgendaRooms,
         () => {
             cards = { render: vi.fn(), destroy: vi.fn() };
             return cards;
         },
         isConnectionError,
+        sameConnection,
         saveAgendaEdit,
     );
 }
@@ -1315,6 +1336,229 @@ describe("#403 room states in the panel", () => {
         settings.dataUseAcknowledgedAt = "now";
         settings.hasApiKey = true;
     }
+    it("discards a room response when the negotiated format changes in flight", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        session[agendaPanelKey(7)] = { agendaIds: [], tabId: 7 };
+        chrome.runtime.sendMessage.mockImplementation(async (message) => {
+            if (message.type !== "room-agendas")
+                return { ok: true, retryAfterMs: 20000 };
+            settings = {
+                ...settings,
+                serverDefaults: {
+                    ...settings.serverDefaults,
+                    agendaRoomIds: 0,
+                },
+            };
+            return {
+                ok: true,
+                data: [{ id: "stale-agenda", roomBound: true }],
+            };
+        });
+        await start();
+        expect(request).not.toHaveBeenCalledWith("/stale-agenda");
+        expect(controlOptions.agendaChoice()).toEqual({});
+    });
+    it("aborts restore before loading the old selection after a stale match", async () => {
+        enable();
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type === "room-agendas") {
+                settings = { ...settings, connectionId: "new-pairing" };
+                return { ok: true, staleMatch: true, data: [] };
+            }
+            return { ok: true };
+        });
+        await start();
+        expect(request).not.toHaveBeenCalled();
+        expect(el("agenda").hidden).toBe(true);
+    });
+
+    it("discards detail when the pairing changes during the load", async () => {
+        enable();
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: [] }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        request.mockImplementationOnce(async () => {
+            settings = { ...settings, connectionId: "new-pairing" };
+            return structuredClone(data);
+        });
+        await start();
+        expect(el("agenda").hidden).toBe(true);
+    });
+
+    it("backs off all room polls until Retry-After elapses", async () => {
+        enable();
+        session[agendaPanelKey(7)].agendaIds = [];
+        let polls = 0;
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type !== "room-agendas") return { ok: true };
+            polls++;
+            return { ok: false, retryAfterMs: 45000 };
+        });
+        await start();
+        await vi.advanceTimersByTimeAsync(44999);
+        expect(polls).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(polls).toBe(2);
+    });
+
+    it("renders a live agenda update during room-match backoff", async () => {
+        enable();
+        settings.serverDefaults.agendaLive = true;
+        session[agendaPanelKey(7)] = { tabId: 7, agendaIds: [] };
+        data.cursor = "4:standalone:idle";
+        let roomMatches = 0;
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type !== "room-agendas")
+                return { ok: true, retryAfterMs: 60_000 };
+            roomMatches++;
+            if (roomMatches === 2) return { ok: false, retryAfterMs: 40_000 };
+            return { ok: true, data: [{ id: "agenda-one" }] };
+        });
+
+        await start();
+        expect(el("title").textContent).toBe("Acme review");
+        expect(roomMatches).toBe(1);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(roomMatches).toBe(2);
+
+        data.title = "Updated Acme review";
+        await subscription.invalidate();
+        expect(el("title").textContent).toBe("Updated Acme review");
+        expect(request).toHaveBeenCalledWith(
+            "/agenda-one?since=4%3Astandalone%3Aidle",
+        );
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(roomMatches).toBe(2);
+        request.mockClear();
+        controlOptions.onTab({
+            ...tab,
+            url: "https://meet.google.com/aaa-bbbb-ccc",
+        });
+        await vi.advanceTimersByTimeAsync(24_999);
+        expect(request).not.toHaveBeenCalled();
+        expect(roomMatches).toBe(2);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(roomMatches).toBe(3);
+    });
+
+    it("passes the current room result to the automatic chooser on each poll", async () => {
+        enable();
+        session[agendaPanelKey(7)].agendaIds = [];
+        const rows = [{ id: "agenda-one" }, { id: "agenda-two" }];
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: rows }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        await start();
+        await vi.advanceTimersByTimeAsync(30000);
+        expect(matches).toHaveBeenCalledTimes(3);
+        for (const [, , options] of matches.mock.calls)
+            expect(options.roomMatches).toEqual(rows);
+    });
+    it.each([
+        ["stored", "one by one"],
+        ["stored", "in a burst"],
+        ["automatic", "one by one"],
+        ["automatic", "in a burst"],
+    ])("reloads the %s agenda on live changes arriving %s without matching the room again", async (selection, delivery) => {
+        enable();
+        settings.serverDefaults.agendaLive = true;
+        data.cursor = "4:standalone:idle";
+        if (selection === "automatic")
+            session[agendaPanelKey(7)] = {
+                tabId: 7,
+                agendaIds: [],
+                choose: false,
+                roomAutomatic: true,
+                agendaSource: "automatic",
+            };
+        let roomMatches = 0;
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type !== "room-agendas")
+                return { ok: true, retryAfterMs: 60000 };
+            roomMatches++;
+            return {
+                ok: true,
+                data: [{ id: "agenda-one", roomBound: true }],
+                restricted: false,
+                invitations: [],
+            };
+        });
+        await start();
+        expect(roomMatches).toBe(1);
+        expect(el("title").textContent).toBe("Acme review");
+        request.mockClear();
+        data.title = "Updated Acme review";
+
+        if (delivery === "one by one")
+            for (let change = 0; change < 20; change++)
+                await subscription.invalidate();
+        else
+            await Promise.all(
+                Array.from({ length: 20 }, () => subscription.invalidate()),
+            );
+        await settle();
+
+        expect(roomMatches).toBe(1);
+        expect(request).toHaveBeenCalledWith(
+            "/agenda-one?since=4%3Astandalone%3Aidle",
+        );
+        expect(el("title").textContent).toBe("Updated Acme review");
+        expect(controlOptions.agendaChoice()).toEqual({
+            agendaId: "agenda-one",
+        });
+    });
+    it.each([
+        "https://acme.webex.com/wbxmjs/joinservice/sites/acme/meeting/download/abc123",
+        "https://teams.microsoft.com/_#/call/abc",
+        "https://zoom.us/j/01234567890",
+    ])("keeps the agenda editable in a meeting on %s on a canonical-room server", async (url) => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        tab.url = url;
+
+        await start();
+
+        expect(
+            el("points").querySelector("input[type=checkbox]"),
+        ).not.toBeNull();
+        expect(el("away-hint").hidden).toBe(true);
+    });
+    it("refreshes and sends presence in the Zoom room on a canonical-room server", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        tab.url = "https://zoom.us/j/01234567890?pwd=example";
+        chrome.runtime.sendMessage.mockImplementation(async (message) =>
+            message.type === "room-agendas"
+                ? { ok: true, data: [{ id: "agenda-one", roomBound: true }] }
+                : { ok: true },
+        );
+        await start();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            type: "room-agendas",
+            tabId: 7,
+            matchScope: agendaMatchScope(settings),
+            tabTarget: JSON.stringify(meetingTarget(tab.url)),
+        });
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            type: "room-presence",
+            tabId: 7,
+            roomCode: "zoom:01234567890",
+            agendaId: null,
+        });
+        expect(el("title").textContent).toBe(data.title);
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(
+            chrome.runtime.sendMessage.mock.calls.filter(
+                ([message]) => message.type === "room-presence",
+            ),
+        ).toHaveLength(2);
+    });
     it("shows only the restricted heading when a room has no visible agenda", async () => {
         enable();
         session[agendaPanelKey(7)] = { tabId: 7, agendaIds: [], choose: false };
@@ -1414,6 +1658,88 @@ describe("#403 selection provenance", () => {
         settings.dataUseAcknowledgedAt = "now";
         settings.hasApiKey = true;
     }
+    it("preserves a panel selection inherited from an automatic context across format changes", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds: ["agenda-one"],
+            agendaSource: "panel",
+            roomAutomatic: false,
+            matchScope: agendaMatchScope(settings),
+        };
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: [{ id: "agenda-two" }] }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        await start();
+        chrome.runtime.sendMessage.mockClear();
+        const oldValue = settings.serverDefaults;
+        const newValue = { ...oldValue, agendaRoomIds: 0 };
+        settings = { ...settings, serverDefaults: newValue };
+        for (const change of onChanges)
+            change({ serverDefaults: { oldValue, newValue } }, "local");
+        await settle();
+        expect(controlOptions.agendaChoice()).toEqual({
+            agendaId: "agenda-one",
+        });
+        const beats = chrome.runtime.sendMessage.mock.calls
+            .map(([message]) => message)
+            .filter(({ type }) => type === "room-presence");
+        expect(beats.map(({ agendaId }) => agendaId)).toEqual(["agenda-one"]);
+    });
+
+    it("never publishes an agenda filled by a match when only an old panel source remains", async () => {
+        enable();
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds: [],
+            agendaSource: "panel",
+        };
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) =>
+            type === "room-agendas"
+                ? { ok: true, data: [{ id: "agenda-one" }] }
+                : { ok: true, retryAfterMs: 60000 },
+        );
+        await start();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(
+            expect.objectContaining({ type: "room-presence", agendaId: null }),
+        );
+    });
+    it("clears the Join selection before the first heartbeat in the new room", async () => {
+        enable();
+        settings.serverDefaults.agendaRoomIds = 1;
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds: ["agenda-one"],
+            agendaSource: "join",
+            roomCode: "abc-defg-hij",
+        };
+        chrome.runtime.sendMessage.mockImplementation(async (message) =>
+            message.type === "room-agendas"
+                ? { ok: true, data: [] }
+                : { ok: true, retryAfterMs: 20000 },
+        );
+        await start();
+        expect(controlOptions.agendaChoice()).toEqual({
+            agendaId: "agenda-one",
+        });
+        controlOptions.onTab({ id: 7, url: "https://zoom.us/j/123456789" });
+        await vi.advanceTimersByTimeAsync(0);
+        const zoomBeats = chrome.runtime.sendMessage.mock.calls
+            .map(([message]) => message)
+            .filter(
+                (message) =>
+                    message.type === "room-presence" &&
+                    message.roomCode === "zoom:123456789",
+            );
+        expect(zoomBeats.length).toBeGreaterThan(0);
+        expect(zoomBeats.every((message) => message.agendaId === null)).toBe(
+            true,
+        );
+        expect(controlOptions.agendaChoice()).toEqual({});
+    });
     it.each([
         { rows: [] },
         { rows: [{ id: "agenda-two" }] },

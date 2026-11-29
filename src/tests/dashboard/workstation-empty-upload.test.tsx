@@ -436,7 +436,6 @@ const settings = {
 
 const baseProps: ComponentProps<typeof WorkstationComponent> = {
     recordings: [],
-    transcriptions: new Map(),
     initialSettings: settings,
     plaudNeedsReconnect: false,
     isHosted: false,
@@ -640,6 +639,7 @@ describe("Dashboard arrival notices", () => {
                         id: arrived.id,
                         title: arrived.filename,
                         snippet: null,
+                        view: "private" as const,
                         href: "/dashboard?recording=arrived",
                     });
             });
@@ -702,8 +702,6 @@ describe("Dashboard arrival notices", () => {
             isOrgAccount,
             organizationLibrary: {
                 recordings: [own],
-                transcriptions: new Map(),
-                transcriptVariants: new Map(),
             },
         };
         const { rerender } = render(<Workstation {...orgProps} />);
@@ -733,8 +731,6 @@ describe("Dashboard arrival notices", () => {
             isOrgAccount: true,
             organizationLibrary: {
                 recordings: [own],
-                transcriptions: new Map(),
-                transcriptVariants: new Map(),
             },
         };
         const { rerender } = render(<Workstation {...orgProps} />);
@@ -967,8 +963,6 @@ describe("Workstation empty account", () => {
                 }}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -1203,8 +1197,6 @@ describe("Workstation search selection", () => {
                 recordings={recordings}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -1215,6 +1207,7 @@ describe("Workstation search selection", () => {
                     id: "item-200",
                     title: "Recording 200",
                     snippet: null,
+                    view: "private" as const,
                     href: "/dashboard?recording=item-200",
                 }) ?? false;
         });
@@ -1226,6 +1219,7 @@ describe("Workstation search selection", () => {
                     id: "shared",
                     title: "Shared result",
                     snippet: null,
+                    view: "org" as const,
                     href: "/dashboard?recording=shared&view=org",
                 }) ?? false;
         });
@@ -1238,6 +1232,7 @@ describe("Workstation search selection", () => {
                 id: "missing",
                 title: "Missing",
                 snippet: null,
+                view: "private" as const,
                 href: "/dashboard?recording=missing",
             }),
         ).toBe(false);
@@ -1251,6 +1246,7 @@ describe("Workstation search selection", () => {
             id: first.id,
             title: first.filename,
             snippet: null,
+            view: "private" as const,
             href: "/dashboard?recording=first",
         };
         act(() => {
@@ -1325,8 +1321,6 @@ describe("Workstation selection history", () => {
         recordings: [first, second],
         organizationLibrary: {
             recordings: [shared],
-            transcriptions: new Map(),
-            transcriptVariants: new Map(),
         },
         initialFolderOrganization: {
             folders: [rootFolder, personalChildFolder],
@@ -1658,12 +1652,32 @@ describe("Workstation selection history", () => {
                 id: "shared",
                 title: "Shared",
                 snippet: null,
+                view: "org" as const,
                 href: "/dashboard?recording=shared&view=org",
             });
         });
         expect(window.location.search).toBe("?recording=shared&view=org");
         expect(push).toHaveBeenCalledTimes(1);
         push.mockRestore();
+    });
+
+    it("keeps a received selection when the same item is in the Organization", () => {
+        const received = {
+            ...first,
+            id: "shared",
+            filename: "Received recording",
+            view: "received" as const,
+        };
+        window.history.replaceState(
+            {},
+            "",
+            "/dashboard?folder=org-root&recording=shared&view=received",
+        );
+        render(<Workstation {...props} recordings={[first, received]} />);
+        expect(screen.getByText("Selected: Received recording")).toBeTruthy();
+        expect(new URLSearchParams(window.location.search).get("view")).toBe(
+            "received",
+        );
     });
 
     it("opens mail through the same item parameter", () => {
@@ -1815,6 +1829,7 @@ describe("Workstation folder locations", () => {
                     id: outside.id,
                     title: outside.filename,
                     snippet: null,
+                    view: "private" as const,
                     href: "/dashboard?recording=outside",
                 });
         });
@@ -1851,8 +1866,6 @@ describe("Workstation folder locations", () => {
                 }}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -1861,6 +1874,7 @@ describe("Workstation folder locations", () => {
                 id: shared.id,
                 title: shared.filename,
                 snippet: null,
+                view: "org" as const,
                 href: "/dashboard?recording=shared&view=org",
             });
         });
@@ -1962,8 +1976,6 @@ describe("Workstation folder locations", () => {
                     isOrgAccount
                         ? {
                               recordings: pool,
-                              transcriptions: new Map(),
-                              transcriptVariants: new Map(),
                           }
                         : null
                 }
@@ -1997,8 +2009,6 @@ describe("Workstation folder locations", () => {
                 recordings={[first, newest]}
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -2231,8 +2241,6 @@ describe("Workstation folder locations", () => {
                 }}
                 organizationLibrary={{
                     recordings: [sharedFirst, sharedSecond],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -2256,8 +2264,6 @@ describe("Workstation folder locations", () => {
             ...folderProps,
             organizationLibrary: {
                 recordings: [shared],
-                transcriptions: new Map(),
-                transcriptVariants: new Map(),
             },
         };
         const { rerender } = render(<Workstation {...props} />);
@@ -2278,8 +2284,6 @@ describe("Workstation folder locations", () => {
                 canCurate
                 organizationLibrary={{
                     recordings: [shared],
-                    transcriptions: new Map(),
-                    transcriptVariants: new Map(),
                 }}
             />,
         );
@@ -2321,8 +2325,6 @@ describe("Workstation task event origins", () => {
                     recordings={[{ ...item, view: "private" }]}
                     organizationLibrary={{
                         recordings: [{ ...item, view: "org" }],
-                        transcriptions: new Map(),
-                        transcriptVariants: new Map(),
                     }}
                 />,
             );

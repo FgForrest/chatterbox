@@ -4,6 +4,7 @@ import {
     AGENDA_PANEL_KEY,
     agendaCompletion,
     agendaFolder,
+    agendaMatchScope,
     agendaPanelKey,
     agendaRequest,
     clearAgendas,
@@ -163,6 +164,90 @@ describe("released-server compatibility", () => {
 });
 
 describe("matching and folders", () => {
+    it.each([
+        "GET",
+        "POST",
+    ])("negotiates the people lookup on %s only when configured", async (method) => {
+        local.serverDefaults.agendaRooms = 1;
+        await agendaRequest("/agenda-one/people", { method });
+        local.serverDefaults.agendaRoomIds = 1;
+        await agendaRequest("/agenda-one/people", { method });
+        expect(fetch.mock.calls.map(([url]) => new URL(url).search)).toEqual([
+            "",
+            "?roomIds=1",
+        ]);
+    });
+    it.each([
+        [
+            1,
+            "https://zoom.us/wc/01234567890/join?pwd=example",
+            "&room=zoom%3A01234567890",
+        ],
+        [
+            1,
+            "https://teams.microsoft.com/v2/#/meet/12345678901?p=example",
+            "&room=teams%3A12345678901",
+        ],
+        [
+            1,
+            "https://meet.google.com/meet/ABC-DEFG-HIJ?authuser=1",
+            "&room=meet%3Aabc-defg-hij",
+        ],
+        [0, "https://zoom.us/wc/01234567890/join?pwd=example", ""],
+        [0, "https://teams.microsoft.com/v2/#/meet/12345678901?p=example", ""],
+        [
+            0,
+            "https://meet.google.com/meet/ABC-DEFG-HIJ?authuser=1",
+            "&meetCode=abc-defg-hij",
+        ],
+    ])("uses the negotiated query (agendaRoomIds %s) for %s", async (agendaRoomIds, url, query) => {
+        Object.assign(local.serverDefaults, { agendaRooms: 1 });
+        if (agendaRoomIds) {
+            local.serverDefaults.agendaRoomIds = agendaRoomIds;
+            fetch.mockResolvedValueOnce(
+                Response.json({
+                    data: [meeting],
+                    matchedBy: "room",
+                    room: new URLSearchParams(query).get("room"),
+                }),
+            );
+        }
+        await matchAgendaRoom(url, now);
+        expect(fetch.mock.calls[0][0]).toBe(
+            `${local.serverUrl}/api/v1/recorder/agendas/match?at=${encodeURIComponent(new Date(now).toISOString())}${query}`,
+        );
+    });
+    it.each([
+        ["canonical rooms", { agendaRooms: 1, agendaRoomIds: 1 }, "room"],
+        [
+            "a pending canonical probe",
+            { agendaRooms: 1, agendaRoomIds: 1, agendaRoomProbeAt: now },
+            "meetCode",
+        ],
+        ["Meet rooms", { agendaRooms: 1 }, "meetCode"],
+        ["agendas without rooms", {}, "time"],
+    ])("scopes a match to the pairing and the format of %s", (_name, features, format) => {
+        const settings = {
+            serverUrl: local.serverUrl,
+            connectionId: "1.2.3",
+            dataUseAcknowledgedAt: "now",
+            hasApiKey: true,
+            serverDefaults: { agendas: true, ...features },
+        };
+
+        expect(agendaMatchScope(settings)).toBe(
+            JSON.stringify([local.serverUrl, "1.2.3", format]),
+        );
+    });
+    it("scopes a match without agenda support to no format", () => {
+        expect(agendaMatchScope(undefined)).toBe("[null,null,null]");
+        expect(
+            agendaMatchScope({
+                serverUrl: local.serverUrl,
+                serverDefaults: { agendas: false },
+            }),
+        ).toBe(JSON.stringify([local.serverUrl, null, null]));
+    });
     it("sends only the Meet code and time to the paired server", async () => {
         expect(
             await matchAgendas(
@@ -404,11 +489,15 @@ describe("configuration capability negotiation", () => {
         fetch.mockResolvedValueOnce(
             Response.json({
                 encrypted_recording_protocol: 1,
-                features: { agendas: true },
+                features: { agendas: true, agendaRooms: 1, agendaRoomIds: 1 },
             }),
         );
         await refreshServerConfig();
         expect(local.serverDefaults.agendas).toBe(true);
+        expect(local.serverDefaults).toMatchObject({
+            agendaRooms: 1,
+            agendaRoomIds: 1,
+        });
         expect(fetch.mock.calls[0][0]).toBe(
             "https://recorder.example.com/api/v1/recorder/config",
         );
@@ -417,6 +506,21 @@ describe("configuration capability negotiation", () => {
                 "/api/v1/recorder/agendas?",
             ),
         );
+        await refreshAgendas();
+    });
+    it("clears canonical-room support when the paired server advertises only Meet rooms", async () => {
+        local.serverDefaults.agendaRoomIds = 1;
+        fetch.mockResolvedValueOnce(
+            Response.json({
+                encrypted_recording_protocol: 1,
+                features: { agendas: true, agendaRooms: 1 },
+            }),
+        );
+        await refreshServerConfig();
+        expect(local.serverDefaults).toMatchObject({
+            agendaRooms: 1,
+            agendaRoomIds: 0,
+        });
         await refreshAgendas();
     });
     it("a released config removes stale support without attempting any new endpoint", async () => {

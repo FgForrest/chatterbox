@@ -1,3 +1,4 @@
+import { useNow } from "next-intl";
 import { cn } from "@/lib/utils";
 
 export function MetricCard({
@@ -138,22 +139,10 @@ export function formatHours(ms: number): string {
     return `${Math.round(hours).toLocaleString("en-US")}h`;
 }
 
-/**
- * Coerce a `Date | null | undefined` prop to a real `Date` instance,
- * returning `null` if it isn't one (or isn't a valid one).
- *
- * These admin pages source their timestamps from raw `db.execute(sql\`...\`)`
- * queries (see `src/db/queries/admin-billing.ts`), where the `Date` return
- * type is a compile-time annotation only -- it isn't enforced at runtime.
- * A value that reaches here as an ISO string (or otherwise non-Date) used
- * to crash `formatDate`/`formatRelative` with "x.getTime is not a
- * function", taking down the whole page (e.g. /admin/billing). Same guard
- * `compactAgo` in `src/components/sync-button.tsx` already uses for this
- * exact failure mode.
- */
-function toValidDate(d: Date | null | undefined): Date | null {
-    if (!d) return null;
-    const date = d instanceof Date ? d : new Date(d);
+function toValidDate(value: Date | null | undefined): Date | null {
+    if (!value) return null;
+    // Raw admin queries can return ISO strings for Date-typed timestamps.
+    const date = value instanceof Date ? value : new Date(value);
     return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -173,18 +162,23 @@ export function formatDate(
     });
 }
 
-export function formatRelative(d: Date | null | undefined): string {
-    const date = toValidDate(d);
+export function formatRelative(
+    value: Date | null | undefined,
+    now: Date,
+): string {
+    const date = toValidDate(value);
     if (!date) return "never";
-    const diffMs = Date.now() - date.getTime();
-    const sec = Math.floor(diffMs / 1000);
-    if (sec < 60) return `${sec}s ago`;
-    const min = Math.floor(sec / 60);
-    if (min < 60) return `${min}m ago`;
-    const hr = Math.floor(min / 60);
-    if (hr < 48) return `${hr}h ago`;
-    const day = Math.floor(hr / 24);
-    if (day < 30) return `${day}d ago`;
-    const mo = Math.floor(day / 30);
-    return `${mo}mo ago`;
+    const seconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+    if (seconds < 60) return `${seconds}s ago`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 30) return `${days}d ago`;
+    return `${Math.floor(days / 30)}mo ago`;
+}
+
+export function RelativeDate({ value }: { value: Date | null | undefined }) {
+    return formatRelative(value, useNow());
 }

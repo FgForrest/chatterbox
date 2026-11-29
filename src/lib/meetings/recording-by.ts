@@ -1,14 +1,19 @@
 import { createHash } from "node:crypto";
-import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { activeShareRecipientCondition } from "@/db/queries/share-recipients";
 import { recordingSessions, users } from "@/db/schema";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 
-/** Disclose recording participants only after checking the agenda's current visibility. */
+/**
+ * Disclose recording participants only after checking the agenda's current visibility. With
+ * `room`, only sessions in that keyed room count: the caller's own, plus other active
+ * Organization members' when `room.peers` is set.
+ */
 export async function agendaRecordingBy(
     userId: string,
     id: string,
-    roomKey?: string,
+    room?: { key: string; peers: boolean },
 ) {
     const { agenda } = await requireMeetingAccess(userId, id);
     const rows = await db
@@ -18,8 +23,16 @@ export async function agendaRecordingBy(
         .where(
             and(
                 sql`${recordingSessions.metadata}->>'liveAgendaId' = ${agenda.id}`,
-                roomKey
-                    ? sql`${recordingSessions.metadata}->>'roomKey' = ${roomKey}`
+                room
+                    ? and(
+                          sql`${recordingSessions.metadata}->>'roomKey' = ${room.key}`,
+                          or(
+                              eq(users.id, userId),
+                              room.peers
+                                  ? activeShareRecipientCondition()
+                                  : undefined,
+                          ),
+                      )
                     : undefined,
                 inArray(recordingSessions.status, ["open", "completing"]),
                 gt(

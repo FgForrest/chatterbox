@@ -8,62 +8,29 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { formatDateTime } from "@/lib/format-date";
+import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { cn } from "@/lib/utils";
 
-/**
- * Compact relative-time string for the sync button label.
- *
- * `date-fns` defaults ("less than a minute", "about 1 hour") balloon
- * the button width past what we want in the header. This formatter
- * is intentionally terse: "just now" / "2m ago" / "3h ago" / "5d
- * ago". Loses some precision in exchange for a button that doesn't
- * dominate the toolbar.
- */
-function compactAgo(from: Date, locale: string): string {
-    // Guard against `new Date(invalid)` reaching us — `getTime()` would
-    // return NaN and every downstream branch would render "NaN m ago".
-    const ts = from.getTime();
-    if (!Number.isFinite(ts)) return "";
-    const diffMs = Date.now() - ts;
+// Terse on purpose: the label sits in the header, and the whole first minute reads as "now".
+function formatLastSyncTime(from: Date, locale: string, now: Date): string {
+    const syncedAt = from.getTime();
+    if (!Number.isFinite(syncedAt)) return "";
     const formatter = new Intl.RelativeTimeFormat(locale, {
         numeric: "auto",
         style: "narrow",
     });
-    if (diffMs < 0) return formatter.format(0, "second");
-    const sec = Math.floor(diffMs / 1000);
-    // Everything under a minute reads as "just now" — otherwise the
-    // 45–59 s window renders "0m ago" because `min = floor(sec/60)`.
-    if (sec < 60) return formatter.format(0, "second");
-    const min = Math.floor(sec / 60);
-    if (min < 60) return formatter.format(-min, "minute");
-    const hr = Math.floor(min / 60);
-    if (hr < 24) return formatter.format(-hr, "hour");
-    const day = Math.floor(hr / 24);
-    if (day < 7) return formatter.format(-day, "day");
-    const wk = Math.floor(day / 7);
-    return formatter.format(-wk, "week");
+    const seconds = Math.floor((now.getTime() - syncedAt) / 1000);
+    if (seconds < 60) return formatter.format(0, "second");
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return formatter.format(-minutes, "minute");
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return formatter.format(-hours, "hour");
+    const days = Math.floor(hours / 24);
+    if (days < 7) return formatter.format(-days, "day");
+    return formatter.format(-Math.floor(days / 7), "week");
 }
 
-/**
- * Status-aware sync action.
- *
- * Replaces what used to be a stacked status block ("Synced 2m ago / Next
- * sync in 3m") sitting next to a separate "Sync device" button. One
- * affordance is friendlier: the button itself communicates state, and
- * clicking it is the only action available anyway. The tooltip carries
- * the secondary detail (next auto-sync ETA, error message) for users who
- * want it.
- *
- * State map:
- *   syncing     -> icon spins, label "Syncing...", disabled
- *   failed      -> AlertCircle, label "Retry sync", destructive tone, clickable
- *   has last    -> RefreshCw, label "Synced <relative>", normal tone
- *   never       -> RefreshCw, label "Sync device", normal tone
- *
- * The label collapses to icon-only below `sm` (same breakpoint the
- * old Sync button used) so the header still fits on a phone.
- */
 interface SyncButtonProps {
     lastSyncTime: Date | null;
     nextSyncTime: Date | null;
@@ -87,6 +54,8 @@ export function SyncButton({
 }: SyncButtonProps) {
     const i18n = useExtracted();
     const locale = useLocale();
+    const now = useLiveNow(!!(lastSyncTime || nextSyncTime));
+    const formatDateTime = useDateTimeFormatter(now);
     const failed = !isAutoSyncing && lastSyncResult?.success === false;
 
     const label = (() => {
@@ -95,7 +64,7 @@ export function SyncButton({
         if (lastSyncTime) {
             try {
                 return i18n("Synced {time}", {
-                    time: compactAgo(lastSyncTime, locale),
+                    time: formatLastSyncTime(lastSyncTime, locale, now),
                 });
             } catch {
                 return i18n("Synced recently");
@@ -104,10 +73,6 @@ export function SyncButton({
         return i18n("Sync device");
     })();
 
-    // Tooltip: secondary context for users who hover. We pack what the
-    // old stacked layout showed below the primary line (next sync ETA,
-    // last-error message) into a single `title=` string so we don't
-    // need a tooltip primitive just for this.
     const title = (() => {
         const parts: string[] = [];
         if (failed && lastSyncResult?.error) {
@@ -115,7 +80,7 @@ export function SyncButton({
         }
         if (!isAutoSyncing && nextSyncTime) {
             try {
-                const diff = nextSyncTime.getTime() - Date.now();
+                const diff = nextSyncTime.getTime() - now.getTime();
                 if (diff < 60000) {
                     parts.push(i18n("Next auto-sync soon"));
                 } else {
@@ -129,9 +94,7 @@ export function SyncButton({
                         }),
                     );
                 }
-            } catch {
-                // Ignore - we just won't include the next-sync line.
-            }
+            } catch {}
         }
         parts.push(
             isAutoSyncing
@@ -141,11 +104,14 @@ export function SyncButton({
         return parts.join(" \u00b7 ");
     })();
 
-    const ariaLabel = isAutoSyncing
-        ? i18n("Syncing device")
-        : failed
-          ? i18n("Retry sync")
-          : i18n("Sync device");
+    let ariaLabel: string;
+    if (isAutoSyncing) {
+        ariaLabel = i18n("Syncing device");
+    } else if (failed) {
+        ariaLabel = i18n("Retry sync");
+    } else {
+        ariaLabel = i18n("Sync device");
+    }
 
     return (
         <Tooltip>
@@ -158,10 +124,6 @@ export function SyncButton({
                     size="sm"
                     className={cn(
                         "h-9",
-                        // Subtle destructive accent on failure: keeps
-                        // the outline shape (so the header doesn't get
-                        // a loud filled red button) but tints the
-                        // border + text.
                         failed &&
                             "border-destructive/40 text-destructive hover:bg-destructive/10",
                         className,

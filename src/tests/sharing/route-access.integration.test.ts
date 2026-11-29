@@ -138,12 +138,18 @@ import {
     GET as getSummary,
 } from "@/app/api/recordings/[id]/summary/route";
 import {
+    GET as getTopics,
+    POST as postTopics,
+} from "@/app/api/recordings/[id]/topics/route";
+import {
     GET as getTranscribe,
     POST as postTranscribe,
 } from "@/app/api/recordings/[id]/transcribe/route";
-import { encryptText } from "@/lib/encryption/fields";
+import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addRecordingToFolder, createFolder } from "@/lib/folders/folders";
+import * as jobWatch from "@/lib/jobs/watch";
 import { ensureOrgAccount } from "@/lib/org/account";
+import * as access from "@/lib/sharing/access";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -384,6 +390,141 @@ describeWithDatabase("recording routes by role (PostgreSQL)", () => {
 
     describe("after sharing", () => {
         beforeEach(share);
+
+        describe("topics", () => {
+            const path = `/api/recordings/${REC}/topics?view=org`;
+            const topics = [{ title: "Opening", fromMs: 0, toMs: 3000 }];
+            let version: { transcriptionId: string; revision: number };
+
+            beforeEach(async () => {
+                [version] = await db()
+                    .update(transcriptions)
+                    .set({ topics: encryptJsonField({ topics }), revision: 2 })
+                    .where(eq(transcriptions.recordingId, REC))
+                    .returning({
+                        transcriptionId: transcriptions.id,
+                        revision: transcriptions.revision,
+                    });
+            });
+
+            async function withdraw() {
+                const response = await call(
+                    leaveFolder,
+                    OWNER,
+                    `/api/recordings/${REC}/folders`,
+                    {
+                        method: "DELETE",
+                        ...json({ organization: true, withdraw: true }),
+                    },
+                );
+                expect(response.status).toBe(200);
+            }
+
+            function settleTopicsJob(afterSettles?: () => Promise<void>) {
+                const watchJob = jobWatch.watchJob;
+                return vi
+                    .spyOn(jobWatch, "watchJob")
+                    .mockImplementationOnce(async (jobId, userId, options) => {
+                        await db()
+                            .update(asyncJobs)
+                            .set({ status: "completed" })
+                            .where(eq(asyncJobs.id, jobId));
+                        const result = await watchJob(jobId, userId, options);
+                        expect(result.row?.status).toBe("completed");
+                        await afterSettles?.();
+                        return result;
+                    });
+            }
+
+            it("returns stored topics on POST and GET while the Organization view is available", async () => {
+                const watch = settleTopicsJob();
+                try {
+                    const post = await call(postTopics, orgUserId, path, {
+                        method: "POST",
+                    });
+                    expect(post.status).toBe(200);
+                    await expect(post.json()).resolves.toEqual({
+                        topics,
+                        ...version,
+                    });
+                    expect(watch).toHaveBeenCalledOnce();
+                    const get = await call(getTopics, MEMBER, path);
+                    expect(get.status).toBe(200);
+                    await expect(get.json()).resolves.toEqual({
+                        topics,
+                        ...version,
+                        jobId: null,
+                    });
+                    const withoutTranscript = await call(
+                        getTopics,
+                        MEMBER,
+                        `${path}&source=plaud`,
+                    );
+                    expect(withoutTranscript.status).toBe(200);
+                    await expect(withoutTranscript.json()).resolves.toEqual({
+                        topics: null,
+                        jobId: null,
+                    });
+                } finally {
+                    watch.mockRestore();
+                }
+            });
+
+            it("refuses to return topics after withdrawal at the end of the POST job wait", async () => {
+                const watch = settleTopicsJob(withdraw);
+                try {
+                    const response = await call(postTopics, orgUserId, path, {
+                        method: "POST",
+                    });
+                    expect(watch).toHaveBeenCalledOnce();
+                    expect(response.status).toBe(404);
+                    expect(await response.json()).not.toHaveProperty("topics");
+                } finally {
+                    watch.mockRestore();
+                }
+            });
+
+            it("refuses to return topics after withdrawal between the GET gate and the read", async () => {
+                const requireView = access.requireRecordingView;
+                const gate = vi
+                    .spyOn(access, "requireRecordingView")
+                    .mockImplementationOnce(async (...args) => {
+                        const authorized = await requireView(...args);
+                        await withdraw();
+                        return authorized;
+                    });
+                try {
+                    const response = await call(getTopics, MEMBER, path);
+                    expect(gate).toHaveBeenCalled();
+                    expect(response.status).toBe(404);
+                    expect(await response.json()).not.toHaveProperty("topics");
+                } finally {
+                    gate.mockRestore();
+                }
+            });
+
+            it("returns the job without topics when the POST wait times out", async () => {
+                const watch = vi
+                    .spyOn(jobWatch, "watchJob")
+                    .mockResolvedValueOnce({
+                        row: null,
+                        reason: "timeout",
+                    });
+                try {
+                    const response = await call(postTopics, orgUserId, path, {
+                        method: "POST",
+                    });
+                    expect(watch).toHaveBeenCalledOnce();
+                    expect(response.status).toBe(202);
+                    await expect(response.json()).resolves.toEqual({
+                        jobId: expect.any(String),
+                        status: "pending",
+                    });
+                } finally {
+                    watch.mockRestore();
+                }
+            });
+        });
 
         it("opens the audio and the Organization view to every account", async () => {
             for (const user of [OWNER, MEMBER, orgUserId]) {

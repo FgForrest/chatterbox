@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { useTimeZone } from "use-intl/react";
+import { useLocale, useTimeZone } from "use-intl/react";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,6 +41,7 @@ export function CreateMeetingDialog({
 }) {
     const i18n = useExtracted();
     const timeZone = useTimeZone() ?? "UTC";
+    const locale = useLocale();
     const label = useFolderLabel();
     const available = folders.filter((folder) => folder.kind === "custom");
     const [chosenFolder, setChosenFolder] = useState(
@@ -132,9 +133,12 @@ export function CreateMeetingDialog({
                 <div className="grid gap-1 text-sm">
                     {i18n("Folder")}
                     <FolderCombobox
-                        entries={matchFolders(folders, "", label).filter(
-                            (entry) => entry.folder.kind === "custom",
-                        )}
+                        entries={matchFolders(
+                            folders,
+                            "",
+                            label,
+                            locale,
+                        ).filter((entry) => entry.folder.kind === "custom")}
                         aria-label={i18n("Folder")}
                         value={chosenFolder}
                         onValueChange={(id) => {

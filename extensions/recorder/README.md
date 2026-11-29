@@ -182,9 +182,11 @@ A supporting server offers your next own primary-calendar Meet event in popup an
 
 The popup and panel use the application's actual FolderCombobox, bundled locally with static light/dark Tailwind CSS and recent folder IDs in extension local storage. The in-page pill keeps its existing picker.
 
-### Room-wide agendas and sharing (0.9.9)
+### Room-wide agendas and sharing
 
-With `agendaRooms: 1`, a Meet room also finds visible agendas selected by another open
+From extension 0.10.0, servers advertising `agendaRoomIds: 1` alongside
+`agendaRooms: 1` support Meet, Zoom, Teams, Webex, Slack huddles, Whereby and Jitsi.
+A meeting tab finds visible agendas selected in the same room by another open
 panel or an open/completing recording started within twelve hours. These are added to
 Calendar matches, including untimed or manually selected agendas. A visible recording
 choice names the colleague beneath the time. Changes refresh through agenda events
@@ -198,10 +200,8 @@ ID or recorder name. Recording without an agenda and choosing a different agenda
 available. Only the agenda's author sees the share card, before and during recording.
 It lists eligible people from the same server with a panel open in the same room who
 cannot see that agenda, only when the agenda is tied to that meeting's Google Calendar
-event. The Calendar link read through the author’s connected Google account is the
-relationship the server trusts. Recording sessions, presence and other caller-declared
-room codes do not qualify. Without that event and its Meet room, the list is empty
-and no share card appears.
+event. The event read through the author’s connected Google account must identify
+a single supported room.
 **Share** or **Share with all (n)** sends ordinary invitations;
 pending rows say **Invitation sent, waiting for acceptance** and disappear after acceptance.
 Co-editors cannot see the people list or send invitations from this card.
@@ -213,14 +213,12 @@ is an Organization or received folder. Existing accepted folder access keeps the
 optional extra filing rule. Accepting shows the agenda and permits its existing co-editing;
 declining grants no access. Person sharing retains the self-host Organization mode gate.
 
-Presence is sent on panel open, selection change and every minute, only on Meet.
+Presence is sent on panel open, selection change and every minute.
 Closing the panel or leaving the meeting stops updates; presence expires from room
 queries and people lists within about three minutes. Hourly housekeeping deletes stale rows.
 Writes are serialized per user and throttled to twenty seconds, with client retries for
-selection changes. Session creation sends the validated room code only with this flag;
-the server stores a keyed hash, never the code. No page content or full URL is sent.
-See the privacy policy twins for the disclosure. Servers without the flag retain existing
-matching and receive no session room code or panel heartbeat, with no sharing UI.
+selection changes. Live session creation also sends the validated room identifier
+and the server stores a keyed hash. See the privacy policy twins for the disclosure.
 
 ### Server compatibility
 
@@ -234,8 +232,11 @@ Every new request requires its advertised `/api/v1/recorder/config` capability:
 | `agendaText: 1` | Existing versioned point-note PATCHes; no collaborative text requests. |
 | `sessionAgenda` | No agenda field at session creation and no session agenda PATCH. Explicit completion choices still work. |
 | `agendaRooms: 1` | No session room code, panel presence, room sharing cards or invitations; existing Calendar matching remains. |
+| `agendaRoomIds: 1` | Meet-only room features and time matching for other platforms. |
 
-Matching sends only a Meet room code and time to the server, never page content or a full tab URL. Other platforms match by time. Multiple matches offer a choice. The top-level discussed count excludes subpoints. Task checkboxes set done/open under existing canClose permissions; dropped tasks and absorbed agendas stay read-only. Servers that refuse reopening retain the saved task status and show the existing error.
+Matching sends only the room identifier and time. A Calendar event with a single
+recognizable room can match by room. An event with an ambiguous or unrecognized
+room can match by time. Multiple matches offer a choice. The top-level discussed count excludes subpoints. Task checkboxes set done/open under existing canClose permissions; dropped tasks and absorbed agendas stay read-only. Servers that refuse reopening retain the saved task status and show the existing error.
 
 An explicit agenda choice survives upload recovery and is sent on completion. No agenda sends an explicit null; a server that ignores it may still attach automatically. Unseen matches leave the server's safe automatic rules in control. An agenda folder applies only to this recording; the default folder changes only after a user folder pick. If the agenda becomes unavailable, completion saves the recording without it and explains that result.
 

@@ -5,7 +5,7 @@ import {
     listGraceUsers,
     listSubscriptions,
 } from "@/db/queries/admin-billing";
-import { formatRelative } from "../_components/metrics";
+import { RelativeDate } from "../_components/metrics";
 
 export const dynamic = "force-dynamic";
 
@@ -172,12 +172,14 @@ export default async function AdminBillingPage({
                                         </td>
                                         <td className="px-3 py-2">{u.plan}</td>
                                         <td className="px-3 py-2">
-                                            {u.everPaidAt
-                                                ? formatRelative(u.everPaidAt)
-                                                : "never"}
+                                            <RelativeDate
+                                                value={u.everPaidAt}
+                                            />
                                         </td>
                                         <td className="px-3 py-2">
-                                            {formatRelative(u.deletionAt)}
+                                            <RelativeDate
+                                                value={u.deletionAt}
+                                            />
                                         </td>
                                     </tr>
                                 ))}
@@ -246,12 +248,16 @@ export default async function AdminBillingPage({
                                         {s.stripePriceId ?? "\u2014"}
                                     </td>
                                     <td className="px-3 py-2">
-                                        {s.nextPaymentAt
-                                            ? formatRelative(s.nextPaymentAt)
-                                            : "\u2014"}
+                                        {s.nextPaymentAt ? (
+                                            <RelativeDate
+                                                value={s.nextPaymentAt}
+                                            />
+                                        ) : (
+                                            "\u2014"
+                                        )}
                                     </td>
                                     <td className="px-3 py-2">
-                                        {formatRelative(s.createdAt)}
+                                        <RelativeDate value={s.createdAt} />
                                     </td>
                                 </tr>
                             ))}

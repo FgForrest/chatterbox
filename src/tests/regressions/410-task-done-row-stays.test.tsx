@@ -4,11 +4,13 @@ import {
     act,
     cleanup,
     fireEvent,
+    type RenderHookOptions,
     render,
-    renderHook,
+    renderHook as renderHookWithOptions,
     screen,
     waitFor,
 } from "@testing-library/react";
+import { IntlProvider } from "use-intl/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FolderTasksPanel } from "@/components/tasks/folder-tasks-panel";
 import { TaskList } from "@/components/tasks/task-list";
@@ -20,6 +22,20 @@ import type {
     RecordingFolder,
     RecordingFolderAssignment,
 } from "@/types/folder";
+
+function renderHook<Result, Props>(
+    callback: (props: Props) => Result,
+    options?: RenderHookOptions<Props>,
+) {
+    return renderHookWithOptions(callback, {
+        wrapper: ({ children }) => (
+            <IntlProvider locale="en" timeZone="UTC">
+                {children}
+            </IntlProvider>
+        ),
+        ...options,
+    });
+}
 
 const recording = {
     id: "shared-recording",
@@ -118,6 +134,7 @@ vi.mock("@/hooks/use-org-events", () => ({
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
 });
 
 function panel(assignments: RecordingFolderAssignment[], folders = [folder]) {
@@ -267,6 +284,79 @@ describe.each([
         expect(screen.queryByText(fresh.text)).toBeNull();
         expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
     });
+});
+
+it.each([
+    { due: "none", dueDate: null },
+    { due: "overdue", dueDate: "2026-11-28" },
+    { due: "week", dueDate: "2026-11-30" },
+])("refreshes at viewer midnight only when the $due filter uses the date", async ({
+    due,
+    dueDate,
+}) => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const beforeMidnight = new Date("2026-11-29T22:59:59Z");
+    vi.setSystemTime(beforeMidnight);
+    navigation.params = new URLSearchParams({ tab: "all", due });
+    const openTask = { ...after, dueDate };
+    let rows = [{ ...task, dueDate }, openTask];
+    const listRequest = vi.fn((_: URLSearchParams) =>
+        Response.json({ tasks: rows }),
+    );
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+            if (init?.method === "PATCH") {
+                rows = [openTask];
+                return Response.json({ ...saved, dueDate });
+            }
+            if (url.startsWith("/api/tasks?"))
+                return listRequest(
+                    new URL(url, "http://localhost").searchParams,
+                );
+            return Response.json({ assignees: [], folders: [] });
+        }),
+    );
+    await act(async () => {
+        render(
+            <IntlProvider
+                locale="en"
+                timeZone="Europe/Prague"
+                now={beforeMidnight}
+            >
+                <TaskList organization />
+            </IntlProvider>,
+        );
+    });
+    const initialQuery = listRequest.mock.calls[0][0];
+    expect(initialQuery.get("due")).toBe(due);
+    const openRow = screen.getByText(openTask.text);
+    await act(async () => {
+        fireEvent.click(screen.getAllByRole("checkbox", { name: "Done" })[0]);
+    });
+    await act(async () => orgEvent.current?.({ type: "tree" }));
+    const completedRow = screen.getByText(task.text);
+    expect(completedRow.classList.contains("line-through")).toBe(true);
+    listRequest.mockClear();
+
+    await act(async () => {
+        vi.advanceTimersByTime(60_000);
+    });
+
+    if (due === "none") {
+        expect(screen.getByText(task.text)).toBe(completedRow);
+        expect(screen.getByText(openTask.text)).toBe(openRow);
+        expect(listRequest).not.toHaveBeenCalled();
+        expect(initialQuery.has("today")).toBe(false);
+    } else {
+        expect(initialQuery.get("today")).toBe("2026-11-29");
+        expect(listRequest).toHaveBeenCalledTimes(1);
+        const refreshedQuery = listRequest.mock.calls[0][0];
+        expect(refreshedQuery.get("due")).toBe(due);
+        expect(refreshedQuery.get("today")).toBe("2026-11-30");
+        expect(screen.queryByText(task.text)).toBeNull();
+        expect(screen.getByText(openTask.text)).toBeTruthy();
+    }
 });
 
 it("keeps a retained row in its original folder group when its recording moves", async () => {

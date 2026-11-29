@@ -146,6 +146,7 @@ describe("speaker proposal provenance", () => {
             "fetch",
             vi.fn(async () =>
                 Response.json({
+                    speakerScope: "private",
                     transcriptionId: "transcript",
                     revision: 0,
                     speakers: [
@@ -270,6 +271,7 @@ it.each([
         "fetch",
         vi.fn(async () =>
             Response.json({
+                speakerScope: "private",
                 transcriptionId: "transcript",
                 revision: 0,
                 speakers: [
@@ -321,7 +323,9 @@ it.each([
     });
     vi.stubGlobal(
         "fetch",
-        vi.fn(async () => Response.json({ speakers: [speaker] })),
+        vi.fn(async () =>
+            Response.json({ speakerScope: "private", speakers: [speaker] }),
+        ),
     );
     render(
         <SpeakerTags
