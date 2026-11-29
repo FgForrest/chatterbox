@@ -4,8 +4,7 @@ import {
     normalizeAiOutputLanguage,
 } from "@/lib/ai/summary-presets";
 
-/** Language codes available in the transcription defaults. */
-export const TRANSCRIPTION_LANGUAGE_CODES = [
+const TRANSCRIPTION_LANGUAGE_CODES = [
     "en",
     "es",
     "fr",
@@ -35,6 +34,20 @@ export const TRANSCRIPTION_LANGUAGE_CODES = [
     "ja",
     "ko",
 ] as const;
+
+/** List transcription defaults in picker order, with automatic detection first. */
+export function transcriptionLanguageOptions(
+    locale: string,
+    autoLabel: string,
+) {
+    return [
+        { value: "auto", label: autoLabel },
+        ...TRANSCRIPTION_LANGUAGE_CODES.map((value) => ({
+            value,
+            label: recordingLanguageName(value, locale),
+        })),
+    ];
+}
 
 /** Every language a person can pick, excluding automatic detection. */
 export const SELECTABLE_RECORDING_LANGUAGES = AI_OUTPUT_LANGUAGES.filter(

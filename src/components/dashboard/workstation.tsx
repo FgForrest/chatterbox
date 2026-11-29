@@ -98,6 +98,7 @@ import {
     folderRowLocations,
     libraryNavigation,
 } from "@/lib/folders/navigation";
+import { compareFolderPositions } from "@/lib/folders/order";
 import { canCreateSubfolder } from "@/lib/folders/permissions";
 import {
     invalidateItemProcessing,
@@ -1655,58 +1656,42 @@ export function Workstation({
                 return;
             const previous = folderOrganization;
             setFolderOrganization((current) => {
-                const moved = current.folders.find(
-                    (folder) => folder.id === folderId,
-                );
-                if (!moved) return current;
+                if (!current.folders.some((folder) => folder.id === folderId))
+                    return current;
                 const collator = new Intl.Collator(locale);
-                const siblings = current.folders
+                const siblingIds = current.folders
                     .filter(
                         (folder) =>
                             folder.parentId === parentId &&
                             folder.id !== folderId,
                     )
-                    .sort(
-                        (left, right) =>
-                            left.sortOrder - right.sortOrder ||
-                            collator.compare(left.name, right.name),
-                    );
+                    .sort((left, right) =>
+                        compareFolderPositions(left, right, collator),
+                    )
+                    .map((folder) => folder.id);
                 const beforeIndex =
-                    beforeId == null
-                        ? siblings.length
-                        : siblings.findIndex(
-                              (folder) => folder.id === beforeId,
-                          );
+                    beforeId == null ? -1 : siblingIds.indexOf(beforeId);
                 const insertionIndex =
-                    beforeIndex < 0 ? siblings.length : beforeIndex;
-                siblings.splice(insertionIndex, 0, {
-                    ...moved,
-                    parentId,
-                });
+                    beforeIndex < 0 ? siblingIds.length : beforeIndex;
+                siblingIds.splice(insertionIndex, 0, folderId);
                 const orderById = new Map(
-                    siblings.map((folder, index) => [folder.id, index * 1000]),
+                    siblingIds.map((id, index) => [id, index * 1000]),
                 );
                 return {
                     ...current,
                     folders: current.folders.map((folder) => {
                         const sortOrder = orderById.get(folder.id);
-                        return sortOrder === undefined
-                            ? folder
-                            : {
-                                  ...folder,
-                                  parentId:
-                                      folder.id === folderId
-                                          ? parentId
-                                          : folder.parentId,
-                                  ...(folder.id === folderId
-                                      ? {
-                                            insideSharedFolder:
-                                                destinationFolder?.sharedWithPeople ||
-                                                undefined,
-                                        }
-                                      : {}),
-                                  sortOrder,
-                              };
+                        if (sortOrder === undefined) return folder;
+                        if (folder.id !== folderId)
+                            return { ...folder, sortOrder };
+                        return {
+                            ...folder,
+                            parentId,
+                            insideSharedFolder:
+                                destinationFolder?.sharedWithPeople ||
+                                undefined,
+                            sortOrder,
+                        };
                     }),
                 };
             });

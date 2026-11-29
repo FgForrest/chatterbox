@@ -529,6 +529,108 @@ it("enables the Learn review action when the pending content read resolves", asy
     expect(await screen.findByText(/Queued review/)).toBeTruthy();
 });
 
+it("disables the workflow Summarize action until the transcript can be read", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const base = projection();
+    const awaitingSummary = processingFixture({
+        ...base,
+        phases: {
+            categorize: categorized,
+            learn: categorized,
+            summary: {
+                ...categorized,
+                steps: {
+                    summary: {
+                        ...categorized,
+                        state: "skipped",
+                        reason: "no_provider",
+                        contentId: "riffado",
+                        contentRevision: 1,
+                    },
+                },
+            },
+        },
+        learnFindingsWaiting: 0,
+    });
+    let transcriptReply: Promise<Response> | undefined = pending.promise;
+    server(
+        (url) => {
+            if (url.includes("content=1")) return transcriptReply;
+        },
+        { ...awaitingSummary, access: base.access, versions: base.versions },
+    );
+
+    render(<WorkstationDetailPane {...props} />);
+    const workflow = within(await screen.findByLabelText("Workflow"));
+    expect(
+        workflow.getByRole<HTMLButtonElement>("button", {
+            name: /summarize.*loading/i,
+        }).disabled,
+    ).toBe(true);
+
+    await act(async () => pending.resolve(new Response(null, { status: 500 })));
+    expect(
+        workflow.getByRole<HTMLButtonElement>("button", {
+            name: /summarize.*unavailable/i,
+        }).disabled,
+    ).toBe(true);
+
+    transcriptReply = undefined;
+    fireEvent.click(
+        within(screen.getByRole("alert")).getByRole("button", {
+            name: "Retry",
+        }),
+    );
+    expect(
+        (
+            await workflow.findByRole<HTMLButtonElement>("button", {
+                name: "Summarize",
+            })
+        ).disabled,
+    ).toBe(false);
+});
+
+it("keeps an available summary readable while a newer transcript read fails", async () => {
+    const pending = Promise.withResolvers<Response>();
+    const base = projection();
+    const available = {
+        ...base,
+        outputs: { ...base.outputs, summary: true },
+        versions: { ...base.versions, summaries: { riffado: "summary-1" } },
+    };
+    const summary = "The schedule is confirmed.";
+    let transcriptReply: Promise<Response> | undefined;
+    const remote = server((url) => {
+        if (url.includes("content=1")) return transcriptReply;
+        if (url.includes("/summary?source=riffado"))
+            return Response.json({ summary, source: "riffado" });
+    }, available);
+    render(
+        <WorkstationDetailPane
+            {...props}
+            itemLinkQuery={`recording=${item.id}&widget=summary`}
+        />,
+    );
+    expect(await screen.findByText(summary)).toBeTruthy();
+
+    transcriptReply = pending.promise;
+    await remote.update({
+        ...available,
+        versions: {
+            ...available.versions,
+            item: "item-2",
+            transcripts: {
+                ...available.versions.transcripts,
+                riffado: "riffado-2",
+            },
+        },
+    });
+    expect(screen.getByText(summary)).toBeTruthy();
+    await act(async () => pending.resolve(new Response(null, { status: 500 })));
+    expect(screen.getByRole("alert").textContent).toContain("Unavailable");
+    expect(screen.getByText(summary)).toBeTruthy();
+});
+
 it("refreshes once for a newer title and renders the title from RSC props", async () => {
     const base = projection();
     const remote = server();

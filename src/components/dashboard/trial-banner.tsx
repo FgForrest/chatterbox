@@ -43,7 +43,7 @@ export function resolveBillingBannerMode(
 ): BannerMode | null {
     if (!body.enabled || body.plan === "self_host") return null;
 
-    // Grace: account scheduled for deletion. Highest urgency.
+    // A scheduled deletion outranks every plan banner, including a lapsed trial's lockout.
     if (body.grace) {
         return {
             kind: "grace",
@@ -53,9 +53,7 @@ export function resolveBillingBannerMode(
     }
 
     if (body.plan === "hosted_free") {
-        // The database keeps grandfathered users on hosted_free while their
-        // transition window grants effective Pro entitlements. Treat that as
-        // a free transition, not a lockout.
+        // Grandfathered hosted_free accounts keep Pro entitlements until the transition ends.
         if (
             body.planTransitionUntil &&
             new Date(body.planTransitionUntil) > now
@@ -70,8 +68,6 @@ export function resolveBillingBannerMode(
         return { kind: "locked" };
     }
 
-    // Trial nudge: on Pro entitlements via the trial window but no card
-    // on file yet.
     if (body.plan === "hosted_pro" && !body.subscription) {
         return {
             kind: "trial",
@@ -97,9 +93,9 @@ export function TrialBanner({ isHosted }: { isHosted: boolean }) {
     const i18n = useExtracted();
     const [billing, setBilling] = useState<BillingState | null>(null);
     const [dismissed, setDismissed] = useState(false);
-    const now = useLiveNow(isHosted && billing ? 60_000 : false);
-    const mode =
-        isHosted && billing ? resolveBillingBannerMode(billing, now) : null;
+    const hasBilling = isHosted && !!billing;
+    const now = useLiveNow(hasBilling);
+    const mode = hasBilling ? resolveBillingBannerMode(billing, now) : null;
 
     useEffect(() => {
         if (!isHosted) return;

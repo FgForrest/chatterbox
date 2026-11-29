@@ -32,32 +32,22 @@ export function normalizeLocale(
 export function localeFromAcceptLanguage(value: string | null): AppLocale {
     if (!value) return defaultLocale;
 
-    const candidates = value
-        .split(",")
-        .map((entry, index) => {
-            const [tag = "", ...parameters] = entry.trim().split(";");
-            const qualityParameter = parameters.find((parameter) =>
-                parameter.trim().startsWith("q="),
-            );
-            const quality = qualityParameter
-                ? Number.parseFloat(qualityParameter.trim().slice(2))
-                : 1;
-            return {
-                index,
-                locale: normalizeLocale(tag),
-                quality: Number.isFinite(quality) ? quality : 0,
-            };
-        })
-        .filter(
-            (
-                candidate,
-            ): candidate is typeof candidate & { locale: AppLocale } =>
-                candidate.locale !== null && candidate.quality > 0,
-        )
-        .sort(
-            (left, right) =>
-                right.quality - left.quality || left.index - right.index,
+    let bestLocale = defaultLocale;
+    let bestQuality = 0;
+    for (const entry of value.split(",")) {
+        const [tag, ...parameters] = entry.trim().split(";");
+        const locale = normalizeLocale(tag);
+        if (!locale) continue;
+        const qualityParameter = parameters.find((parameter) =>
+            parameter.trim().startsWith("q="),
         );
-
-    return candidates[0]?.locale ?? defaultLocale;
+        const quality = qualityParameter
+            ? Number.parseFloat(qualityParameter.trim().slice(2))
+            : 1;
+        if (Number.isFinite(quality) && quality > bestQuality) {
+            bestLocale = locale;
+            bestQuality = quality;
+        }
+    }
+    return bestLocale;
 }

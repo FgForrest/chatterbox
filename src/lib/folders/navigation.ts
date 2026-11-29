@@ -83,7 +83,7 @@ export function normalizeFolderQuery(value: string): string {
         .trim();
 }
 
-export function orderedFolders(
+function orderedFolders(
     folders: readonly RecordingFolder[],
     locale: string,
 ): RecordingFolder[] {
@@ -116,7 +116,11 @@ export function matchFolders(
 ): FolderMatch[] {
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
     const ordered = orderedFolders(folders, locale);
-    const result = ordered.map((folder) => {
+    const childrenByParent = new Map<string | null, RecordingFolder[]>();
+    const entries = ordered.map((folder) => {
+        const siblings = childrenByParent.get(folder.parentId) ?? [];
+        siblings.push(folder);
+        childrenByParent.set(folder.parentId, siblings);
         const path = folder.parentId
             ? folderDisplayPath(
                   byId.get(folder.parentId) ?? folder,
@@ -132,25 +136,21 @@ export function matchFolders(
             nameMatch: true,
         };
     });
-    const children = new Map<string | null, RecordingFolder[]>();
-    for (const folder of ordered) {
-        const level = children.get(folder.parentId) ?? [];
-        level.push(folder);
-        children.set(folder.parentId, level);
-    }
-    const order = new Map<string, number>();
+    const treeOrder = new Map<string, number>();
     const visit = (parentId: string | null) => {
-        for (const folder of children.get(parentId) ?? []) {
-            if (order.has(folder.id)) continue;
-            order.set(folder.id, order.size);
+        for (const folder of childrenByParent.get(parentId) ?? []) {
+            if (treeOrder.has(folder.id)) continue;
+            treeOrder.set(folder.id, treeOrder.size);
             visit(folder.id);
         }
     };
     visit(null);
-    result.sort(
-        (a, b) => (order.get(a.folder.id) ?? 0) - (order.get(b.folder.id) ?? 0),
+    entries.sort(
+        (a, b) =>
+            (treeOrder.get(a.folder.id) ?? 0) -
+            (treeOrder.get(b.folder.id) ?? 0),
     );
-    return matchFolderEntries(result, query, label);
+    return matchFolderEntries(entries, query, label);
 }
 
 export function folderActivity(
