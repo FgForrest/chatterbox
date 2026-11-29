@@ -358,17 +358,22 @@ it.each([
     ["speakers", "unchanged"],
     ["corrections", "still wrong"],
     ["speakers", "still wrong"],
+    ["corrections", "changed during poll"],
+    ["speakers", "changed during poll"],
 ] as const)("recovers from a wrong-scope %s reply when the scope is %s", async (part, outcome) => {
     const crossed = Promise.withResolvers<Response>();
     const refreshed = Promise.withResolvers<Response>();
+    const oldPoll = Promise.withResolvers<Response>();
+    let polling = false;
     let refreshing = false;
-    const shared = outcome === "changed";
+    const shared = outcome === "changed" || outcome === "changed during poll";
     let reads = 0;
     const fetchMock = vi.fn(async (url: string) => {
-        if (url.includes("processing=1"))
-            return refreshing
-                ? refreshed.promise
-                : Response.json({ processing: projection() });
+        if (url.includes("processing=1")) {
+            if (polling) return oldPoll.promise;
+            if (refreshing) return refreshed.promise;
+            return Response.json({ processing: projection() });
+        }
         if (url.includes("content=1"))
             return Response.json({
                 variants: [variant],
@@ -447,13 +452,22 @@ it.each([
     const processingReads = () =>
         fetchMock.mock.calls.filter(([url]) => url.includes("processing=1"))
             .length;
+    if (outcome === "changed during poll") {
+        polling = true;
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        polling = false;
+    }
     const before = processingReads();
     refreshing = true;
     await act(async () => crossed.resolve(response("Wrong scope name", "org")));
     expect(screen.queryByText("Wrong scope name")).toBeNull();
     expect(transcript.getByText("Raw voice")).toBeTruthy();
-    expect(processingReads()).toBeGreaterThan(before);
+    if (outcome === "changed during poll")
+        await act(async () =>
+            oldPoll.resolve(Response.json({ processing: projection() })),
+        );
     expect(reads).toBe(1);
+    expect(processingReads()).toBe(before + 1);
     await act(async () =>
         refreshed.resolve(
             Response.json({ processing: projection({ shared }) }),
@@ -473,6 +487,70 @@ it.each([
         ),
     ).toBe(shared);
     if (!shared) expect(reads).toBe(2);
+});
+
+it("bounds wrong-scope corrections retries when a received content reload pauses the read", async () => {
+    const reloaded = Promise.withResolvers<Response>();
+    const wrongScope = {
+        ...variant.version,
+        correctionScope: "org",
+        corrections: [
+            {
+                kind: "fix",
+                turnIndex: 0,
+                charStart: 0,
+                charEnd: 3,
+                heard: "Raw",
+                replacement: "Wrong scope name",
+                meaning: "Wrong scope name",
+            },
+        ],
+    };
+    const receivedContent = () =>
+        Response.json({
+            variants: [variant],
+            correctionScope: "received",
+            receivedCorrectionScope: "private",
+            cutAt: null,
+            transcriptReapedAt: null,
+        });
+    let contentReads = 0;
+    let correctionReads = 0;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.includes("content=1")) {
+                if (++contentReads === 1) return receivedContent();
+                if (contentReads === 2) return reloaded.promise;
+                return new Promise<Response>(() => {});
+            }
+            if (url.includes("/corrections?")) {
+                correctionReads++;
+                return Response.json(wrongScope);
+            }
+            return Response.json({ peaks: null, speakers: [], profiles: [] });
+        }),
+    );
+    render(
+        <WorkstationDetailPane
+            {...paneProps}
+            currentRecording={{
+                ...row,
+                view: "received",
+                isOwn: false,
+                hasTranscript: true,
+            }}
+        />,
+    );
+    await act(async () => {});
+    expect(contentReads).toBe(2);
+    expect(correctionReads).toBe(1);
+
+    await act(async () => reloaded.resolve(receivedContent()));
+    expect(correctionReads).toBe(2);
+    expect(contentReads).toBe(2);
+    expect(screen.queryByText("Wrong scope name")).toBeNull();
+    expect(screen.getByText("Raw voice")).toBeTruthy();
 });
 
 it("uses projection-only Organization recording events for shared items in this tab and other tabs", async () => {
@@ -611,7 +689,7 @@ it("reloads a failed content read when an Organization event brings a newer proj
     const contentReads = () =>
         remote.fetchMock.mock.calls.filter(([url]) => url.includes("content=1"))
             .length;
-    expect(contentReads()).toBe(1);
+    await waitFor(() => expect(contentReads()).toBe(2));
     const receive = mocks.events.mock.lastCall?.[1];
     if (!receive) throw new Error("Missing Organization event subscriber");
     fail = false;
@@ -632,7 +710,7 @@ it("reloads a failed content read when an Organization event brings a newer proj
     );
     expect(screen.getByText(saved.text)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(contentReads()).toBe(2);
+    expect(contentReads()).toBe(3);
 });
 
 it("offers Retry after the content response still disagrees with the projection", async () => {

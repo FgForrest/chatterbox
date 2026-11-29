@@ -80,7 +80,7 @@ interface ItemDetail {
     selectTranscript: (source: string) => void;
     revalidateTranscript: () => void;
     recordingParts: ReturnType<typeof useRecordingParts>;
-    refresh: () => Promise<void>;
+    refresh: (options?: { afterPending?: boolean }) => Promise<void>;
     enqueueOperation: ItemOperationQueue["enqueueOperation"];
     pendingFolderIds: ReadonlySet<string>;
     pendingRemovedFolderIds: ReadonlySet<string>;
@@ -175,7 +175,7 @@ export function ItemDetailProvider({
 
     const controls = useRef<{
         configure: (next: Scope) => void;
-        refresh: () => Promise<void>;
+        refresh: (afterPending?: boolean) => Promise<void>;
     } | null>(null);
 
     useLayoutEffect(() => {
@@ -243,8 +243,9 @@ export function ItemDetailProvider({
         function refresh(afterPending = false): Promise<void> {
             if (!scope || !canRead()) return Promise.resolve();
             if (inFlight) {
-                refreshQueued ||= afterPending;
-                return inFlight;
+                if (!afterPending) return inFlight;
+                refreshQueued = true;
+                return inFlight.then(() => inFlight ?? undefined);
             }
             window.clearTimeout(timer);
             const revision = scopeRevision;
@@ -444,8 +445,10 @@ export function ItemDetailProvider({
         queue.revalidateWithoutDetail();
     }, [enabled, initialData, isOwn, itemId, queue, view]);
 
-    const refresh = useCallback(
-        () => controls.current?.refresh() ?? Promise.resolve(),
+    const refresh = useCallback<ItemDetail["refresh"]>(
+        (options) =>
+            controls.current?.refresh(options?.afterPending) ??
+            Promise.resolve(),
         [],
     );
     const { projection, status, failures, sharedOnOpen } = currentState;

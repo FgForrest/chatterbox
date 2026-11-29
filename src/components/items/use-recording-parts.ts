@@ -252,6 +252,12 @@ export function useRecordingParts(
         transcriptReapedAt,
     ]);
     useEffect(() => {
+        if (lastProjection.current.identity !== contentIdentity)
+            lastProjection.current = {
+                identity: contentIdentity,
+                expected,
+                preferredSource,
+            };
         if (!shouldRead || denied || content.status === "loading") return;
         const previous = lastProjection.current;
         lastProjection.current = {
@@ -260,7 +266,6 @@ export function useRecordingParts(
             preferredSource,
         };
         const newerProjection =
-            previous.identity === contentIdentity &&
             expected !== undefined &&
             (previous.expected !== expected ||
                 previous.preferredSource !== preferredSource);

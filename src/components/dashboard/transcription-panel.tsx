@@ -224,7 +224,7 @@ export function TranscriptionPanel({
     const expectedCorrectionScope =
         view === "received" ? parts?.receivedCorrectionScope : expectedScope;
     const refreshPartScope = () => {
-        if (detail) return detail.refresh();
+        if (detail) return detail.refresh({ afterPending: true });
         onTranscriptStale?.();
     };
     const orgView = view === "org";

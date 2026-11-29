@@ -1,7 +1,7 @@
 ---
 title: Read dashboard content per item
 date: 2026-11-29
-updated: 2026-11-29 17:28
+updated: 2026-11-29 19:23
 status: partially-implemented
 kind: optimization
 issues: [470]
@@ -104,14 +104,15 @@ Metadata refreshes continue to reconcile titles, badge counts, folders, and shar
 - PR #473 measured five-run medians on Node 22 with 160 transcripts, 120 with corrections and a
   largest transcript of 0.8 MB. A common word returned in 304 ms and completed in 436 ms. A rare
   word took 247 ms and a correction-only word took 295 ms. [Server-only search PR](https://github.com/FgForrest/chatterbox/pull/473)
-- On Node 22.22.2, the review run passed 206 focused tests across 18 files. These include the
-  identity, access, deadline, and waveform regressions in `470-open-recording-parts.test.tsx`
-  and the dashboard and panel regressions in `470-recording-detail-review.test.tsx`.
-  The separate route-classification run passed 2 tests.
-- The serial Postgres and FFmpeg run passed 152 tests with 1 skipped across 5 files. It covered
-  content versions and waveform write fences in `470-recording-content.integration.test.ts`,
-  recording cuts, the processing projection, Learn revision fencing, and item search.
-- The related run with two workers passed 3,599 tests with 29 skipped across 177 files.
+- Slice 4a went through three review rounds; every finding has a regression test that fails
+  without its fix. The identity, access, deadline, waveform and browser transcription cases are
+  in `470-open-recording-parts.test.tsx` and `470-browser-transcription-worker.test.tsx`, the
+  dashboard, panel and scope cases in `470-recording-detail-review.test.tsx`.
+- On Node 22.22.2 with Postgres and FFmpeg, the final focused run passed 898 tests with 7
+  skipped (the 470, 426, 381 and 327 regressions, pipeline, speaker and route-classification
+  suites). The 29 tests of `470-recording-content.integration.test.ts` cover content versions,
+  response scopes, transcript flags and the waveform write fences, including a cut-marker-only
+  change.
 
 ## Consequences & open follow-ups
 

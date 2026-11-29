@@ -266,6 +266,53 @@ it("retries a 503 when the first processing projection arrives", async () => {
     expect(contentReads).toBe(2);
 });
 
+it("retries a 503 when the first projection arrives in the same update after switching items", async () => {
+    const nextProjection = Promise.withResolvers<Response>();
+    const nextContent = Promise.withResolvers<Response>();
+    let nextContentReads = 0;
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.endsWith("/peaks")) return peakReply();
+            if (url.includes(other.id)) {
+                if (url.includes("processing=1")) return nextProjection.promise;
+                return ++nextContentReads === 1
+                    ? nextContent.promise
+                    : Response.json(content(2));
+            }
+            return Response.json(content());
+        }),
+    );
+    const { result, rerender } = renderItemDetail({
+        ...options,
+        initialData: projection(),
+    });
+    await act(async () => {});
+    expect(result.current.recordingParts.contentStatus).toBe("ready");
+
+    rerender({
+        ...options,
+        itemId: other.id,
+        recording: other,
+        initialData: undefined,
+    });
+    expect(result.current.recordingParts.contentStatus).toBe("loading");
+    expect(nextContentReads).toBe(1);
+    await act(async () => {
+        nextContent.resolve(new Response(null, { status: 503 }));
+        nextProjection.resolve(
+            Response.json({
+                processing: { ...projection(2), itemId: other.id },
+            }),
+        );
+    });
+    expect(nextContentReads).toBe(2);
+    expect(result.current.recordingParts.contentStatus).toBe("ready");
+    expect(result.current.recordingParts.variants[0]?.text).toBe(
+        "Transcript 2",
+    );
+});
+
 it("discards late reads after switching items and clears received content on access loss", async () => {
     const late = Promise.withResolvers<Response>();
     const received: Recording = { ...other, view: "received", isOwn: false };

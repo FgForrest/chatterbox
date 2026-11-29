@@ -187,14 +187,20 @@ export function useItemPartFetch<T>(
     const currentOptions = useRef(options);
     currentOptions.current = options;
     const pending = useRef<PartRead<T> | null>(null);
+    const scopeRecovery = useRef<
+        { identity: string; retry?: PartRequest } | undefined
+    >(undefined);
     const [scopeRetry, setScopeRetry] = useState<{
         request: PartRequest;
         signal: AbortSignal;
     }>();
 
     const startRead = useCallback(
-        (target: PartRequest, retryScope = true) => {
+        (target: PartRequest) => {
             pending.current?.controller.abort();
+            const recovery = scopeRecovery.current;
+            if (recovery?.identity === target.identity) recovery.retry = target;
+            else scopeRecovery.current = undefined;
             const controller = new AbortController();
             const previous = currentState.current;
             const sameIdentity = previous.request.identity === target.identity;
@@ -240,7 +246,10 @@ export function useItemPartFetch<T>(
                     );
                     if (!isCurrent()) return null;
                     if (currentOptions.current?.acceptScope?.(data) === false) {
-                        if (retryScope) {
+                        if (!scopeRecovery.current) {
+                            scopeRecovery.current = {
+                                identity: target.identity,
+                            };
                             await currentOptions.current.refreshScope?.();
                             if (isCurrent())
                                 setScopeRetry({
@@ -250,6 +259,7 @@ export function useItemPartFetch<T>(
                         }
                         throw new Error("Item part scope changed");
                     }
+                    scopeRecovery.current = undefined;
                     updateState({
                         request: target,
                         data,
@@ -302,6 +312,11 @@ export function useItemPartFetch<T>(
         const previousRequest = lastActiveRequest.current;
         lastActiveRequest.current = request;
         const state = currentState.current;
+        if (scopeRecovery.current?.retry === request) {
+            if (state.status === "loading")
+                updateState({ ...state, status: "error", lastOk: false });
+            return;
+        }
         const canReuse = previousRequest
             ? retainOnPause && previousRequest === request
             : initiallyCached.current;
@@ -351,7 +366,7 @@ export function useItemPartFetch<T>(
             scopeRetry.signal.aborted
         )
             return;
-        const retry = startRead(request, false);
+        const retry = startRead(request);
         return () => retry.controller.abort();
     }, [paused, request, scopeRetry, startRead]);
 
