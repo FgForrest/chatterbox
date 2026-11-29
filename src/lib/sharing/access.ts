@@ -4,7 +4,10 @@ import {
     isItemReceived,
     receivedItemCondition,
 } from "@/db/queries/item-shares";
-import { withheldItemCondition } from "@/db/queries/restricted-folders";
+import {
+    isRestrictedItemReceived,
+    withheldItemCondition,
+} from "@/db/queries/restricted-folders";
 import { type ContentItemKind, chatterItems, recordings } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { AppError, ErrorCode } from "@/lib/errors";
@@ -39,6 +42,8 @@ export interface RecordingAccess {
     shared: boolean;
     received?: boolean;
     receivedAsCurator?: boolean;
+    /** Curator authority supplies the received view without an independent recipient grant. */
+    receivedViaCuratorOnly?: boolean;
     orgUserId: string | null;
 }
 
@@ -63,6 +68,8 @@ export interface AccessOptions {
      * route made for audio answers 404 for a mail id before doing anything.
      */
     kinds?: readonly ContentItemKind[];
+    /** Verify curator authority for the received view of a shared item too. */
+    includeCuratorReceived?: boolean;
 }
 
 async function findItem(
@@ -141,14 +148,18 @@ export async function resolveRecordingAccess(
         };
     }
     const receivedAsCurator =
-        !shared &&
         recording.restricted === true &&
+        (!shared || options.includeCuratorReceived === true) &&
         (await userCuratesOrganizationNow(userId));
-    const received = await isItemReceived(
-        userId,
-        recordingId,
-        receivedAsCurator,
-    );
+    const receivedAsRecipient = await isItemReceived(userId, recordingId);
+    const receivedViaCuratorOnly =
+        !receivedAsRecipient &&
+        receivedAsCurator &&
+        (await isRestrictedItemReceived(
+            { userId, isCurator: receivedAsCurator },
+            recordingId,
+        ));
+    const received = receivedAsRecipient || receivedViaCuratorOnly;
     if (!shared && !received) return null;
     return {
         recordingId,
@@ -162,6 +173,7 @@ export async function resolveRecordingAccess(
         shared,
         received,
         ...(receivedAsCurator ? { receivedAsCurator } : {}),
+        ...(receivedViaCuratorOnly ? { receivedViaCuratorOnly } : {}),
         orgUserId,
     };
 }
@@ -182,9 +194,12 @@ export async function requireRecordingView<V extends RecordingView>(
     userId: string,
     recordingId: string,
     view: V,
-    options: AccessOptions = {},
+    { kinds }: Pick<AccessOptions, "kinds"> = {},
 ): Promise<ReadableRecordingViewContext & { view: V }> {
-    const access = await resolveRecordingAccess(userId, recordingId, options);
+    const access = await resolveRecordingAccess(userId, recordingId, {
+        kinds,
+        includeCuratorReceived: view === "received",
+    });
     const allowed =
         access !== null &&
         (view === "private"
@@ -204,14 +219,14 @@ export async function requireRecordingView<V extends RecordingView>(
 
 /**
  * Authorize a view-independent read of a recording (its audio, its
- * waveform): the owner, or anyone while it is shared.
+ * waveform): the owner, a recipient, or anyone while it is shared.
  */
 export async function requireRecordingAccess(
     userId: string,
     recordingId: string,
-    options: AccessOptions = {},
+    { kinds }: Pick<AccessOptions, "kinds"> = {},
 ): Promise<RecordingAccess> {
-    const access = await resolveRecordingAccess(userId, recordingId, options);
+    const access = await resolveRecordingAccess(userId, recordingId, { kinds });
     if (!access) {
         throw new AppError(
             ErrorCode.RECORDING_NOT_FOUND,
