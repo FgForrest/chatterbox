@@ -4,6 +4,7 @@ import { AlertTriangle, CreditCard, Download, X } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useLiveNow } from "@/hooks/use-live-now";
 
 const DISMISS_KEY = "riffado-trial-banner-dismissed";
 
@@ -26,16 +27,19 @@ export type BannerMode =
     | { kind: "grace"; deletionAt: string; path: "trial" | "paid" }
     | { kind: "locked" };
 
-function daysUntil(iso: string): number {
+function daysUntil(iso: string, now: Date): number {
     return Math.max(
         0,
-        Math.ceil((new Date(iso).getTime() - Date.now()) / (24 * 60 * 60_000)),
+        Math.ceil(
+            (new Date(iso).getTime() - now.getTime()) / (24 * 60 * 60_000),
+        ),
     );
 }
 
 /** Resolve the hosted billing notice from the server billing snapshot. */
 export function resolveBillingBannerMode(
     body: BillingState,
+    now: Date,
 ): BannerMode | null {
     if (!body.enabled || body.plan === "self_host") return null;
 
@@ -54,11 +58,11 @@ export function resolveBillingBannerMode(
         // a free transition, not a lockout.
         if (
             body.planTransitionUntil &&
-            new Date(body.planTransitionUntil).getTime() > Date.now()
+            new Date(body.planTransitionUntil) > now
         ) {
             return {
                 kind: "transition",
-                daysLeft: daysUntil(body.planTransitionUntil),
+                daysLeft: daysUntil(body.planTransitionUntil, now),
                 transitionUntil: body.planTransitionUntil,
                 foundingOfferAvailable: body.foundingOfferAvailable === true,
             };
@@ -72,7 +76,7 @@ export function resolveBillingBannerMode(
         return {
             kind: "trial",
             daysLeft: body.planTransitionUntil
-                ? daysUntil(body.planTransitionUntil)
+                ? daysUntil(body.planTransitionUntil, now)
                 : null,
             transitionUntil: body.planTransitionUntil,
             foundingOfferAvailable: body.foundingOfferAvailable === true,
@@ -91,16 +95,17 @@ export function resolveBillingBannerMode(
  */
 export function TrialBanner({ isHosted }: { isHosted: boolean }) {
     const i18n = useExtracted();
-    const [mode, setMode] = useState<BannerMode | null>(null);
+    const [billing, setBilling] = useState<BillingState | null>(null);
     const [dismissed, setDismissed] = useState(false);
+    const now = useLiveNow(isHosted && billing ? 60_000 : false);
+    const mode =
+        isHosted && billing ? resolveBillingBannerMode(billing, now) : null;
 
     useEffect(() => {
         if (!isHosted) return;
         fetch("/api/billing/me")
             .then((r) => r.json())
-            .then((body: BillingState) =>
-                setMode(resolveBillingBannerMode(body)),
-            )
+            .then(setBilling)
             .catch(() => {
                 // Banner is a nice-to-have; ignore failures.
             });
@@ -228,7 +233,7 @@ export function TrialBanner({ isHosted }: { isHosted: boolean }) {
                     {isGrace
                         ? i18n(
                               "Your recordings are still playable and exportable, but sync and new transcriptions are paused. Scheduled for deletion in {days, plural, one {# day} other {# days}}.",
-                              { days: daysUntil(mode.deletionAt) },
+                              { days: daysUntil(mode.deletionAt, now) },
                           )
                         : i18n(
                               "Your account is read-only. Sync, upload, and transcription are paused. Subscribe to resume, or export your data.",

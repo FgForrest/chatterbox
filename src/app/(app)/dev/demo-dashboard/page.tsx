@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { getNow } from "next-intl/server";
 import { Workstation } from "@/components/dashboard/workstation";
 import { requireAuth } from "@/lib/auth-server";
 import {
@@ -38,7 +39,7 @@ export default async function DemoDashboardPage() {
 
     await requireAuth();
 
-    const recordings = buildDemoRecordings(new Date());
+    const recordings = buildDemoRecordings(await getNow());
     const transcriptions = buildDemoTranscriptions();
 
     return (

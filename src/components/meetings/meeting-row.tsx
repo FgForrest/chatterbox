@@ -2,8 +2,8 @@
 
 import { CalendarClock, FolderInput } from "lucide-react";
 import { useExtracted, useFormatter } from "next-intl";
-import { useEffect, useState } from "react";
 import { FolderRowLabels } from "@/components/dashboard/folder-row-labels";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { cn } from "@/lib/utils";
 import type { RecordingFolder } from "@/types/folder";
 import { prewarmAgenda } from "./api";
@@ -24,16 +24,19 @@ export function MeetingRow({
 }) {
     const i18n = useExtracted();
     const format = useFormatter();
-    const [now, setNow] = useState(Date.now());
-    useEffect(() => {
-        if (meeting.recordingItemId || meeting.state !== "live") return;
-        const timer = setInterval(() => setNow(Date.now()), 60000);
-        return () => clearInterval(timer);
-    }, [meeting.state, meeting.recordingItemId]);
+    const now = useLiveNow(
+        !meeting.recorded &&
+            !meeting.recordingItemId &&
+            meeting.state === "live"
+            ? 60_000
+            : false,
+    );
     const liveMinutes = meeting.liveStartedAt
         ? Math.max(
               0,
-              Math.floor((now - Date.parse(meeting.liveStartedAt)) / 60000),
+              Math.floor(
+                  (now.getTime() - Date.parse(meeting.liveStartedAt)) / 60000,
+              ),
           )
         : 0;
     return (

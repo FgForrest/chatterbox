@@ -19,6 +19,7 @@ import {
     useState,
 } from "react";
 import { toast } from "sonner";
+import { useTimeZone } from "use-intl/react";
 import { MarkdownActions } from "@/components/dashboard/markdown-actions";
 import { HelpLink } from "@/components/help/help-button";
 import { useItemPartVersion } from "@/components/items/item-detail-store";
@@ -132,6 +133,7 @@ export function SummaryWidget({
 }: SummaryWidgetProps) {
     const i18n = useExtracted();
     const locale = useLocale();
+    const timeZone = useTimeZone();
     const [editing, setEditing] = useState<
         (SummaryVersion & { summary: string; keyPoints: string[] }) | null
     >(null);
@@ -862,6 +864,7 @@ export function SummaryWidget({
                             summaryData.editedByName ?? i18n("Unknown author"),
                         date: new Date(summaryData.editedAt).toLocaleString(
                             locale,
+                            { timeZone },
                         ),
                     })}
                 >

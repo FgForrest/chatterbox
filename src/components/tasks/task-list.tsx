@@ -4,6 +4,7 @@ import { ArrowDownWideNarrow, ListChecks, Loader2 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useExtracted } from "next-intl";
 import { useEffect, useRef, useState } from "react";
+import { useLocale } from "use-intl/react";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
 import { OwnTaskForm } from "@/components/tasks/own-task-form";
 import { RoutedProposalsInbox } from "@/components/tasks/routed-proposals-inbox";
@@ -41,6 +42,7 @@ export function TaskList({
     canCurate?: boolean;
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const folderLabel = useFolderLabel();
     const router = useRouter();
     const pathname = usePathname();
@@ -201,7 +203,12 @@ export function TaskList({
                     }
                 />
                 <FolderCombobox
-                    entries={matchFolders(filterFolders, "", folderLabel)}
+                    entries={matchFolders(
+                        filterFolders,
+                        "",
+                        folderLabel,
+                        locale,
+                    )}
                     value={folder === ALL ? "" : folder}
                     onValueChange={(value) => setParam("folder", value || ALL)}
                     emptyChoiceLabel={i18n("All folders")}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useExtracted } from "next-intl";
+import { useExtracted, useLocale } from "next-intl";
 import posthog from "posthog-js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -191,6 +191,7 @@ export function Workstation({
     initialInvitations = [],
 }: WorkstationProps) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const folderLabel = useFolderLabel();
     const folderRefusal = useFolderRefusal();
     const exportRefusal = useExportRefusal();
@@ -1328,8 +1329,9 @@ export function Workstation({
                 navigationFolders,
                 organizationLibrary !== null,
                 folderLabel,
+                locale,
             ),
-        [folderLabel, navigationFolders, organizationLibrary],
+        [folderLabel, locale, navigationFolders, organizationLibrary],
     );
     const uploadFolderParentOptions = useMemo(
         () => uploadFolderParents(navigationFolders, canCurate, folderLabel),
@@ -1616,6 +1618,7 @@ export function Workstation({
                     (folder) => folder.id === folderId,
                 );
                 if (!moved) return current;
+                const collator = new Intl.Collator(locale);
                 const siblings = current.folders
                     .filter(
                         (folder) =>
@@ -1625,7 +1628,7 @@ export function Workstation({
                     .sort(
                         (left, right) =>
                             left.sortOrder - right.sortOrder ||
-                            left.name.localeCompare(right.name),
+                            collator.compare(left.name, right.name),
                     );
                 const beforeIndex =
                     beforeId == null
@@ -1708,6 +1711,7 @@ export function Workstation({
         [
             folderOrganization,
             i18n,
+            locale,
             refresh,
             folderRefusal,
             setFolderOrganization,
@@ -2225,12 +2229,14 @@ export function Workstation({
             assignments,
             [...treeRecordings, ...meetingItems],
             folderLabel,
+            locale,
         );
     }, [
         navigationFolders,
         folderOrganization.assignments,
         treeRecordings,
         folderLabel,
+        locale,
         meetings,
         userId,
     ]);

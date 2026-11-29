@@ -5,8 +5,8 @@ import {
     formatBytes,
     formatDate,
     formatNumber,
-    formatRelative,
     MetricCard,
+    RelativeDate,
 } from "../../_components/metrics";
 import { RecordingDeleteButton } from "./recording-delete-button";
 import { UserActions } from "./user-actions";
@@ -37,7 +37,7 @@ export default async function AdminUserDetailPage({
                     </div>
                     {user.suspendedAt ? (
                         <div className="mt-2 text-sm border border-red-500/30 bg-red-500/10 text-red-700 rounded px-3 py-2">
-                            Suspended {formatRelative(user.suspendedAt)}:{" "}
+                            Suspended <RelativeDate value={user.suspendedAt} />:{" "}
                             {user.suspendedReason ?? "no reason recorded"}
                         </div>
                     ) : null}
@@ -87,7 +87,9 @@ export default async function AdminUserDetailPage({
                             <dt className="text-xs text-muted-foreground">
                                 Last sync
                             </dt>
-                            <dd>{formatRelative(user.plaud.lastSync)}</dd>
+                            <dd>
+                                <RelativeDate value={user.plaud.lastSync} />
+                            </dd>
                         </div>
                     </dl>
                 ) : (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useExtracted } from "next-intl";
+import { useExtracted, useLocale } from "next-intl";
 import { useId } from "react";
 import { formatBytes } from "@/lib/format-bytes";
 import { formatHoursCompact } from "@/lib/format-duration";
@@ -42,6 +42,7 @@ export function UsageHero({
     quotaBytes,
 }: UsageHeroProps) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const avgBytes =
         recordingCount > 0 ? Math.round(usedBytes / recordingCount) : 0;
 
@@ -83,7 +84,7 @@ export function UsageHero({
                         {i18n("Storage used")}
                     </div>
                     <div className="mt-1 text-sm text-muted-foreground">
-                        {recordingCount.toLocaleString()}{" "}
+                        {recordingCount.toLocaleString(locale)}{" "}
                         {recordingCount === 1
                             ? i18n("recording")
                             : i18n("recordings")}

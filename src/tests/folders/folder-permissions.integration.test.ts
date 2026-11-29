@@ -204,15 +204,17 @@ describeWithDatabase("Organization folder permissions", () => {
         parentId: string | null;
         kind?: "private" | "public" | "custom";
         sortOrder?: number;
+        name?: string;
     }) {
+        const name = input.name ?? input.id;
         await db()
             .insert(recordingFolders)
             .values({
                 id: input.id,
                 userId: input.userId,
                 parentId: input.parentId,
-                name: encryptText(input.id),
-                nameHash: lookupHash(input.id),
+                name: encryptText(name),
+                nameHash: lookupHash(name),
                 kind: input.kind ?? "custom",
                 sortOrder: input.sortOrder ?? 0,
             });
@@ -427,6 +429,38 @@ describeWithDatabase("Organization folder permissions", () => {
                 .from(recordingFolders)
                 .where(eq(recordingFolders.id, created.id)),
         ).toHaveLength(0);
+    });
+
+    it("saves a drop between tied siblings in the viewer's Czech order", async () => {
+        for (const [id, name] of [
+            ["walk", "Chůze"],
+            ["call", "Hovor"],
+        ]) {
+            await addFolder({
+                id,
+                name,
+                userId: MEMBER,
+                parentId: "personal-destination",
+            });
+        }
+        const drop = request("PATCH", "/api/folders/personal-folder", {
+            parentId: "personal-destination",
+            beforeId: "walk",
+        });
+        drop.headers.set("accept-language", "cs-CZ,en;q=0.8");
+        const response = await PATCH(drop, context("personal-folder"));
+        expect(response.status).toBe(200);
+
+        const children = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(eq(recordingFolders.parentId, "personal-destination"))
+            .orderBy(recordingFolders.sortOrder);
+        expect(children.map(({ id }) => id)).toEqual([
+            "call",
+            "personal-folder",
+            "walk",
+        ]);
     });
 
     it("keeps filing recordings into Organization folders open to members", async () => {

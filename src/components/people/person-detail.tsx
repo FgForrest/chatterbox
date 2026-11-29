@@ -21,7 +21,7 @@ import { PersonActions } from "@/components/people/person-actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { HeadingCount } from "@/components/ui/heading-count";
-import { formatDateTime } from "@/lib/format-date";
+import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
 import { itemDetailHref } from "@/lib/item-detail";
 import type { PageRelation } from "@/lib/knowledge/fact-page";
 import { formatSpeakerLabel } from "@/lib/transcription/diarization";
@@ -75,6 +75,7 @@ export function PersonDetail({
 }: PersonDetailProps) {
     const i18n = useExtracted();
     const locale = useLocale();
+    const formatDateTime = useDateTimeFormatter();
     const router = useRouter();
     const [confirmingDelete, setConfirmingDelete] = useState(false);
     const isMe =

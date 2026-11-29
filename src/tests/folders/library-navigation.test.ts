@@ -81,6 +81,31 @@ describe("folder matcher", () => {
             ),
         ).toHaveLength(3);
     });
+    it("orders tied folder names in Czech in the index and visible level", () => {
+        const walk = { ...meetings, id: "walk", name: "Chůze" };
+        const call = { ...meetings, id: "call", name: "Hovor" };
+        const indexed = matchFolders(
+            [root, walk, call],
+            "",
+            (folder) => folder.name,
+            "cs-CZ",
+        );
+        expect(indexed.map((entry) => entry.folder.id)).toEqual([
+            root.id,
+            call.id,
+            walk.id,
+        ]);
+        expect(
+            visibleFolderLevel(
+                [walk, call],
+                new Map(),
+                new Set(),
+                6,
+                false,
+                "cs-CZ",
+            ),
+        ).toEqual([call, walk]);
+    });
 });
 
 describe("folder levels and recursive lists", () => {

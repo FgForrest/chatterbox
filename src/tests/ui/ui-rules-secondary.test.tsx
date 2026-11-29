@@ -8,6 +8,7 @@ import {
     screen,
 } from "@testing-library/react";
 import type { TranslationValues } from "use-intl";
+import { useNow } from "use-intl/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AdminBillingPage from "@/app/(hosted)/admin/(gated)/billing/page";
 import { HelpDrawer } from "@/components/help/help-drawer";
@@ -26,6 +27,7 @@ const translate = (text: string, values?: TranslationValues) =>
 vi.mock("next-intl", () => ({
     useExtracted: () => translate,
     useLocale: () => "en",
+    useNow,
     useFormatter: () => ({ dateTime: (date: Date) => date.toISOString() }),
 }));
 vi.mock("next/navigation", () => ({

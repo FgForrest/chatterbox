@@ -18,6 +18,8 @@ import { SettingsCard } from "@/components/settings/settings-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useViewerTimeZone } from "@/hooks/use-date-time-formatter";
+import { useLiveNow } from "@/hooks/use-live-now";
 import { formatBytes } from "@/lib/format-bytes";
 import { cn } from "@/lib/utils";
 
@@ -111,8 +113,9 @@ function formatMoney(value: string, currency: string): string {
     }
 }
 
-function formatDate(iso: string, locale: string): string {
+function formatDate(iso: string, locale: string, timeZone: string): string {
     return new Date(iso).toLocaleDateString(locale, {
+        timeZone,
         year: "numeric",
         month: "long",
         day: "numeric",
@@ -223,8 +226,10 @@ function UsageMeter({
 export function BillingSection() {
     const i18n = useExtracted();
     const locale = useLocale();
+    const timeZone = useViewerTimeZone();
     const confirm = useConfirm();
     const [state, setState] = useState<BillingState | null>(null);
+    const now = useLiveNow(state ? 60_000 : false);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [waiver, setWaiver] = useState(false);
@@ -421,7 +426,7 @@ export function BillingSection() {
                         {i18n("You keep full access")}{" "}
                         {periodEnd
                             ? i18n(" until {date}", {
-                                  date: formatDate(periodEnd, locale),
+                                  date: formatDate(periodEnd, locale, timeZone),
                               })
                             : i18n(
                                   " until the end of your current paid period",
@@ -451,7 +456,7 @@ export function BillingSection() {
                 },
             });
         },
-        [confirm, load, i18n, locale],
+        [confirm, load, i18n, locale, timeZone],
     );
 
     if (loading) {
@@ -520,6 +525,7 @@ export function BillingSection() {
                               date: formatDate(
                                   state.planTransitionUntil,
                                   locale,
+                                  timeZone,
                               ),
                           },
                       )
@@ -534,7 +540,7 @@ export function BillingSection() {
             planName = i18n("Free");
             const inTransition =
                 state.planTransitionUntil !== null &&
-                new Date(state.planTransitionUntil) > new Date();
+                new Date(state.planTransitionUntil) > now;
             planNote =
                 inTransition && state.planTransitionUntil
                     ? i18n(
@@ -543,6 +549,7 @@ export function BillingSection() {
                               date: formatDate(
                                   state.planTransitionUntil,
                                   locale,
+                                  timeZone,
                               ),
                           },
                       )
@@ -647,10 +654,11 @@ export function BillingSection() {
                                         date: formatDate(
                                             state.grace.deletionAt,
                                             locale,
+                                            timeZone,
                                         ),
                                         days: daysBetween(
                                             new Date(state.grace.deletionAt),
-                                            new Date(),
+                                            now,
                                         ),
                                     },
                                 )}
@@ -725,6 +733,7 @@ export function BillingSection() {
                                               date: formatDate(
                                                   sub.canceledAt,
                                                   locale,
+                                                  timeZone,
                                               ),
                                           })
                                         : sub.nextPaymentAt
@@ -732,6 +741,7 @@ export function BillingSection() {
                                                 date: formatDate(
                                                     sub.nextPaymentAt,
                                                     locale,
+                                                    timeZone,
                                                 ),
                                             })
                                           : ""}
@@ -790,6 +800,7 @@ export function BillingSection() {
                                               state.usage
                                                   .monthlyMynahGrantResetAt,
                                               locale,
+                                              timeZone,
                                           ),
                                       })
                                     : null,
@@ -968,7 +979,11 @@ export function BillingSection() {
                                         {i18n(
                                             "Your subscription is set to end on",
                                         )}{" "}
-                                        {formatDate(sub.canceledAt, locale)}
+                                        {formatDate(
+                                            sub.canceledAt,
+                                            locale,
+                                            timeZone,
+                                        )}
                                         {i18n(
                                             ". You keep full access until then. Resume any time before that date at no extra charge. Your next payment simply continues as scheduled.",
                                         )}

@@ -4,6 +4,38 @@ import {
     normalizeAiOutputLanguage,
 } from "@/lib/ai/summary-presets";
 
+/** Language codes available in the transcription defaults. */
+export const TRANSCRIPTION_LANGUAGE_CODES = [
+    "en",
+    "es",
+    "fr",
+    "de",
+    "it",
+    "pt",
+    "nl",
+    "sv",
+    "da",
+    "no",
+    "fi",
+    "pl",
+    "cs",
+    "uk",
+    "ru",
+    "ro",
+    "hu",
+    "el",
+    "tr",
+    "ar",
+    "he",
+    "hi",
+    "id",
+    "vi",
+    "th",
+    "zh",
+    "ja",
+    "ko",
+] as const;
+
 /** Every language a person can pick, excluding automatic detection. */
 export const SELECTABLE_RECORDING_LANGUAGES = AI_OUTPUT_LANGUAGES.filter(
     (language) => language.code !== "auto",
@@ -64,12 +96,17 @@ export function recordingOutputLanguage(
     return recordingLanguage(preference) ?? recordingLanguage(confirmed);
 }
 
-/** A localized language name for the transcript and its review. */
+/** A localized language name with consistent Czech casing across runtimes. */
 export function recordingLanguageName(code: string, locale: string): string {
     const normalized = normalizeDetectedLanguage(code);
-    return normalized
-        ? (new Intl.DisplayNames([locale], { type: "language" }).of(
-              normalized,
-          ) ?? code)
-        : code;
+    if (!normalized) return code;
+
+    const name = new Intl.DisplayNames([locale], { type: "language" }).of(
+        normalized,
+    );
+    if (name === undefined) return code;
+    if (locale !== "cs" && locale !== "cs-CZ") return name;
+
+    const [first = ""] = name;
+    return first.toLocaleLowerCase(locale) + name.slice(first.length);
 }

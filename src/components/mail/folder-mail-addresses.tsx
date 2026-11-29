@@ -14,8 +14,8 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
 import { getApiErrorMessage } from "@/lib/api-errors";
-import { formatDateTime } from "@/lib/format-date";
 import type { MailAddressView } from "@/lib/mail/views";
 
 interface FolderAddresses {
@@ -39,6 +39,7 @@ async function fetchFolderAddresses(
 function useLastReceived() {
     const i18n = useExtracted();
     const locale = useLocale();
+    const formatDateTime = useDateTimeFormatter();
     return (address: MailAddressView) =>
         address.lastReceivedAt
             ? i18n("last mail {when}", {

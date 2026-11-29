@@ -21,28 +21,30 @@ import {
 } from "@/app/(hosted)/admin/(gated)/_components/metrics";
 
 describe("formatRelative", () => {
+    const now = new Date("2026-07-22T12:00:00Z");
+    const earlier = new Date(now.getTime() - 5 * 60_000);
+
     it("formats a real Date", () => {
-        const d = new Date(Date.now() - 5 * 60_000);
-        expect(formatRelative(d)).toBe("5m ago");
+        expect(formatRelative(earlier, now)).toBe("5m ago");
     });
 
     it("returns 'never' for null/undefined", () => {
-        expect(formatRelative(null)).toBe("never");
-        expect(formatRelative(undefined)).toBe("never");
+        expect(formatRelative(null, now)).toBe("never");
+        expect(formatRelative(undefined, now)).toBe("never");
     });
 
     it("coerces a parseable non-Date value (e.g. an ISO string) instead of throwing", () => {
-        const isoString = new Date(Date.now() - 5 * 60_000).toISOString();
+        const isoString = earlier.toISOString();
         // biome-ignore lint/suspicious/noExplicitAny: exercising a runtime type mismatch the `Date` prop type can't express
-        expect(() => formatRelative(isoString as any)).not.toThrow();
+        expect(() => formatRelative(isoString as any, now)).not.toThrow();
         // biome-ignore lint/suspicious/noExplicitAny: exercising a runtime type mismatch the `Date` prop type can't express
-        expect(formatRelative(isoString as any)).toBe("5m ago");
+        expect(formatRelative(isoString as any, now)).toBe("5m ago");
     });
 
     it("falls back to 'never' for an unparseable value instead of throwing", () => {
         const invalid = new Date("not-a-date");
-        expect(() => formatRelative(invalid)).not.toThrow();
-        expect(formatRelative(invalid)).toBe("never");
+        expect(() => formatRelative(invalid, now)).not.toThrow();
+        expect(formatRelative(invalid, now)).toBe("never");
     });
 });
 

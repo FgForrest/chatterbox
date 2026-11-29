@@ -3,7 +3,7 @@
 import { Boxes, ChevronRight, FileUp, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useExtracted } from "next-intl";
+import { useExtracted, useLocale } from "next-intl";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ImportDialog } from "@/components/almanac/import-dialog";
@@ -40,6 +40,7 @@ export function ThingsList({
     types: { key: string; label: string }[];
 }) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const labels = useVocabularyLabels();
     const router = useRouter();
     const [query, setQuery] = useState("");
@@ -75,15 +76,15 @@ export function ThingsList({
         );
     }, [things, query, activeType]);
     // Only the types some thing has, to filter by.
-    const typesInUse = useMemo(
-        () =>
-            [...new Set(things.map((thing) => thing.typeKey))].sort((a, b) =>
-                labels
-                    .entityType(a, typeLabels[a])
-                    .localeCompare(labels.entityType(b, typeLabels[b])),
+    const typesInUse = useMemo(() => {
+        const collator = new Intl.Collator(locale);
+        return [...new Set(things.map((thing) => thing.typeKey))].sort((a, b) =>
+            collator.compare(
+                labels.entityType(a, typeLabels[a]),
+                labels.entityType(b, typeLabels[b]),
             ),
-        [things, typeLabels, labels.entityType],
-    );
+        );
+    }, [things, typeLabels, labels.entityType, locale]);
 
     async function create() {
         if (!name.trim() || !typeKey || saving) return;

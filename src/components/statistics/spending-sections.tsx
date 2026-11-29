@@ -232,7 +232,8 @@ export function StorageSection({ view }: { view: StatisticsView }) {
 
 export function ModelsSection({ view }: { view: StatisticsView }) {
     const i18n = useExtracted();
-    const { data, range, count, usd } = view;
+    const { data, range, count, usd, locale } = view;
+    const collator = new Intl.Collator(locale);
     const [modelsBy, setModelsBy] = useState<"cost" | "jobs">("cost");
     const steps = useCostSteps();
     const modelGroups = data.models.map(([provider, model], index) => ({
@@ -285,7 +286,7 @@ export function ModelsSection({ view }: { view: StatisticsView }) {
                 })),
             };
         })
-        .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+        .sort((a, b) => b.value - a.value || collator.compare(a.name, b.name));
 
     return (
         <Panel
