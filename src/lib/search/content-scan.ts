@@ -5,13 +5,15 @@ export interface SearchRequestOrder {
 
 export class ContentScanBusy extends Error {}
 
-interface UserScans {
-    count: number;
-    byKey: Map<string, SearchRequestOrder & { controller: AbortController }>;
+interface ActiveScan {
+    order: SearchRequestOrder | undefined;
+    controller: AbortController;
+    signal: AbortSignal;
 }
 
-const MAX_SCANS_PER_USER = 2;
-const activeUsers = new Map<string, UserScans>();
+const MAX_LIVE_SCANS_PER_USER = 2;
+const MAX_ABORTED_SCANS_PER_USER = 2;
+const activeUsers = new Map<string, Set<ActiveScan>>();
 
 /** Limit concurrent scans and supersede older requests from the same surface. */
 export async function runContentScan<T>(
@@ -21,38 +23,40 @@ export async function runContentScan<T>(
     scan: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
     requestSignal?.throwIfAborted();
-    const user: UserScans = activeUsers.get(userId) ?? {
-        count: 0,
-        byKey: new Map(),
-    };
-    const previous = order && user.byKey.get(order.key);
-    if (previous && order.sequence <= previous.sequence) {
-        throw new DOMException("Search superseded", "AbortError");
+    const scans = activeUsers.get(userId) ?? new Set<ActiveScan>();
+    let aborted = 0;
+    let previous: AbortController | undefined;
+    for (const active of scans) {
+        if (order && active.order?.key === order.key) {
+            if (order.sequence <= active.order.sequence)
+                throw new DOMException("Search superseded", "AbortError");
+            if (!active.signal.aborted) previous = active.controller;
+        }
+        if (active.signal.aborted) aborted++;
     }
-    previous?.controller.abort();
-    if (user.count >= MAX_SCANS_PER_USER) throw new ContentScanBusy();
+    const live = scans.size - aborted;
+    // An aborted SQL read keeps its connection until it settles.
+    if (
+        aborted >= MAX_ABORTED_SCANS_PER_USER ||
+        (!previous && live >= MAX_LIVE_SCANS_PER_USER)
+    )
+        throw new ContentScanBusy();
 
     const controller = new AbortController();
     const signal = requestSignal
         ? AbortSignal.any([requestSignal, controller.signal])
         : controller.signal;
-    const active = order && { ...order, controller };
-    if (active) user.byKey.set(active.key, active);
-    user.count++;
-    activeUsers.set(userId, user);
-    const clearKey = () => {
-        if (active && user.byKey.get(active.key) === active)
-            user.byKey.delete(active.key);
-    };
-    signal.addEventListener("abort", clearKey, { once: true });
+    const active = { order, controller, signal };
+    scans.add(active);
+    activeUsers.set(userId, scans);
     try {
+        previous?.abort();
+        signal.throwIfAborted();
         const result = await scan(signal);
         signal.throwIfAborted();
         return result;
     } finally {
-        signal.removeEventListener("abort", clearKey);
-        clearKey();
-        // An aborted SQL read still owns its slot until it settles.
-        if (--user.count === 0) activeUsers.delete(userId);
+        scans.delete(active);
+        if (scans.size === 0) activeUsers.delete(userId);
     }
 }

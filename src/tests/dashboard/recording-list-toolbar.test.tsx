@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+    act,
     cleanup,
     fireEvent,
     render,
@@ -252,6 +253,51 @@ describe("Chatter list toolbar", () => {
             expect(searchCall).toBeTruthy();
             expect(String(searchCall?.[0])).toContain("scope=content");
         });
+    });
+
+    it.each([
+        ["Titles", "title", "Summaries"],
+        ["Summaries", "summary", "Titles"],
+    ])("sends a one-character query for %s once content is deselected", async (_label, scope, otherLabel) => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn(async (_url: string) =>
+            Response.json({
+                hits: [{ id: "audio", matches: { private: null } }],
+                complete: true,
+            }),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        try {
+            renderList();
+            fireEvent.change(screen.getByLabelText("Search recordings"), {
+                target: { value: "ř" },
+            });
+            await act(() => vi.advanceTimersByTimeAsync(300));
+            expect(fetchMock).not.toHaveBeenCalled();
+            expect(
+                screen.getByText(
+                    "Enter at least 2 characters to search content.",
+                ),
+            ).toBeTruthy();
+            openMenu();
+            fireEvent.click(
+                screen.getByRole("menuitemcheckbox", { name: otherLabel }),
+            );
+            fireEvent.click(
+                screen.getByRole("menuitemcheckbox", {
+                    name: "Transcripts and message text",
+                }),
+            );
+            await act(() => vi.advanceTimersByTimeAsync(300));
+            expect(fetchMock).toHaveBeenCalledOnce();
+            const url = new URL(fetchMock.mock.calls[0][0], "http://localhost");
+            expect(url.pathname).toBe("/api/items/search");
+            expect(url.searchParams.get("q")).toBe("ř");
+            expect(url.searchParams.get("scope")).toBe(scope);
+            expect(screen.getByText("Weekly recording")).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("scopes a small folder on the server and publishes partial hits past five pages", async () => {

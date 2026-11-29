@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/app-search/route";
 import { GET as GET_ITEMS } from "@/app/api/items/search/route";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { ContentScanBusy } from "@/lib/search/content-scan";
+import { ContentScanBusy, runContentScan } from "@/lib/search/content-scan";
 
 const mocks = vi.hoisted(() => ({
     viewer: vi.fn(),
@@ -69,7 +69,9 @@ describe("GET /api/app-search", () => {
             viewer,
             scope,
             "hello",
-            request.signal,
+            scope === "chatter" || scope === "all"
+                ? expect.any(AbortSignal)
+                : request.signal,
         );
         expect(response.status).toBe(200);
         expect(response.headers.get("Cache-Control")).toBe("private, no-store");
@@ -112,6 +114,37 @@ describe("GET /api/app-search", () => {
         });
         expect(mocks.search).not.toHaveBeenCalled();
     });
+    it.each([
+        "chatter",
+        "all",
+    ])("returns a busy 429 without consuming a token for %s", async (scope) => {
+        const unsettled = Promise.withResolvers<void>();
+        const active = Array.from({ length: 2 }, () =>
+            runContentScan(
+                viewer.userId,
+                undefined,
+                undefined,
+                () => unsettled.promise,
+            ),
+        );
+        try {
+            const response = await GET(
+                new Request(
+                    `http://localhost/api/app-search?scope=${scope}&q=hello`,
+                ),
+            );
+            expect(response.status).toBe(429);
+            expect(response.headers.get("Retry-After")).toBe("1");
+            expect(response.headers.get("Cache-Control")).toBe(
+                "private, no-store",
+            );
+            expect(mocks.bucket).not.toHaveBeenCalled();
+            expect(mocks.search).not.toHaveBeenCalled();
+        } finally {
+            unsettled.resolve();
+            await Promise.all(active);
+        }
+    });
     it("requires a signed-in, authorized viewer", async () => {
         mocks.viewer.mockRejectedValue(
             new AppError(ErrorCode.AUTH_SESSION_MISSING, "Unauthorized", 401),
@@ -128,6 +161,17 @@ describe("GET /api/app-search", () => {
 });
 
 describe("GET /api/items/search", () => {
+    it("requires a signed-in user", async () => {
+        mocks.session.mockRejectedValueOnce(
+            new AppError(ErrorCode.AUTH_SESSION_MISSING, "Unauthorized", 401),
+        );
+        const response = await GET_ITEMS(
+            new Request("http://localhost/api/items/search?q=hello"),
+        );
+        expect(response.status).toBe(401);
+        expect(mocks.items).not.toHaveBeenCalled();
+    });
+
     it.each([
         "mode=palette",
         "scope=content",

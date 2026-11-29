@@ -6,6 +6,8 @@ export interface SearchClient {
     sequence: number;
 }
 
+const MAX_BUSY_RETRIES = 10;
+
 /** Compare the searchable item set independently of array identity and row order. */
 export function searchItemsVersion(recordings: readonly Recording[]): string {
     const rows = recordings.map((item) =>
@@ -19,7 +21,7 @@ export function searchItemsVersion(recordings: readonly Recording[]): string {
     return JSON.stringify([...new Set(rows)].sort());
 }
 
-/** Send each attempt in order, retrying supersession once and capacity with backoff. */
+/** Send each attempt in order, with bounded retries for supersession and capacity. */
 export async function fetchItemSearch(
     clientRef: { current: SearchClient | null },
     params: URLSearchParams,
@@ -29,6 +31,7 @@ export async function fetchItemSearch(
     const client = clientRef.current;
     params.set("searchKey", client.key);
     let retriedSupersession = false;
+    let busyRetries = 0;
     for (;;) {
         signal.throwIfAborted();
         params.set("searchSequence", String(++client.sequence));
@@ -40,9 +43,11 @@ export async function fetchItemSearch(
         }
         if (
             response.status !== 429 ||
-            response.headers.get("X-Search-Busy") !== "1"
+            response.headers.get("X-Search-Busy") !== "1" ||
+            busyRetries >= MAX_BUSY_RETRIES
         )
             return response;
+        busyRetries++;
         await waitToRetry(signal);
     }
 }
