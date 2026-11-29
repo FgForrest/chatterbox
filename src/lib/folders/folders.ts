@@ -1372,23 +1372,24 @@ export async function moveFolder(input: {
                     }
 
                     const collator = new Intl.Collator(input.locale ?? "en");
-                    const orderedIds = folders
+                    const siblingIds = folders
                         .filter(
                             (item) =>
                                 item.parentId === parent.id &&
                                 item.id !== folder.id,
                         )
-                        .map((item) => ({
-                            ...item,
-                            name: decryptText(item.name),
+                        .map(({ id, name, sortOrder }) => ({
+                            id,
+                            name: decryptText(name),
+                            sortOrder,
                         }))
                         .sort((left, right) =>
                             compareFolders(left, right, collator),
                         )
                         .map(({ id }) => id);
-                    let insertionIndex = orderedIds.length;
+                    let insertionIndex = siblingIds.length;
                     if (input.beforeId != null) {
-                        insertionIndex = orderedIds.indexOf(input.beforeId);
+                        insertionIndex = siblingIds.indexOf(input.beforeId);
                         if (insertionIndex < 0) {
                             throw new AppError(
                                 ErrorCode.INVALID_INPUT,
@@ -1397,9 +1398,9 @@ export async function moveFolder(input: {
                             );
                         }
                     }
-                    orderedIds.splice(insertionIndex, 0, folder.id);
+                    siblingIds.splice(insertionIndex, 0, folder.id);
 
-                    for (const [index, siblingId] of orderedIds.entries()) {
+                    for (const [index, siblingId] of siblingIds.entries()) {
                         await tx
                             .update(recordingFolders)
                             .set({

@@ -75,9 +75,9 @@ export function useTaskListData({
 }) {
     const i18n = useExtracted();
     const timeZone = useViewerTimeZone();
-    const dateBasedDue = due === "overdue" || due === "week";
-    const now = useLiveNow(dateBasedDue ? 60_000 : false);
-    const today = dateBasedDue ? dateInTimeZone(now, timeZone) : null;
+    const dueFilterNeedsToday = due === "overdue" || due === "week";
+    const now = useLiveNow(dueFilterNeedsToday);
+    const today = dueFilterNeedsToday ? dateInTimeZone(now, timeZone) : null;
     const showMergeFailure = useTaskMergeFailure();
     const folderScope = `${tab}:${allOrganization}`;
     const [taskFolders, setTaskFolders] = useState(new Map<string, string[]>());
