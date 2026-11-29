@@ -25,25 +25,30 @@ export function formatDateTime(
     timeZone: string,
     now: Date,
 ): string {
-    const dateObj = typeof date === "string" ? new Date(date) : date;
+    const timestamp = typeof date === "string" ? new Date(date) : date;
 
     switch (formatType) {
-        case "absolute":
-            return `${new Intl.DateTimeFormat(locale, {
+        case "absolute": {
+            const calendarDate = new Intl.DateTimeFormat(locale, {
                 year: "numeric",
                 month: locale.toLowerCase().startsWith("cs")
                     ? "numeric"
                     : "short",
                 day: "numeric",
                 timeZone,
-            }).format(
-                dateObj,
-            )} ${new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone }).format(dateObj)}`;
+            }).format(timestamp);
+            const clockTime = new Intl.DateTimeFormat(locale, {
+                hour: "numeric",
+                minute: "2-digit",
+                timeZone,
+            }).format(timestamp);
+            return `${calendarDate} ${clockTime}`;
+        }
         case "iso":
-            return dateObj.toISOString();
+            return timestamp.toISOString();
         default:
             // date-fns adjusts for offset changes unless the dates use a fixed offset.
-            return formatDistance(TZDate.tz("UTC", dateObj), now, {
+            return formatDistance(TZDate.tz("UTC", timestamp), now, {
                 addSuffix: true,
                 locale: dateLocale(locale),
             });

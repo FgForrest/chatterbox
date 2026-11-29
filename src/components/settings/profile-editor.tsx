@@ -37,7 +37,7 @@ import {
 } from "@/lib/profiles/settings";
 import {
     recordingLanguageName,
-    TRANSCRIPTION_LANGUAGE_CODES,
+    transcriptionLanguageOptions,
 } from "@/lib/recordings/language";
 import {
     MULTI_PASS_ROUNDS_MAX,
@@ -139,6 +139,14 @@ function parseProviderValue(value: string): ProviderPin | null {
         scope,
         credentialId: value.slice(separator + 1),
     };
+}
+
+function summaryLanguageOptions(locale: string, autoLabel: string) {
+    return AI_OUTPUT_LANGUAGES.map(({ code }) => (
+        <option key={code} value={code}>
+            {code === "auto" ? autoLabel : recordingLanguageName(code, locale)}
+        </option>
+    ));
 }
 
 function useStepLabels(): Record<CommonStepName | "tasks", string> {
@@ -964,13 +972,10 @@ function BasicEditor({
                         })
                     }
                 >
-                    {AI_OUTPUT_LANGUAGES.map((language) => (
-                        <option key={language.code} value={language.code}>
-                            {language.code === "auto"
-                                ? i18n("Auto (match content)")
-                                : recordingLanguageName(language.code, locale)}
-                        </option>
-                    ))}
+                    {summaryLanguageOptions(
+                        locale,
+                        i18n("Auto (match content)"),
+                    )}
                 </NativeSelect>
             </div>
 
@@ -1205,10 +1210,12 @@ function TranscribeSettings({
                         })
                     }
                 >
-                    <option value="auto">{i18n("Auto-detect")}</option>
-                    {TRANSCRIPTION_LANGUAGE_CODES.map((code) => (
-                        <option key={code} value={code}>
-                            {recordingLanguageName(code, locale)}
+                    {transcriptionLanguageOptions(
+                        locale,
+                        i18n("Auto-detect"),
+                    ).map(({ value, label }) => (
+                        <option key={value} value={value}>
+                            {label}
                         </option>
                     ))}
                 </NativeSelect>
@@ -1447,13 +1454,10 @@ function SummarySettings({
                         })
                     }
                 >
-                    {AI_OUTPUT_LANGUAGES.map((language) => (
-                        <option key={language.code} value={language.code}>
-                            {language.code === "auto"
-                                ? i18n("Auto (match content)")
-                                : recordingLanguageName(language.code, locale)}
-                        </option>
-                    ))}
+                    {summaryLanguageOptions(
+                        locale,
+                        i18n("Auto (match content)"),
+                    )}
                 </NativeSelect>
             </div>
             <div className="space-y-3 rounded-md border p-3">

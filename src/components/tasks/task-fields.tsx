@@ -118,9 +118,9 @@ export function DueDateField({
     const i18n = useExtracted();
     const format = useFormatter();
     const timeZone = useViewerTimeZone();
-    const now = useLiveNow(overdue && value !== null ? 60_000 : false);
-    const late =
-        overdue && value !== null && value < dateInTimeZone(now, timeZone);
+    const checkOverdue = overdue && value !== null;
+    const now = useLiveNow(checkOverdue);
+    const late = checkOverdue && value < dateInTimeZone(now, timeZone);
     const shown = value
         ? format.dateTime(parseISO(value, { in: tz(timeZone) }), {
               weekday: "short",

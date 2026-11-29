@@ -18,6 +18,7 @@ import { HeadingCount } from "@/components/ui/heading-count";
 import { useFolderLabel } from "@/hooks/use-folder-label";
 import { useTaskListData } from "@/hooks/use-task-list-data";
 import { folderDisplayPath } from "@/lib/folders/labels";
+import { compareFolderPositions } from "@/lib/folders/order";
 import type { TaskListItem } from "@/lib/tasks/tasks";
 import { cn } from "@/lib/utils";
 import type { FolderOrganization, RecordingFolder } from "@/types/folder";
@@ -55,11 +56,7 @@ export function FolderTasksPanel({
         ordered.push(entry);
         for (const child of folders
             .filter((child) => child.parentId === entry.id)
-            .sort(
-                (a, b) =>
-                    a.sortOrder - b.sortOrder ||
-                    collator.compare(a.name, b.name),
-            ))
+            .sort((a, b) => compareFolderPositions(a, b, collator)))
             visit(child);
     };
     visit(folder);

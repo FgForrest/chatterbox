@@ -113,15 +113,6 @@ function formatMoney(value: string, currency: string): string {
     }
 }
 
-function formatDate(iso: string, locale: string, timeZone: string): string {
-    return new Date(iso).toLocaleDateString(locale, {
-        timeZone,
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-    });
-}
-
 function trimAmount(amount: string): string {
     const parsed = Number.parseFloat(amount);
     return Number.isFinite(parsed) ? parsed.toString() : amount;
@@ -227,9 +218,19 @@ export function BillingSection() {
     const i18n = useExtracted();
     const locale = useLocale();
     const timeZone = useViewerTimeZone();
+    const formatBillingDate = useCallback(
+        (iso: string) =>
+            new Date(iso).toLocaleDateString(locale, {
+                timeZone,
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+            }),
+        [locale, timeZone],
+    );
     const confirm = useConfirm();
     const [state, setState] = useState<BillingState | null>(null);
-    const now = useLiveNow(state ? 60_000 : false);
+    const now = useLiveNow(state !== null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [waiver, setWaiver] = useState(false);
@@ -426,7 +427,7 @@ export function BillingSection() {
                         {i18n("You keep full access")}{" "}
                         {periodEnd
                             ? i18n(" until {date}", {
-                                  date: formatDate(periodEnd, locale, timeZone),
+                                  date: formatBillingDate(periodEnd),
                               })
                             : i18n(
                                   " until the end of your current paid period",
@@ -456,7 +457,7 @@ export function BillingSection() {
                 },
             });
         },
-        [confirm, load, i18n, locale, timeZone],
+        [confirm, load, i18n, formatBillingDate],
     );
 
     if (loading) {
@@ -522,10 +523,8 @@ export function BillingSection() {
                     ? i18n(
                           "Your trial ends on {date}. Add a card below to keep your recordings syncing.",
                           {
-                              date: formatDate(
+                              date: formatBillingDate(
                                   state.planTransitionUntil,
-                                  locale,
-                                  timeZone,
                               ),
                           },
                       )
@@ -546,10 +545,8 @@ export function BillingSection() {
                     ? i18n(
                           "You keep full access until {date}. Subscribe before then to avoid interruption.",
                           {
-                              date: formatDate(
+                              date: formatBillingDate(
                                   state.planTransitionUntil,
-                                  locale,
-                                  timeZone,
                               ),
                           },
                       )
@@ -651,10 +648,8 @@ export function BillingSection() {
                                 {i18n(
                                     "Your account will be permanently deleted on {date} (in {days, plural, one {# day} other {# days}}). Until then you can still play and export your recordings; syncing and new transcriptions are paused. Subscribe below to keep everything.",
                                     {
-                                        date: formatDate(
+                                        date: formatBillingDate(
                                             state.grace.deletionAt,
-                                            locale,
-                                            timeZone,
                                         ),
                                         days: daysBetween(
                                             new Date(state.grace.deletionAt),
@@ -730,18 +725,14 @@ export function BillingSection() {
                                             : ""}
                                     {cancelPending && sub.canceledAt
                                         ? i18n(" · ends {date}", {
-                                              date: formatDate(
+                                              date: formatBillingDate(
                                                   sub.canceledAt,
-                                                  locale,
-                                                  timeZone,
                                               ),
                                           })
                                         : sub.nextPaymentAt
                                           ? i18n(" · renews {date}", {
-                                                date: formatDate(
+                                                date: formatBillingDate(
                                                     sub.nextPaymentAt,
-                                                    locale,
-                                                    timeZone,
                                                 ),
                                             })
                                           : ""}
@@ -796,11 +787,9 @@ export function BillingSection() {
                                 }),
                                 state.usage.monthlyMynahGrantResetAt
                                     ? i18n("resets {date}", {
-                                          date: formatDate(
+                                          date: formatBillingDate(
                                               state.usage
                                                   .monthlyMynahGrantResetAt,
-                                              locale,
-                                              timeZone,
                                           ),
                                       })
                                     : null,
@@ -979,11 +968,7 @@ export function BillingSection() {
                                         {i18n(
                                             "Your subscription is set to end on",
                                         )}{" "}
-                                        {formatDate(
-                                            sub.canceledAt,
-                                            locale,
-                                            timeZone,
-                                        )}
+                                        {formatBillingDate(sub.canceledAt)}
                                         {i18n(
                                             ". You keep full access until then. Resume any time before that date at no extra charge. Your next payment simply continues as scheduled.",
                                         )}

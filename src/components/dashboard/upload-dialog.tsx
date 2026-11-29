@@ -75,14 +75,12 @@ export function uploadFolderOptions(
             ...folder,
             path: folderDisplayPath(folder, byId, folderLabel),
         }))
-        .sort(
-            (left, right) =>
-                (left.scope === right.scope
-                    ? 0
-                    : left.scope === "personal"
-                      ? -1
-                      : 1) || collator.compare(left.path, right.path),
-        );
+        .sort((left, right) => {
+            if (left.scope !== right.scope) {
+                return left.scope === "personal" ? -1 : 1;
+            }
+            return collator.compare(left.path, right.path);
+        });
 }
 
 export function UploadDialog({

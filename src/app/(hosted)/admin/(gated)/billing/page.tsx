@@ -172,13 +172,9 @@ export default async function AdminBillingPage({
                                         </td>
                                         <td className="px-3 py-2">{u.plan}</td>
                                         <td className="px-3 py-2">
-                                            {u.everPaidAt ? (
-                                                <RelativeDate
-                                                    value={u.everPaidAt}
-                                                />
-                                            ) : (
-                                                "never"
-                                            )}
+                                            <RelativeDate
+                                                value={u.everPaidAt}
+                                            />
                                         </td>
                                         <td className="px-3 py-2">
                                             <RelativeDate

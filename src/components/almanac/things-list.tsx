@@ -75,15 +75,14 @@ export function ThingsList({
                     )),
         );
     }, [things, query, activeType]);
-    // Only the types some thing has, to filter by.
     const typesInUse = useMemo(() => {
         const collator = new Intl.Collator(locale);
-        return [...new Set(things.map((thing) => thing.typeKey))].sort((a, b) =>
-            collator.compare(
-                labels.entityType(a, typeLabels[a]),
-                labels.entityType(b, typeLabels[b]),
-            ),
-        );
+        return [...new Set(things.map((thing) => thing.typeKey))]
+            .map((key) => ({
+                key,
+                label: labels.entityType(key, typeLabels[key]),
+            }))
+            .sort((a, b) => collator.compare(a.label, b.label));
     }, [things, typeLabels, labels.entityType, locale]);
 
     async function create() {
@@ -261,12 +260,9 @@ export function ThingsList({
                                 aria-label={i18n("Kind of thing")}
                             >
                                 <option value="">{i18n("All types")}</option>
-                                {typesInUse.map((key) => (
+                                {typesInUse.map(({ key, label }) => (
                                     <option key={key} value={key}>
-                                        {labels.entityType(
-                                            key,
-                                            typeLabels[key],
-                                        )}
+                                        {label}
                                     </option>
                                 ))}
                             </NativeSelect>

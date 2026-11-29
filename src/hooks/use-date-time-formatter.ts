@@ -18,10 +18,11 @@ export function useViewerTimeZone(): string {
 /** Bind custom relative/absolute/ISO formatting to the request's resolved zone. */
 export function useDateTimeFormatter(now?: Date) {
     const timeZone = useViewerTimeZone();
-    const liveNow = useLiveNow(now === undefined ? 60_000 : false);
+    const liveNow = useLiveNow(now === undefined);
+    const referenceTime = now ?? liveNow;
     return (
         date: Date | string,
         format: DateTimeFormat = "relative",
         locale = "en",
-    ) => formatDateTime(date, format, locale, timeZone, now ?? liveNow);
+    ) => formatDateTime(date, format, locale, timeZone, referenceTime);
 }
