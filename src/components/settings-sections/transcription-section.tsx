@@ -33,10 +33,7 @@ import {
     templatePrompt,
 } from "@/lib/ai/prompt-templates";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
-import {
-    recordingLanguageName,
-    TRANSCRIPTION_LANGUAGE_CODES,
-} from "@/lib/recordings/language";
+import { transcriptionLanguageOptions } from "@/lib/recordings/language";
 import {
     normalizeTopicPromptConfig,
     TOPIC_TEMPLATE_KIND,
@@ -420,12 +417,12 @@ export function TranscriptionSection({
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            <SelectItem value="auto">
-                                {i18n("Auto-detect")}
-                            </SelectItem>
-                            {TRANSCRIPTION_LANGUAGE_CODES.map((code) => (
-                                <SelectItem key={code} value={code}>
-                                    {recordingLanguageName(code, locale)}
+                            {transcriptionLanguageOptions(
+                                locale,
+                                i18n("Auto-detect"),
+                            ).map(({ value, label }) => (
+                                <SelectItem key={value} value={value}>
+                                    {label}
                                 </SelectItem>
                             ))}
                         </SelectContent>

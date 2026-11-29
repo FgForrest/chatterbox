@@ -83,7 +83,7 @@ export function UserMenu({
     const { theme, setTheme } = useTheme(initialTheme);
     const syncFailed = !isAutoSyncing && lastSyncResult?.success === false;
     const [menuOpen, setMenuOpen] = useState(false);
-    const now = useLiveNow(menuOpen ? 30_000 : false);
+    const now = useLiveNow(menuOpen, 30_000);
     const formatDateTime = useDateTimeFormatter(now);
 
     const themeOptions = [

@@ -233,7 +233,7 @@ export function AgendaBody({
         );
     }, [recordings, detail?.folderRecordingIds]);
     const live = !readOnly && (variant === "live" || detail?.state === "live");
-    const now = useLiveNow(live && active ? 1000 : false);
+    const now = useLiveNow(live && active, 1000);
     useEffect(() => {
         if (variant !== "recording" && detail?.redirectTo)
             router.replace(detail.redirectTo);

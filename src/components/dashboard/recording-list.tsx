@@ -114,6 +114,46 @@ function persistSetting(field: string, value: unknown) {
     }).catch(() => {});
 }
 
+type SortableRecording = Pick<
+    Recording,
+    "id" | "filename" | "startTime" | "duration" | "filesize"
+>;
+
+function compareRecordings(
+    left: SortableRecording,
+    right: SortableRecording,
+    sortOrder: SortOrder,
+    collator: Intl.Collator,
+): number | undefined {
+    switch (sortOrder) {
+        case "name":
+            return collator.compare(left.filename, right.filename);
+        case "duration":
+            return (
+                right.duration - left.duration ||
+                left.id.localeCompare(right.id)
+            );
+        case "size":
+            return (
+                right.filesize - left.filesize ||
+                left.id.localeCompare(right.id)
+            );
+        case "oldest":
+            return Date.parse(left.startTime) - Date.parse(right.startTime);
+        case "newest":
+            return Date.parse(right.startTime) - Date.parse(left.startTime);
+    }
+}
+
+function isUpcomingMeeting(
+    entry: { meeting: MeetingRowData | null; startTime: string },
+    nowMs: number,
+): boolean {
+    return Boolean(
+        entry.meeting?.timeSet && Date.parse(entry.startTime) > nowMs,
+    );
+}
+
 export function RecordingList({
     recordings,
     meetings = [],
@@ -152,6 +192,7 @@ export function RecordingList({
     const locale = useLocale();
     const timeZone = useViewerTimeZone();
     const now = useLiveNow();
+    const nowMs = now.getTime();
     const collator = useMemo(() => new Intl.Collator(locale), [locale]);
     const folderLabel = useFolderLabel();
     const [dateTimeFormat] = useState<DateTimeFormat>(initialDateTimeFormat);
@@ -369,39 +410,9 @@ export function RecordingList({
               })
             : pool;
 
-        const sorted = [...base];
-        switch (sortOrder) {
-            case "newest":
-                sorted.sort(
-                    (a, b) =>
-                        new Date(b.startTime).getTime() -
-                        new Date(a.startTime).getTime(),
-                );
-                break;
-            case "oldest":
-                sorted.sort(
-                    (a, b) =>
-                        new Date(a.startTime).getTime() -
-                        new Date(b.startTime).getTime(),
-                );
-                break;
-            case "duration":
-                sorted.sort(
-                    (a, b) =>
-                        b.duration - a.duration || a.id.localeCompare(b.id),
-                );
-                break;
-            case "size":
-                sorted.sort(
-                    (a, b) =>
-                        b.filesize - a.filesize || a.id.localeCompare(b.id),
-                );
-                break;
-            case "name":
-                sorted.sort((a, b) => collator.compare(a.filename, b.filename));
-                break;
-        }
-        return sorted;
+        return [...base].sort(
+            (a, b) => compareRecordings(a, b, sortOrder, collator) ?? 0,
+        );
     }, [
         recordings,
         query,
@@ -448,29 +459,17 @@ export function RecordingList({
                     meeting,
                 })),
             ].sort((a, b) => {
-                const aFuture = Boolean(
-                    a.meeting?.timeSet &&
-                        Date.parse(a.startTime) > now.getTime(),
-                );
-                const bFuture = Boolean(
-                    b.meeting?.timeSet &&
-                        Date.parse(b.startTime) > now.getTime(),
-                );
-                if (aFuture !== bFuture) return aFuture ? -1 : 1;
-                if (aFuture)
+                const aUpcoming = isUpcomingMeeting(a, nowMs);
+                const bUpcoming = isUpcomingMeeting(b, nowMs);
+                if (aUpcoming !== bUpcoming) return aUpcoming ? -1 : 1;
+                if (aUpcoming)
                     return Date.parse(a.startTime) - Date.parse(b.startTime);
-                if (sortOrder === "name")
-                    return collator.compare(a.filename, b.filename);
-                if (sortOrder === "duration")
-                    return b.duration - a.duration || a.id.localeCompare(b.id);
-                if (sortOrder === "size")
-                    return b.filesize - a.filesize || a.id.localeCompare(b.id);
                 return (
-                    (sortOrder === "oldest" ? 1 : -1) *
-                    (Date.parse(a.startTime) - Date.parse(b.startTime))
+                    compareRecordings(a, b, sortOrder, collator) ??
+                    Date.parse(b.startTime) - Date.parse(a.startTime)
                 );
             }),
-        [filtered, visibleMeetings, sortOrder, collator, now],
+        [filtered, visibleMeetings, sortOrder, collator, nowMs],
     );
     const selectEntry = useCallback(
         (entry: (typeof entries)[number]) => {
@@ -479,10 +478,8 @@ export function RecordingList({
         },
         [onSelectMeeting, onSelect],
     );
-    const visible = entries.slice(0, visibleCount);
-
     const grouped = useMemo(() => {
-        const dateGroupLabel = createDateGroupLabel(
+        const formatGroupDate = createDateGroupLabel(
             {
                 today: i18n("Today"),
                 yesterday: i18n("Yesterday"),
@@ -494,24 +491,26 @@ export function RecordingList({
             now,
         );
         const groups: { label: string | null; items: typeof entries }[] = [];
-        for (const r of visible) {
-            const label =
-                r.meeting?.timeSet && Date.parse(r.startTime) > now.getTime()
-                    ? i18n("Upcoming")
-                    : sortOrder === "name" ||
-                        sortOrder === "duration" ||
-                        sortOrder === "size"
-                      ? null
-                      : dateGroupLabel(r.startTime);
+        const groupByDate =
+            sortOrder !== "name" &&
+            sortOrder !== "duration" &&
+            sortOrder !== "size";
+        for (const entry of entries.slice(0, visibleCount)) {
+            let label: string | null = null;
+            if (isUpcomingMeeting(entry, nowMs)) {
+                label = i18n("Upcoming");
+            } else if (groupByDate) {
+                label = formatGroupDate(entry.startTime);
+            }
             const last = groups[groups.length - 1];
             if (last && last.label === label) {
-                last.items.push(r);
+                last.items.push(entry);
             } else {
-                groups.push({ label, items: [r] });
+                groups.push({ label, items: [entry] });
             }
         }
         return groups;
-    }, [i18n, locale, now, sortOrder, timeZone, visible]);
+    }, [entries, i18n, locale, now, nowMs, sortOrder, timeZone, visibleCount]);
 
     // Reset visibleCount when the filter changes so search results
     // aren't accidentally truncated.
