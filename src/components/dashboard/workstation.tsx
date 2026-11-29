@@ -631,15 +631,12 @@ export function Workstation({
     );
     const openSearchHit = useCallback(
         (hit: ChatterSearchHit): boolean => {
-            const organization =
-                new URL(hit.href, window.location.origin).searchParams.get(
-                    "view",
-                ) === "org";
-            const preferred = organization ? orgRecordings : recordings;
-            const fallback = organization ? recordings : orgRecordings;
-            const linked =
-                preferred.find((item) => item.id === hit.id) ??
-                fallback.find((item) => item.id === hit.id);
+            const view = hit.view;
+            const library = view === "org" ? orgRecordings : recordings;
+            const linked = library.find(
+                (item) =>
+                    item.id === hit.id && (item.view ?? "private") === view,
+            );
             if (!linked || hiddenIds.has(linked.id)) return false;
             selectRecordingByUser(linked);
             return true;
@@ -736,8 +733,17 @@ export function Workstation({
                 previewingTasks ? (locationFolder?.id ?? null) : null,
             );
             if (recordingId) {
+                const view = params.get("view");
+                const received =
+                    view === "received"
+                        ? recordings.find(
+                              (item) =>
+                                  item.id === recordingId &&
+                                  item.view === "received",
+                          )
+                        : undefined;
                 const preferred =
-                    params.get("view") === "org" ||
+                    view === "org" ||
                     isOrgAccount ||
                     locationFolder?.scope === "org"
                         ? orgRecordings
@@ -746,7 +752,8 @@ export function Workstation({
                     preferred === orgRecordings ? recordings : orgRecordings;
                 const linked = hiddenIds.has(recordingId)
                     ? undefined
-                    : (preferred.find((item) => item.id === recordingId) ??
+                    : (received ??
+                      preferred.find((item) => item.id === recordingId) ??
                       fallback.find((item) => item.id === recordingId));
                 setCurrentRecording(linked ?? null);
                 if (linked?.view && linked.view !== "private")
@@ -995,17 +1002,6 @@ export function Workstation({
         [folderOrganization, selectedFolder],
     );
     const locationIsOrg = selectedFolder?.scope === "org" || isOrgAccount;
-    const organizationTranscriptions = useMemo(
-        () =>
-            new Map([
-                ...transcriptions,
-                ...(organizationLibrary?.transcriptions ?? []),
-            ]),
-        [organizationLibrary?.transcriptions, transcriptions],
-    );
-    const locationTranscriptions = locationIsOrg
-        ? organizationTranscriptions
-        : transcriptions;
     const sharedIds = useMemo(
         () => sharedRecordingIds(folderOrganization),
         [folderOrganization],
@@ -1392,11 +1388,6 @@ export function Workstation({
             ),
         ) === "transcribing";
     const isProcessing = anyTranscribing || isUploading;
-    // The organization account's library is the Organization view: its
-    // transcripts, and its in-flight work keyed by the Organization subject.
-    const libraryTranscriptions = isOrgAccount
-        ? organizationTranscriptions
-        : transcriptions;
     const orgInFlightActions = useMemo(() => {
         const prefix = recordingJobSubject("", "org");
         return new Map(
@@ -2653,7 +2644,6 @@ export function Workstation({
                                     onSelectMeeting={openMeeting}
                                     recordings={locationRecordings}
                                     mailEnabled={mailEnabled}
-                                    transcriptions={locationTranscriptions}
                                     currentRecording={currentRecording}
                                     pendingUploads={pendingUploads}
                                     inFlightActions={
@@ -2860,7 +2850,10 @@ export function Workstation({
                 folderEntries={navigation.entries}
                 onSelectFolder={selectFolderByUser}
                 recordings={visibleRecordings}
-                transcriptions={libraryTranscriptions}
+                organizationRecordings={
+                    isOrgAccount ? undefined : visibleOrgRecordings
+                }
+                meetings={meetings}
                 currentRecording={currentRecording}
                 inFlightActions={libraryInFlightActions}
                 currentTheme={theme}

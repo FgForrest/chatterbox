@@ -20,7 +20,7 @@
  * (`withdrawKnowledgeInTx`). A private recording reads the owner's.
  */
 
-import { and, asc, eq, isNull, not, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, not, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { recordings, transcriptCorrections, transcriptions } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
@@ -386,11 +386,7 @@ export async function listCorrections(
             asc(transcriptCorrections.turnIndex),
             asc(transcriptCorrections.charStart),
         );
-    return rows.map((row) => ({
-        ...row,
-        heard: decryptText(row.heard),
-        replacement: row.replacement ? decryptText(row.replacement) : null,
-    }));
+    return rows.map(decodeLibraryCorrection);
 }
 
 /**
@@ -403,21 +399,39 @@ export type CorrectionLibrary =
     | { ownerUserId: string; ownerAuthoredOnly?: boolean }
     | { organization: true };
 
-/**
- * The corrections on every transcript of a library's live recordings, each
- * in the scope its view reads (`listCorrections`), in one query: an export
- * of everything, the recording list. Per transcript, with whether its
- * recording is shared (so its links read the Organization's names).
- */
-export async function listLibraryCorrections(
+/** Read encrypted corrections in the scope of each transcript's library view. */
+export async function listLibraryCorrectionRows(
     library: CorrectionLibrary,
-): Promise<Map<string, { shared: boolean; corrections: Correction[] }>> {
-    const orgUserId = await getOrgUserId();
-    if (!orgUserId && "organization" in library) return new Map();
+    transcriptIds?: readonly string[],
+    executor: Pick<typeof db, "select"> = db,
+) {
+    if (transcriptIds?.length === 0) return [];
+    const orgUserId = await getOrgUserId(executor);
+    if (!orgUserId && "organization" in library) return [];
     const shared = orgUserId
         ? recordingSharedCondition(recordings.id)
         : sql`false`;
-    const rows = await db
+    const libraryScope =
+        "organization" in library
+            ? and(shared, orgOwnedCondition(transcriptCorrections.userId))
+            : and(
+                  eq(transcriptions.userId, library.ownerUserId),
+                  or(
+                      and(
+                          shared,
+                          correctionsIn(
+                              library.ownerUserId,
+                              true,
+                              library.ownerAuthoredOnly,
+                          ),
+                      ),
+                      and(
+                          not(shared),
+                          correctionsIn(library.ownerUserId, false),
+                      ),
+                  ),
+              );
+    return executor
         .select({
             transcriptionId: transcriptCorrections.transcriptionId,
             shared: sql<boolean>`${shared}`,
@@ -441,42 +455,39 @@ export async function listLibraryCorrections(
         )
         .innerJoin(recordings, eq(recordings.id, transcriptions.recordingId))
         .where(
-            "organization" in library
-                ? and(
-                      isNull(recordings.deletedAt),
-                      eq(recordings.userId, transcriptions.userId),
-                      shared,
-                      orgOwnedCondition(transcriptCorrections.userId),
-                  )
-                : and(
-                      eq(transcriptions.userId, library.ownerUserId),
-                      isNull(recordings.deletedAt),
-                      or(
-                          and(
-                              shared,
-                              orgOwnedCondition(transcriptCorrections.userId),
-                              library.ownerAuthoredOnly
-                                  ? eq(
-                                        transcriptCorrections.createdByUserId,
-                                        library.ownerUserId,
-                                    )
-                                  : undefined,
-                          ),
-                          and(
-                              not(shared),
-                              eq(
-                                  transcriptCorrections.userId,
-                                  library.ownerUserId,
-                              ),
-                          ),
-                      ),
-                  ),
+            and(
+                isNull(recordings.deletedAt),
+                eq(recordings.userId, transcriptions.userId),
+                transcriptIds
+                    ? inArray(
+                          transcriptCorrections.transcriptionId,
+                          transcriptIds,
+                      )
+                    : undefined,
+                libraryScope,
+            ),
         )
         .orderBy(
             asc(transcriptCorrections.transcriptionId),
             asc(transcriptCorrections.turnIndex),
             asc(transcriptCorrections.charStart),
         );
+}
+
+/** Decode confirmed correction text after the library rows have been read. */
+export function decodeLibraryCorrection(row: Correction): Correction {
+    return {
+        ...row,
+        heard: decryptText(row.heard),
+        replacement: row.replacement ? decryptText(row.replacement) : null,
+    };
+}
+
+/** Read confirmed corrections grouped by transcript and sharing scope. */
+export async function listLibraryCorrections(
+    library: CorrectionLibrary,
+): Promise<Map<string, { shared: boolean; corrections: Correction[] }>> {
+    const rows = await listLibraryCorrectionRows(library);
     const byTranscript = new Map<
         string,
         { shared: boolean; corrections: Correction[] }
@@ -486,11 +497,7 @@ export async function listLibraryCorrections(
             shared: isShared,
             corrections: [],
         };
-        held.corrections.push({
-            ...row,
-            heard: decryptText(row.heard),
-            replacement: row.replacement ? decryptText(row.replacement) : null,
-        });
+        held.corrections.push(decodeLibraryCorrection(row));
         byTranscript.set(transcriptionId, held);
     }
     return byTranscript;

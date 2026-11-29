@@ -33,7 +33,7 @@ vi.mock("@/lib/encryption/fields", () => ({
 }));
 vi.mock("@/lib/search/item-search", () => ({
     foldForSearch: (text: string) => text.toLowerCase(),
-    searchItems: mocks.items,
+    searchItemPage: mocks.items,
 }));
 
 import { searchApp, searchTasks } from "@/lib/search/app-search";
@@ -58,7 +58,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     mocks.list.mockResolvedValue(tasks);
     mocks.rows.mockResolvedValue(
-        Array.from({ length: 51 }, (_, index) => ({
+        Array.from({ length: 50 }, (_, index) => ({
             id: `item-${index}`,
             userId: "alice",
             title: "Matching item",
@@ -77,8 +77,12 @@ beforeEach(() => {
         })),
     });
     mocks.items.mockResolvedValue({
-        hits: [{ id: "item-0", snippet: null }],
+        hits: Array.from({ length: 50 }, (_, index) => ({
+            id: `item-${index}`,
+            matches: { private: null },
+        })),
         complete: false,
+        continueBefore: "older",
     });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -115,6 +119,45 @@ describe("app search bounds", () => {
         expect(mocks.list).not.toHaveBeenCalled();
         expect(mocks.rows).not.toHaveBeenCalled();
         expect(mocks.knowledge).not.toHaveBeenCalled();
+    });
+    it("continues through empty pages until a Chatter hit or the end of the scan", async () => {
+        mocks.items
+            .mockResolvedValueOnce({
+                hits: [],
+                complete: false,
+                continueBefore: "second",
+            })
+            .mockResolvedValueOnce({
+                hits: [{ id: "item-0", matches: { private: "needle" } }],
+                complete: false,
+                continueBefore: "third",
+            })
+            .mockResolvedValueOnce({
+                hits: [],
+                complete: true,
+                continueBefore: null,
+            });
+        const result = await searchApp(viewer, "chatter", "needle");
+        expect(result.chatter.map(({ id, snippet }) => [id, snippet])).toEqual([
+            ["item-0", "needle"],
+        ]);
+        expect(result.limited).toBe(false);
+        expect(
+            mocks.items.mock.calls.map(([options]) => [
+                options.before,
+                options.maxResults,
+            ]),
+        ).toEqual([
+            [null, 50],
+            ["second", 50],
+            ["third", 49],
+        ]);
+    });
+    it("stops paging once the Chatter section fills", async () => {
+        const result = await searchApp(viewer, "chatter", "Matching");
+        expect(result.chatter).toHaveLength(50);
+        expect(result.limited).toBe(true);
+        expect(mocks.items).toHaveBeenCalledOnce();
     });
     it.each([
         "chatter",

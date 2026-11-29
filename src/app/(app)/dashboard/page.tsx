@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { Workstation } from "@/components/dashboard/workstation";
 import { PersonSharingProvider } from "@/components/sharing/person-sharing";
@@ -6,6 +7,8 @@ import { recordingItemJoin } from "@/db/items";
 import { recordingHasAgenda } from "@/db/queries/agenda-presence";
 import {
     itemTitleVersion,
+    summarySearchVersionColumns,
+    summarySearchVersions,
     transcriptPartVersion,
     transcriptTopicsVersion,
 } from "@/db/queries/item-content-versions";
@@ -83,18 +86,12 @@ type TranscriptVariant = {
     model?: string;
     turns: ReturnType<typeof readTranscriptTurns>;
     topics: ReturnType<typeof readTranscriptTopics>;
-    /**
-     * The text as people read it, its corrections applied, when any
-     * change it: what the list previews and searches beside the text.
-     */
     readText?: string;
 };
 
-/** Decrypt transcript rows into per-recording variants, preferred source first. */
 function buildTranscriptVariants(
     rows: TranscriptRow[],
     preferredSource: string,
-    /** Each transcript's confirmed corrections (`confirmedOverlays`). */
     overlays: ReadonlyMap<string, OverlayCorrection[]> = new Map(),
 ): Map<string, TranscriptVariant[]> {
     const variantsByRecording = new Map<string, TranscriptVariant[]>();
@@ -142,19 +139,35 @@ function primaryVariants(
     );
 }
 
-/**
- * The Organization library: every shared recording, with its owner's rows,
- * as a shared recording is one recording.
- */
+function audioSearchVersion(
+    variants: readonly TranscriptVariant[] | undefined,
+    summaries: readonly string[] | undefined,
+): string {
+    const hash = createHash("sha256");
+    hash.update(JSON.stringify(summaries ?? []));
+    for (const { version, readText } of [...(variants ?? [])].sort(
+        (left, right) =>
+            left.version.transcriptionId.localeCompare(
+                right.version.transcriptionId,
+            ),
+    )) {
+        hash.update(JSON.stringify([version, readText?.length]));
+        if (readText !== undefined) hash.update(readText);
+    }
+    return hash.digest("base64url");
+}
+
 async function loadOrganizationLibrary(
     viewerId: string,
     orgUserId: string,
     preferredSource: string,
-    /** Recordings whose review waits for the viewer (the organization account's). */
     reviewIds: ReadonlySet<string> = new Set(),
     received = false,
 ) {
     const isCurator = received && (await userCuratesOrganizationNow(viewerId));
+    const libraryCondition = received
+        ? receivedItemCondition(viewerId, recordings.id, isCurator)
+        : sharedRecordingCondition(orgUserId);
     const rows = await db
         .select({
             id: recordings.id,
@@ -177,14 +190,7 @@ async function loadOrganizationLibrary(
         .from(recordings)
         .innerJoin(chatterItems, recordingItemJoin)
         .innerJoin(users, eq(users.id, recordings.userId))
-        .where(
-            and(
-                isNull(recordings.deletedAt),
-                received
-                    ? receivedItemCondition(viewerId, recordings.id, isCurator)
-                    : sharedRecordingCondition(orgUserId),
-            ),
-        )
+        .where(and(isNull(recordings.deletedAt), libraryCondition))
         .orderBy(desc(chatterItems.occurredAt));
     const [transcriptRows, summaryRows] = await Promise.all([
         db
@@ -200,18 +206,7 @@ async function loadOrganizationLibrary(
                     eq(recordings.userId, transcriptions.userId),
                 ),
             )
-            .where(
-                and(
-                    isNull(recordings.deletedAt),
-                    received
-                        ? receivedItemCondition(
-                              viewerId,
-                              recordings.id,
-                              isCurator,
-                          )
-                        : sharedRecordingCondition(orgUserId),
-                ),
-            )
+            .where(and(isNull(recordings.deletedAt), libraryCondition))
             .then((found) =>
                 found.map(({ transcription, topicsVersion }) => ({
                     ...transcription,
@@ -219,7 +214,7 @@ async function loadOrganizationLibrary(
                 })),
             ),
         db
-            .select({ recordingId: aiEnhancements.itemId })
+            .select(summarySearchVersionColumns)
             .from(aiEnhancements)
             .innerJoin(
                 recordings,
@@ -232,17 +227,11 @@ async function loadOrganizationLibrary(
                 and(
                     isNotNull(aiEnhancements.summary),
                     isNull(recordings.deletedAt),
-                    received
-                        ? receivedItemCondition(
-                              viewerId,
-                              recordings.id,
-                              isCurator,
-                          )
-                        : sharedRecordingCondition(orgUserId),
+                    libraryCondition,
                 ),
             ),
     ]);
-    const summaryIds = new Set(summaryRows.map((row) => row.recordingId));
+    const summaries = summarySearchVersions(summaryRows);
     const transcriptIds = new Set(transcriptRows.map((row) => row.recordingId));
     const variants = buildTranscriptVariants(
         transcriptRows,
@@ -262,12 +251,12 @@ async function loadOrganizationLibrary(
             ownerName,
             ownerEmail,
             ...row
-        }) =>
-            serializeRecording(
+        }) => ({
+            ...serializeRecording(
                 { ...row, filename: decryptText(row.filename) },
                 {
                     hasTranscript: transcriptIds.has(row.id),
-                    hasSummary: summaryIds.has(row.id),
+                    hasSummary: summaries.has(row.id),
                     needsReview: reviewIds.has(row.id),
                     audioReaped: audioReapedAt !== null,
                     audioReapedAt,
@@ -282,6 +271,11 @@ async function loadOrganizationLibrary(
                     ownerName: ownerName || ownerEmail,
                 },
             ),
+            searchContentVersion: audioSearchVersion(
+                variants.get(row.id),
+                summaries.get(row.id),
+            ),
+        }),
     );
     const sharedMail = received
         ? await loadReceivedMailRows(viewerId)
@@ -367,11 +361,8 @@ export default async function DashboardPage() {
             })
             .from(transcriptions)
             .where(eq(transcriptions.userId, session.user.id)),
-        // We only need to know IF a summary exists per recording for the
-        // list status chip — the full summary is still fetched on
-        // selection by the existing /api/recordings/[id]/summary route.
         db
-            .select({ recordingId: aiEnhancements.itemId })
+            .select(summarySearchVersionColumns)
             .from(aiEnhancements)
             .where(
                 and(
@@ -395,13 +386,21 @@ export default async function DashboardPage() {
     // as "its own" is the Organization view, loaded below.
     const ownRecordings = viewerIsOrgAccount ? [] : userRecordings;
     const ownTranscriptions = viewerIsOrgAccount ? [] : userTranscriptions;
-    const summaryIds = new Set(userSummaryRows.map((r) => r.recordingId));
+    const summaries = summarySearchVersions(userSummaryRows);
     const transcriptIds = new Set(ownTranscriptions.map((t) => t.recordingId));
     const reviewIds = await recordingsNeedingReview(session.user.id);
 
-    // Content fields are encrypted at rest; decrypt server-side (this is
-    // an RSC — client never sees a key) before serializing for the
-    // workstation. Legacy plaintext rows pass through verbatim.
+    const preferredTranscriptSource =
+        settingsRow?.preferredTranscriptSource ?? "plaud";
+    const transcriptVariants = buildTranscriptVariants(
+        ownTranscriptions,
+        preferredTranscriptSource,
+        ownTranscriptions.length > 0
+            ? await confirmedOverlays({ ownerUserId: session.user.id })
+            : new Map(),
+    );
+    const transcriptionMap = primaryVariants(transcriptVariants);
+
     const recordingsData = ownRecordings.map(
         ({
             waveformPeaks,
@@ -410,12 +409,12 @@ export default async function DashboardPage() {
             transcriptReapedAt,
             summaryReapedAt,
             ...r
-        }) =>
-            serializeRecording(
+        }) => ({
+            ...serializeRecording(
                 { ...r, filename: decryptText(r.filename) },
                 {
                     hasTranscript: transcriptIds.has(r.id),
-                    hasSummary: summaryIds.has(r.id),
+                    hasSummary: summaries.has(r.id),
                     needsReview: reviewIds.has(r.id),
                     audioReaped: audioReapedAt !== null,
                     audioReapedAt,
@@ -428,23 +427,17 @@ export default async function DashboardPage() {
                         : null,
                 },
             ),
+            searchContentVersion: audioSearchVersion(
+                transcriptVariants.get(r.id),
+                summaries.get(r.id),
+            ),
+        }),
     );
 
     // Mail sits in the same pile; the organization account has none.
     const mailRows = viewerIsOrgAccount
         ? []
         : await loadMailListRows(session.user.id);
-
-    const preferredTranscriptSource =
-        settingsRow?.preferredTranscriptSource ?? "plaud";
-    const transcriptVariants = buildTranscriptVariants(
-        ownTranscriptions,
-        preferredTranscriptSource,
-        ownTranscriptions.length > 0
-            ? await confirmedOverlays({ ownerUserId: session.user.id })
-            : new Map(),
-    );
-    const transcriptionMap = primaryVariants(transcriptVariants);
 
     const organizationLibrary = orgUserId
         ? await loadOrganizationLibrary(

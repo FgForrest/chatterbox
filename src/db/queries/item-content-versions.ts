@@ -31,6 +31,26 @@ export function itemTitleVersion() {
     return sql<string>`md5(${chatterItems.title}::text)`;
 }
 
+export const summarySearchVersionColumns = {
+    itemId: aiEnhancements.itemId,
+    id: aiEnhancements.id,
+    revision: aiEnhancements.revision,
+};
+
+/** Group stored summary content markers by item in stable order. */
+export function summarySearchVersions(
+    rows: readonly { itemId: string; id: string; revision: number }[],
+): Map<string, string[]> {
+    const versions = new Map<string, string[]>();
+    for (const { itemId, id, revision } of rows) {
+        const itemVersions = versions.get(itemId) ?? [];
+        itemVersions.push(`${id}:${revision}`);
+        versions.set(itemId, itemVersions);
+    }
+    for (const itemVersions of versions.values()) itemVersions.sort();
+    return versions;
+}
+
 /** Read the stored topics marker without decrypting the topics. */
 export function transcriptTopicsVersion() {
     return sql<string | null>`md5(${transcriptions.topics}::text)`;

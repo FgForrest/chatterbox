@@ -32,6 +32,8 @@ export interface MailListInfo {
 
 export type Recording = Omit<RecordingQueryResult, "startTime"> & {
     startTime: string;
+    /** Version of the searchable content shown by this dashboard row. */
+    searchContentVersion?: string;
     /** What kind of item this row is; absent means a recording. */
     kind?: "audio" | "mail";
     /** Set on mail rows: `filename` is then the subject. */

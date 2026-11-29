@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+    act,
     cleanup,
     fireEvent,
     render,
@@ -61,14 +62,12 @@ const recording: Recording = {
     startTime: "2026-10-22T10:00:00.000Z",
     deviceSn: "local",
 };
-const transcript = "speaker_0: An unhelpful transcript opening.";
 
 function showList(props: Partial<ComponentProps<typeof RecordingList>> = {}) {
     return render(
         <ConfirmDialogProvider>
             <RecordingList
                 recordings={[recording]}
-                transcriptions={new Map([[recording.id, { text: transcript }]])}
                 currentRecording={null}
                 pendingUploads={[]}
                 inFlightActions={new Map()}
@@ -111,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
 });
 
 describe("recording row folder metadata", () => {
@@ -129,7 +129,6 @@ describe("recording row folder metadata", () => {
                 ?.classList.contains("text-organization"),
         ).toBe(true);
         expect(within(row()).queryByText(nested.name)).toBeNull();
-        expect(within(row()).queryByText(transcript)).toBeNull();
         expect(folder.classList.contains("truncate")).toBe(true);
         expect(folder.parentElement?.classList.contains("min-w-0")).toBe(true);
     });
@@ -155,7 +154,6 @@ describe("recording row folder metadata", () => {
         expect(metadata?.children).toHaveLength(1);
         expect(metadata?.textContent).toContain("1:00");
         expect(metadata?.querySelector("svg")).toBeNull();
-        expect(within(row()).queryByText(transcript)).toBeNull();
     });
 
     it.each([
@@ -236,7 +234,9 @@ describe("recording row folder metadata", () => {
                     hits: [
                         {
                             id: recording.id,
-                            snippet: "The Talvori result in context",
+                            matches: {
+                                private: "The Talvori result in context",
+                            },
                         },
                     ],
                     complete: true,
@@ -283,46 +283,6 @@ describe("recording row folder metadata", () => {
         ).toBeTruthy();
     });
 
-    it("shows the local search match beyond the transcript opening", () => {
-        showList({
-            transcriptions: new Map([
-                [
-                    recording.id,
-                    {
-                        readText: `${"Unrelated words. ".repeat(30)}A Talvori decision was agreed.`,
-                    },
-                ],
-            ]),
-        });
-        fireEvent.change(
-            screen.getByRole("searchbox", { name: "Search recordings" }),
-            { target: { value: "Talvori" } },
-        );
-        expect(
-            within(row()).getByText(/A Talvori decision was agreed/),
-        ).toBeTruthy();
-        expect(row().textContent).not.toContain("Unrelated words. ".repeat(20));
-    });
-
-    it("strips bracketed labels and timecodes from the local search excerpt", () => {
-        showList({
-            transcriptions: new Map([
-                [
-                    recording.id,
-                    {
-                        text: "[Speaker 1] [00:01:02] The Talvori plan at 12:30 holds.",
-                    },
-                ],
-            ]),
-        });
-        fireEvent.change(
-            screen.getByRole("searchbox", { name: "Search recordings" }),
-            { target: { value: "Talvori" } },
-        );
-        const excerpt = within(row()).getByText(/The Talvori plan/);
-        expect(excerpt.textContent).toBe("The Talvori plan at holds.");
-    });
-
     it("uses only Organization assignments in the Organization view", () => {
         showList({
             searchView: "org",
@@ -334,5 +294,173 @@ describe("recording row folder metadata", () => {
         });
         expect(within(row()).getByText(orgChild.name)).toBeTruthy();
         expect(within(row()).queryByText(nested.name)).toBeNull();
+    });
+    it("debounces after the two-character floor and follows continuation in the actual views", async () => {
+        vi.useFakeTimers();
+        const fetch = vi
+            .fn()
+            .mockResolvedValueOnce(
+                Response.json({
+                    hits: [{ id: "r1", matches: { org: "Wrong view" } }],
+                    complete: false,
+                    continueBefore: "next-stamp",
+                }),
+            )
+            .mockResolvedValueOnce(
+                Response.json({
+                    hits: [
+                        { id: "r1", matches: { private: "Private needle" } },
+                        { id: "r2", matches: { org: "Organization needle" } },
+                        { id: "r3", matches: { received: "Received needle" } },
+                        {
+                            id: "elsewhere",
+                            matches: { private: "Outside the location" },
+                        },
+                    ],
+                    complete: true,
+                    continueBefore: null,
+                }),
+            );
+        vi.stubGlobal("fetch", fetch);
+        showList({
+            folder: organization,
+            searchView: "org",
+            recordings: [
+                recording,
+                {
+                    ...recording,
+                    id: "r2",
+                    filename: "Organization item",
+                    view: "org",
+                },
+                {
+                    ...recording,
+                    id: "r3",
+                    filename: "Received item",
+                    view: "received",
+                },
+            ],
+        });
+        const search = screen.getByRole("searchbox", {
+            name: "Search recordings",
+        });
+        fireEvent.change(search, { target: { value: "V" } });
+        expect(
+            screen.getByText("Enter at least 2 characters to search content."),
+        ).toBeTruthy();
+        expect(row()).toBeTruthy();
+        await act(async () => vi.advanceTimersByTimeAsync(300));
+        expect(fetch).not.toHaveBeenCalled();
+        fireEvent.change(search, { target: { value: "needle" } });
+        expect(screen.getByText("Searching…")).toBeTruthy();
+        await act(async () => vi.advanceTimersByTimeAsync(299));
+        expect(fetch).not.toHaveBeenCalled();
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+        expect(fetch).toHaveBeenCalledTimes(2);
+        const [first, second] = fetch.mock.calls.map(
+            ([input]) => new URL(String(input), "https://example.test"),
+        );
+        expect(first?.searchParams.getAll("view")).toEqual([
+            "org",
+            "private",
+            "received",
+        ]);
+        expect(second?.searchParams.get("before")).toBe("next-stamp");
+        for (const snippet of [
+            "Private needle",
+            "Organization needle",
+            "Received needle",
+        ])
+            expect(screen.getByText(snippet)).toBeTruthy();
+        for (const hidden of [
+            "Wrong view",
+            "Outside the location",
+            "Searching…",
+        ])
+            expect(screen.queryByText(hidden)).toBeNull();
+    });
+
+    it("aborts superseded list requests and ignores a late excerpt", async () => {
+        vi.useFakeTimers();
+        const late = Promise.withResolvers<Response>();
+        const fetch = vi
+            .fn()
+            .mockReturnValueOnce(late.promise)
+            .mockResolvedValueOnce(
+                Response.json({
+                    hits: [
+                        { id: "r1", matches: { private: "Current excerpt" } },
+                    ],
+                    complete: true,
+                    continueBefore: null,
+                }),
+            );
+        vi.stubGlobal("fetch", fetch);
+        showList();
+        const search = screen.getByRole("searchbox", {
+            name: "Search recordings",
+        });
+        fireEvent.change(search, { target: { value: "stale" } });
+        await act(async () => vi.advanceTimersByTimeAsync(300));
+        const firstSignal = fetch.mock.calls[0]?.[1].signal;
+        fireEvent.change(search, { target: { value: "current" } });
+        expect(firstSignal.aborted).toBe(true);
+        await act(async () => vi.advanceTimersByTimeAsync(300));
+        expect(screen.getByText("Current excerpt")).toBeTruthy();
+        await act(async () => {
+            late.resolve(
+                Response.json({
+                    hits: [{ id: "r1", matches: { private: "Stale excerpt" } }],
+                    complete: false,
+                    continueBefore: "stale-stamp",
+                }),
+            );
+        });
+        expect(screen.queryByText("Stale excerpt")).toBeNull();
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        {
+            stopped: "incomplete",
+            status: "More results may be available. Refine your search.",
+        },
+        { stopped: "error", status: "Could not search. Try again." },
+    ])("shows the $stopped state and keeps matches already found", async ({
+        stopped,
+        status,
+    }) => {
+        vi.useFakeTimers();
+        const fetch = vi
+            .fn()
+            .mockResolvedValueOnce(
+                Response.json({
+                    hits: [
+                        { id: "r1", matches: { private: "Partial excerpt" } },
+                    ],
+                    complete: false,
+                    continueBefore: "next",
+                }),
+            )
+            .mockImplementation(() =>
+                Promise.resolve(
+                    stopped === "error"
+                        ? new Response(null, { status: 500 })
+                        : Response.json({
+                              hits: [],
+                              complete: false,
+                              continueBefore: "next",
+                          }),
+                ),
+            );
+        vi.stubGlobal("fetch", fetch);
+        showList();
+        fireEvent.change(
+            screen.getByRole("searchbox", { name: "Search recordings" }),
+            { target: { value: "excerpt" } },
+        );
+        await act(async () => vi.advanceTimersByTimeAsync(300));
+        expect(screen.getByText(status)).toBeTruthy();
+        expect(screen.getByText("Partial excerpt")).toBeTruthy();
     });
 });

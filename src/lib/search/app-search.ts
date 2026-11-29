@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { receivedItemCondition } from "@/db/queries/item-shares";
 import { chatterItems } from "@/db/schema";
@@ -7,28 +7,37 @@ import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
 import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { secretAddressMasker } from "@/lib/mail/redact";
 import { getOrgUserId } from "@/lib/org/config";
-import { foldForSearch, searchItems } from "@/lib/search/item-search";
-import type {
-    AlmanacSearchHit,
-    AppSearchResults,
-    AppSearchScope,
-    ChatterSearchHit,
-    TaskSearchHit,
+import { runContentScan } from "@/lib/search/content-scan";
+import {
+    foldForSearch,
+    type ItemSearchHit,
+    searchItemPage,
+} from "@/lib/search/item-search";
+import {
+    type AlmanacSearchHit,
+    type AppSearchResults,
+    type AppSearchScope,
+    CHATTER_SEARCH_LIMIT,
+    type ChatterSearchHit,
+    type TaskSearchHit,
 } from "@/lib/search/types";
 import { sharedItemCondition } from "@/lib/sharing/shared";
+import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
 import type { TaskViewer } from "@/lib/tasks/access";
 import { type CallerTaskQuery, listCallerTasks } from "@/lib/tasks/tasks";
 
 const RESULT_LIMIT = 50;
+const TASK_PAGE_SIZE = 100;
 const TASK_SCAN_LIMIT = 1000;
 const TASK_DEADLINE_MS = 5_000;
 
-function matches(text: string, query: string): boolean {
+function searchWords(query: string): string[] {
+    return foldForSearch(query).split(/\s+/).filter(Boolean);
+}
+
+function matchesWords(text: string, words: readonly string[]): boolean {
     const folded = foldForSearch(text);
-    return foldForSearch(query)
-        .split(/\s+/)
-        .filter(Boolean)
-        .every((word) => folded.includes(word));
+    return words.every((word) => folded.includes(word));
 }
 
 /** Search the viewer's own and Organization knowledge, including taught forms. */
@@ -38,6 +47,7 @@ export async function searchAlmanac(
     signal?: AbortSignal,
 ): Promise<{ hits: AlmanacSearchHit[]; limited: boolean }> {
     signal?.throwIfAborted();
+    const words = searchWords(query);
     const [view, vocabulary] = await Promise.all([
         knowledgeView({ kind: "pages", viewerUserId: userId }),
         vocabularyVisibleTo(userId),
@@ -63,7 +73,7 @@ export async function searchAlmanac(
             href,
         };
         if (
-            matches(
+            matchesWords(
                 [
                     item.name,
                     item.description,
@@ -71,7 +81,7 @@ export async function searchAlmanac(
                 ]
                     .filter(Boolean)
                     .join(" "),
-                query,
+                words,
             )
         ) {
             hits.push({ ...base, kind: item.kind, heard: null });
@@ -81,7 +91,7 @@ export async function searchAlmanac(
             if (
                 seenForms.has(name.text) ||
                 name.kind !== "heard_as" ||
-                !matches(`${name.text} ${item.name}`, query)
+                !matchesWords(`${name.text} ${item.name}`, words)
             )
                 continue;
             seenForms.add(name.text);
@@ -106,6 +116,7 @@ export async function searchTasks(
     const hits: TaskSearchHit[] = [];
     let scanned = 0;
     const started = Date.now();
+    const words = searchWords(query);
     for (const status of ["open", "done"] as const) {
         let after: CallerTaskQuery["after"] = null;
         for (;;) {
@@ -115,7 +126,7 @@ export async function searchTasks(
             const rows = await listCallerTasks(viewer, {
                 status,
                 after,
-                limit: 100,
+                limit: TASK_PAGE_SIZE,
                 assigneePersonId: null,
                 recordingId: null,
                 dueBefore: null,
@@ -127,9 +138,9 @@ export async function searchTasks(
                     return { hits, limited: Boolean(query) };
                 scanned++;
                 if (
-                    matches(
+                    matchesWords(
                         `${row.text} ${row.note ?? ""} ${row.recording?.title ?? ""}`,
-                        query,
+                        words,
                     )
                 ) {
                     hits.push({
@@ -146,120 +157,173 @@ export async function searchTasks(
                     return { hits, limited: Boolean(query) };
             }
             const last = rows.at(-1);
-            if (rows.length < 100 || !last) break;
+            if (rows.length < TASK_PAGE_SIZE || !last) break;
             after = { at: new Date(last.createdAt), id: last.id };
         }
     }
     return { hits, limited: false };
 }
 
-async function searchChatter(
+/** Decorate authorized item search hits with titles and links for the palette. */
+export async function searchChatter(
     userId: string,
     query: string,
     signal?: AbortSignal,
     isCurator = false,
 ): Promise<{ hits: ChatterSearchHit[]; limited: boolean }> {
-    signal?.throwIfAborted();
     const orgUserId = await getOrgUserId();
     signal?.throwIfAborted();
-    const visibility = or(
-        eq(chatterItems.userId, userId),
-        receivedItemCondition(userId, chatterItems.id, isCurator),
-        orgUserId ? sharedItemCondition(orgUserId, chatterItems.id) : undefined,
-    );
-    const searches = query
-        ? await Promise.all([
-              searchItems({
-                  viewerUserId: userId,
-                  view: "private",
-                  query,
-                  signal,
-              }),
-              ...(orgUserId
-                  ? [
-                        searchItems({
-                            viewerUserId: userId,
-                            view: "org",
-                            query,
-                            signal,
-                        }),
-                    ]
-                  : []),
-          ])
-        : [];
-    const found = new Map(
-        searches.flatMap((result) => result.hits).map((hit) => [hit.id, hit]),
-    );
-    if (query && found.size === 0)
-        return {
-            hits: [],
-            limited: searches.some((result) => !result.complete),
-        };
+    const received = receivedItemCondition(userId, chatterItems.id, isCurator);
+    const shared = orgUserId
+        ? sharedItemCondition(orgUserId, chatterItems.id)
+        : sql`false`;
+    if (!query) {
+        const hits = await decorateChatter(
+            userId,
+            orgUserId,
+            received,
+            shared,
+            null,
+            signal,
+        );
+        return { hits, limited: false };
+    }
+    const hits: ChatterSearchHit[] = [];
+    let before: string | null = null;
+    for (;;) {
+        const page = await searchItemPage({
+            viewerUserId: userId,
+            viewerIsCurator: isCurator,
+            view: ["private", "org", "received"],
+            query,
+            before,
+            maxResults: CHATTER_SEARCH_LIMIT - hits.length,
+            signal,
+        });
+        if (page.hits.length)
+            hits.push(
+                ...(await decorateChatter(
+                    userId,
+                    orgUserId,
+                    received,
+                    shared,
+                    page.hits,
+                    signal,
+                )),
+            );
+        signal?.throwIfAborted();
+        if (page.complete) return { hits, limited: false };
+        if (hits.length >= CHATTER_SEARCH_LIMIT) return { hits, limited: true };
+        if (!page.continueBefore || page.continueBefore === before)
+            throw new Error("Item search did not advance");
+        before = page.continueBefore;
+    }
+}
+
+async function decorateChatter(
+    userId: string,
+    orgUserId: string | null,
+    received: SQL,
+    shared: SQL,
+    pageHits: ItemSearchHit[] | null,
+    signal?: AbortSignal,
+): Promise<ChatterSearchHit[]> {
     signal?.throwIfAborted();
+    const visibility = or(eq(chatterItems.userId, userId), received, shared);
+    const hitsById = new Map(pageHits?.map((hit) => [hit.id, hit]));
     const rows = await db
         .select({
             id: chatterItems.id,
             userId: chatterItems.userId,
             title: chatterItems.title,
             kind: chatterItems.kind,
-            received: sql<boolean>`${receivedItemCondition(userId, chatterItems.id, isCurator)}`,
+            received: sql<boolean>`${received}`,
+            shared: sql<boolean>`${shared}`,
         })
         .from(chatterItems)
         .where(
             and(
                 visibility,
                 isNull(chatterItems.deletedAt),
-                query ? inArray(chatterItems.id, [...found.keys()]) : undefined,
+                pageHits
+                    ? inArray(chatterItems.id, [...hitsById.keys()])
+                    : undefined,
             ),
         )
         .orderBy(desc(chatterItems.occurredAt), desc(chatterItems.id))
-        .limit(RESULT_LIMIT + 1);
+        .limit(CHATTER_SEARCH_LIMIT);
     signal?.throwIfAborted();
-    const decoded = rows
-        .slice(0, RESULT_LIMIT)
-        .map((row) => ({ ...row, title: decryptText(row.title) }));
-    const foreignMail = decoded.filter(
-        (row) => row.kind === "mail" && row.userId !== userId,
+    const preference: readonly RecordingView[] =
+        userId === orgUserId
+            ? ["org", "private", "received"]
+            : ["private", "org", "received"];
+    const decoded = rows.flatMap((row) => {
+        const hit = hitsById.get(row.id);
+        if (pageHits && !hit) return [];
+        const eligible: Record<RecordingView, boolean> = {
+            private: row.userId === userId,
+            org: row.shared,
+            received: row.received,
+        };
+        const view = preference.find(
+            (view) =>
+                eligible[view] && (!hit || Object.hasOwn(hit.matches, view)),
+        );
+        if (!view) return [];
+        return {
+            id: row.id,
+            kind: row.kind,
+            view,
+            title: decryptText(row.title),
+            snippet: hit?.matches[view] ?? null,
+            maskTitle: row.kind === "mail" && row.userId !== userId,
+        };
+    });
+    const foreignMailTitles = decoded.flatMap((row) =>
+        row.maskTitle ? row.title : [],
     );
     const mask =
-        foreignMail.length > 0
-            ? await secretAddressMasker(foreignMail.map((row) => row.title))
+        foreignMailTitles.length > 0
+            ? await secretAddressMasker(foreignMailTitles, signal)
             : (text: string) => text;
-    return {
-        hits: decoded.map((row) => ({
-            id: row.id,
-            title:
-                row.kind === "mail" && row.userId !== userId
-                    ? mask(row.title)
-                    : row.title,
-            snippet: found.get(row.id)?.snippet ?? null,
-            href:
-                row.kind === "meeting"
-                    ? `/meetings/${encodeURIComponent(row.id)}`
-                    : `/dashboard?recording=${encodeURIComponent(row.id)}${row.received ? "&view=received" : row.userId !== userId || row.userId === orgUserId ? "&view=org" : ""}`,
-        })),
-        limited:
-            Boolean(query) &&
-            (rows.length > RESULT_LIMIT ||
-                searches.some((result) => !result.complete)),
-    };
+    signal?.throwIfAborted();
+    return decoded.map((row) => ({
+        id: row.id,
+        title: row.maskTitle ? mask(row.title) : row.title,
+        snippet: row.snippet,
+        view: row.view,
+        href:
+            row.kind === "meeting"
+                ? `/meetings/${encodeURIComponent(row.id)}`
+                : withRecordingView(
+                      `/dashboard?recording=${encodeURIComponent(row.id)}`,
+                      row.view,
+                  ),
+    }));
 }
 
 /** The application palette's sections, each with the viewer's visibility rules. */
 export async function searchApp(
     viewer: TaskViewer,
-    scope: AppSearchScope,
+    scope: AppSearchScope | "almanac-tasks",
     query: string,
     signal?: AbortSignal,
 ): Promise<AppSearchResults> {
     const [chatter, almanac, tasks] = await Promise.all([
         scope === "chatter" || scope === "all"
-            ? searchChatter(viewer.userId, query, signal, viewer.isCurator)
+            ? runContentScan(viewer.userId, undefined, signal, (scanSignal) =>
+                  searchChatter(
+                      viewer.userId,
+                      query,
+                      scanSignal,
+                      viewer.isCurator,
+                  ),
+              )
             : null,
-        scope === "almanac" || scope === "all"
+        scope === "almanac" || scope === "all" || scope === "almanac-tasks"
             ? searchAlmanac(viewer.userId, query, signal)
             : null,
-        scope === "tasks" || scope === "all"
+        scope === "tasks" || scope === "all" || scope === "almanac-tasks"
             ? searchTasks(viewer, query, signal)
             : null,
     ]);

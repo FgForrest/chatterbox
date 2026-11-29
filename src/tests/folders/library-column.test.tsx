@@ -428,7 +428,6 @@ describe("library rail", () => {
                 <FolderTree {...treeProps} />
                 <RecordingList
                     recordings={[recordings[0]]}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -546,7 +545,6 @@ describe("walk-in navigation", () => {
                 />
                 <RecordingList
                     recordings={[recordings[0]]}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -736,7 +734,6 @@ describe("library item list", () => {
             <ConfirmDialogProvider>
                 <RecordingList
                     recordings={[recordings[0]]}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -785,7 +782,6 @@ describe("library item list", () => {
             <ConfirmDialogProvider>
                 <RecordingList
                     recordings={[item]}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -863,7 +859,6 @@ describe("library item list", () => {
             <ConfirmDialogProvider>
                 <RecordingList
                     recordings={recordings}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -903,7 +898,6 @@ describe("library item list", () => {
                 <RecordingList
                     recordings={[item]}
                     isOrgAccount={isOrgAccount}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -942,7 +936,6 @@ describe("library item list", () => {
             <ConfirmDialogProvider>
                 <RecordingList
                     recordings={[recordings[0]]}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -980,7 +973,6 @@ describe("library item list", () => {
             <ConfirmDialogProvider>
                 <RecordingList
                     recordings={recordings}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
@@ -1012,7 +1004,6 @@ describe("library item list", () => {
             <ConfirmDialogProvider>
                 <RecordingList
                     recordings={recordings.slice(0, 3)}
-                    transcriptions={new Map()}
                     currentRecording={null}
                     pendingUploads={[]}
                     inFlightActions={new Map()}
