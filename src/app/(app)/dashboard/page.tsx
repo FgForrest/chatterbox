@@ -10,7 +10,6 @@ import {
     itemTitleVersion,
     summarySearchVersionColumns,
     summarySearchVersions,
-    transcriptPartVersion,
     transcriptTopicsVersion,
 } from "@/db/queries/item-content-versions";
 import {
@@ -45,7 +44,7 @@ import {
 import { listFolderOrganization } from "@/lib/folders/folders";
 import { confirmedOverlays } from "@/lib/learn/llm-input";
 import { recordingsNeedingReview } from "@/lib/learn/pending";
-import { type OverlayCorrection, readTextOf } from "@/lib/learn/render";
+import type { OverlayCorrection } from "@/lib/learn/render";
 import { isMailEnabled } from "@/lib/mail/config";
 import {
     loadMailListRows,
@@ -58,92 +57,29 @@ import {
     isOrgAccount,
     isOrgScopeVisible,
 } from "@/lib/org/config";
+import {
+    buildTranscriptVariants,
+    type TranscriptVariant,
+} from "@/lib/recordings/transcript-variants";
 import { initialSettingsFromRow } from "@/lib/settings/initial-settings";
 import { getPlaudConnection } from "@/lib/settings/plaud-connection";
 import { getUserSettings } from "@/lib/settings/user-settings";
 import { sharedRecordingCondition } from "@/lib/sharing/access";
 import { listMyFolderInvitations } from "@/lib/sharing/folder-shares";
 import { listMyInvitations } from "@/lib/sharing/person-shares";
-import { readTranscriptTopics } from "@/lib/topics/stored-topics";
-import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import { serializeRecording } from "@/types/recording";
 
-type TranscriptRow = {
-    id: string;
-    revision: number;
-    recordingId: string;
-    text: string;
-    detectedLanguage: string | null;
-    source: string;
-    provider: string | null;
-    model: string | null;
-    turns: unknown;
-    topics: unknown;
-    topicsVersion: string | null;
-};
-
-type TranscriptVariant = {
-    source: string;
-    text: string;
-    version: { transcriptionId: string; revision: number };
-    contentVersion: string;
-    language?: string;
-    provider?: string;
-    model?: string;
-    turns: ReturnType<typeof readTranscriptTurns>;
-    topics: ReturnType<typeof readTranscriptTopics>;
-    readText?: string;
-};
-
-function buildTranscriptVariants(
-    rows: TranscriptRow[],
-    preferredSource: string,
-    /** Each transcript's confirmed corrections (`confirmedOverlays`). */
-    overlays: ReadonlyMap<string, OverlayCorrection[]>,
+function countTranscriptVariant(
     timing: DashboardRenderTiming,
     scope: TranscriptScope,
-): Map<string, TranscriptVariant[]> {
-    const variantsByRecording = new Map<string, TranscriptVariant[]>();
-    for (const transcript of rows) {
-        const turns = readTranscriptTurns(transcript);
-        const readText = readTextOf(turns, overlays.get(transcript.id));
-        const variant = {
-            source: transcript.source,
-            text: decryptText(transcript.text),
-            version: {
-                transcriptionId: transcript.id,
-                revision: transcript.revision,
-            },
-            contentVersion: transcriptPartVersion(
-                transcript.id,
-                transcript.revision,
-                transcript.topicsVersion,
-            ),
-            language: transcript.detectedLanguage || undefined,
-            provider: transcript.provider ?? undefined,
-            model: transcript.model ?? undefined,
-            turns,
-            topics: readTranscriptTopics(transcript),
-            ...(readText !== null ? { readText } : {}),
-        };
+) {
+    return ({ text, turns, readText }: TranscriptVariant) =>
         timing.countVariant(
             scope,
-            variant.text.length,
+            text.length,
             countTurnTextChars(turns),
             readText?.length ?? 0,
         );
-        const variants = variantsByRecording.get(transcript.recordingId) ?? [];
-        variants.push(variant);
-        variantsByRecording.set(transcript.recordingId, variants);
-    }
-    for (const variants of variantsByRecording.values()) {
-        variants.sort((left, right) => {
-            if (left.source === preferredSource) return -1;
-            if (right.source === preferredSource) return 1;
-            return left.source.localeCompare(right.source);
-        });
-    }
-    return variantsByRecording;
 }
 
 function primaryVariants(
@@ -274,8 +210,7 @@ async function loadOrganizationLibrary(
                 transcriptRows,
                 preferredSource,
                 overlays,
-                timing,
-                scope,
+                countTranscriptVariant(timing, scope),
             );
             const summaries = summarySearchVersions(summaryRows);
             const library = rows.map(
@@ -480,8 +415,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                 ownTranscriptions,
                 preferredTranscriptSource,
                 overlays,
-                timing,
-                "own",
+                countTranscriptVariant(timing, "own"),
             );
             return [
                 transcriptVariants,

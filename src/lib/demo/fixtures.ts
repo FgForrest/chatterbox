@@ -9,9 +9,7 @@ import type { Recording } from "@/types/recording";
  * Hand-curated demo data for the `/dev/demo-dashboard` screenshot route.
  *
  * Everything in this module is fake. IDs are prefixed `demo-` so the
- * dev-only branch in `/api/recordings/[id]/summary` GET can recognize
- * them and serve `DEMO_SUMMARIES` without touching the DB. Never imported
- * by any non-dev code path.
+ * authenticated dev-only reads can serve their content without the DB.
  *
  * No real names of any real person. AI-provider strings match the
  * vendors we already name in marketing (`TheMath`, `Features`) so the
@@ -259,14 +257,29 @@ export function buildDemoRecordings(now: Date): Recording[] {
 export function buildDemoTranscriptions(): Map<string, TranscriptionFixture> {
     const map = new Map<string, TranscriptionFixture>();
     for (const seed of SEEDS) {
-        if (seed.transcript) {
-            map.set(seed.id, {
-                text: seed.transcript,
-                language: seed.language ?? "en",
-            });
-        }
+        const transcript = demoTranscript(seed);
+        if (transcript) map.set(seed.id, transcript);
     }
     return map;
+}
+
+function demoTranscript(seed: DemoRecordingSeed | undefined) {
+    return seed?.transcript
+        ? { text: seed.transcript, language: seed.language ?? "en" }
+        : undefined;
+}
+
+/** The demo dashboard's transcript for one recording. */
+export function demoRecordingTranscript(id: string) {
+    return demoTranscript(SEEDS.find((seed) => seed.id === id));
+}
+
+/** The demo dashboard's cached waveform for one recording. */
+export function demoRecordingPeaks(id: string) {
+    const peaks = SEEDS.some((seed) => seed.id === id)
+        ? deterministicPeaks(id)
+        : null;
+    return { peaks, cutAt: null, audioReapedAt: null };
 }
 
 /**
@@ -280,8 +293,7 @@ export const DEMO_SUMMARIES: Map<string, SummaryData> = new Map(
 );
 
 /**
- * True when an id belongs to the demo set. The summary route uses this
- * to decide whether to short-circuit; never call without also gating
+ * True when an id uses the demo prefix. Demo reads also gate
  * on `process.env.NODE_ENV !== "production"`.
  */
 export function isDemoRecordingId(id: string): boolean {

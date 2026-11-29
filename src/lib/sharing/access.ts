@@ -1,12 +1,18 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { isItemReceived } from "@/db/queries/item-shares";
+import {
+    isItemReceived,
+    receivedItemCondition,
+} from "@/db/queries/item-shares";
 import { withheldItemCondition } from "@/db/queries/restricted-folders";
 import { type ContentItemKind, chatterItems, recordings } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { getOrgUserId } from "@/lib/org/config";
-import { isRecordingShared } from "@/lib/sharing/shared";
+import {
+    isRecordingShared,
+    sharedRecordingCondition,
+} from "@/lib/sharing/shared";
 import type { RecordingView } from "@/lib/sharing/view";
 
 export {
@@ -32,6 +38,7 @@ export interface RecordingAccess {
     role: RecordingAccessRole;
     shared: boolean;
     received?: boolean;
+    receivedAsCurator?: boolean;
     orgUserId: string | null;
 }
 
@@ -133,12 +140,14 @@ export async function resolveRecordingAccess(
             orgUserId,
         };
     }
+    const receivedAsCurator =
+        !shared &&
+        recording.restricted === true &&
+        (await userCuratesOrganizationNow(userId));
     const received = await isItemReceived(
         userId,
         recordingId,
-        !shared && recording.restricted === true
-            ? await userCuratesOrganizationNow(userId)
-            : false,
+        receivedAsCurator,
     );
     if (!shared && !received) return null;
     return {
@@ -152,6 +161,7 @@ export async function resolveRecordingAccess(
             : "receiver",
         shared,
         received,
+        ...(receivedAsCurator ? { receivedAsCurator } : {}),
         orgUserId,
     };
 }
@@ -210,4 +220,37 @@ export async function requireRecordingAccess(
         );
     }
     return access;
+}
+
+function visibleRecordingCondition(
+    viewerId: string,
+    access: RecordingAccess | ReadableRecordingViewContext,
+) {
+    const view = "view" in access ? access.view : undefined;
+    if (view === "private" || (!view && access.role === "owner"))
+        return eq(recordings.userId, viewerId);
+    const shared = access.orgUserId
+        ? sharedRecordingCondition(access.orgUserId)
+        : sql`false`;
+    if (view === "org") return shared;
+    const received = receivedItemCondition(
+        viewerId,
+        recordings.id,
+        access.receivedAsCurator,
+    );
+    if (view === "received") return received;
+    return or(shared, received);
+}
+
+/** Reapply authorized access in a SELECT over recordings so a withdrawal before the read takes effect. */
+export function recordingReadCondition(
+    viewerId: string,
+    access: RecordingAccess | ReadableRecordingViewContext,
+) {
+    return and(
+        eq(recordings.id, access.recordingId),
+        eq(recordings.userId, access.ownerUserId),
+        isNull(recordings.deletedAt),
+        visibleRecordingCondition(viewerId, access),
+    );
 }

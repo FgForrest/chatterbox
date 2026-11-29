@@ -5,14 +5,51 @@ import { recordings } from "@/db/schema";
 import { generateServerWaveform } from "@/lib/audio/server-waveform";
 import { DEFAULT_BUCKETS } from "@/lib/audio/waveform";
 import { requireApiSession } from "@/lib/auth-server";
+import { demoRecordingPeaks, isDemoRecordingId } from "@/lib/demo/fixtures";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
-import { requireRecordingAccess } from "@/lib/sharing/access";
+import {
+    recordingReadCondition,
+    requireRecordingAccess,
+} from "@/lib/sharing/access";
 import { createUserStorageProvider } from "@/lib/storage/factory";
 
 type IdContext = { params: Promise<{ id: string }> };
 
 const MAX_PEAKS = 2048;
 const MIN_PEAKS = 32;
+
+export const GET = apiHandler<IdContext>(async (request, context) => {
+    const session = await requireApiSession(request);
+    const { id } = await (context as IdContext).params;
+    const noStore = { headers: { "Cache-Control": "private, no-store" } };
+    if (process.env.NODE_ENV !== "production" && isDemoRecordingId(id)) {
+        return NextResponse.json(demoRecordingPeaks(id), noStore);
+    }
+
+    const access = await requireRecordingAccess(session.user.id, id);
+    const [recording] = await db
+        .select({
+            waveformPeaks: recordings.waveformPeaks,
+            cutAt: recordings.cutAt,
+            audioReapedAt: recordings.audioReapedAt,
+        })
+        .from(recordings)
+        .where(recordingReadCondition(session.user.id, access))
+        .limit(1);
+    if (!recording) {
+        throw new AppError(
+            ErrorCode.RECORDING_NOT_FOUND,
+            "Recording not found",
+            404,
+        );
+    }
+    const { waveformPeaks, cutAt, audioReapedAt } = recording;
+    const peaks =
+        !audioReapedAt && Array.isArray(waveformPeaks) && waveformPeaks.length
+            ? waveformPeaks
+            : null;
+    return NextResponse.json({ peaks, cutAt, audioReapedAt }, noStore);
+});
 
 export const POST = apiHandler<IdContext>(async (request, context) => {
     const session = await requireApiSession(request);
