@@ -1,6 +1,11 @@
 import { type SQL, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { Children, isValidElement } from "react";
+import {
+    Children,
+    isValidElement,
+    type ReactElement,
+    type ReactNode,
+} from "react";
 import {
     afterAll,
     afterEach,
@@ -98,6 +103,16 @@ vi.mock("@/lib/auth", () => ({
     },
 }));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
+
+function findElement(node: ReactNode, type: unknown): ReactElement | undefined {
+    for (const child of Children.toArray(node)) {
+        if (!isValidElement<{ children?: ReactNode }>(child)) continue;
+        if (child.type === type) return child;
+        const found = findElement(child.props.children, type);
+        if (found) return found;
+    }
+    return undefined;
+}
 
 const url = getTestDatabaseUrl();
 const at = new Date("2026-10-26T12:00:00Z");
@@ -282,9 +297,7 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
         mode.IS_HOSTED = hosted;
         mode.SELF_HOST_MODE = selfHostMode;
         const page = await StatisticsRoute();
-        const content = Children.toArray(page.props.children).find(
-            (child) => isValidElement(child) && child.type === StatisticsPage,
-        );
+        const content = findElement(page, StatisticsPage);
         if (
             !isValidElement<{ initialData: StatisticsData; scopes: string[] }>(
                 content,

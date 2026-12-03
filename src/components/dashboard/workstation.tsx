@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 import { useAppChrome } from "@/components/app-chrome-provider";
 import { AppHeader } from "@/components/app-header";
+import { AppPage } from "@/components/app-page";
 import { ArrivalNotice } from "@/components/dashboard/arrival-notice";
 import { CommandPalette } from "@/components/dashboard/command-palette";
 import {
@@ -2512,7 +2513,7 @@ export function Workstation({
     return (
         <LibraryPreferencesContext.Provider value={libraryPreferences}>
             <div className="bg-background">
-                <div className="container mx-auto max-w-7xl px-4 py-6 xl:max-w-[100rem]">
+                <AppPage>
                     <TrialBanner isHosted={isHosted} />
                     <AppHeader
                         upload={{
@@ -2775,7 +2776,7 @@ export function Workstation({
                         </div>
                         {renderDetail()}
                     </div>
-                </div>
+                </AppPage>
             </div>
 
             <CommandPalette

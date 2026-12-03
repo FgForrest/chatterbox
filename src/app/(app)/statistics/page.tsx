@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { getExtracted } from "next-intl/server";
 import { AppHeader } from "@/components/app-header";
+import { AppPage, AppPageContent } from "@/components/app-page";
 import { StatisticsPage } from "@/components/statistics/statistics-page";
 import { loadStatistics, statisticsScopes } from "@/db/queries/statistics";
 import { requireAuth } from "@/lib/auth-server";
@@ -24,9 +25,11 @@ export default async function StatisticsRoute() {
     );
     const data = await loadStatistics(session.user.id, scope, tz);
     return (
-        <div className="mx-auto w-full max-w-7xl px-4 pb-8">
+        <AppPage className="pb-8">
             <AppHeader />
-            <StatisticsPage initialData={data} scopes={scopes} />
-        </div>
+            <AppPageContent>
+                <StatisticsPage initialData={data} scopes={scopes} />
+            </AppPageContent>
+        </AppPage>
     );
 }
