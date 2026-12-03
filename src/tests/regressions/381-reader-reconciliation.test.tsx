@@ -10,9 +10,9 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FolderAccessRequest } from "@/components/sharing/folder-access-request";
+import { ItemAccess } from "@/components/sharing/item-access";
 import { RestrictedAudienceDialog } from "@/components/sharing/restricted-audience-dialog";
 import { RestrictedFolderProvider } from "@/components/sharing/restricted-folder-context";
-import { RestrictedItemAudience } from "@/components/sharing/restricted-item-audience";
 import type { ClientEvent } from "@/lib/events/types";
 import type { RecordingFolder } from "@/types/folder";
 
@@ -84,21 +84,19 @@ it("supersedes full readers A with redacted B even when A resolves last", async 
     vi.stubGlobal("fetch", fetchMock);
     render(
         <RestrictedFolderProvider writable userId="owner">
-            <RestrictedItemAudience itemId="item" />
+            <ItemAccess itemId="item" folders={[folder]} />
         </RestrictedFolderProvider>,
     );
     act(() => mock.listener?.({ type: "share" }));
     await act(async () => {
         b.resolve(Response.json({ ...readers, readers: [owner] }));
     });
-    expect(
-        screen.getByText("Visible to the folder's audience and curators"),
-    ).toBeTruthy();
+    expect(screen.getByText("the folder's audience and curators")).toBeTruthy();
     await act(async () => {
         a.resolve(Response.json(readers));
     });
-    expect(screen.queryByRole("img", { name: privatePerson.name })).toBeNull();
-    expect(screen.queryByText("Visible to")).toBeNull();
+    expect(screen.queryByText(privatePerson.name)).toBeNull();
+    expect(screen.getByText("the folder's audience and curators")).toBeTruthy();
     expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
 });
 it("clears displayed metadata on invalidation and rejects a previous viewer's response", async () => {
@@ -112,19 +110,22 @@ it("clears displayed metadata on invalidation and rejects a previous viewer's re
     vi.stubGlobal("fetch", fetchMock);
     const view = (userId: string) => (
         <RestrictedFolderProvider writable userId={userId}>
-            <RestrictedItemAudience itemId="item" />
+            <ItemAccess itemId="item" folders={[folder]} />
         </RestrictedFolderProvider>
     );
     const { rerender } = render(view("member"));
-    await screen.findByRole("img", { name: privatePerson.name });
+    await screen.findByText(owner.name);
+    expect(screen.queryByText(privatePerson.name)).toBeNull();
     act(() => mock.listener?.({ type: "tree" }));
-    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByText(owner.name)).toBeNull();
+    expect(screen.queryByText("curators")).toBeNull();
     rerender(view("owner"));
     await act(async () => {
         stale.resolve(Response.json(readers));
         latest.resolve(Response.json({ ...readers, readers: [owner] }));
     });
-    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByText(privatePerson.name)).toBeNull();
+    expect(screen.getByText("the folder's audience and curators")).toBeTruthy();
 });
 it("inspects audience read-only without the endpoint that refuses read-only requests", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (url) =>

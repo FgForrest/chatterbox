@@ -47,6 +47,16 @@ focus rings, calls to action and progress stay `primary`.
 
 Every mark that means "restricted folder" uses the `restricted` token (`text-restricted`, `bg-restricted/…`, `border-restricted/…`) and the `FolderLock` icon.
 
+## Who sees an item
+
+An item's folder chips and tree rows take icon and colour from `folderMarkKind()`
+(`src/components/sharing/shared-folder-icon.tsx`); only an open Organization chip shows `Users`,
+because a chip has no tree around it. A chip shows the folder's name, with its parent only when
+another folder has the same name (`folderChipLabel()`), and the full path as its hover title.
+Who can see the item is one access line under the chips (`ItemAccess`,
+`src/components/sharing/item-access.tsx`), never the metadata line: full names, never initials,
+grouped by kind of access in that kind's icon and colour, without the viewer.
+
 ## Screenshots
 
 To see a change in a real browser, the disposable E2E stack in `docker-compose.e2e.yml` builds the

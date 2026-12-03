@@ -52,6 +52,7 @@ vi.mock("@/components/recordings/trim-proposal-card", () => ({
 }));
 vi.mock("@/components/sharing/person-sharing", () => ({
     ReceivedItemBanner: () => null,
+    usePersonSharing: () => false,
 }));
 vi.mock("@/components/pipeline/item-workflow", () => ({
     ItemWorkflow: () => {
@@ -206,13 +207,21 @@ it.each([
         </RestrictedFolderProvider>,
     );
     expect(
-        screen.getByRole("button", { name: "Organization / Acme / Pilot" }),
-    ).toBeTruthy();
+        screen.getByRole("button", { name: "Pilot" }).getAttribute("title"),
+    ).toBe("Organization / Acme / Pilot");
     expect(
         container.querySelector(".lucide-folder-lock.text-restricted"),
     ).toBeTruthy();
-    await screen.findByRole("img", { name: "Lada Cloudfern" });
-    expect(screen.getByText("and curators")).toBeTruthy();
+    await screen.findByText("Robin Fields");
+    const line = container.querySelector('[data-slot="item-access"]');
+    expect(
+        [...(line?.firstElementChild?.children ?? [])].map(
+            (part) => part.textContent,
+        ),
+    ).toEqual(["Visible to", "Robin Fields and curators"]);
+    expect(line?.textContent).not.toContain("Lada Cloudfern");
+    expect(line?.textContent).not.toContain("Shared with you by");
+    expect(line?.querySelector('[role="img"]')).toBeNull();
     expect(
         screen.getByText(/The Organization Almanac does not learn/),
     ).toBeTruthy();

@@ -21,7 +21,7 @@ Everyone in the audience receives an invitation and may approve or decline a req
 
 The folder menu's **Who can see it…** lists audience members, managers and people with items here, alongside requests waiting for approval. Any audience member or curator can add people. Only managers and curators remove them. They can remove anyone, including item owners. Before removing someone with items, a confirmation explains that their items stay here and the audience keeps reading them. The removed person keeps full owner access and can unfile or move their own items out without folder access. They cannot file anything new here and may request access again.
 
-An item's header shows its folder path and **Visible to**, with audience avatars and **and curators**. An owner outside the audience sees a locked folder chip, **Visible to the folder's audience and curators**, and a remove action. Opening the chip leads to the no-access screen; audience identities stay hidden. Assigning a task to someone outside the readers shows a warning. You can add them to the audience or **Assign anyway**; assignment by itself grants no access.
+An item's folder chip shows the folder's name with its full path on hover. Under the chips, **Visible to** names the other audience members in olive, the item's owner first, followed by **curators**; selecting the names opens **Who can see it…**. An owner outside the audience sees a locked folder chip, **Visible to the folder's audience and curators**, and a remove action. Opening the chip leads to the no-access screen; audience identities stay hidden. Assigning a task to someone outside the readers shows a warning. You can add them to the audience or **Assign anyway**; assignment by itself grants no access.
 
 ## Restrict and open
 

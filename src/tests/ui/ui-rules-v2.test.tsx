@@ -418,7 +418,6 @@ describe.each(["audio", "mail"] as const)("%s item controls", (kind) => {
                 shared={false}
                 open={false}
                 onOpenChange={vi.fn()}
-                onCountChange={vi.fn()}
             />,
         );
         await act(async () => {});

@@ -512,7 +512,7 @@ describe("mail detail layout", () => {
         ).toBeTruthy();
     });
 
-    it("uses the shared Organization marker without Organization view text", async () => {
+    it("keeps Organization access out of the metadata line of Organization mail", async () => {
         render(
             <MailDetailPane
                 mail={{
@@ -538,18 +538,14 @@ describe("mail detail layout", () => {
         const spend = await screen.findByRole("button", {
             name: "Estimated AI spend: $0.0123",
         });
-        const organization = screen.getByLabelText("Organization");
-        const row = organization.closest('[data-slot="item-metadata"]');
-        expect(spend.closest('[data-slot="item-metadata"]')).toBe(row);
-        expect(row?.lastElementChild?.contains(organization)).toBe(true);
-        expect(
-            row?.lastElementChild?.previousElementSibling?.contains(spend),
-        ).toBe(true);
+        const row = spend.closest('[data-slot="item-metadata"]');
+        expect(row?.lastElementChild?.contains(spend)).toBe(true);
         expectSeparatedItems(row);
         expect(fetch).toHaveBeenCalledWith(
             "/api/recordings/mail-1/ai-cost?view=org",
         );
-        expect(screen.getByText("Shared by {owner}")).toBeTruthy();
+        expect(screen.queryByLabelText("Organization")).toBeNull();
+        expect(screen.queryByText("Shared by {owner}")).toBeNull();
         expect(screen.queryByText("Organization view")).toBeNull();
         for (const name of [
             "Summarize",

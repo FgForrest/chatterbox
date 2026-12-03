@@ -21,7 +21,7 @@ Každý z okruhu dostane pozvánku a může žádost schválit nebo zamítnout. 
 
 Položka **Kdo ji vidí…** v nabídce složky ukáže členy a správce okruhu, lidi s položkami ve složce a žádosti čekající na schválení. Lidi přidává kdokoli z okruhu nebo kurátor. Odebírají je jen správci okruhu a kurátoři. Odebrat mohou kohokoli, včetně vlastníků položek. Před odebráním člověka s položkami potvrzení vysvětlí, že položky zůstanou ve složce a okruh je bude dál číst. Odebraný člověk si ponechá plný přístup vlastníka a může své položky ze složky odebrat nebo přesunout jinam i bez přístupu ke složce. Nic nového do ní zařadit nemůže a může znovu požádat o přístup.
 
-Hlavička položky ukazuje cestu složky a **Vidí**, s avatary okruhu a **a kurátoři**. Vlastník mimo okruh vidí štítek složky se zámkem, **Vidí okruh složky a kurátoři** a možnost odebrat položku ze složky. Otevření štítku vede na obrazovku bez přístupu. Jména členů okruhu zůstávají skrytá. Přiřazení úkolu člověku mimo čtenáře zobrazí varování. Můžete ho přidat do okruhu nebo zvolit **Přiřadit i tak**. Samotné přiřazení přístup nedává.
+Štítek složky u položky ukazuje název složky, celou cestu po najetí myší. Pod štítky řádek **Vidí** olivově jmenuje ostatní členy okruhu, vlastníka položky jako prvního, a na konci **kurátoři**. Kliknutí na jména otevře **Kdo ji vidí…**. Vlastník mimo okruh vidí štítek složky se zámkem, **Vidí okruh složky a kurátoři** a možnost odebrat položku ze složky. Otevření štítku vede na obrazovku bez přístupu. Jména členů okruhu zůstávají skrytá. Přiřazení úkolu člověku mimo čtenáře zobrazí varování. Můžete ho přidat do okruhu nebo zvolit **Přiřadit i tak**. Samotné přiřazení přístup nedává.
 
 ## Uzavření a otevření
 

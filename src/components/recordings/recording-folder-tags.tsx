@@ -10,7 +10,11 @@ import {
     useWithdrawPreview,
     WithdrawRetentionWarning,
 } from "@/components/recordings/withdraw-retention-warning";
-import { RestrictedItemAudience } from "@/components/sharing/restricted-item-audience";
+import {
+    ItemAccess,
+    useItemAccessContext,
+} from "@/components/sharing/item-access";
+import { folderMarkKind } from "@/components/sharing/shared-folder-icon";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -21,7 +25,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { useFolderLabel } from "@/hooks/use-folder-label";
-import { folderDisplayPath } from "@/lib/folders/labels";
+import { folderChipLabel } from "@/lib/folders/labels";
 import type {
     RecordingFolder,
     RecordingFolderAssignment,
@@ -87,6 +91,7 @@ export function RecordingFolderTags({
 }: RecordingFolderTagsProps) {
     const i18n = useExtracted();
     const detail = useItemDetail();
+    const access = useItemAccessContext();
     const itemDetail = detail?.itemId === recordingId ? detail : null;
     const [pickerOpen, setPickerOpen] = useState(false);
     // The Organization folder whose removal would withdraw the recording,
@@ -157,6 +162,7 @@ export function RecordingFolderTags({
             ? assignedOrg[0]
             : null;
 
+    const chipFolders = [...knownFolders.values()];
     const hasMoveTarget =
         moveSource &&
         folders.some(
@@ -169,65 +175,60 @@ export function RecordingFolderTags({
     return (
         <fieldset className="flex min-w-0 flex-wrap items-center gap-2 border-0 p-0">
             <legend className="sr-only">{i18n("Folders")}</legend>
-            {assigned.map((folder) => (
-                <ItemFolderChip
-                    key={folder.id}
-                    name={
-                        folder.restricted
-                            ? folderDisplayPath(
-                                  folder,
-                                  new Map(
-                                      folders.map((entry) => [entry.id, entry]),
-                                  ),
-                                  label,
-                              )
-                            : label(folder)
-                    }
-                    restricted={folder.restricted || folder.restricting}
-                    organization={folder.scope === "org"}
-                    pending={itemDetail?.pendingFolderIds.has(folder.id)}
-                    onSelect={() => onSelectFolder(folder)}
-                    onRemove={
-                        isOwn ||
-                        (canWithdraw &&
-                            folder.scope === "org" &&
-                            !folder.restricted &&
-                            !folder.restricting) ||
-                        ((typeof canUnfilePersonal === "function"
-                            ? canUnfilePersonal(folder)
-                            : canUnfilePersonal) &&
-                            folder.scope === "personal" &&
-                            !folder.receivedFolder)
-                            ? () => {
-                                  if (
-                                      folder.scope === "org" &&
-                                      openOrganizationFolders.length === 1 &&
-                                      !folder.restricted &&
-                                      kind !== "meeting"
-                                  ) {
-                                      setWithdrawing(folder);
-                                      return;
-                                  }
-                                  void (
-                                      kind === "meeting"
-                                          ? onRemove(
-                                                recordingId,
-                                                folder.id,
-                                                true,
-                                            )
-                                          : onRemove(recordingId, folder.id)
-                                  ).catch((error: unknown) => {
+            {assigned.map((folder) => {
+                const chip = folderChipLabel(folder, chipFolders, label);
+                return (
+                    <ItemFolderChip
+                        key={folder.id}
+                        name={chip.name}
+                        title={chip.path}
+                        mark={folderMarkKind(folder)}
+                        pending={itemDetail?.pendingFolderIds.has(folder.id)}
+                        onSelect={() => onSelectFolder(folder)}
+                        onRemove={
+                            isOwn ||
+                            (canWithdraw &&
+                                folder.scope === "org" &&
+                                !folder.restricted &&
+                                !folder.restricting) ||
+                            ((typeof canUnfilePersonal === "function"
+                                ? canUnfilePersonal(folder)
+                                : canUnfilePersonal) &&
+                                folder.scope === "personal" &&
+                                !folder.receivedFolder)
+                                ? () => {
                                       if (
-                                          (error as { code?: unknown })
-                                              ?.code === "WITHDRAW_UNCONFIRMED"
-                                      )
+                                          folder.scope === "org" &&
+                                          openOrganizationFolders.length ===
+                                              1 &&
+                                          !folder.restricted &&
+                                          kind !== "meeting"
+                                      ) {
                                           setWithdrawing(folder);
-                                  });
-                              }
-                            : undefined
-                    }
-                />
-            ))}
+                                          return;
+                                      }
+                                      void (
+                                          kind === "meeting"
+                                              ? onRemove(
+                                                    recordingId,
+                                                    folder.id,
+                                                    true,
+                                                )
+                                              : onRemove(recordingId, folder.id)
+                                      ).catch((error: unknown) => {
+                                          if (
+                                              (error as { code?: unknown })
+                                                  ?.code ===
+                                              "WITHDRAW_UNCONFIRMED"
+                                          )
+                                              setWithdrawing(folder);
+                                      });
+                                  }
+                                : undefined
+                        }
+                    />
+                );
+            })}
             {(isOwn || hasMoveTarget) && (
                 <FolderPicker
                     folders={folders}
@@ -269,9 +270,15 @@ export function RecordingFolderTags({
                     }
                 />
             )}
-            {assigned.some(
-                (folder) => folder.restricted || folder.restricting,
-            ) && <RestrictedItemAudience itemId={recordingId} />}
+            <ItemAccess
+                itemId={recordingId}
+                folders={assigned.filter((folder) =>
+                    assignedIds.has(folder.id),
+                )}
+                view={access?.view}
+                ownerName={access?.ownerName}
+                isOwner={access?.isOwner ?? isOwn}
+            />
             <Dialog
                 open={withdrawing !== null}
                 onOpenChange={(open) => {
