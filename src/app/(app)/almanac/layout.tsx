@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AlmanacTabs } from "@/components/almanac/almanac-tabs";
 import { AppHeader } from "@/components/app-header";
+import { AppPage, AppPageContent } from "@/components/app-page";
 import { requireAuth } from "@/lib/auth-server";
 import { canOpenCare } from "@/lib/knowledge/care-access";
 import { careCount } from "@/lib/knowledge/care-summary";
@@ -19,10 +20,12 @@ export default async function AlmanacLayout({
     const canCurate = await canOpenCare(session.user.id);
     const count = canCurate ? await careCount(session.user.id) : 0;
     return (
-        <div className="container mx-auto max-w-7xl px-4 py-6">
+        <AppPage>
             <AppHeader />
-            <AlmanacTabs canCurate={canCurate} careCount={count} />
-            {children}
-        </div>
+            <AppPageContent>
+                <AlmanacTabs canCurate={canCurate} careCount={count} />
+                {children}
+            </AppPageContent>
+        </AppPage>
     );
 }
