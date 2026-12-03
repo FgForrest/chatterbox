@@ -205,15 +205,12 @@ export function PersonShareDialog({
             open && current?.endpoint === endpoint ? current : undefined,
         );
     }, [open, endpoint]);
+    // Depend on the string, not the translator: uncompiled, it is new on every render and reloads forever.
+    const loadFailed = i18n("Could not load sharing");
     const load = useCallback(async () => {
         const response = await fetch(endpoint);
         if (!response.ok)
-            throw new Error(
-                await getApiErrorMessage(
-                    response,
-                    i18n("Could not load sharing"),
-                ),
-            );
+            throw new Error(await getApiErrorMessage(response, loadFailed));
         const data = (await response.json()) as {
             shares: Share[];
             hasSubfolders?: boolean;
@@ -225,7 +222,7 @@ export function PersonShareDialog({
         setShares(data.shares);
         setFolderAudience(data.folderAudience ?? []);
         onChanged?.(data.shares, data.folderAudience ?? []);
-    }, [endpoint, i18n, onChanged]);
+    }, [endpoint, loadFailed, onChanged]);
     useEffect(() => {
         if (!open) return;
         const reload = () => {
