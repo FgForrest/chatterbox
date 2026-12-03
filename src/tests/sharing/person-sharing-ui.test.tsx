@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
 import { ItemHeader } from "@/components/items/item-header";
 import type { CreatedFolder } from "@/components/pipeline/new-folder-form";
+import { ItemAccess } from "@/components/sharing/item-access";
 import {
     PersonInvitations,
     PersonShareDialog,
@@ -450,7 +451,12 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-function header(enabled = true, received = false, shared = false) {
+function header(
+    enabled = true,
+    received = false,
+    shared = false,
+    access = false,
+) {
     return render(
         <PersonSharingProvider value={enabled}>
             <TooltipProvider>
@@ -463,10 +469,35 @@ function header(enabled = true, received = false, shared = false) {
                     isOwn={!received}
                     shared={shared}
                     ownerName="Alex Morgan"
+                    folders={
+                        access ? (
+                            <ItemAccess
+                                itemId="audio"
+                                folders={[]}
+                                view={received ? "received" : "private"}
+                                ownerName="Alex Morgan"
+                                isOwner={!received}
+                            />
+                        ) : undefined
+                    }
                 />
             </TooltipProvider>
         </PersonSharingProvider>,
     );
+}
+
+function accessLine() {
+    return [
+        ...(document.querySelector('[data-slot="item-access"]')
+            ?.firstElementChild?.children ?? []),
+    ].map((part) => part.textContent);
+}
+
+function shareLoads() {
+    return requests.mock.calls.filter(
+        ([url, init]) =>
+            url === "/api/items/audio/shares" && init?.method === undefined,
+    ).length;
 }
 
 describe("person sharing controls", () => {
@@ -906,8 +937,15 @@ describe("person sharing controls", () => {
             },
         ];
         shares = [share("pending")];
-        header();
-        expect(await screen.findByText("Shared with 2 people")).toBeTruthy();
+        header(true, false, false, true);
+        await waitFor(() =>
+            expect(accessLine()).toEqual([
+                "Visible to",
+                "Lena Fischer and Priya Raman (waiting)",
+            ]),
+        );
+        expect(shareLoads()).toBe(1);
+        expect(screen.queryByText(/Shared with/)).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
         const popover = await screen.findByRole("dialog", {
             name: "Link access",
@@ -1193,29 +1231,57 @@ describe("person sharing controls", () => {
 
     it("uses singular recipient counts for one colleague", async () => {
         shares = [share("accepted")];
-        header();
-        expect(await screen.findByText("Shared with 1 person")).toBeTruthy();
+        header(true, false, false, true);
+        await waitFor(() =>
+            expect(accessLine()).toEqual(["Visible to", "Lena Fischer"]),
+        );
         fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
         expect(
             await screen.findByText("You and 1 person can open this link"),
         ).toBeTruthy();
     });
 
-    it("names accepted and pending recipients and exposes header metadata", async () => {
-        shares = [share("accepted"), share("pending", 1)];
-        header();
-        const marker = await screen.findByText("Shared with 2 people");
-        expect(marker.closest('[data-slot="item-metadata"]')).toBeTruthy();
+    it("names accepted and pending recipients on the access line and opens sharing from it", async () => {
+        shares = [share("pending"), share("accepted", 1)];
+        header(true, false, false, true);
+        await waitFor(() =>
+            expect(accessLine()).toEqual([
+                "Visible to",
+                "Priya Raman and Lena Fischer (waiting)",
+            ]),
+        );
+        const line = document.querySelector('[data-slot="item-access"]');
+        expect(line?.closest('[data-slot="item-metadata"]')).toBeNull();
+        expect(
+            document.querySelector('[data-slot="item-metadata"]')?.textContent,
+        ).not.toContain("Priya Raman");
         fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+        const popover = await screen.findByRole("dialog", {
+            name: "Link access",
+        });
         expect(
-            await screen.findByText("You and 2 people can open this link"),
+            within(popover).getByText("You and 2 people can open this link"),
         ).toBeTruthy();
-        expect(screen.getByText("Lena Fischer")).toBeTruthy();
+        expect(within(popover).getByText("Priya Raman")).toBeTruthy();
         expect(
-            screen.getByText("Priya Raman (Waiting for acceptance)"),
+            within(popover).getByText("Lena Fischer (Waiting for acceptance)"),
         ).toBeTruthy();
         expect(
-            screen.getByRole("button", { name: "Manage sharing" }),
+            within(popover).getByRole("button", { name: "Manage sharing" }),
+        ).toBeTruthy();
+        fireEvent.keyDown(popover, { key: "Escape" });
+        await waitFor(() =>
+            expect(
+                screen.queryByRole("dialog", { name: "Link access" }),
+            ).toBeNull(),
+        );
+        fireEvent.click(
+            screen.getByRole("button", {
+                name: "Priya Raman and Lena Fischer (waiting)",
+            }),
+        );
+        expect(
+            await screen.findByRole("dialog", { name: "Share recording" }),
         ).toBeTruthy();
     });
 
@@ -1377,12 +1443,18 @@ describe("person sharing controls", () => {
     it("hides owner controls and private folder context from a receiver", () => {
         const { container } = header(true, true);
         render(<ReceivedItemBanner recording={item} folders={[]} />);
-        expect(screen.getByText("Shared with you by Alex Morgan")).toBeTruthy();
+        expect(container.querySelector("header")?.textContent).not.toContain(
+            "Shared with you by",
+        );
+        expect(screen.queryByText(/Shared with you by/)).toBeNull();
         expect(
             screen.getByText(/Private recording from Alex Morgan/),
         ).toBeTruthy();
         expect(container.querySelector("header")?.className).toContain(
             "border-person-share",
+        );
+        expect(container.querySelector("header")?.className).not.toContain(
+            "border-restricted",
         );
         for (const name of [
             "Share",
@@ -1484,25 +1556,47 @@ describe("person sharing controls", () => {
             expect(screen.queryByRole("textbox")).toBeNull();
         }
     });
+    it("keeps link access neutral after a stale reload failure while the access line keeps the last answer", async () => {
+        shares = [share("accepted")];
+        header(true, false, false, true);
+        await waitFor(() =>
+            expect(
+                screen.getByRole("button", { name: "Share" }).className,
+            ).toContain("text-person-share"),
+        );
+        requests.mockResolvedValue(Response.json({}, { status: 429 }));
+        fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+        const popover = await screen.findByRole("dialog", {
+            name: "Link access",
+        });
+        await waitFor(() => expect(shareLoads()).toBe(2));
+        await act(async () => {});
+        expect(
+            within(popover).getByText(
+                "This is a private link. Access depends on the item’s sharing settings.",
+            ),
+        ).toBeTruthy();
+        expect(within(popover).queryByText(/You and/)).toBeNull();
+        expect(within(popover).queryByText("Lena Fischer")).toBeNull();
+        expect(
+            document.querySelector('[data-slot="item-access"]')?.textContent,
+        ).toContain("Lena Fischer");
+        fireEvent.click(
+            within(popover).getByRole("button", { name: "Copy link" }),
+        );
+        await waitFor(() =>
+            expect(navigator.clipboard.writeText).toHaveBeenCalledOnce(),
+        );
+    });
     it.each([
         "http",
         "network",
-        "stale",
     ])("keeps link access neutral after a %s load failure", async (failure) => {
-        if (failure === "stale") {
-            shares = [share("accepted")];
-            header();
-            await screen.findByText("Shared with 1 person");
-        } else {
-            requests.mockImplementation(async () => {
-                if (failure === "network")
-                    throw new TypeError("Network failure");
-                return Response.json({}, { status: 429 });
-            });
-            header();
-        }
-        if (failure === "stale")
-            requests.mockResolvedValue(Response.json({}, { status: 429 }));
+        requests.mockImplementation(async () => {
+            if (failure === "network") throw new TypeError("Network failure");
+            return Response.json({}, { status: 429 });
+        });
+        header();
         fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
         expect(
             await screen.findByRole("dialog", { name: "Link access" }),
@@ -1621,7 +1715,11 @@ describe.each([
             "border-person-share",
         );
         if (role === "author") {
-            await screen.findByText("Shared with 1 person");
+            await waitFor(() =>
+                expect(
+                    screen.getByRole("button", { name: "Share" }).className,
+                ).toContain("text-person-share"),
+            );
             fireEvent.click(screen.getByRole("button", { name: "Share" }));
             expect(
                 await screen.findByRole("dialog", { name: "Share agenda" }),

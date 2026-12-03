@@ -9,9 +9,9 @@ On a self-hosted instance showing the Organization, you can share a private reco
 
 Open your item and choose **Share**, or **Share…** from its row menu. Search by name or email and choose **Add**. The dialog lists each recipient as **Waiting for acceptance**, **Accepted**, **Declined** or **Removed**. Everyone must accept their invitation. Waiting invitations do not expire.
 
-You can cancel a waiting invitation, remove an accepted receiver, or invite again after a decline or removal. The plum **Shared with N people** marker opens this list. Sharing keeps the item private to you and its accepted receivers; curators and other Organization members gain no access.
+You can cancel a waiting invitation, remove an accepted receiver, or invite again after a decline or removal. The plum names on the **Visible to** line under the item's folder chips open this list. Sharing keeps the item private to you and its accepted receivers; curators and other Organization members gain no access.
 
-The link button explains who can open a private link before copying it. A waiting recipient must first accept. If you later share the item into the Organization, person shares and recipients' filing stay in place. The Organization library then uses your usual member or curator permissions; the received copy and your filing remain in your private tree. After withdrawal from the Organization, receiver permissions apply again. Open the recipient count or **Manage sharing** to review existing shares, including declined and removed invitations.
+The link button explains who can open a private link before copying it. A waiting recipient must first accept. If you later share the item into the Organization, person shares and recipients' filing stay in place. The Organization library then uses your usual member or curator permissions; the received copy and your filing remain in your private tree. After withdrawal from the Organization, receiver permissions apply again. Open the names on the **Visible to** line or **Manage sharing** to review existing shares, including declined and removed invitations.
 
 ## Accept and file
 

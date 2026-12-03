@@ -3,20 +3,22 @@
 import { Loader2 } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { ItemFolderChipBody } from "@/components/items/item-folder-chip-body";
+import type { FolderMarkKind } from "@/components/sharing/shared-folder-icon";
 
 /** Shared folder chip and optional unfiling action for item headers. */
 export function ItemFolderChip({
     name,
-    organization,
-    restricted,
+    mark,
+    title,
     onSelect,
     onRemove,
     disabled = false,
     pending = false,
 }: {
     name: string;
-    organization: boolean;
-    restricted?: boolean;
+    mark: FolderMarkKind;
+    /** The folder's full path, shown on hover. */
+    title?: string;
     onSelect: () => void;
     onRemove?: () => void;
     disabled?: boolean;
@@ -26,8 +28,8 @@ export function ItemFolderChip({
     return (
         <ItemFolderChipBody
             name={name}
-            organization={organization}
-            restricted={restricted}
+            mark={mark}
+            title={title}
             onSelect={onSelect}
             onRemove={onRemove}
             disabled={disabled || pending}

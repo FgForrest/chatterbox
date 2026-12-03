@@ -3,9 +3,9 @@
 import { useExtracted } from "next-intl";
 import { useState } from "react";
 import { toast } from "sonner";
+import type { ItemReaders } from "@/components/sharing/item-access";
 import { useRestrictedFolderRequest } from "@/components/sharing/restricted-folder-api";
 import { useRestrictedFolders } from "@/components/sharing/restricted-folder-context";
-import type { ItemReaders } from "@/components/sharing/restricted-item-audience";
 import { Button } from "@/components/ui/button";
 import type { FolderOrganization, RecordingFolder } from "@/types/folder";
 

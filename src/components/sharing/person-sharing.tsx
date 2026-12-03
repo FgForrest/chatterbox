@@ -35,6 +35,10 @@ import {
     changeFolderShareRequest,
     ReceivedFolderDialog,
 } from "@/components/sharing/folder-sharing";
+import {
+    itemSharePeople,
+    useItemSharing,
+} from "@/components/sharing/item-sharing-store";
 import { ReceivedItemDialog } from "@/components/sharing/received-item-dialog";
 import {
     FolderRequestError,
@@ -205,15 +209,12 @@ export function PersonShareDialog({
             open && current?.endpoint === endpoint ? current : undefined,
         );
     }, [open, endpoint]);
+    // Depend on the string, not the translator: uncompiled, it is new on every render and reloads forever.
+    const loadFailed = i18n("Could not load sharing");
     const load = useCallback(async () => {
         const response = await fetch(endpoint);
         if (!response.ok)
-            throw new Error(
-                await getApiErrorMessage(
-                    response,
-                    i18n("Could not load sharing"),
-                ),
-            );
+            throw new Error(await getApiErrorMessage(response, loadFailed));
         const data = (await response.json()) as {
             shares: Share[];
             hasSubfolders?: boolean;
@@ -225,7 +226,7 @@ export function PersonShareDialog({
         setShares(data.shares);
         setFolderAudience(data.folderAudience ?? []);
         onChanged?.(data.shares, data.folderAudience ?? []);
-    }, [endpoint, i18n, onChanged]);
+    }, [endpoint, loadFailed, onChanged]);
     useEffect(() => {
         if (!open) return;
         const reload = () => {
@@ -676,7 +677,6 @@ export function OwnerSharingActions({
     children,
     open,
     onOpenChange,
-    onCountChange,
     absorbed = false,
 }: {
     itemId: string;
@@ -688,75 +688,20 @@ export function OwnerSharingActions({
     children?: ReactNode;
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    onCountChange: (count: number) => void;
 }) {
     const i18n = useExtracted();
     const dialogOpen = open;
     const setDialogOpen = onOpenChange;
     const [popoverOpen, setPopoverOpen] = useState(false);
-    const [shares, setShares] = useState<Share[] | null>(null);
-    const [folderAudience, setFolderAudience] = useState<FolderAudience>([]);
+    const { sharing, current, reload, replace } = useItemSharing(itemId, true);
+    const trusted = current ? sharing : null;
+    const shares = trusted?.shares ?? null;
     const sharingChanged = useCallback(
-        (shares: Share[], audience: FolderAudience) => {
-            setShares(shares);
-            setFolderAudience(audience);
-        },
-        [],
+        (shares: Share[], folderAudience: FolderAudience) =>
+            replace({ shares, folderAudience }),
+        [replace],
     );
-    const load = useCallback(async () => {
-        setShares(null);
-        setFolderAudience([]);
-        try {
-            const response = await fetch(
-                `/api/items/${encodeURIComponent(itemId)}/shares`,
-            );
-            if (!response.ok) return;
-            const data = (await response.json()) as {
-                shares: Share[];
-                folderAudience?: FolderAudience;
-            };
-            sharingChanged(data.shares, data.folderAudience ?? []);
-        } catch {
-            setShares(null);
-        }
-    }, [itemId, sharingChanged]);
-    useEffect(() => {
-        void load();
-    }, [load]);
-    const active = (shares ?? []).filter(
-        (share) => share.state === "pending" || share.state === "accepted",
-    );
-    const people = [
-        ...new Set(
-            [...active, ...folderAudience].map(
-                (person) => person.receiverUserId,
-            ),
-        ),
-    ].map((id) => {
-        const direct = active.find((person) => person.receiverUserId === id);
-        const paths = folderAudience.filter(
-            (person) => person.receiverUserId === id,
-        );
-        const person = direct ?? paths[0];
-        return {
-            ...person,
-            receiverUserId: id,
-            paths,
-            pending:
-                direct?.state !== "accepted" &&
-                !paths.some((path) => path.state === "accepted"),
-        };
-    });
-    useEffect(() => {
-        if (shares !== null) onCountChange(people.length);
-    }, [shares, people.length, onCountChange]);
-    useEffect(
-        () =>
-            subscribeEvents((event) => {
-                if (event.type === "share") void load();
-            }),
-        [load],
-    );
+    const people = itemSharePeople(trusted);
     return (
         <>
             {(!shared || (shares !== null && shares.length > 0)) && (
@@ -796,7 +741,7 @@ export function OwnerSharingActions({
                                 variant="ghost"
                                 size="icon-sm"
                                 aria-label={i18n("Copy link")}
-                                onClick={() => void load()}
+                                onClick={reload}
                             >
                                 <Link className="size-4" />
                             </Button>

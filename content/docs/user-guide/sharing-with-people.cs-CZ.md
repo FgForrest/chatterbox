@@ -9,9 +9,9 @@ Na vlastní instanci se zobrazenou Organizací můžete soukromou nahrávku nebo
 
 Otevřete vlastní položku a zvolte **Sdílet**, případně **Sdílet…** v nabídce řádku. Hledejte podle jména nebo e-mailu a zvolte **Přidat**. Dialog uvádí u každého příjemce stav **Čeká na přijetí**, **Přijato**, **Odmítnuto** nebo **Odebráno**. Pozvánku musí každý přijmout. Čekající pozvánky nevyprší.
 
-Čekající pozvánku můžete zrušit, přijatého příjemce odebrat a po odmítnutí nebo odebrání pozvat znovu. Švestkově zbarvené **Sdíleno s N lidmi** otevírá tento seznam. Položka zůstává soukromá pro vás a přijaté příjemce; ostatní členové ani kurátoři Organizace přístup nezískají.
+Čekající pozvánku můžete zrušit, přijatého příjemce odebrat a po odmítnutí nebo odebrání pozvat znovu. Švestkově zbarvená jména v řádku **Vidí** pod štítky složek položky otevírají tento seznam. Položka zůstává soukromá pro vás a přijaté příjemce; ostatní členové ani kurátoři Organizace přístup nezískají.
 
-Tlačítko odkazu před kopírováním vysvětlí, kdo soukromý odkaz otevře. Čekající příjemce musí nejdřív přijmout pozvánku. Pokud položku později nasdílíte Organizaci, osobní sdílení i zařazení příjemců zůstanou zachována. V knihovně Organizace pak platí vaše běžná oprávnění člena nebo kurátora; v soukromém stromu zůstává přijatá položka s vaším zařazením. Po odebrání z Organizace opět platí oprávnění příjemce. Počet příjemců nebo **Upravit sdílení** otevře existující sdílení včetně odmítnutých a odebraných pozvánek.
+Tlačítko odkazu před kopírováním vysvětlí, kdo soukromý odkaz otevře. Čekající příjemce musí nejdřív přijmout pozvánku. Pokud položku později nasdílíte Organizaci, osobní sdílení i zařazení příjemců zůstanou zachována. V knihovně Organizace pak platí vaše běžná oprávnění člena nebo kurátora; v soukromém stromu zůstává přijatá položka s vaším zařazením. Po odebrání z Organizace opět platí oprávnění příjemce. Jména v řádku **Vidí** nebo **Upravit sdílení** otevřou existující sdílení včetně odmítnutých a odebraných pozvánek.
 
 ## Přijetí a zařazení
 

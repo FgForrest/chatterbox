@@ -1,14 +1,60 @@
 "use client";
 
-import { Folder, FolderLock, Users, X } from "lucide-react";
+import {
+    Folder,
+    FolderInput,
+    FolderLock,
+    FolderOutput,
+    Users,
+    X,
+} from "lucide-react";
 import type { AriaAttributes, ReactNode, RefObject } from "react";
+import type { FolderMarkKind } from "@/components/sharing/shared-folder-icon";
 import { cn } from "@/lib/utils";
+
+const CHIP_ICON = {
+    private: Folder,
+    shared: FolderOutput,
+    received: FolderInput,
+    // Without a tree around the chip, a folder icon would tell it from a private one by colour alone.
+    organization: Users,
+    restricted: FolderLock,
+} as const;
+
+const PERSON_SHARE_TONE = {
+    chip: "border-person-share/20 bg-person-share/5",
+    select: "hover:bg-person-share/10",
+    icon: "text-person-share",
+    divider: "border-person-share/15",
+} as const;
+
+const CHIP_TONE = {
+    private: {
+        chip: "border-primary/20 bg-primary/5",
+        select: "hover:bg-primary/10",
+        icon: "text-primary",
+        divider: "border-primary/15",
+    },
+    shared: PERSON_SHARE_TONE,
+    received: PERSON_SHARE_TONE,
+    organization: {
+        chip: "border-organization/20 bg-organization/5",
+        select: "hover:bg-organization/10",
+        icon: "text-organization",
+        divider: "border-organization/15",
+    },
+    restricted: {
+        chip: "border-restricted/20 bg-restricted/5",
+        select: "hover:bg-restricted/10",
+        icon: "text-restricted",
+        divider: "border-restricted/15",
+    },
+} as const;
 
 /** Shared folder chip and optional unfiling action for item headers. */
 export function ItemFolderChipBody({
     name,
-    organization,
-    restricted = false,
+    mark,
     onSelect,
     onRemove,
     disabled = false,
@@ -20,8 +66,7 @@ export function ItemFolderChipBody({
     ...ariaProps
 }: {
     name: string;
-    organization: boolean;
-    restricted?: boolean;
+    mark: FolderMarkKind;
     onSelect: () => void;
     onRemove?: () => void;
     disabled?: boolean;
@@ -34,16 +79,14 @@ export function ItemFolderChipBody({
     AriaAttributes,
     "aria-label" | "aria-expanded" | "aria-controls" | "aria-haspopup"
 >) {
+    const Icon = CHIP_ICON[mark];
+    const tone = CHIP_TONE[mark];
     return (
         <span
             className={cn(
                 "inline-flex h-7 items-center overflow-hidden rounded-full border text-xs",
                 saving && "opacity-60",
-                restricted
-                    ? "border-restricted/20 bg-restricted/5"
-                    : organization
-                      ? "border-organization/20 bg-organization/5"
-                      : "border-primary/20 bg-primary/5",
+                tone.chip,
             )}
         >
             <button
@@ -55,20 +98,10 @@ export function ItemFolderChipBody({
                 onClick={onSelect}
                 className={cn(
                     "inline-flex h-full items-center gap-1.5 px-2.5 text-foreground",
-                    restricted
-                        ? "hover:bg-restricted/10"
-                        : organization
-                          ? "hover:bg-organization/10"
-                          : "hover:bg-primary/10",
+                    tone.select,
                 )}
             >
-                {restricted ? (
-                    <FolderLock className="size-3.5 text-restricted" />
-                ) : organization ? (
-                    <Users className="size-3.5 text-organization" />
-                ) : (
-                    <Folder className="size-3.5 text-primary" />
-                )}
+                <Icon className={cn("size-3.5", tone.icon)} />
                 {name}
             </button>
             {saving}
@@ -79,11 +112,7 @@ export function ItemFolderChipBody({
                     disabled={disabled}
                     className={cn(
                         "inline-flex h-full items-center border-l px-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
-                        restricted
-                            ? "border-restricted/15"
-                            : organization
-                              ? "border-organization/15"
-                              : "border-primary/15",
+                        tone.divider,
                     )}
                     aria-label={removeLabel}
                 >
