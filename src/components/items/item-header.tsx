@@ -1,12 +1,17 @@
 "use client";
 
-import { BookOpen, FolderInput, FolderOutput, Link, Users } from "lucide-react";
+import { BookOpen, Link } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { toast } from "sonner";
 import { MetadataSeparator } from "@/components/items/metadata-separator";
 import { AiCostSummary } from "@/components/recordings/ai-cost-summary";
 import { RecordingTitle } from "@/components/recordings/recording-title";
+import {
+    ItemAccessProvider,
+    useItemAccessContext,
+} from "@/components/sharing/item-access";
+import { useItemSharingDialogRequests } from "@/components/sharing/item-sharing-store";
 import {
     OwnerSharingActions,
     usePersonSharing,
@@ -64,8 +69,11 @@ export function ItemHeader({
     const organization = view === "org";
     const personSharing = usePersonSharing();
     const received = view === "received" || receivedProp;
-    const [shareCount, setShareCount] = useState(0);
+    const restrictedPlacement =
+        useItemAccessContext()?.restrictedPlacement === true;
     const [shareOpen, setShareOpen] = useState(false);
+    const openShare = useCallback(() => setShareOpen(true), []);
+    useItemSharingDialogRequests(itemId, openShare, personSharing && isOwn);
     const copiedMessage = () => {
         if (kind === "meeting" && !isOwn) return i18n("Link copied.");
         if (organization || shared)
@@ -100,7 +108,12 @@ export function ItemHeader({
                     "rounded-r-lg border-l-2 border-organization bg-organization/5 py-2 pr-2 pl-3",
                 received &&
                     kind !== "meeting" &&
-                    "rounded-r-lg border-l-2 border-person-share bg-person-share/5 py-2 pr-2 pl-3",
+                    "rounded-r-lg border-l-2 py-2 pr-2 pl-3",
+                received &&
+                    kind !== "meeting" &&
+                    (restrictedPlacement
+                        ? "border-restricted bg-restricted/5"
+                        : "border-person-share bg-person-share/5"),
             )}
         >
             <div className="min-w-0 flex-1">
@@ -134,22 +147,6 @@ export function ItemHeader({
                             <span>{part}</span>
                         </span>
                     ))}
-                    {personSharing && isOwn && shareCount > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => setShareOpen(true)}
-                            className="inline-flex items-center gap-1 text-person-share"
-                        >
-                            <MetadataSeparator />
-                            <FolderOutput className="size-4" />
-                            {i18n(
-                                "Shared with {count, plural, one {# person} other {# people}}",
-                                {
-                                    count: shareCount,
-                                },
-                            )}
-                        </button>
-                    )}
                     {kind !== "meeting" && !received && (
                         <AiCostSummary
                             key={`${itemId}:${view ?? "private"}`}
@@ -157,32 +154,16 @@ export function ItemHeader({
                             view={view}
                         />
                     )}
-                    {received && (
-                        <span className="inline-flex items-center gap-2 text-person-share">
-                            <FolderInput className="size-4" />
-                            {i18n("Shared with you by {owner}", {
-                                owner: ownerName ?? i18n("a colleague"),
-                            })}
-                        </span>
-                    )}
-                    {organization && (
-                        <span className="inline-flex items-center gap-2 text-organization">
-                            <MetadataSeparator />
-                            <Users
-                                className="size-4"
-                                aria-label={i18n("Organization")}
-                            />
-                            {!isOwn && (
-                                <span>
-                                    {i18n("Shared by {owner}", {
-                                        owner: ownerName ?? i18n("a colleague"),
-                                    })}
-                                </span>
-                            )}
-                        </span>
-                    )}
                 </div>
-                {folders && <div className="mt-3">{folders}</div>}
+                {folders && (
+                    <div className="mt-3">
+                        <ItemAccessProvider
+                            value={{ view, ownerName, isOwner: isOwn }}
+                        >
+                            {folders}
+                        </ItemAccessProvider>
+                    </div>
+                )}
                 {retentionNotes.map((note) => (
                     <p
                         key={note}
@@ -238,7 +219,6 @@ export function ItemHeader({
                         shared={shared || organization}
                         open={shareOpen}
                         onOpenChange={setShareOpen}
-                        onCountChange={setShareCount}
                     >
                         <ActionTooltip label={i18n("Copy link")}>
                             <Button

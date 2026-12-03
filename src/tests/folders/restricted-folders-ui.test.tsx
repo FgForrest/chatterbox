@@ -130,6 +130,12 @@ afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
 });
+function accessLine(container: HTMLElement) {
+    return [
+        ...(container.querySelector('[data-slot="item-access"]')
+            ?.firstElementChild?.children ?? []),
+    ].map((part) => part.textContent);
+}
 
 it.each([
     false,
@@ -769,10 +775,17 @@ it("a restricted item header shows the path and only the authorized reader proje
             onRemove={vi.fn()}
         />,
     );
-    expect(screen.getByText("Organization / Acme pilot")).toBeTruthy();
+    expect(
+        screen
+            .getByRole("button", { name: "Acme pilot" })
+            .getAttribute("title"),
+    ).toBe("Organization / Acme pilot");
     expect(container.querySelector('[class~="bg-restricted/5"]')).toBeTruthy();
-    expect(await screen.findByText("Visible to")).toBeTruthy();
-    expect(screen.getByText("and curators")).toBeTruthy();
+    await screen.findByText("Robin Fields");
+    expect(accessLine(container)).toEqual([
+        "Visible to",
+        "Robin Fields and curators",
+    ]);
     expect(screen.getByText(/Speaker names are the owner's/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
         "/api/items/item/readers",
@@ -838,19 +851,26 @@ it("lets an owner outside the audience open the locked node and remove their pla
         container.querySelector(".lucide-folder-lock.text-restricted"),
     ).toBeTruthy();
     expect(
-        await screen.findByText(
-            "Visible to the folder's audience and curators",
-        ),
+        await screen.findByText("the folder's audience and curators"),
     ).toBeTruthy();
+    expect(accessLine(container)).toEqual([
+        "Visible to",
+        "the folder's audience and curators",
+    ]);
+    expect(
+        container.querySelector('[data-slot="item-access"] button'),
+    ).toBeNull();
+    expect(screen.queryByText("Lada Cloudfern")).toBeNull();
     expect(screen.queryByRole("img")).toBeNull();
-    fireEvent.click(
-        screen.getByRole("button", { name: "Organization / Acme pilot" }),
-    );
+    expect(
+        screen.queryByText(/The Organization Almanac does not learn/),
+    ).toBeNull();
+    const chip = screen.getByRole("button", { name: "Acme pilot" });
+    expect(chip.getAttribute("title")).toBe("Organization / Acme pilot");
+    fireEvent.click(chip);
     expect(select).toHaveBeenCalledWith(inaccessible);
     fireEvent.click(
-        screen.getByRole("button", {
-            name: "Remove from Organization / Acme pilot",
-        }),
+        screen.getByRole("button", { name: "Remove from Acme pilot" }),
     );
     expect(remove).toHaveBeenCalledWith("item", "locked");
     expect(screen.queryByRole("dialog")).toBeNull();

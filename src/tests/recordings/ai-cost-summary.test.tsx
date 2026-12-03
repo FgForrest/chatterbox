@@ -480,10 +480,7 @@ describe("header metadata spend", () => {
             "[&>span:first-child>[data-slot=metadata-separator]]:hidden",
         );
         const items = Array.from(row.children);
-        const expectedItems =
-            metadata.length +
-            Number(state === "loaded") +
-            Number(view === "org");
+        const expectedItems = metadata.length + Number(state === "loaded");
         expect(items).toHaveLength(expectedItems);
         const visibleSeparators = row.querySelectorAll(
             ':scope > span:not(:first-child) > [data-slot="metadata-separator"]',
@@ -506,10 +503,8 @@ describe("header metadata spend", () => {
             expect(
                 screen.queryByRole("button", { name: /Estimated AI spend/ }),
             ).toBeNull();
-        if (view === "org")
-            expect(
-                items.at(-1)?.contains(screen.getByLabelText("Organization")),
-            ).toBe(true);
+        expect(screen.queryByLabelText("Organization")).toBeNull();
+        expect(row.textContent).not.toContain("Shared by");
     });
 
     it("remounts the summary when switching item or view", async () => {

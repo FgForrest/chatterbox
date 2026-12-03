@@ -4,6 +4,11 @@ import { createRoot } from "react-dom/client";
 import { ItemFolderChipBody } from "../../../src/components/items/item-folder-chip-body";
 import { FolderCombobox } from "../../../src/components/recordings/folder-combobox";
 
+function chipMark(folder, scope) {
+    if (folder?.restricted === true) return "restricted";
+    return scope === "org" ? "organization" : "private";
+}
+
 /** Mount the application's folder chooser with extension-owned storage and labels. */
 export function createFolderField({
     container,
@@ -131,8 +136,12 @@ export function createFolderField({
                         <ItemFolderChipBody
                             name={name}
                             title={fullPath}
-                            organization={current.folderScope === "org"}
-                            restricted={entries.find((entry) => entry.folder.id === selected)?.folder.restricted === true}
+                            mark={chipMark(
+                                entries.find(
+                                    (entry) => entry.folder.id === selected,
+                                )?.folder,
+                                current.folderScope,
+                            )}
                             removeLabel={t("folderRemove", name)}
                             selectRef={selectRef}
                             selectDisabled={options.readOnly === true}

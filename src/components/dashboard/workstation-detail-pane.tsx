@@ -26,6 +26,10 @@ import { EraseRecordingMenu } from "@/components/recordings/erase-recording-menu
 import { RecordingCutProvider } from "@/components/recordings/recording-cut";
 import { RecordingFolderTags } from "@/components/recordings/recording-folder-tags";
 import { TrimProposalCard } from "@/components/recordings/trim-proposal-card";
+import {
+    hasRestrictedPlacement,
+    ItemAccessProvider,
+} from "@/components/sharing/item-access";
 import { ReceivedItemBanner } from "@/components/sharing/person-sharing";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -309,7 +313,18 @@ function WorkstationDetailContent({
                         {backLabel ?? i18n("Recent")}
                     </Button>
                     {currentRecording ? (
-                        <>
+                        <ItemAccessProvider
+                            value={{
+                                view: currentRecording.view,
+                                ownerName: currentRecording.ownerName,
+                                isOwner: currentRecording.isOwn !== false,
+                                restrictedPlacement: hasRestrictedPlacement(
+                                    currentRecording.id,
+                                    folders,
+                                    folderAssignments,
+                                ),
+                            }}
+                        >
                             <RecordingPlayerHeader
                                 recording={currentRecording}
                                 onRenamed={onRenamed}
@@ -544,7 +559,7 @@ function WorkstationDetailContent({
                                     )}
                                 </RecordingAgenda>
                             </div>
-                        </>
+                        </ItemAccessProvider>
                     ) : (
                         <Card>
                             <CardContent className="py-16 text-center">
