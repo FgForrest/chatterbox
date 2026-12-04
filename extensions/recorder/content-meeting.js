@@ -71,7 +71,8 @@
         .level { display:flex; align-items:center; gap:2px; }
         .level svg { width:12px; height:12px; flex:none; }
         .level-bars { display:flex; align-items:flex-end; gap:2px; height:14px; }
-        .level-fill { width:2.5px; height:2px; border-radius:1px; background:var(--meeting); }
+        /* Whole-pixel bars without rounded corners: a 2.5px width or a radius blurs them at 100% and fractional zoom. */
+        .level-fill { width:2px; height:2px; background:var(--meeting); }
         @media(prefers-reduced-motion:no-preference) { .level-fill { transition:height 100ms linear; } }
         .pill > .error:empty { display:none; }
         .pill.has-connection-notice { flex-wrap:wrap; }
