@@ -3902,7 +3902,7 @@ async function handleRecordingStopped(message, owner) {
 async function recordCaptureStopped(message, owner) {
     const state = await getState();
     if (!sameCapture(state, owner) || state.stopped) return;
-    if (state.captureMode === "tab") void noteTabCaptureStopped(state.tabId).catch(() => {});
+    void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     const meta = await markStopped(captureId, {
         stoppedAt: message.stoppedAt,
@@ -3966,7 +3966,7 @@ async function cleanEmptyCapture(state) {
 async function sealMissingHost(owner, reason = "browser-closed", { report = true } = {}) {
     const state = await getState();
     if (!sameCapture(state, owner) || !isLiveCapture(state)) return;
-    if (state.captureMode === "tab") void noteTabCaptureStopped(state.tabId).catch(() => {});
+    void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
     const previous = await readLocalMeta(captureId);

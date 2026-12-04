@@ -141,3 +141,51 @@ it("notes when a tab's capture stops and forgets the tab when it closes", async 
     expect(h.session).not.toHaveProperty("capture-stopped:7");
     expect(h.session).not.toHaveProperty("capture-invoked:7");
 });
+
+it("notes when a picker capture started from the meeting tab stops", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    refuse(NOT_INVOKED);
+    expect(
+        await message(
+            {
+                type: "start-recording",
+                payload: {
+                    tabId: 7,
+                    noticeAcknowledgedAt: "2026-10-20T12:30:00Z",
+                },
+            },
+            panel,
+        ),
+    ).toMatchObject({ ok: true, pending: true });
+    const { pickerRequestId } = h.session.recordingState;
+    const picker = {
+        ...extension,
+        url: `chrome-extension://test/picker/picker.html?requestId=${pickerRequestId}`,
+        tab: { windowId: 77 },
+    };
+    expect(
+        await message(
+            { type: "desktop-capture-ready", requestId: pickerRequestId },
+            picker,
+        ),
+    ).toMatchObject({ ok: true });
+    const { captureId, captureMode, tabId } = h.session.recordingState;
+    expect({ captureMode, tabId }).toEqual({
+        captureMode: "desktop",
+        tabId: 7,
+    });
+
+    h.listeners.message(
+        {
+            type: "recording-stopped",
+            captureId,
+            stoppedAt: "2026-10-20T12:40:00Z",
+            chunkCount: 1,
+        },
+        picker,
+        () => {},
+    );
+    await vi.waitFor(() =>
+        expect(h.session["capture-stopped:7"]).toEqual(expect.any(Number)),
+    );
+});
