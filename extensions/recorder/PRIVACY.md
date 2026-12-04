@@ -1,6 +1,6 @@
 # Chatterbox Meeting Recorder privacy policy
 
-Last updated: 28 November 2026 (version 0.10.0)
+Last updated: 4 December 2026 (version 0.10.1)
 
 This policy describes the **Chatterbox Meeting Recorder browser extension**. It does not replace the privacy policy for a Chatterbox server or another service you choose to use.
 
@@ -103,13 +103,13 @@ On a supporting self-hosted Chatterbox server with an Organization, while you
 record a supported meeting tab, the extension tells your paired server about
 the live capture and its room every 20 seconds. It sends the room identifier
 derived from the tab address. The server stores it as a one-way keyed hash.
-When another Organization member has the same meeting address open and opens
-the extension popup or panel, their extension sends the room identifier to look
-up who is recording. While the capture is live, this notice shares only your
-display name. The extension counts the lookup time against the shortest lease
-lifetime reported by the server and caps the cache at 30 seconds. If
-updates stop, the lease expires within one minute of the last update. Captures started through Chrome's source picker
-do not share room presence.
+When another Organization member opens the extension popup or side panel with
+that meeting tab active, their extension sends the room identifier to look up
+who is recording, including while they record. While the capture is live, this
+notice shares only your display name. The extension counts the lookup time
+against the shortest lease lifetime reported by the server and caps the cache
+at 30 seconds. If updates stop, the lease expires within one minute of the last
+update. Captures started through Chrome's source picker do not share room presence.
 
 ## Calendar meetings and live collaboration
 

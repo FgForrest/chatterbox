@@ -30,16 +30,16 @@ export function roomPairingChanged(changes) {
 }
 
 /** Cache one room result per active tab and fence it against navigation and pairing changes. */
-export function createRoomRecorderLookup({ authFor, isIdle }) {
+export function createRoomRecorderLookup({ authFor }) {
     const tabs = new Map();
     let generation = 0;
     let backoff;
 
     async function current(entry) {
-        const [settings, tab, idle] = await Promise.all([
-            getSettings(), chrome.tabs.get(entry.tabId).catch(() => null), isIdle(),
+        const [settings, tab] = await Promise.all([
+            getSettings(), chrome.tabs.get(entry.tabId).catch(() => null),
         ]);
-        return tabs.get(entry.tabId) === entry && idle && supportsRoomRecorders(settings) &&
+        return tabs.get(entry.tabId) === entry && supportsRoomRecorders(settings) &&
             sameRoomPairing(entry, settings) && tab?.active === true && meetingRoom(tab.url) === entry.room;
     }
 
@@ -80,11 +80,11 @@ export function createRoomRecorderLookup({ authFor, isIdle }) {
     return {
         async get(tabId) {
             const requested = generation;
-            const [settings, tab, idle] = await Promise.all([
-                getSettings(), chrome.tabs.get(tabId).catch(() => null), isIdle(),
+            const [settings, tab] = await Promise.all([
+                getSettings(), chrome.tabs.get(tabId).catch(() => null),
             ]);
             const room = meetingRoom(tab?.url);
-            if (requested !== generation || !idle || !room || tab?.active !== true ||
+            if (requested !== generation || !room || tab?.active !== true ||
                 !supportsRoomRecorders(settings)) return {};
             const pairing = {
                 serverUrl: settings.serverUrl, connectionId: settings.connectionId,

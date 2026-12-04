@@ -1,14 +1,14 @@
 ---
 title: Recorder agendas and live recorder names share a meeting room identity
 date: 2026-11-28
-updated: 2026-11-28 22:20
-status: accepted
+updated: 2026-12-04 15:09
+status: superseded
 kind: feature
 issues: [462]
 prs: [464]
 areas: [extensions/recorder, src/lib/meetings/room-key.ts, src/lib/integrations/google/calendar-room.ts, src/db/queries/recorder-rooms.ts, src/db/queries/recording-session-leases.ts, src/app/api/v1/recorder]
 supersedes: [2026-11-08-recorder-live-agendas, 2026-11-11-recorder-panel-recording-block]
-superseded-by: []
+superseded-by: [2026-12-04-recorder-names-while-recording]
 relates: []
 ---
 
@@ -18,6 +18,10 @@ On a self-hosted server with an Organization, the recorder popup and side panel 
 of colleagues currently recording the meeting tab. The notice appears in the idle recording controls.
 Agenda discovery uses the same room identity on Meet, Zoom, Teams, Webex, Slack huddles,
 Whereby and Jitsi. A room-bound agenda can follow the meeting tab without a Calendar event.
+
+**Superseded in part.** The notice now appears in every recording state, as described in
+[Recorder names while recording](2026-12-04-recorder-names-while-recording.md).
+The room identity, audience, and other rules in this record still apply.
 
 ## Why
 

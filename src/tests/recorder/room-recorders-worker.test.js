@@ -156,13 +156,40 @@ describe("room recorder lookups", () => {
         expect(h.lookupRoomRecorders).toHaveBeenCalledTimes(3);
     });
 
+    it("looks up the active meeting even when a recording is running", async () => {
+        live();
+        const answer = await lookup();
+        expect(answer).toEqual({ names, expiresAt: monotonicNow() + 30_000 });
+        expect(await lookup()).toEqual(answer);
+        expect(h.lookupRoomRecorders).toHaveBeenCalledExactlyOnceWith(
+            expect.anything(),
+            "meet:abc-defg-hij",
+        );
+
+        h.tabs.get(tabId).active = false;
+        const otherTab = 8;
+        h.tabs.set(otherTab, {
+            ...h.tabs.get(tabId),
+            id: otherTab,
+            active: true,
+            url: "https://zoom.us/j/123456789",
+        });
+        expect(await lookup()).toEqual({});
+        expect(h.lookupRoomRecorders).toHaveBeenCalledOnce();
+        expect(await lookup(otherTab)).toMatchObject({ names });
+        expect(h.lookupRoomRecorders).toHaveBeenLastCalledWith(
+            expect.anything(),
+            "zoom:123456789",
+        );
+    });
+
     it.each([
         "navigation",
         "different room",
         "inactive tab",
         "pairing",
-        "recording",
-    ])("drops a pending answer after %s", async (change) => {
+    ])("drops a pending answer after %s while recording", async (change) => {
+        live();
         const pending = Promise.withResolvers();
         h.lookupRoomRecorders.mockReturnValueOnce(pending.promise);
         const old = lookup();
@@ -183,19 +210,19 @@ describe("room recorder lookups", () => {
                 "local",
             );
         }
-        if (change === "recording") live();
         pending.resolve({
             names: ["Previous colleague"],
             freshForMs: 60_000,
         });
         expect(await old).toEqual({});
-        if (change !== "inactive tab" && change !== "recording") {
+        if (change !== "inactive tab") {
             expect(await lookup()).toMatchObject({ names });
             expect(h.lookupRoomRecorders).toHaveBeenCalledTimes(2);
         }
     });
 
     it("drops cached names on pairing changes even when the current room stays open", async () => {
+        live();
         expect(await lookup()).toMatchObject({ names });
         h.local.encryptedApiKey = { nonce: [2] };
         h.listeners.storage(
@@ -213,7 +240,8 @@ describe("room recorder lookups", () => {
         429,
         404,
         undefined,
-    ])("fails silently with a bounded retry after %s", async (status) => {
+    ])("fails silently with a bounded retry after %s while recording", async (status) => {
+        live();
         h.lookupRoomRecorders.mockRejectedValueOnce(
             Object.assign(new Error("Unavailable"), {
                 status,
