@@ -1,4 +1,4 @@
-import { agendaPanelKey } from "./agendas.js";
+import { agendaPanelKey, recordsTab } from "./agendas.js";
 import { meetCode } from "./meet-code.js";
 import { getSettings } from "./settings.js";
 
@@ -15,8 +15,7 @@ function changeMeetings(change) {
 
 async function clearJoinedMeetingNow(tabId) {
     const { recordingState } = await chrome.storage.session.get("recordingState");
-    const keepPanel = recordingState?.tabId === tabId && recordingState.agendaId &&
-        ["recording", "finalizing"].includes(recordingState.state);
+    const keepPanel = recordsTab(recordingState, tabId);
     await chrome.storage.session.remove([
         `${MEETING_TAB_PREFIX}${tabId}`,
         ...(!keepPanel ? [agendaPanelKey(tabId), `agenda-route:${tabId}`] : []),
