@@ -22,6 +22,7 @@ import {
     agendaRequest,
     canChooseRecordingAgenda,
     canMatchAgendaRoom,
+    holdsTabAgenda,
     clearAgendaReminders,
     clearAgendas,
     currentAgendas,
@@ -208,6 +209,11 @@ async function closeAgendaPanel(tabId) {
     }
 }
 
+function heldAgendaRoute(state, tab) {
+    const route = tab ? agendaTabs.get(tab.id) : null;
+    return route?.agendaIds?.length === 1 && !route.choose && holdsTabAgenda(state, tab.id, tab.url) ? route : null;
+}
+
 async function routeAgendaTab(tab, settings, state, matches) {
     await agendaRoutesLoaded;
     const target = agendaTabTarget(settings, tab.url);
@@ -227,6 +233,12 @@ async function routeAgendaTab(tab, settings, state, matches) {
     const roomState = matchesAgendaCache(room, settings, target) && (Date.now() - room.at < 60000 || await serverUnavailable(settings)) && (room.restricted || room.invitations?.length);
     return withPairingBinding(async () => {
         if (!await currentAgendaMatchSettings(settings)) return agendaTabs.has(tab.id);
+        const held = binding?.agendaId || recordingAgenda ? null : heldAgendaRoute(state, freshTab);
+        if (held) {
+            await chrome.storage.session.set({ [`agenda-route:${tab.id}`]: held });
+            await safe(chrome.action.setPopup({ tabId: tab.id, popup: "" }));
+            return true;
+        }
         if (id || rows.length || roomState) {
             const route = {
                 agendaIds: id ? [id] : rows.map((row) => row.id), choose: !id && !roomState,
@@ -2386,13 +2398,15 @@ async function resolvePanelAgenda(message, sender, meeting, opened) {
     const tabId = meeting ? panelTabId : message.matchTabId ?? panelTabId;
     const tab = tabId != null ? await chrome.tabs.get(tabId).catch(() => null) : null;
     const binding = await joinedMeeting(tab, settings);
-    const matches = binding?.agendaId || message.agendaId ? [] : tab ? await bannerAgendas(tab, settings, { strict: true }) : (await matchAgendaRoom(undefined, Date.now(), {}, undefined, settings)).data;
+    await agendaRoutesLoaded;
+    const held = message.choose || message.agendaId || binding?.agendaId || (state.tabId === tabId && state.agendaId) ? null : heldAgendaRoute(state, tab);
+    const matches = binding?.agendaId || message.agendaId || held ? [] : tab ? await bannerAgendas(tab, settings, { strict: true }) : (await matchAgendaRoom(undefined, Date.now(), {}, undefined, settings)).data;
     const id = message.choose ? null : message.agendaId || binding?.agendaId || (state.tabId === tabId ? state.agendaId : null) || (matches.length === 1 ? matches[0].id : null);
     const key = await opened;
     const agendaSource = id && binding?.agendaId === id ? "join" : id && state.tabId === tabId && state.agendaId === id ? "recording" : "automatic";
     await withPairingBinding(async () => {
         if (!await currentAgendaMatchSettings(settings)) throw new Error(t("agendaUnsupported"));
-        await chrome.storage.session.set({ [key]: {
+        await chrome.storage.session.set({ [key]: held ?? {
             agendaIds: id ? [id] : matches.map((row) => row.id), choose: !id, tabId,
             agendaSource, roomAutomatic: agendaSource === "automatic",
             ...(agendaSource === "join" ? { roomCode: binding.roomCode } : {}),

@@ -221,6 +221,11 @@ the server is updated.
   a read-only summary of the discussed points; tasks are hidden. Upload errors retain the existing
   retry controls. When a colleague records, a notice above the buttons names them and the complete
   recording block stays available.
+- **Meetings that run over (0.10.1).** While you record the meeting tab, its panel keeps the
+  agenda it shows until the recording is saved, also past the planned end and when the next
+  meeting in the same room starts matching. This holds whether the recording started directly or
+  through Chrome's picker. **Change agenda** still switches it, and leaving the room releases it.
+  Without a recording, a timed agenda leaves the panel at its planned end.
 - **Choose or change agenda.** The link in the **Agenda** section expands a framed list there,
   below the recording block. Rows show a radio circle, title and time, with **No agenda** at the
   bottom. The current choice says **Selected**, including **No agenda**. Clicking a row selects
@@ -238,7 +243,8 @@ or upload. **Join in Meet** opens the connected Google account without starting 
 tab belongs to its agenda even if Google redirects it to `/meet/<code>`. Joining from the popup
 or panel opens that tab's agenda panel; other tabs keep their own panels. Joining from a Calendar
 notification opens the meeting tab; click the toolbar icon to open its agenda. The agenda binding
-ends when the meeting ends, the tab closes or it leaves the room. Rooms opened from Calendar,
+ends when the meeting ends, the tab closes or it leaves the room; while you record the tab, its
+panel keeps the agenda past the meeting's end. Rooms opened from Calendar,
 mail or a typed URL still match by room code.
 
 **Notify me of meetings** in **Options** sends at most one notification per meeting, 0, 1, 2, 5 or

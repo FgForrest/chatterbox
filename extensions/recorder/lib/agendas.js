@@ -7,6 +7,7 @@ import { formatMeetingTime } from "./meeting-time.js";
 import { claimMeetingNotification } from "./meeting-notifications.js";
 import { meetCode } from "./meet-code.js";
 import { meetingRoom } from "./meeting-room.js";
+import { sameMeetingTarget } from "./meeting-target.js";
 
 export const AGENDA_ALARM_PREFIX = "agenda:";
 export const AGENDA_CACHE_KEY = "recorderAgendas";
@@ -486,6 +487,21 @@ export function canChooseRecordingAgenda(state) {
             ((state.state === "recording" && !state.stopped) ||
                 (state.state === "error" && state.stopped && !state.jobId && !state.serverCompleting)),
     );
+}
+
+/** Whether `state` records `tabId` or finalizes that recording. */
+export function recordsTab(state, tabId) {
+    return tabId != null && state?.tabId === tabId && ["recording", "finalizing"].includes(state.state);
+}
+
+/**
+ * Whether a recording of `tabId` holds the agenda shown for the tab past its Calendar end and later
+ * room matches, linked to the recording or not: the tab at `url` is still in the meeting the capture
+ * started in, and the user has not chosen No agenda for the recording.
+ */
+export function holdsTabAgenda(state, tabId, url) {
+    return recordsTab(state, tabId) && !(state.agendaExplicit === true && !state.agendaId) &&
+        (!state.meetingTarget || sameMeetingTarget(state.meetingTarget, url));
 }
 
 /** Apply first-edit selection without replacing an owned recording agenda. */

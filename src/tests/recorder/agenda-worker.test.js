@@ -988,6 +988,24 @@ describe("agenda worker integration", () => {
             tabId: 7,
         });
     });
+    it("reopens the agenda an unlinked recording shows from its pill after the match ends", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await start();
+        expect(h.session.recordingState.agendaId).toBeNull();
+        h.local.agendaBanner = true;
+        h.request.mockImplementation(async (_auth, path) =>
+            path.includes("/match?")
+                ? { json: async () => ({ data: [] }) }
+                : defaultRequest(_auth, path),
+        );
+        expect(await message({ type: "open-agenda" })).toEqual({ ok: true });
+        expect(h.session[agendaPanelKey(7)]).toMatchObject({
+            agendaIds: ["agenda-one"],
+            choose: false,
+            tabId: 7,
+        });
+    });
     it("updates agenda selection in session and durable recovery metadata during capture", async () => {
         h.local.serverDefaults.agendas = true;
         await start();
@@ -1295,6 +1313,93 @@ describe("0.9 agenda toolbar and session linking", () => {
         h.listeners.clicked(h.tabs.get(7));
         expect(chrome.sidePanel.open).toHaveBeenCalledWith({ tabId: 7 });
     });
+    it("keeps routing to the agenda an unlinked recording shows after its match ends, until the recording ends", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await start();
+        expect(h.session.recordingState.agendaId).toBeNull();
+        expect(h.session["agenda-route:7"].agendaIds).toEqual(["agenda-one"]);
+        h.session["agenda-match:7"].agendas = [];
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"].agendaIds).toEqual(["agenda-one"]);
+        h.listeners.clicked(h.tabs.get(7));
+        expect(chrome.sidePanel.open).toHaveBeenCalledWith({ tabId: 7 });
+        await settle();
+        expect(h.session[agendaPanelKey(7)].agendaIds).toEqual(["agenda-one"]);
+
+        h.session.recordingState = {
+            ...h.session.recordingState,
+            state: "idle",
+        };
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"]).toBeUndefined();
+    });
+    it("does not hold a route once the user chooses No agenda for the recording", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await start();
+        expect(
+            await message(
+                {
+                    type: "select-agenda",
+                    tabId: 7,
+                    agendaId: null,
+                    sessionId: "session-1",
+                },
+                {
+                    id: "test",
+                    url: "chrome-extension://test/agenda/agenda.html?tab=7",
+                },
+            ),
+        ).toMatchObject({ ok: true });
+        expect(h.session.recordingState).toMatchObject({
+            agendaId: null,
+            agendaExplicit: true,
+        });
+        h.session["agenda-match:7"].agendas = [];
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"]).toBeUndefined();
+    });
+    it("keeps the meeting tab's agenda route when its capture fell back to Chrome's picker", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await arm();
+        chrome.tabCapture.getMediaStreamId.mockImplementationOnce(
+            (_options, callback) => callback(null),
+        );
+        expect(
+            await message(
+                {
+                    type: "start-recording",
+                    payload: {
+                        tabId: 7,
+                        noticeAcknowledgedAt: "2026-10-20T12:30:00Z",
+                    },
+                },
+                extension,
+            ),
+        ).toMatchObject({ ok: true, pending: true });
+        const { pickerRequestId, captureWindowId } = h.session.recordingState;
+        expect(
+            await message(
+                { type: "desktop-capture-ready", requestId: pickerRequestId },
+                {
+                    id: "test",
+                    url: `chrome-extension://test/picker/picker.html?requestId=${pickerRequestId}`,
+                    tab: { windowId: captureWindowId },
+                },
+            ),
+        ).toMatchObject({ ok: true });
+        expect(h.session.recordingState).toMatchObject({
+            state: "recording",
+            captureMode: "desktop",
+            tabId: 7,
+            agendaId: null,
+        });
+        h.session["agenda-match:7"].agendas = [];
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"].agendaIds).toEqual(["agenda-one"]);
+    });
     it.each([
         true,
         false,
@@ -1507,6 +1612,28 @@ describe("#386 Join bindings and visible match failures", () => {
         else await h.listeners.alarm({ name: "meeting-tab-end:8" });
         expect(h.session["meeting-tab:8"]).toBeUndefined();
         expect(chrome.sidePanel.setOptions).not.toHaveBeenCalled();
+    });
+    it("keeps the Join agenda and its route when the event ends during an unlinked recording", async () => {
+        await join();
+        h.request.mockImplementation(async (_auth, path) =>
+            path.includes("/match?")
+                ? { json: async () => ({ data: [] }) }
+                : defaultRequest(_auth, path),
+        );
+        h.session.recordingState = {
+            state: "recording",
+            tabId: 8,
+            agendaId: null,
+            meetingTarget: meetingTarget(h.tabs.get(8).url),
+        };
+        const context = structuredClone(h.session[agendaPanelKey(8)]);
+        await h.listeners.alarm({ name: "meeting-tab-end:8" });
+        expect(h.session["meeting-tab:8"]).toBeUndefined();
+        expect(h.session[agendaPanelKey(8)]).toEqual(context);
+        expect(h.session["agenda-route:8"]).toMatchObject({
+            agendaIds: ["agenda-one"],
+            agendaSource: "join",
+        });
     });
     it("returns a failure when both the side panel and its fallback window cannot open", async () => {
         h.local.serverDefaults.agendas = true;

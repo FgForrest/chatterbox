@@ -11,6 +11,7 @@ import {
     agendaRoom,
     canChooseRecordingAgenda,
     canMatchAgendaRoom,
+    holdsTabAgenda,
     supportsAgendaRoomIds,
     supportsAgendaRooms,
 } from "../../../extensions/recorder/lib/agendas.js";
@@ -244,6 +245,7 @@ async function start(doc = document, tabId = 7) {
         "isConnectionError",
         "sameConnection",
         "saveAgendaEdit",
+        "holdsTabAgenda",
         `return (async () => { ${source} })();`,
     );
     await run(
@@ -292,6 +294,7 @@ async function start(doc = document, tabId = 7) {
         isConnectionError,
         sameConnection,
         saveAgendaEdit,
+        holdsTabAgenda,
     );
 }
 
@@ -1995,6 +1998,114 @@ describe("#403 selection provenance", () => {
         expect(request).not.toHaveBeenCalledWith("/agenda-two");
         if (mode === "explicit selection")
             expect(el("title").textContent).toBe("Acme review");
+    });
+});
+
+describe("a recording keeps its agenda past the Calendar end", () => {
+    let rows;
+    function enable() {
+        settings.serverDefaults = { agendas: true, agendaRooms: 1 };
+        settings.dataUseAcknowledgedAt = "now";
+        settings.hasApiKey = true;
+        chrome.runtime.sendMessage.mockImplementation(async (message) =>
+            message.type === "room-agendas"
+                ? { ok: true, data: rows, restricted: false, invitations: [] }
+                : { ok: true, retryAfterMs: 20000 },
+        );
+    }
+    function automatic(agendaIds) {
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds,
+            choose: false,
+            roomAutomatic: true,
+            agendaSource: "automatic",
+        };
+    }
+    function record(state = "recording") {
+        session.recordingState = {
+            state,
+            tabId: 7,
+            agendaId: null,
+            meetingTarget: meetingTarget(tab.url),
+        };
+    }
+    function changeRecording(state) {
+        session.recordingState = { ...session.recordingState, state };
+        for (const onChange of onChanges)
+            onChange(
+                { recordingState: { newValue: session.recordingState } },
+                "session",
+            );
+    }
+
+    it.each([
+        ["matched while the panel was open", []],
+        ["of a panel reopened from the toolbar", ["agenda-one"]],
+    ])("keeps the agenda %s when the room match empties and then moves to the next meeting", async (_label, agendaIds) => {
+        enable();
+        automatic(agendaIds);
+        record();
+        rows = agendaIds.length ? [] : [{ id: "agenda-one" }];
+        await start();
+        expect(el("title").textContent).toBe("Acme review");
+        rows = [];
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(el("title").textContent).toBe("Acme review");
+        expect(el("agenda").hidden).toBe(false);
+        rows = [{ id: "agenda-two" }];
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(el("title").textContent).toBe("Acme review");
+        expect(request).not.toHaveBeenCalledWith("/agenda-two");
+        expect(controlOptions.agendaChoice()).toEqual({
+            agendaId: "agenda-one",
+        });
+    });
+
+    it("keeps the agenda through finalizing and releases it to room matching when the recording ends", async () => {
+        enable();
+        automatic([]);
+        record();
+        rows = [{ id: "agenda-one" }];
+        await start();
+        rows = [];
+        changeRecording("finalizing");
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(el("title").textContent).toBe("Acme review");
+        changeRecording("idle");
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(el("title").textContent).toBe(t("agendaNone"));
+    });
+
+    it("releases the agenda when the recorded tab moves to another room", async () => {
+        enable();
+        automatic(["agenda-one"]);
+        record();
+        rows = [{ id: "agenda-one" }];
+        await start();
+        expect(el("title").textContent).toBe("Acme review");
+        rows = [];
+        controlOptions.onTab({
+            ...tab,
+            url: "https://meet.google.com/xyz-abcd-efg",
+        });
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(el("title").textContent).toBe(t("agendaNone"));
+    });
+
+    it.each([
+        ["another tab's recording", { tabId: 9 }],
+        ["a recording with No agenda chosen", { agendaExplicit: true }],
+    ])("does not hold the agenda of %s", async (_label, patch) => {
+        enable();
+        automatic([]);
+        record();
+        Object.assign(session.recordingState, patch);
+        rows = [{ id: "agenda-one" }];
+        await start();
+        rows = [];
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(el("title").textContent).toBe(t("agendaNone"));
     });
 });
 
