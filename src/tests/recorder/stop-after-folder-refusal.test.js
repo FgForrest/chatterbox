@@ -70,6 +70,7 @@ beforeEach(() => {
                 }),
                 set: vi.fn(async () => {}),
             },
+            session: { get: async () => ({}) },
             onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
         },
         tabs: { query: async () => [{ id: 8, url: "https://example.com" }] },
@@ -154,6 +155,7 @@ it("sends stop-recording from the picker after the real bundled folder save is r
         "t",
         "createRecordingFolder",
         "mountConnectionNotice",
+        "captureRefusalNotice",
         source,
     )(
         () => ({}),
@@ -169,6 +171,7 @@ it("sends stop-recording from the picker after the real bundled folder save is r
             return pickerFolder;
         },
         () => ({ update: vi.fn(), destroy: vi.fn() }),
+        vi.fn(),
     );
     await act(async () => listener({ type: "state", state }));
     await refuseThenStop(

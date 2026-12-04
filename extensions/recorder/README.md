@@ -39,7 +39,9 @@ its direct toolbar start and stop action.
    minimize it. Closing it stops capture and uploads the saved chunks. If Chrome
    cannot share screen audio, use the meeting's browser version. Starting from a
    notification or the microphone permission window also uses the picker. If
-   Chrome refuses direct capture of a tab, the picker opens instead.
+   Chrome refuses direct capture of a tab, the picker opens instead; from 0.10.1
+   the recorder window quotes Chrome's reason, and Options lists the last ten
+   refusals (stored only in this browser) with a Copy button for problem reports.
 3. The extension encrypts five-second chunks before writing them to browser
    storage. On upgraded servers, it uses your account’s public key, so capture
    can start even when your server is unreachable. Upload starts when the server
