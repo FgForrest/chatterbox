@@ -128,7 +128,12 @@ it.each([
     await refuseThenStop(
         document.getElementById("recording-folder-row"),
         "stop",
-        { type: "stop-recording", reason: "user" },
+        {
+            type: "stop-recording",
+            reason: "user",
+            sessionId: "one",
+            askAgenda: true,
+        },
     );
 });
 
@@ -177,6 +182,11 @@ it("sends stop-recording from the picker after the real bundled folder save is r
     await refuseThenStop(
         document.getElementById("picker-folder-row"),
         "picker-stop",
-        { type: "stop-recording" },
+        {
+            type: "stop-recording",
+            reason: "user",
+            sessionId: "one",
+            askAgenda: true,
+        },
     );
 });

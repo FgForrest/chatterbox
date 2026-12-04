@@ -1,4 +1,5 @@
 import "./recording-levels.js";
+import "./recording-stop.js";
 import { createAgendaCard } from "../lib/agenda-card.js";
 import { agendaFolder, supportsAgendas } from "../lib/agendas.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
@@ -101,6 +102,25 @@ export async function mountRecordingControls(
             if (previous !== unavailable) void render(currentState);
         },
     });
+    const stop = el("stop");
+    let stopError;
+    const recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(stop, {
+        t, send: sendMessage, primaryClass: "danger",
+        onRequest() {
+            if (stopError) stopError.hidden = true;
+            if (!unavailable) void beforeAction().catch(() => {});
+        },
+        onError(error) {
+            if (!stopError) {
+                stopError = document.createElement("p");
+                stopError.className = "error stop-error";
+                stopError.setAttribute("role", "status");
+                stop.after(stopError);
+            }
+            stopError.textContent = error.message;
+            stopError.hidden = false;
+        },
+    });
 
     async function renderMicrophoneWarning(state) {
         const settings = await getSettings();
@@ -127,6 +147,7 @@ export async function mountRecordingControls(
         }
         if (name !== "idle") folderCombobox.close();
         if (name !== "recording") recordingFolder.close();
+        if (name !== "recording" && stopError) stopError.hidden = true;
     }
 
     function sendMessage(message) {
@@ -457,6 +478,7 @@ export async function mountRecordingControls(
         currentState = state;
         const live = !state.stopped && (state.state === STATE.recording ||
             ((state.captureId || state.sessionId) && state.captureMode && state.state === STATE.error));
+        recordingStop.update(state, live);
         notice.update({
             recording: live, starting: state.startConnectionError || state.connecting,
             sealed: state.protocol === 2 || (state.state === STATE.idle && canRecordOffline), stopped: state.stopped && state.state !== STATE.completed,
@@ -566,11 +588,6 @@ export async function mountRecordingControls(
                 break;
         }
     }
-
-    el("stop").addEventListener("click", async () => {
-        if (!unavailable) void beforeAction().catch(() => {});
-        await captureMessage("stop-recording", { reason: "user" });
-    });
 
     el("retry").addEventListener("click", async () => {
         const result = await captureMessage("retry-upload");
@@ -740,6 +757,7 @@ export async function mountRecordingControls(
             chrome.storage.onChanged.removeListener?.(settingsChanged);
             notice.destroy();
             meetingCard.destroy();
+            recordingStop.destroy();
             folderCombobox.destroy();
             recordingFolder.destroy();
         },

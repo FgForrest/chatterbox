@@ -109,6 +109,10 @@
         .folder-readonly { flex-wrap:wrap; }
         .folder-fixed { flex:0 0 100%; order:1; max-width:100%; contain:inline-size; padding:0 8px 4px; text-align:center; font-size:11px; }
         .stop { background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); font-weight:600; }
+        .pill-row:has(.stop-agenda-choice) { flex-wrap:wrap; justify-content:center; }
+        .stop-agenda-choice { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px; min-width:0; max-width:100%; }
+        .stop-agenda-choice .hint { flex-basis:100%; text-align:center; }
+        .stop-agenda-choice button { white-space:normal; padding:4px 8px; }
         .field { position:absolute; top:calc(100% + 8px); right:0; width:min(360px,calc(100vw - 32px)); background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px; box-shadow:0 8px 24px rgb(20 30 45 / .2); display:grid; gap:6px; }
         .field label,.hint { font-size:12px; }
         .hint { color:var(--muted-foreground); }
@@ -143,6 +147,7 @@
     let collapsed = false;
     let folderOpen = false;
     let recordingFolder;
+    let recordingStop;
     let levelPort;
     let levelTimer;
     let levelRetryTimer;
@@ -170,6 +175,7 @@
         clearTimeout(hideTimer);
         cancelBlinkCopyTimer();
         closeLevels();
+        recordingStop?.destroy();
         host.remove();
         currentView = "hidden";
     }
@@ -449,7 +455,7 @@
 
     function canSubscribeToLevels() {
         return currentView === "recording" && host.isConnected && !collapsed && !document.hidden &&
-            !currentState.captureStopping && !el("stop").disabled && Boolean(chrome.runtime?.id);
+            !currentState.captureStopping && Boolean(chrome.runtime?.id);
     }
 
     function retryLevels() {
@@ -583,26 +589,11 @@
             el("pill-agenda").addEventListener("click", () => {
                 void send({ type: "open-agenda" }).catch(showError);
             });
-            el("stop").addEventListener("click", async () => {
-                el("stop").disabled = true;
-                closeLevels();
-                try {
-                    const response = await send({
-                        type: "stop-recording",
-                        sessionId: currentState.sessionId,
-                        ...(currentState.captureId ? { captureId: currentState.captureId } : {}),
-                    });
-                    if (!response?.ok)
-                        throw new Error(response?.error || t("somethingWrong"));
-                } catch (error) {
-                    if (currentView === "recording") {
-                        showError(error);
-                        el("stop").disabled = false;
-                        updateLevels();
-                    }
-                }
+            recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(el("stop"), {
+                t, send, onError: showError, primaryClass: "stop",
             });
         }
+        recordingStop.update(state, true);
         el("pill-agenda").hidden = !state.agendas?.length;
         el("offline-badge").hidden = !state.offline;
         surface.classList.toggle("offline", Boolean(state.offline));
@@ -654,6 +645,7 @@
         if (message.view !== "recording") {
             clearInterval(timer);
             closeLevels();
+            recordingStop?.destroy();
         }
         if (message.view === "prompt") renderPrompt(message);
         else if (message.view === "recording") renderRecording(message.state, message.connection);

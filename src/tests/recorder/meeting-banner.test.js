@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../extensions/recorder/popup/folder-combobox.js";
 
 import "../../../extensions/recorder/lib/recording-levels.js";
+import "../../../extensions/recorder/lib/recording-stop.js";
 
 const source = readFileSync("extensions/recorder/content-meeting.js", "utf8");
 const englishMessages = JSON.parse(
@@ -414,7 +415,9 @@ describe("in-meeting banner", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(send).toHaveBeenCalledWith({
             type: "stop-recording",
+            reason: "user",
             sessionId: state.sessionId,
+            askAgenda: true,
         });
         render("stopped", { state: { ...state, stopped: true } });
         expect(root.textContent).toContain("Upload continues");
@@ -424,6 +427,86 @@ describe("in-meeting banner", () => {
         });
         await vi.advanceTimersByTimeAsync(1500);
         expect(root.host.isConnected).toBe(false);
+    });
+    it.each([
+        "attach",
+        "none",
+    ])("offers untouched agenda choices in the pill and sends %s", async (agenda) => {
+        send.mockImplementation(async (message) =>
+            message.askAgenda
+                ? { ok: true, agendaChoice: true, agendaId: "agenda-one" }
+                : { ok: true },
+        );
+        render("recording", { state: { ...state, captureId: "capture-one" } });
+        el("stop").click();
+        await vi.advanceTimersByTimeAsync(0);
+        const group = root.querySelector(".pill-row .stop-agenda-choice");
+        const [attach, none] = group.querySelectorAll("button");
+        expect(el("stop").hidden).toBe(true);
+        expect(el("stop-agenda-hint").textContent).toBe(
+            "No agenda point is ticked.",
+        );
+        expect(attach.getAttribute("aria-describedby")).toBe(
+            "stop-agenda-hint",
+        );
+        expect(attach.textContent).toBe("Stop and attach agenda");
+        expect(none.textContent).toBe("Stop without agenda");
+        expect(root.activeElement).toBe(attach);
+        const chosen = agenda === "attach" ? attach : none;
+        send.mockClear();
+        chosen.click();
+        chosen.click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(send).toHaveBeenCalledExactlyOnceWith({
+            type: "stop-recording",
+            reason: "user",
+            captureId: "capture-one",
+            agenda,
+            expectedAgendaId: "agenda-one",
+        });
+    });
+    it.each([
+        "Escape",
+        "outside click",
+        "outside focus",
+    ])("cancels the pill choice with %s", async (action) => {
+        send.mockImplementation(async (message) =>
+            message.askAgenda
+                ? { ok: true, agendaChoice: true, agendaId: "agenda-one" }
+                : { ok: true },
+        );
+        render("recording", { state });
+        el("stop").click();
+        await vi.advanceTimersByTimeAsync(0);
+        if (action === "Escape") {
+            root.activeElement.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+            );
+            expect(root.activeElement).toBe(el("stop"));
+        } else if (action === "outside click") document.body.click();
+        else el("dot-toggle").focus();
+        expect(el("stop").hidden).toBe(false);
+        expect(el("pill-details").hidden).toBe(false);
+        expect(root.querySelector(".stop-agenda-choice")).toBeNull();
+        expect(
+            send.mock.calls.filter(
+                ([message]) => message.type === "stop-recording",
+            ),
+        ).toHaveLength(1);
+    });
+    it("reports a refused stop after the worker leaves the recording running", async () => {
+        const reply = Promise.withResolvers();
+        send.mockImplementation(async (message) =>
+            message.type === "stop-recording" ? reply.promise : { ok: true },
+        );
+        render("recording", { state });
+        el("stop").click();
+        render("recording", { state: { ...state, captureStopping: true } });
+        render("recording", { state });
+        reply.resolve({ ok: false, error: "Could not stop recording" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(el("action-error").textContent).toBe("Could not stop recording");
+        expect(el("stop").disabled).toBe(false);
     });
     it("shows an existing recording error and removes all UI on disarm", () => {
         render("error", { state: { ...state, error: "Capture failed" } });
