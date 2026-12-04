@@ -288,6 +288,56 @@ describe("in-meeting banner", () => {
         el("dot-toggle").click();
         expect(el("pill-details").hidden).toBe(false);
     });
+    it("puts the offline notice in a strip under the pill and keeps it while collapsed", () => {
+        const offline = {
+            message: englishMessages.connectionRecording.message.replace(
+                "$1",
+                "Chatterbox",
+            ),
+            detail: "",
+            context: null,
+            local: true,
+        };
+        render("recording", {
+            state: { ...state, offline: true },
+            connection: offline,
+        });
+        const surface = root.querySelector("section");
+        const strip = el("meeting-connection");
+        expect([...surface.classList]).toEqual(
+            expect.arrayContaining([
+                "pill",
+                "has-connection-notice",
+                "offline",
+            ]),
+        );
+        expect(strip.querySelector("svg.lucide-cloud-off")).toBeTruthy();
+        expect(strip.querySelector("p")).toBeNull();
+        expect(strip.textContent).toBe(`${offline.message}Retry now`);
+        const css = root.querySelector("style").textContent;
+        expect(css).toMatch(
+            /\.pill \.connection-notice \{[^}]*contain:inline-size/,
+        );
+        expect(css).toMatch(
+            /\.pill:not\(\.collapsed\) > \.error \{[^}]*contain:inline-size/,
+        );
+
+        el("dot-toggle").click();
+        expect(surface.classList.contains("collapsed")).toBe(true);
+        expect(el("meeting-connection")).toBe(strip);
+        el("dot-toggle").click();
+        expect(surface.classList.contains("collapsed")).toBe(false);
+
+        render("recording", {
+            state,
+            connection: { message: "Server configuration refused", detail: "" },
+        });
+        expect(surface.classList.contains("offline")).toBe(false);
+        expect(el("meeting-connection").querySelector("svg")).toBeNull();
+        render("recording", { state });
+        expect(surface.classList.contains("has-connection-notice")).toBe(false);
+        expect(el("meeting-connection")).toBeNull();
+    });
     it("uses the shared searchable combobox and changes the running recording's folder", async () => {
         render("recording", { state });
         el("folder-toggle").click();
