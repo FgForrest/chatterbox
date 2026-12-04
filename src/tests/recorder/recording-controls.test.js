@@ -120,10 +120,14 @@ describe("room recorder notice", () => {
         locale,
         recorders,
         variant,
-        answer = () => ({
-            names: recorders,
-            expiresAt: roomRecorderClock() + 30_000,
-        }),
+        {
+            answer = () => ({
+                names: recorders,
+                expiresAt: roomRecorderClock() + 30_000,
+            }),
+            state = { state: "idle" },
+            supported = true,
+        } = {},
     ) {
         const catalog = JSON.parse(
             readFileSync(
@@ -134,20 +138,49 @@ describe("room recorder notice", () => {
         chrome.i18n.getUILanguage = () => locale;
         chrome.i18n.getMessage = (key, replacement) =>
             catalog[key]?.message.replace("$1", () => replacement) ?? key;
-        local.serverDefaults = { roomRecorders: 1 };
+        local.serverDefaults = supported ? { roomRecorders: 1 } : {};
         chrome.tabs.query.mockResolvedValue([
-            { id: 8, active: true, url: "https://zoom.us/j/123456789" },
+            {
+                id: 8,
+                windowId: 3,
+                active: true,
+                url: "https://zoom.us/j/123456789",
+            },
         ]);
+        chrome.tabs.get.mockResolvedValue({
+            id: 7,
+            windowId: 3,
+            active: true,
+            url: "https://meet.google.com/abc-defg-hij",
+        });
+        if (variant === "panel") {
+            const popup = document.body.innerHTML;
+            document.documentElement.innerHTML = readFileSync(
+                "extensions/recorder/agenda/agenda.html",
+                "utf8",
+            );
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async () => ({
+                    text: async () => `<body>${popup}</body>`,
+                })),
+            );
+        }
         const regular = chrome.runtime.sendMessage.getMockImplementation();
         chrome.runtime.sendMessage.mockImplementation((message) =>
-            message.type === "room-recorders"
-                ? Promise.resolve(answer())
-                : regular(message),
+            message.type === "get-state"
+                ? Promise.resolve({ state })
+                : message.type === "room-recorders"
+                  ? Promise.resolve(answer())
+                  : regular(message),
         );
-        return mountRecordingControls(document.body, {
-            variant,
-            ...(variant === "panel" ? { tabId: 7 } : {}),
-        });
+        return mountRecordingControls(
+            el("recorder-controls") ?? document.body,
+            {
+                variant,
+                ...(variant === "panel" ? { tabId: 7 } : {}),
+            },
+        );
     }
 
     it.each([
@@ -186,10 +219,148 @@ describe("room recorder notice", () => {
         expect(notice.textContent).toBe(expected);
         expect(notice.getAttribute("role")).toBe("status");
         expect(notice.querySelector("button")).toBeNull();
-        expect(notice.nextElementSibling).toBe(el("idle-hint"));
+        expect(notice.closest("[hidden]")).toBeNull();
         listener({ type: "state", state: { state: "awaiting-picker" } });
         await settle();
-        expect(notice.hidden).toBe(true);
+        expect(notice.closest("[hidden]")).toBeNull();
+    });
+
+    describe.each([
+        "popup",
+        "panel",
+    ])("while recording in the %s", (variant) => {
+        it("shows names on open and across recording state changes", async () => {
+            const recording = { state: "recording", sessionId: "mine" };
+            const answer = vi.fn(() => ({
+                names: [names[0]],
+                expiresAt: roomRecorderClock() + 30_000,
+            }));
+            widget = await configure("en", names, variant, {
+                state: recording,
+                answer,
+            });
+            await settle();
+            const notice = el("room-recorder-notice");
+            expect(el("view-recording").hidden).toBe(false);
+            expect(notice.closest("[hidden]")).toBeNull();
+            expect(notice.textContent).toBe(
+                "Recording this meeting: Robin Harper",
+            );
+
+            for (const [view, state] of [
+                ["finalizing", { ...recording, stopped: true }],
+                ["finalizing", { state: "finalizing" }],
+                ["error", { state: "error", error: "Capture failed" }],
+                ["completed", { state: "completed" }],
+                ["idle", { state: "idle" }],
+            ]) {
+                listener({ type: "state", state });
+                await settle();
+                expect(el(`view-${view}`).hidden).toBe(false);
+                expect(notice.closest("[hidden]")).toBeNull();
+            }
+            expect(answer).toHaveBeenCalledOnce();
+        });
+
+        it.each([
+            true,
+            false,
+        ])("hides the notice if no names are available (server support: %s)", async (supported) => {
+            const state = { state: "recording", sessionId: "mine" };
+            widget = await configure("en", supported ? [] : names, variant, {
+                state,
+                supported,
+            });
+            await settle();
+            expect(el("view-recording").hidden).toBe(false);
+            expect(el("room-recorder-notice").hidden).toBe(true);
+            expect(
+                chrome.runtime.sendMessage.mock.calls.filter(
+                    ([message]) => message.type === "room-recorders",
+                ),
+            ).toHaveLength(supported ? 1 : 0);
+        });
+
+        it("clears displayed names and ignores a pending result when server support is lost", async () => {
+            const state = { state: "recording", sessionId: "mine" };
+            const pending = Promise.withResolvers();
+            const answer = vi
+                .fn()
+                .mockReturnValueOnce({
+                    names,
+                    expiresAt: roomRecorderClock() + 30_000,
+                })
+                .mockReturnValue(pending.promise);
+            widget = await configure("en", names, variant, { state, answer });
+            await settle();
+            const notice = el("room-recorder-notice");
+            expect(notice.closest("[hidden]")).toBeNull();
+            const refresh = widget.refreshRoomRecorders();
+            expect(answer).toHaveBeenCalledTimes(2);
+
+            const oldValue = local.serverDefaults;
+            local.serverDefaults = {};
+            for (const [changed] of chrome.storage.onChanged.addListener.mock
+                .calls) {
+                changed(
+                    {
+                        serverDefaults: {
+                            oldValue,
+                            newValue: local.serverDefaults,
+                        },
+                    },
+                    "local",
+                );
+            }
+            expect(notice.hidden).toBe(true);
+            pending.resolve({ names, expiresAt: roomRecorderClock() + 30_000 });
+            await refresh;
+            await settle();
+            expect(notice.hidden).toBe(true);
+            expect(notice.textContent).toBe("");
+            expect(answer).toHaveBeenCalledTimes(2);
+        });
+
+        it("follows active tab changes during recording", async () => {
+            const state = {
+                state: "recording",
+                sessionId: "mine",
+                tabId: variant === "panel" ? 7 : 8,
+            };
+            widget = await configure("en", [names[0]], variant, { state });
+            await settle();
+            const notice = el("room-recorder-notice");
+            expect(notice.closest("[hidden]")).toBeNull();
+            const tab = {
+                id: 9,
+                windowId: 3,
+                active: true,
+                url: "https://meet.google.com/xyz-uvwx-rst",
+            };
+            chrome.tabs.query.mockResolvedValue([tab]);
+            chrome.tabs.get.mockResolvedValue({
+                id: state.tabId,
+                windowId: 3,
+                active: false,
+                url: "https://meet.google.com/abc-defg-hij",
+            });
+            chrome.runtime.sendMessage.mockClear();
+            await widget.refreshTab({ tabId: tab.id, windowId: tab.windowId });
+            await settle();
+            if (variant === "popup") {
+                expect(notice.closest("[hidden]")).toBeNull();
+                expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+                    type: "room-recorders",
+                    tabId: tab.id,
+                });
+            } else {
+                expect(notice.hidden).toBe(true);
+            }
+            expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+                type: "room-recorders",
+                tabId: state.tabId,
+            });
+        });
     });
 
     it("polls the popup every 15 seconds and expires names when the next lookup is pending", async () => {
@@ -215,19 +386,24 @@ describe("room recorder notice", () => {
             state: { state: "recording", sessionId: "mine" },
         });
         pending.resolve({ names, expiresAt: roomRecorderClock() + 30_000 });
-        await vi.advanceTimersByTimeAsync(30_000);
-        expect(el("room-recorder-notice").hidden).toBe(true);
+        await settle();
+        expect(el("room-recorder-notice").closest("[hidden]")).toBeNull();
         expect(calls()).toHaveLength(3);
+        chrome.runtime.sendMessage.mockImplementation(regular);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(calls()).toHaveLength(4);
     });
 
     it.each([
         7_000, 14_000,
     ])("keeps naming a recording colleague when the shared worker entry expires %i ms after the first poll", async (remaining) => {
         let expiresAt = roomRecorderClock() + remaining;
-        widget = await configure("en", [names[0]], "popup", () => {
-            if (expiresAt <= roomRecorderClock())
-                expiresAt = roomRecorderClock() + 30_000;
-            return { names: [names[0]], expiresAt };
+        widget = await configure("en", [names[0]], "popup", {
+            answer: () => {
+                if (expiresAt <= roomRecorderClock())
+                    expiresAt = roomRecorderClock() + 30_000;
+                return { names: [names[0]], expiresAt };
+            },
         });
         const notice = el("room-recorder-notice");
         expect(notice.hidden).toBe(false);
@@ -249,17 +425,12 @@ describe("room recorder notice", () => {
                 names: [names[0]],
                 expiresAt: roomRecorderClock() + 30_000,
             }));
-        widget = await configure("en", names, "popup", answer);
+        widget = await configure("en", names, "popup", { answer });
         await settle();
         expect(answer).toHaveBeenCalledTimes(2);
         expect(el("room-recorder-notice").textContent).toBe(
             "Recording this meeting: Robin Harper",
         );
-    });
-
-    it("leaves the notice empty when the room has nobody recording", async () => {
-        widget = await configure("en", [], "panel");
-        expect(el("room-recorder-notice").hidden).toBe(true);
     });
 });
 

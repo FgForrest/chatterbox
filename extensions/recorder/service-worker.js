@@ -1220,10 +1220,6 @@ const stopRequests = new Map();
 
 const roomRecorderLookup = createRoomRecorderLookup({
     authFor: recorderAuth,
-    async isIdle() {
-        const state = await getState();
-        return !starting && state.state === STATE.idle;
-    },
 });
 const captureLeases = createCaptureLeases({
     async liveCapture(captureId) {

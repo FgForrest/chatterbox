@@ -88,6 +88,7 @@ export async function mountRecordingControls(
     let meetingCard;
     let unavailable = false;
     let canRecordOffline = false;
+    let roomWatchVersion = 0;
     let roomContext;
     let roomPoll;
     let namesExpire;
@@ -124,10 +125,7 @@ export async function mountRecordingControls(
         for (const [key, node] of Object.entries(views)) {
             node.hidden = key !== name;
         }
-        if (name !== "idle") {
-            folderCombobox.close();
-            clearRoomRecorders();
-        }
+        if (name !== "idle") folderCombobox.close();
         if (name !== "recording") recordingFolder.close();
     }
 
@@ -165,6 +163,7 @@ export async function mountRecordingControls(
     }
 
     function clearRoomRecorders() {
+        roomWatchVersion++;
         if (!roomContext) return;
         roomContext = null;
         clearInterval(roomPoll);
@@ -193,17 +192,23 @@ export async function mountRecordingControls(
         }, remaining);
     }
 
-    function watchRoomRecorders(settings) {
-        const eligible = currentState.state === STATE.idle && supportsRoomRecorders(settings) &&
-            currentTab?.id != null && currentTab.active !== false;
-        const room = eligible ? meetingRoom(currentTab.url) : null;
+    async function watchRoomRecorders() {
+        const version = ++roomWatchVersion;
+        const tab = currentTab;
+        const room = tab?.id != null && tab.active === true ? meetingRoom(tab.url) : null;
         if (!room) {
             clearRoomRecorders();
             return;
         }
-        if (roomContext?.tabId === currentTab.id && roomContext.room === room) return;
+        const settings = await getSettings();
+        if (version !== roomWatchVersion) return;
+        if (!supportsRoomRecorders(settings)) {
+            clearRoomRecorders();
+            return;
+        }
+        if (roomContext?.tabId === tab.id && roomContext.room === room) return;
         clearRoomRecorders();
-        roomContext = { tabId: currentTab.id, room };
+        roomContext = { tabId: tab.id, room };
         void refreshRoomRecorders();
         if (variant === "popup") roomPoll = setInterval(refreshRoomRecorders, 15_000);
     }
@@ -324,7 +329,6 @@ export async function mountRecordingControls(
             hint.textContent = t("noMeeting");
         }
         show("idle");
-        watchRoomRecorders(settings);
         void renderAgendaCard(settings, currentState);
     }
 
@@ -451,7 +455,6 @@ export async function mountRecordingControls(
     async function render(state) {
         const version = ++renderVersion;
         currentState = state;
-        if (state.state !== STATE.idle) clearRoomRecorders();
         const live = !state.stopped && (state.state === STATE.recording ||
             ((state.captureId || state.sessionId) && state.captureMode && state.state === STATE.error));
         notice.update({
@@ -648,6 +651,7 @@ export async function mountRecordingControls(
             ? detectMeetingPlatform(currentTab.url)
             : null;
         onTab(currentTab);
+        void watchRoomRecorders();
         const response = await sendMessage({ type: "get-state" });
         await render(response?.state ?? { state: STATE.idle });
     })();
@@ -667,6 +671,7 @@ export async function mountRecordingControls(
         currentTab = tab;
         currentPlatform = detectMeetingPlatform(tab.url);
         if (change.url) onTab(currentTab);
+        void watchRoomRecorders();
         if (currentState.state === STATE.idle) void render(currentState);
         void meetingCard.render();
     };
@@ -682,6 +687,7 @@ export async function mountRecordingControls(
         currentTab = tab;
         currentPlatform = detectMeetingPlatform(currentTab?.url);
         onTab(currentTab);
+        void watchRoomRecorders();
         if (currentState.state === STATE.idle) await render(currentState);
         void meetingCard.render();
     };
@@ -694,7 +700,10 @@ export async function mountRecordingControls(
     };
     chrome.tabs.onRemoved?.addListener(tabRemoved);
     const settingsChanged = (changes, area) => {
-        if (area === "local" && roomPairingChanged(changes)) clearRoomRecorders();
+        if (area === "local" && roomPairingChanged(changes)) {
+            clearRoomRecorders();
+            void watchRoomRecorders();
+        }
         if (
             area !== "local" ||
             !(

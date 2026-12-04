@@ -107,9 +107,10 @@ se základní podporou agend.
 Když na podporovaném vlastním serveru Klepny s Organizací nahráváte kartu se
 schůzkou, rozšíření každých 20 sekund hlásí propojenému serveru, že nahrávání
 probíhá a ve které místnosti. Posílá identifikátor místnosti odvozený z adresy
-karty. Server jej ukládá jako jednosměrný otisk s tajným klíčem. Když má jiný
-člen Organizace otevřenou stejnou adresu schůzky a otevře okno nebo boční panel
-rozšíření, jeho rozšíření pošle identifikátor místnosti a zjistí, kdo nahrává.
+karty. Server jej ukládá jako jednosměrný otisk s tajným klíčem. Když jiný člen
+Organizace otevře okno nebo boční panel rozšíření na aktivní kartě s touto
+schůzkou, jeho rozšíření pošle identifikátor místnosti a zjistí, kdo nahrává.
+Platí to i během jeho vlastního nahrávání.
 Po dobu nahrávání mu upozornění ukáže pouze vaše zobrazované jméno. Výsledek
 si rozšíření pamatuje nejvýše 30 sekund. Dobu dotazu započítá do nejkratší zbývající
 platnosti oznámení, kterou uvedl server. Pokud hlášení přestanou přicházet,
