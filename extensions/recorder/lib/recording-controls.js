@@ -14,7 +14,7 @@ import { detectMeetingPlatform } from "../lib/platforms.js";
 import { roomPairingChanged, roomRecorderClock, supportsRoomRecorders } from "../lib/room-recorders.js";
 import { recordingStartPath, sealedRecipient } from "../lib/sealed-recording.js";
 import { formatBufferedBytes } from "../lib/pending-recordings.js";
-import { isWaitingForUpload } from "../lib/upload-state.js";
+import { canOverrideRecordingFolder, isWaitingForUpload, recordingFolderLabel, startRecordingFolder } from "../lib/upload-state.js";
 import {
     customNoticeText,
     effectivePlatformModes,
@@ -146,7 +146,7 @@ export async function mountRecordingControls(
             node.hidden = key !== name;
         }
         if (name !== "idle") folderCombobox.close();
-        if (name !== "recording") recordingFolder.close();
+        if (name !== "recording" && (name !== "error" || !currentState.completionFolderRefused)) recordingFolder.close();
         if (name !== "recording" && stopError) stopError.hidden = true;
     }
 
@@ -264,6 +264,9 @@ export async function mountRecordingControls(
         send: sendMessage,
         t,
     });
+    const folderRow = el("recording-folder-row");
+    const folderRecovery = el("folder-recovery");
+    const startFolderButton = el("save-start-folder");
 
     let agendaCard;
     async function renderAgendaCard(settings, state) {
@@ -496,7 +499,7 @@ export async function mountRecordingControls(
         await renderMicrophoneWarning(state);
         if (version !== renderVersion) return;
         currentSessionId = state.sessionId;
-        currentCaptureId = state.captureId;
+        currentCaptureId = state.captureId ?? state.bufferId;
         currentRecoverablePrefix = state.recoverablePrefix;
         if (elapsedTimer) {
             clearInterval(elapsedTimer);
@@ -524,6 +527,10 @@ export async function mountRecordingControls(
         }
 
         if (live && state.state === STATE.error) state = { ...state, state: STATE.recording, uploadNotice: state.error };
+        if (state.state !== STATE.error || !state.completionFolderRefused) {
+            folderRecovery.hidden = true;
+            if (folderRow.parentNode === folderRecovery) el("upload-status").before(folderRow);
+        }
         switch (state.state) {
             case STATE.recording: {
                 if (state.stopped) {
@@ -531,7 +538,16 @@ export async function mountRecordingControls(
                     break;
                 }
                 show("recording");
+                if (state.recordingFolderOverride === true && state.protocol !== 2) {
+                    const settings = await getSettings();
+                    if (version !== renderVersion) return;
+                    if (!canOverrideRecordingFolder(state, settings)) state = { ...state, recordingFolderOverride: false };
+                }
                 recordingFolder.render(state, unavailable || (state.protocol === 2 && !state.sessionId) ? { refresh: false } : undefined);
+                const folderNotice = el("start-folder-notice");
+                const notice = state.startFolderNotice ?? "";
+                if (folderNotice.textContent !== notice) folderNotice.textContent = notice;
+                folderNotice.hidden = !notice;
                 el("mic-bar").style.width = dbToWidth(state.levels?.micDb ?? -100);
                 el("sys-bar").style.width = dbToWidth(state.levels?.systemDb ?? -100);
                 const tick = () => {
@@ -552,6 +568,12 @@ export async function mountRecordingControls(
                 );
                 el("completion-agenda-notice").textContent =
                     state.agendaUnavailable ? t("agendaUnavailable") : "";
+                el("completion-folder-notice").hidden = !state.folderFilingDeferred;
+                el("completion-folder-notice").textContent = state.folderFilingDeferred
+                    ? t("folderFilingDeferred", recordingFolderLabel(state)) : "";
+                const fileRecording = el("open-unfiled-recording");
+                fileRecording.hidden = !state.folderFilingDeferred;
+                if (state.folderFilingDeferred) fileRecording.href = state.recordingUrl;
                 show("completed");
                 break;
             case STATE.awaitingPicker:
@@ -566,11 +588,22 @@ export async function mountRecordingControls(
                     break;
                 }
                 show("error");
-                el("retry").hidden = !(state.sessionId || (state.protocol === 2 && state.captureId));
+                el("retry").hidden = state.completionFolderRefused || !(state.sessionId || (state.protocol === 2 && state.captureId));
                 el("discard").textContent = t(state.sessionId || state.captureId ? "discard" : "dismiss");
                 el("error-text").textContent =
                     state.error ?? t("somethingWrong");
-                el("partial-recovery").hidden = !(state.recoverablePrefix > 0);
+                if (state.completionFolderRefused) {
+                    const settings = await getSettings();
+                    if (version !== renderVersion) return;
+                    folderRecovery.hidden = false;
+                    startFolderButton.before(folderRow);
+                    startFolderButton.hidden = state.startFolderId === undefined;
+                    startFolderButton.textContent = t("saveStartFolder", recordingFolderLabel(startRecordingFolder(state)));
+                    recordingFolder.render({
+                        ...state, recordingFolderOverride: canOverrideRecordingFolder(state, settings),
+                    }, { refresh: !unavailable });
+                }
+                el("partial-recovery").hidden = state.completionFolderRefused || !(state.recoverablePrefix > 0);
                 if (state.recoverablePrefix > 0) {
                     el("partial-recovery-detail").textContent = t(
                         "partialRecoveryDetail",
@@ -594,6 +627,18 @@ export async function mountRecordingControls(
         if (result?.ok === false) {
             el("error-text").textContent =
                 result.error ?? t("recoveryUnavailable");
+        }
+    });
+
+    startFolderButton.addEventListener("click", async () => {
+        startFolderButton.disabled = true;
+        try {
+            const result = await captureMessage("retry-completion-folder", { useStartFolder: true });
+            if (!result?.ok) throw new Error(result?.error ?? t("folderChangeFailed"));
+        } catch (error) {
+            el("error-text").textContent = error.message;
+        } finally {
+            startFolderButton.disabled = false;
         }
     });
 

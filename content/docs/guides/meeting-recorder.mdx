@@ -170,12 +170,20 @@ You can minimize it; closing it stops capture and uploads the saved audio.
 Choose **Target folder in Chatterbox** before starting or change it while
 recording in the popup, the recorder window or the in-page recording pill. Type at least two characters to
 search; **File later** leaves the recording for you to file in Chatterbox.
-The target survives interrupted uploads and browser restarts, and is remembered
-for the next recording. Older servers show the start folder read-only with an
-explanation. If the server refuses the changed folder when saving, the extension
-retries with the start folder.
-If a sealed recording's target folder is no longer available, the server can
-save it for you to file later.
+The target survives interrupted uploads and browser restarts. A folder picked
+while recording is remembered for the next recording. Older servers keep the
+start folder read-only, even if you switch agendas. If the server refuses the
+folder at start, recording begins without a folder and the recorder names the
+refused folder. On supporting servers, use **Add to folder** to pick another one.
+
+If the server refuses a folder when saving, the extension names it and keeps the recording encrypted
+in this browser. In the popup, side panel, or waiting recordings in **Options**,
+pick a folder, choose **File later**, or use **Save using original choice** to
+retry with the named start destination.
+
+The server can save a sealed recording without a folder if the target becomes
+unavailable. When the server reports this at completion, the extension shows
+a notice with a link to the recording so you can file it.
 
 When you stop, the extension finishes uploading the audio, then the server
 assembles and saves the recording. The extension opens your dashboard with the

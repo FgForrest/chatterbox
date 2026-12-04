@@ -177,12 +177,22 @@ Pole **Cílová složka v Klepně** můžete nastavit před spuštěním i běhe
 nahrávání ve vyskakovacím okně, v okně nahrávání nebo ve štítku nahrávání na
 stránce schůzky. Pro hledání napište alespoň
 dva znaky; volba **Zařadit později** ponechá zařazení na vás v Klepně.
-Volba přežije přerušení odesílání i restart prohlížeče a zapamatuje se pro příští
-nahrávku. Starší servery ukazují počáteční složku pouze pro čtení s vysvětlením.
-Pokud server při ukládání odmítne změněnou složku, rozšíření zkusí nahrávku
-uložit do složky vybrané na začátku.
-Pokud cílová složka nahrávky pořízené v režimu s podporou offline nahrávání už není
-dostupná, server může nahrávku uložit a nechat zařazení na později.
+Volba přežije přerušení odesílání i restart prohlížeče. Složka vybraná během
+nahrávání se zapamatuje pro příště. Starší servery ponechají počáteční složku
+jen ke čtení i při změně agendy. Pokud server odmítne složku při spuštění,
+nahrávání začne bez složky a rozšíření odmítnutou složku pojmenuje. Na serverech,
+které změnu podporují, můžete jinou složku vybrat pomocí **Přidat do složky**.
+
+Pokud server při ukládání složku odmítne,
+rozšíření ji pojmenuje a šifrovanou nahrávku ponechá v prohlížeči. V okně
+rozšíření, v bočním panelu nebo u čekající nahrávky v **Možnostech** vyberte
+složku, zvolte **Zařadit později**, nebo tlačítkem **Uložit podle původní volby**
+zkuste nahrávku uložit do uvedeného původního umístění.
+
+U nahrávky pořízené v režimu s podporou offline nahrávání může server při
+ztrátě přístupu ke složce uložit nahrávku bez zařazení. Když to server oznámí
+při dokončení, rozšíření zobrazí upozornění s odkazem na nahrávku, kde ji
+můžete zařadit.
 
 Po zastavení se dokončí odesílání a server nahrávku sestaví a uloží.
 Po potvrzení uložení rozšíření otevře přehled Klepny s vybranou novou nahrávkou.

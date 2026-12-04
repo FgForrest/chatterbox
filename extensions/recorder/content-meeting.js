@@ -504,6 +504,7 @@
         surface.classList.toggle("collapsed", collapsed);
         el("pill-details").hidden = collapsed;
         el("folder-fixed").hidden = collapsed || currentState.recordingFolderOverride === true;
+        el("start-folder-notice").hidden = collapsed || !currentState.startFolderNotice;
         el("dot-toggle").setAttribute(
             "aria-label",
             t(collapsed ? "meetingPromptExpand" : "meetingPromptCollapse"),
@@ -541,6 +542,7 @@
                 ]),
                 node("span", { id: "folder-fixed", class: "hint folder-fixed", hidden: "" }),
                 node("div", { id: "pill-folder", class: "field", hidden: "" }),
+                node("p", { id: "start-folder-notice", class: "error", role: "status", hidden: "" }),
                 node("p", { id: "action-error", class: "error", role: "status" }),
             );
             text("recording-label", t("meetingPromptRecording", t("appName")));
@@ -599,6 +601,9 @@
         surface.classList.toggle("offline", Boolean(state.offline));
         renderFolderTarget(state);
         recordingFolder.render({ ...state, state: "recording" }, { refresh: !connection });
+        const folderNotice = el("start-folder-notice");
+        const notice = state.startFolderNotice ?? "";
+        if (folderNotice.textContent !== notice) folderNotice.textContent = notice;
         text("action-error", state.uploadNotice || state.error || "");
         updateCollapsed();
         const tick = () => {

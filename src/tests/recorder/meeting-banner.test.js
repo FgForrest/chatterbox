@@ -374,6 +374,36 @@ describe("in-meeting banner", () => {
         expect(el("folder-toggle").getAttribute("aria-expanded")).toBe("false");
         expect(root.activeElement).toBe(el("folder-toggle"));
     });
+
+    it.each([
+        "en",
+        "cs",
+    ])("names a refused start folder while showing the empty folder control in %s", (locale) => {
+        messages = locale === "cs" ? czechMessages : englishMessages;
+        const notice = chrome.i18n.getMessage(
+            "startFolderRefused",
+            state.folderLabel,
+        );
+        render("recording", {
+            state: {
+                ...state,
+                folderId: null,
+                folderLabel: null,
+                startFolderNotice: notice,
+            },
+        });
+        expect(el("folder-toggle").textContent).toBe(
+            messages.folderAdd.message,
+        );
+        expect(el("start-folder-notice").hidden).toBe(false);
+        expect(el("start-folder-notice").textContent).toBe(
+            locale === "cs"
+                ? "Server odmítl složku „Private / Planning“. Nahrává se bez složky."
+                : "The server refused “Private / Planning”. Recording without a folder.",
+        );
+        render("recording", { state: { ...state, startFolderNotice: null } });
+        expect(el("start-folder-notice").hidden).toBe(true);
+    });
     it("restores the target and reports the existing error after a refused folder change", async () => {
         render("recording", { state });
         await vi.advanceTimersByTimeAsync(0);

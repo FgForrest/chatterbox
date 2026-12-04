@@ -13,6 +13,7 @@
         saveOnRefresh = save,
         t,
         saveImmediately = false,
+        keepUnavailable = false,
     }) {
         let readOnly = false;
         const optionPrefix =
@@ -170,7 +171,7 @@
                     if (response?.ok && response.folders?.[0]) {
                         remembered = response.folders[0];
                         await persist(true).catch(() => {});
-                    } else if (response?.status === 404) {
+                    } else if (response?.status === 404 && !keepUnavailable) {
                         remembered = null;
                         await persist(true).catch(() => {});
                     } else if (response?.ok === false) {
@@ -289,6 +290,7 @@
         saveOnRefresh = save,
         t,
         saveImmediately = false,
+        keepUnavailable = false,
     }) {
         const node = (tag, suffix, className, attributes = {}) => {
             const element = document.createElement(tag);
@@ -330,6 +332,7 @@
             saveOnRefresh: (settings) => persistFolder(settings, saveOnRefresh),
             t,
             saveImmediately,
+            keepUnavailable,
         });
         async function persistFolder(settings, saver) {
             try {
@@ -392,6 +395,7 @@
                     save: (folder) => saveFolder(folder),
                     saveOnRefresh: (folder) => saveFolder(folder, false),
                     saveImmediately: true,
+                    keepUnavailable: true,
                 });
                 current = state;
                 const next = JSON.stringify([
