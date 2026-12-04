@@ -12,6 +12,7 @@ import { localizeDocument, t } from "../../../extensions/recorder/lib/i18n.js";
 import { meetingRoom } from "../../../extensions/recorder/lib/meeting-room.js";
 import { meetingTarget } from "../../../extensions/recorder/lib/meeting-target.js";
 import "../../../extensions/recorder/lib/recording-levels.js";
+import "../../../extensions/recorder/lib/recording-stop.js";
 import {
     roomPairingChanged,
     supportsRoomRecorders,

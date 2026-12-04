@@ -48,6 +48,6 @@ Points form an outline up to three levels deep. Type in **Add a point…** at th
 
 In a browser meeting, the [Meeting Recorder](../guides/meeting-recorder.mdx#agendas) shows the same agenda in a side panel next to the meeting, so you can tick points off while you record.
 
-When the meeting's recording arrives, or when you attach one with **Attach recording…**, the agenda moves to the recording and is read-only there. An agenda that ended without a recording stays as **Agenda without recording**: discussed points and notes remain, and task changes already apply.
+When a recording attaches to the agenda, the agenda moves to that recording and is read-only there. You can also use **Attach recording…** to attach an existing recording. If the recorder offers **Stop without agenda**, choosing it keeps the agenda editable and available for the next recording. An agenda that ends without a recording stays as **Agenda without recording**. Discussed points and notes remain, and task changes already apply.
 
 Next: [The Almanac](almanac.md)

@@ -56,6 +56,6 @@ Body tvoří osnovu až o třech úrovních. Napište text do pole **Přidat bod
 
 U schůzky v prohlížeči ukazuje [rozšíření pro nahrávání schůzek](../guides/meeting-recorder.mdx#agendas) stejnou agendu v bočním panelu vedle schůzky, takže body odškrtáváte, zatímco nahráváte.
 
-Když dorazí nahrávka schůzky, nebo když ji připojíte volbou **Připojit nahrávku…**, agenda přejde k nahrávce a je u ní jen pro čtení. Agenda, která skončila bez nahrávky, zůstává jako **Agenda bez nahrávky**: probrané body a poznámky zůstávají a změny úkolů už platí.
+Když se nahrávka připojí k agendě, agenda se přesune k nahrávce a je u ní jen ke čtení. Hotovou nahrávku můžete připojit i ručně volbou **Připojit nahrávku…**. Pokud rozšíření nabídne **Ukončit bez agendy**, tato volba ponechá agendu k úpravám i pro další nahrávku. Agenda, která skončí bez nahrávky, zůstává jako **Agenda bez nahrávky**. Probrané body a poznámky zůstávají a změny úkolů už platí.
 
 Dále: [Almanach](almanac.md)

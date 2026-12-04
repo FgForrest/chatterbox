@@ -164,9 +164,10 @@ okno nebo obrazovku. Kliknutím na červenou tečku štítek sbalíte nebo rozba
    0.10.1 pak okno nahrávání ukáže důvod od Chromu a **Možnosti → Odmítnutá
    přímá nahrávání karty** si posledních deset důvodů ponechají v tomto
    prohlížeči, abyste je mohli zkopírovat do hlášení problému.
-4. Nahrávání zastavte ve vyskakovacím okně rozšíření nebo klávesovou zkratkou
-   (`Ctrl+Shift+U` ve výchozím nastavení). Ruční nahrávání karty pokračuje
-   během ticha i přechodu na jinou stránku; zavřením nahrávané karty skončí.
+4. Nahrávání zastavte ve štítku na stránce schůzky, ve vyskakovacím okně
+   rozšíření, v bočním panelu nebo v okně nahrávání. Funguje také klávesová
+   zkratka (výchozí je `Ctrl+Shift+U`). Ruční nahrávání karty pokračuje během
+   ticha i přechodu na jinou stránku. Zavřením nahrávané karty skončí.
 
 Výběr zvuku v Chromu se otevře ve velkém okně uprostřed okna prohlížeče.
 Po výběru se zmenší na okno nahrávání s ukazateli mikrofonu a zvuku zdroje.
@@ -178,8 +179,10 @@ stránce schůzky. Pro hledání napište alespoň
 dva znaky; volba **Zařadit později** ponechá zařazení na vás v Klepně.
 Volba přežije přerušení odesílání i restart prohlížeče a zapamatuje se pro příští
 nahrávku. Starší servery ukazují počáteční složku pouze pro čtení s vysvětlením.
-Pokud změněná složka před uložením přestane být dostupná, nahrávka se uloží
-podle složky vybrané na začátku.
+Pokud server při ukládání odmítne změněnou složku, rozšíření zkusí nahrávku
+uložit do složky vybrané na začátku.
+Pokud cílová složka nahrávky pořízené v režimu s podporou offline nahrávání už není
+dostupná, server může nahrávku uložit a nechat zařazení na později.
 
 Po zastavení se dokončí odesílání a server nahrávku sestaví a uloží.
 Po potvrzení uložení rozšíření otevře přehled Klepny s vybranou novou nahrávkou.
@@ -232,6 +235,14 @@ u staršího serveru rozšíření oznámí, že se agendy objeví po jeho aktua
   a **Zastavit a uložit**. Po zastavení panel zobrazí průběh odesílání částí a přehled probraných
   bodů ke čtení; úkoly se skryjí. Při chybě odesílání zůstává možnost ho opakovat. Když nahrává
   kolega, upozornění nad tlačítky ukáže jeho jméno a celý blok nahrávání zůstane dostupný.
+- **Ukončení nahrávání s agendou bez probraných bodů (0.10.1).** Pokud je k nahrávce přiřazená
+  agenda, kterou můžete upravovat, a nikdo neoznačil žádný bod jako probraný, tlačítko pro
+  zastavení nabídne **Ukončit a připojit agendu** a **Ukončit bez agendy**. Druhá volba ponechá
+  zobrazenou cílovou složku a nechá agendu k úpravám i pro další nahrávku v téže místnosti.
+  Klávesou **Escape**, kliknutím mimo nabídku nebo přesunem fokusu jinam volbu zrušíte
+  a nahrávání pokračuje. Jakmile je alespoň jeden bod označený jako probraný, stačí
+  nahrávání zastavit jedním kliknutím. Při ukončení
+  zkratkou, automaticky nebo když stav bodů nelze ověřit, se agenda připojí jako obvykle.
 - **Schůzka přes čas (0.10.1).** Dokud kartu se schůzkou nahráváte, panel ponechá zobrazenou
   agendu až do uložení nahrávky, i po plánovaném konci a i když se ve stejné místnosti začne
   párovat další schůzka. Platí to pro nahrávání spuštěné přímo i přes výběr zdroje v Chromu.
@@ -241,7 +252,8 @@ u staršího serveru rozšíření oznámí, že se agendy objeví po jeho aktua
   pod blokem nahrávání. Řádky ukazují přepínač, název a čas, dole je **Bez agendy**. Aktuální
   volba má značku **Vybraná**, včetně **Bez agendy**. Kliknutí na řádek ihned vybere agendu
   a seznam sbalí; **Zrušit** vrátí předchozí zobrazení beze změny. Výběr jiné agendy změní
-  i agendu probíhající nahrávky. Výběr zahrnuje nejvýše deset agend bez nahrávky naplánovaných
+  i agendu probíhající nahrávky. Volba **Bez agendy** během nahrávání ponechá aktuální cílovou
+  složku. Výběr zahrnuje nejvýše deset agend bez nahrávky naplánovaných
   do 24 hodin před nebo po aktuálním čase, nejbližší plánovanému intervalu jako první a při
   shodě vaše vlastní. Prázdný seznam vysvětlí, že v tomto období žádná agenda s časem není,
   a stále nabídne **Bez agendy**.

@@ -521,12 +521,17 @@ describe("reviewed agenda decisions", () => {
         if (chosen) expect(body).toHaveProperty("agendaId", null);
         else expect(body).not.toHaveProperty("agendaId");
     });
-    it("persists No agenda during capture and restores only this recording's user folder", async () => {
+    it("persists No agenda during capture and keeps the folder selected at start", async () => {
         h.local.serverDefaults.agendas = true;
         h.local.folderId = "private-default";
         h.local.folderLabel = "Private";
         await start();
-        expect(h.session.recordingState.folderId).toBe("agenda-folder");
+        const folder = {
+            folderId: "agenda-folder",
+            folderLabel: "Acme",
+            folderScope: null,
+        };
+        expect(h.session.recordingState).toMatchObject(folder);
         await message(
             { type: "select-agenda", agendaId: null, sessionId: "session-1" },
             extension,
@@ -534,15 +539,23 @@ describe("reviewed agenda decisions", () => {
         expect(h.metas.get(captureId())).toMatchObject({
             agendaId: null,
             agendaExplicit: true,
-            folderId: "private-default",
+            ...folder,
         });
+        expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(
+            7,
+            expect.objectContaining({
+                view: "recording",
+                state: expect.objectContaining(folder),
+            }),
+            { frameId: 0 },
+        );
         expect(h.local.folderId).toBe("private-default");
         getSession.mockResolvedValue({ status: "completing" });
         await finish();
-        expect(completeSession.mock.calls[0][2]).toHaveProperty(
-            "agendaId",
-            null,
-        );
+        expect(completeSession.mock.calls[0][2]).toMatchObject({
+            agendaId: null,
+            folderId: folder.folderId,
+        });
     });
     it("refreshes an agenda folder label without making it the default, while a user folder pick stays sticky", async () => {
         h.local.serverDefaults.agendas = true;

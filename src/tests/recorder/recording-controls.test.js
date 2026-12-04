@@ -563,6 +563,8 @@ describe.each([
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
             type: "stop-recording",
             reason: "user",
+            sessionId: "one",
+            askAgenda: true,
         });
         listener({
             type: "state",
@@ -609,14 +611,73 @@ describe.each([
             variant,
             beforeAction,
         });
+        listener({
+            type: "state",
+            state: { state: "recording", captureId: "one", uploaded: [] },
+        });
+        await settle();
         el("stop").click();
         await settle();
         expect(beforeAction).toHaveBeenCalledOnce();
         expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
             type: "stop-recording",
             reason: "user",
+            captureId: "one",
+            askAgenda: true,
         });
         saving.resolve();
+    });
+    it.each([
+        "attach",
+        "none",
+    ])("replaces Stop with agenda choices and sends %s", async (agenda) => {
+        await mount();
+        const state = { state: "recording", captureId: "one", uploaded: [] };
+        listener({ type: "state", state });
+        await settle();
+        const send = chrome.runtime.sendMessage;
+        const reply = { ok: true, agendaChoice: true, agendaId: "agenda-one" };
+        send.mockResolvedValueOnce(reply);
+        el("stop").click();
+        await settle();
+        let group = document.querySelector(".stop-agenda-choice");
+        const first = group.querySelector("button");
+        expect(el("stop").hidden).toBe(true);
+        expect(document.activeElement).toBe(first);
+        expect(group.querySelector("p").textContent).toBe(
+            "stopAgendaUntouched",
+        );
+        first.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+        expect(el("stop").hidden).toBe(false);
+        expect(document.activeElement).toBe(el("stop"));
+        expect(group.isConnected).toBe(false);
+        expect(
+            send.mock.calls.filter(
+                ([message]) => message.type === "stop-recording",
+            ),
+        ).toHaveLength(1);
+
+        send.mockResolvedValueOnce(reply);
+        el("stop").click();
+        await settle();
+        group = document.querySelector(".stop-agenda-choice");
+        const buttons = group.querySelectorAll("button");
+        expect([...buttons].map((button) => button.textContent)).toEqual([
+            "stopAttachAgenda",
+            "stopWithoutAgenda",
+        ]);
+        send.mockClear();
+        buttons[agenda === "attach" ? 0 : 1].click();
+        await settle();
+        expect(send).toHaveBeenCalledExactlyOnceWith({
+            type: "stop-recording",
+            reason: "user",
+            captureId: "one",
+            agenda,
+            expectedAgendaId: "agenda-one",
+        });
     });
     it.each([
         [null, { noticeText: "Default", noticeTextIsDefault: true }, ""],

@@ -158,9 +158,10 @@ tab, window or screen. Click the red dot to collapse or expand the pill.
    recorder window then quotes Chrome's reason, and **Options → Refused direct
    tab recordings** keeps the last ten reasons in this browser so you can copy
    them into a problem report.
-4. Stop from the extension popup or with the keyboard shortcut
-   (`Ctrl+Shift+U` by default). Manual tab recordings keep running through
-   silence and page navigation; closing the recorded tab stops them.
+4. Stop from the in-meeting pill, extension popup, side panel or recorder window.
+   You can also use the keyboard shortcut (`Ctrl+Shift+U` by default). Manual
+   tab recordings keep running through silence and page navigation. Closing
+   the recorded tab stops them.
 
 Chrome's picker opens in a large window centered over your browser. After you
 choose, it becomes a small recorder window with microphone and source levels.
@@ -171,8 +172,10 @@ recording in the popup, the recorder window or the in-page recording pill. Type 
 search; **File later** leaves the recording for you to file in Chatterbox.
 The target survives interrupted uploads and browser restarts, and is remembered
 for the next recording. Older servers show the start folder read-only with an
-explanation. If the changed folder becomes unavailable before saving, the
-recording uses its start folder instead.
+explanation. If the server refuses the changed folder when saving, the extension
+retries with the start folder.
+If a sealed recording's target folder is no longer available, the server can
+save it for you to file later.
 
 When you stop, the extension finishes uploading the audio, then the server
 assembles and saves the recording. The extension opens your dashboard with the
@@ -225,6 +228,13 @@ the server is updated.
   a read-only summary of the discussed points; tasks are hidden. Upload errors retain the existing
   retry controls. When a colleague records, a notice above the buttons names them and the complete
   recording block stays available.
+- **Stopping with an untouched agenda (0.10.1).** If your recording is linked to an agenda you
+  can edit and nobody has ticked any point, the Stop button offers **Stop and attach agenda**
+  and **Stop without agenda**. The second choice keeps the folder shown in the recorder and
+  leaves the agenda editable for the next recording in that room. Press **Escape**, click
+  elsewhere or move focus away to keep recording. With any point ticked, one click stops
+  the recording. The shortcut and automatic stops use the existing attachment behavior.
+  The Stop button also uses it when the agenda cannot be checked.
 - **Meetings that run over (0.10.1).** While you record the meeting tab, its panel keeps the
   agenda it shows until the recording is saved, also past the planned end and when the next
   meeting in the same room starts matching. This holds whether the recording started directly or
@@ -234,7 +244,8 @@ the server is updated.
   below the recording block. Rows show a radio circle, title and time, with **No agenda** at the
   bottom. The current choice says **Selected**, including **No agenda**. Clicking a row selects
   it immediately and collapses the list; **Cancel** restores the previous view without changing
-  anything. Choosing another agenda also changes the running recording's agenda. Choices include
+  anything. Choosing another agenda also changes the running recording's agenda. Choosing
+  **No agenda** during recording keeps the current target folder. Choices include
   up to ten unrecorded agendas planned within the previous or next 24 hours, ordered by distance
   to their planned interval, with your own agendas first on ties. If none are found, the list
   explains the empty window and still offers **No agenda**.

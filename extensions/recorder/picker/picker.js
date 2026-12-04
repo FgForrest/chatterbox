@@ -1,3 +1,4 @@
+import "../lib/recording-stop.js";
 import { createCaptureHost, openSystemAudio } from "../lib/capture-host.js";
 import { captureRefusalNotice } from "../lib/capture-refusals.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
@@ -49,7 +50,15 @@ const connectionNotice = mountConnectionNotice(status, {
         if (currentState) renderState(currentState);
     },
 });
-window.addEventListener("pagehide", connectionNotice.destroy, { once: true });
+const recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(stop, {
+    t, send: (message) => chrome.runtime.sendMessage(message), primaryClass: "primary",
+    onStopped: () => { status.textContent = t("finishing"); },
+    onError: showError,
+});
+window.addEventListener("pagehide", () => {
+    connectionNotice.destroy();
+    recordingStop.destroy();
+}, { once: true });
 
 function showError(error) {
     status.textContent = error?.message ?? String(error);
@@ -96,10 +105,14 @@ function renderState(state) {
         window.close();
         return;
     }
-    if (state.pickerRequestId !== requestId) return;
+    if (state.pickerRequestId !== requestId) {
+        recordingStop.update(null, false);
+        return;
+    }
     currentState = state;
     renderRefusal(state);
     const live = state.state === STATE.recording && !state.stopped;
+    recordingStop.update(state, live);
     const sealed = state.protocol === 2;
     const local = sealed && unavailable;
     connectionNotice.update({ recording: live, starting: state.startConnectionError || state.connecting,
@@ -203,7 +216,7 @@ const capture = createCaptureHost({
     onStopped: () => {
         recording = false;
         silentHint.hidden = true;
-        stop.disabled = true;
+        recordingStop.update(null, false);
         status.textContent = t("finishing");
     },
 });
@@ -271,17 +284,6 @@ cancel.addEventListener("click", async () => {
     releaseSystemStream();
     await report("desktop-picker-cancelled").catch(() => {});
     window.close();
-});
-
-stop.addEventListener("click", async () => {
-    stop.disabled = true;
-    status.textContent = t("finishing");
-    const captureId = currentState?.captureId;
-    const response = await chrome.runtime.sendMessage({ type: "stop-recording", ...(captureId ? { captureId } : {}) });
-    if (!response?.ok) {
-        stop.disabled = false;
-        showError(new Error(response?.error ?? t("couldNotStart")));
-    }
 });
 
 minimize.addEventListener("click", async () => {

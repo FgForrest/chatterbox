@@ -1,14 +1,14 @@
 ---
 title: A recording of a meeting tab holds the agenda its panel shows past the Calendar end
 date: 2026-12-04
-updated: 2026-12-04 14:14
-status: accepted
+updated: 2026-12-04 18:59
+status: superseded
 kind: fix
 issues: []
 prs: []
 areas: [extensions/recorder/lib/agendas.js, extensions/recorder/lib/join-meeting.js, extensions/recorder/agenda/agenda.js, extensions/recorder/service-worker.js]
 supersedes: [2026-11-10-recorder-meeting-companion, 2026-11-11-recorder-panel-recording-block]
-superseded-by: []
+superseded-by: [2026-12-04-recorder-agenda-choice-at-stop]
 relates: []
 ---
 
@@ -19,6 +19,10 @@ recording finishes finalizing, the tab leaves that meeting, or the user chooses 
 No agenda. The Calendar end time, an empty room match and a different later match no longer take
 the agenda away, whether or not the recording is linked to it. The change is client-side only and
 works against released servers.
+
+**Superseded in part:** [Agenda choice at Stop](2026-12-04-recorder-agenda-choice-at-stop.md)
+lets the user clear an untouched linked agenda when stopping, so the live link alone no longer
+determines completion attachment. The panel hold and remaining rules still apply.
 
 ## Why
 

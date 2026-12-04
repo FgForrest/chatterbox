@@ -163,6 +163,37 @@ button.link {
     flex: 1;
 }
 
+.stop-agenda-choice {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+
+.stop-agenda-choice .hint {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.stop-agenda-choice button {
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+}
+
+.recorder-controls .stop-agenda-choice,
+.recorder-controls .stop-error {
+    grid-column: 1 / -1;
+}
+
+#picker-controls:has(.stop-agenda-choice) {
+    flex-wrap: wrap;
+}
+
+#picker-controls .stop-agenda-choice {
+    flex-basis: 100%;
+}
+
 .check {
     display: flex;
     gap: 8px;
