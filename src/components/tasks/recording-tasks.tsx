@@ -14,6 +14,7 @@ import type { RecordingTasksState } from "@/components/tasks/use-recording-tasks
 
 interface RecordingTasksProps {
     state: RecordingTasksState;
+    itemKind?: "audio" | "mail";
     /** People attributed to the recording's speakers, offered first. */
     speakers: readonly SpeakerChoice[];
     /** The Organization view: assignees come from the Organization only. */
@@ -31,6 +32,7 @@ interface RecordingTasksProps {
  */
 export function RecordingTasks({
     state,
+    itemKind,
     speakers,
     organizationOnly,
     fallback,
@@ -66,6 +68,7 @@ export function RecordingTasks({
         data.canEdit && data.taskReviewSkipped && state.waiting > 0 ? (
             <TaskReviewLink
                 state={state}
+                itemKind={itemKind}
                 speakers={speakers}
                 organizationOnly={organizationOnly}
                 allowAdd={allowAdd}

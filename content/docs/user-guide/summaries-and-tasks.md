@@ -71,10 +71,11 @@ When task changes are ready, the inline **Task review** widget opens after the s
 
 ![Reviewing proposed tasks](images/task-review.png)
 
-- A new action can show **Suggested matches** to earlier open tasks from the same folder scope. Each card compares the **Earlier task** with what was **Said now**, including both quotes and their evidence times. **Same task: attach this mention** links the new mention without otherwise changing the earlier task. Every suggested match starts unticked, regardless of how many candidates were found or where its evidence came from. Deadline and completion changes also start unticked.
+- **Suggested matches** shows earlier open tasks from the same folder scope. Each card compares the **Earlier task** with what was **Said now**, with quotes and links to the evidence. On cards for a new mention, deadline change or reassignment, **Same task: attach this mention** links the mention. Suggested matches and field changes start unselected.
+- When a recording or message suggests that an earlier task is done, the card says so and **Said now** shows why. **Is it the same task?** offers **Yes, and it is done**, **Yes, but it is not done yet** (this only links the mention) and **No, it is a different task**. Nothing is preselected; without an answer the task does not change. A task that is probably no longer needed gets the same question.
+- Under **Heard about earlier tasks**, the same question offers only **Yes, and it is done** and **No, it is a different task**, because there is no mention to link.
 - When several candidates are plausible, choose the right one or **Keep as new**. **Merge into an earlier task** searches all open tasks in the folder scope, not only the suggested candidates.
-- A deadline change shows the **Current deadline** and **Proposed deadline**. A completion is marked **Needs confirmation**. An older statement than the task's latest edit appears as **Earlier mention** and needs no decision.
-- A summary can also propose **No longer needed** or **Handed to someone else**. These are never preselected. An unknown assignee is shown for checking, not silently created.
+- A deadline change shows the **Current deadline** and **Proposed deadline**. **Handed to someone else** shows the current and proposed assignees and flags unknown names for checking. An older statement than the task's latest edit appears as **Earlier mention** and needs no decision.
 - Untick a new task that is not real. Correct its text, assignee, or deadline before accepting it. Below the Tasks list, **Add task** adds and focuses a task the summary missed. In the sticky footer, **Apply selected changes** applies everything still ticked; **Save and continue later** preserves the review without applying it.
 
 The Tasks heading has a checkbox to tick or untick the whole group and a selected count. With nothing selected the primary action reads **Finish without tasks**. Finish is final: all unticked proposals are rejected, including when none is selected.
@@ -83,7 +84,7 @@ While you have changed nothing, **Skip** in the review header means “not now�
 
 The owner can reopen **Skipped proposals (n)** under the summary, next to **Add task** or in the task list header. Closing that window keeps them skipped; finishing there is final. Later summaries keep this item’s review skipped until you finish it. The owner can also choose **Speakers and summary only** in Learn to skip the subsequent task review.
 
-The review shows one card per task. A match is the main decision; deadline, completion, **No longer needed**, and **Handed to someone else** changes for that task appear beneath it. An audio evidence button shows its time and changes to pause while that passage is playing. If the quote cannot be placed in the transcript, the review says so instead of opening an unhelpful link.
+Additional changes appear below the comparison for the same task. Under a candidate in an ambiguous match, a completion change appears as **Mark done**. An audio evidence button shows its time and changes to pause while that passage is playing. Playback starts 15 seconds before the quote, so you hear what it refers to; the same applies in **Proposals for you**. The review flags quotes it cannot place in the transcript.
 
 ![Task changes in the review](images/task-review-changes.png)
 

@@ -2,6 +2,7 @@
 
 import {
     Ban,
+    CircleCheck,
     Combine,
     ListChecks,
     Loader2,
@@ -9,7 +10,7 @@ import {
     X,
 } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { HelpLink } from "@/components/help/help-button";
 import {
     WorkflowWidget,
@@ -22,7 +23,10 @@ import {
     type SpeakerChoice,
 } from "@/components/tasks/assignee-picker";
 import { MergeTaskPicker } from "@/components/tasks/merge-task-picker";
-import { TaskEvidenceLink } from "@/components/tasks/task-evidence-link";
+import {
+    REVIEW_EVIDENCE_LEAD_IN_MS,
+    TaskEvidenceLink,
+} from "@/components/tasks/task-evidence-link";
 import { DueDateField, TaskTextInput } from "@/components/tasks/task-fields";
 import type {
     RecordingTasksState,
@@ -65,6 +69,7 @@ function evidenceKey(value: {
  */
 export function TaskReviewLink({
     state,
+    itemKind = "audio",
     speakers,
     organizationOnly,
     allowAdd = true,
@@ -74,6 +79,7 @@ export function TaskReviewLink({
     skipped = false,
 }: {
     state: RecordingTasksState;
+    itemKind?: "audio" | "mail";
     /** People attributed to the recording's speakers, offered first. */
     speakers: readonly SpeakerChoice[];
     /** The Organization view: assignees come from the Organization only. */
@@ -359,6 +365,7 @@ export function TaskReviewLink({
                                                 ) ?? []
                                             }
                                             itemId={state.itemId}
+                                            itemKind={itemKind}
                                             onNavigate={() => setOpen(false)}
                                             onToggle={(ticked) => {
                                                 state.tickMatch(match, ticked);
@@ -620,28 +627,15 @@ export function TaskReviewLink({
                             />
                             <ul className="space-y-2">
                                 {standaloneUpdates.map(([taskId, updates]) => (
-                                    <li
+                                    <StandaloneUpdateGroup
                                         key={taskId}
-                                        data-task-review-card={taskId}
-                                        className="-mx-2 space-y-2 rounded-md border px-3 py-2 text-sm"
-                                    >
-                                        {updates.map((update) => (
-                                            <UpdateRow
-                                                key={update.id}
-                                                update={update}
-                                                itemId={state.itemId}
-                                                onNavigate={() =>
-                                                    setOpen(false)
-                                                }
-                                                onToggle={(next) =>
-                                                    state.tickUpdate(
-                                                        update,
-                                                        next,
-                                                    )
-                                                }
-                                            />
-                                        ))}
-                                    </li>
+                                        taskId={taskId}
+                                        updates={updates}
+                                        itemId={state.itemId}
+                                        itemKind={itemKind}
+                                        onNavigate={() => setOpen(false)}
+                                        onToggleUpdate={state.tickUpdate}
+                                    />
                                 ))}
                             </ul>
                         </section>
@@ -770,6 +764,7 @@ function ProposalRow({
                         quote={task.quote}
                         currentItemId={task.recordingId ?? undefined}
                         onNavigate={onNavigate}
+                        leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
                     />
                     {task.quote &&
                         (task.evidenceStartMs !== null ||
@@ -817,7 +812,7 @@ function CandidateDetails({ match }: { match: TaskMatchView }) {
     const i18n = useExtracted();
     const status =
         match.candidate.status === "open"
-            ? i18n("Open")
+            ? i18n({ id: "task-status-open", message: "Open" })
             : match.candidate.status === "done"
               ? i18n("Done")
               : match.candidate.status === "dropped"
@@ -842,13 +837,13 @@ function CandidateDetails({ match }: { match: TaskMatchView }) {
     );
 }
 
-function MatchEvidence({
-    match,
+function CurrentEvidence({
+    value,
     itemId,
     onNavigate,
     showQuote = false,
 }: {
-    match: TaskMatchView;
+    value: Pick<TaskUpdateView, "quote" | "evidenceStartMs" | "evidenceText">;
     itemId: string;
     onNavigate?: () => void;
     showQuote?: boolean;
@@ -858,16 +853,151 @@ function MatchEvidence({
         <TaskEvidenceLink
             evidence={{
                 itemId,
-                itemKind: match.evidenceText ? "mail" : "audio",
+                itemKind: value.evidenceText ? "mail" : "audio",
                 audioAvailable: playback !== null,
-                startMs: match.evidenceStartMs,
-                text: match.evidenceText,
+                startMs: value.evidenceStartMs,
+                text: value.evidenceText,
             }}
-            quote={match.quote}
+            quote={value.quote}
             currentItemId={itemId}
             onNavigate={onNavigate}
             showQuote={showQuote}
+            leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
         />
+    );
+}
+
+type StatusUpdate = TaskUpdateView & { kind: "done" | "drop" };
+type StatusChoice = "apply" | "attach" | "different";
+
+function findStatusProposal(updates: readonly TaskUpdateView[]) {
+    return updates.find(
+        (update): update is StatusUpdate =>
+            !update.earlierMention &&
+            (update.kind === "done" || update.kind === "drop"),
+    );
+}
+
+function StatusProposalHeading({
+    kind,
+    itemKind,
+}: {
+    kind: StatusUpdate["kind"];
+    itemKind: "audio" | "mail";
+}) {
+    const i18n = useExtracted();
+    const Icon = kind === "done" ? CircleCheck : Ban;
+    let heading: string;
+    if (kind === "done") {
+        heading =
+            itemKind === "mail"
+                ? i18n("This message suggests an earlier task is done")
+                : i18n("This recording suggests an earlier task is done");
+    } else {
+        heading =
+            itemKind === "mail"
+                ? i18n(
+                      "This message suggests an earlier task is no longer needed",
+                  )
+                : i18n(
+                      "This recording suggests an earlier task is no longer needed",
+                  );
+    }
+    return (
+        <p className="flex items-start gap-2 font-medium">
+            <Icon
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+            />
+            {heading}
+        </p>
+    );
+}
+
+function StatusProposalQuestion({
+    update,
+    matchTicked,
+    onChoose,
+}: {
+    update: StatusUpdate;
+    matchTicked?: boolean;
+    onChoose: (choice: StatusChoice) => void;
+}) {
+    const i18n = useExtracted();
+    const id = useId();
+    const [different, setDifferent] = useState(false);
+    let selected: StatusChoice | null = null;
+    if (update.ticked) selected = "apply";
+    else if (matchTicked) selected = "attach";
+    else if (different) selected = "different";
+    const options: [StatusChoice, string][] = [
+        [
+            "apply",
+            update.kind === "done"
+                ? i18n("Yes, and it is done")
+                : i18n("Yes, and it is no longer needed"),
+        ],
+    ];
+    if (matchTicked !== undefined) {
+        options.push([
+            "attach",
+            update.kind === "done"
+                ? i18n("Yes, but it is not done yet")
+                : i18n("Yes, but it is still needed"),
+        ]);
+    }
+    options.push(["different", i18n("No, it is a different task")]);
+    return (
+        <div
+            role="radiogroup"
+            aria-labelledby={id}
+            className="space-y-1.5 border-t pt-3"
+        >
+            <p id={id} className="font-medium">
+                {i18n("Is it the same task?")}
+            </p>
+            {options.map(([choice, label]) => (
+                <label key={choice} className="flex items-center gap-2">
+                    <input
+                        type="radio"
+                        name={id}
+                        className="size-4 shrink-0 accent-primary"
+                        checked={selected === choice}
+                        onChange={() => {
+                            setDifferent(choice === "different");
+                            onChoose(choice);
+                        }}
+                    />
+                    <span>{label}</span>
+                </label>
+            ))}
+        </div>
+    );
+}
+
+function TaskComparison({
+    earlier,
+    children,
+}: {
+    earlier: ReactNode;
+    children: ReactNode;
+}) {
+    const i18n = useExtracted();
+    return (
+        <div className="grid gap-3 sm:grid-cols-2">
+            <section className="min-w-0 space-y-2 rounded-md bg-muted/40 p-3">
+                <h4 className="text-xs font-semibold text-muted-foreground">
+                    {i18n("Earlier task")}
+                </h4>
+                {earlier}
+            </section>
+            <section className="min-w-0 space-y-2 rounded-md bg-muted/40 p-3">
+                <h4 className="text-xs font-semibold text-muted-foreground">
+                    {i18n("Said now")}
+                </h4>
+                {children}
+            </section>
+        </div>
     );
 }
 
@@ -875,6 +1005,7 @@ function SuggestedMatchRow({
     match,
     updates,
     itemId,
+    itemKind,
     onNavigate,
     onToggle,
     onToggleUpdate,
@@ -882,6 +1013,7 @@ function SuggestedMatchRow({
     match: TaskMatchView;
     updates: readonly TaskUpdateView[];
     itemId: string;
+    itemKind: "audio" | "mail";
     onNavigate: () => void;
     onToggle: (ticked: boolean) => void;
     onToggleUpdate: (update: TaskUpdateView, ticked: boolean) => void;
@@ -890,73 +1022,105 @@ function SuggestedMatchRow({
     const actionable =
         updates.length === 0 ||
         updates.some((update) => !update.earlierMention);
+    const status = findStatusProposal(updates);
+    const remaining = updates.filter((update) => update !== status);
     return (
         <li
             data-task-review-card={match.candidate.id}
             className="-mx-2 space-y-3 rounded-md border px-3 py-3 text-sm"
         >
-            {actionable && (
-                <label className="flex items-start gap-2">
-                    <input
-                        type="checkbox"
-                        className="mt-1 size-4 shrink-0"
-                        checked={match.ticked}
-                        onChange={(event) => onToggle(event.target.checked)}
-                        aria-label={i18n("Apply suggested match to {task}", {
-                            task: match.candidate.text,
-                        })}
-                    />
-                    <span>
-                        <span className="block font-medium">
-                            {i18n("Same task: attach this mention")}
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                            {i18n(
-                                "Accepting this match changes nothing else on the task.",
+            {status ? (
+                <StatusProposalHeading kind={status.kind} itemKind={itemKind} />
+            ) : (
+                actionable && (
+                    <label className="flex items-start gap-2">
+                        <input
+                            type="checkbox"
+                            className="mt-1 size-4 shrink-0"
+                            checked={match.ticked}
+                            onChange={(event) => onToggle(event.target.checked)}
+                            aria-label={i18n(
+                                "Apply suggested match to {task}",
+                                {
+                                    task: match.candidate.text,
+                                },
                             )}
+                        />
+                        <span>
+                            <span className="block font-medium">
+                                {i18n("Same task: attach this mention")}
+                            </span>
+                            <span className="block text-xs text-muted-foreground">
+                                {i18n(
+                                    "Accepting this match changes nothing else on the task.",
+                                )}
+                            </span>
                         </span>
-                    </span>
-                </label>
+                    </label>
+                )
             )}
-            <div className="grid gap-3 sm:grid-cols-2">
-                <section className="min-w-0 space-y-2 rounded-md bg-muted/40 p-3">
-                    <h4 className="text-xs font-semibold text-muted-foreground">
-                        {i18n("Earlier task")}
-                    </h4>
-                    <CandidateDetails match={match} />
-                    <TaskEvidenceLink
-                        evidence={{
-                            itemId: match.candidate.homeItem.id,
-                            itemKind: match.candidate.homeItem.kind,
-                            audioAvailable:
-                                match.candidate.homeItem.audioAvailable,
-                            startMs: match.candidate.evidenceStartMs,
-                            text: match.candidate.evidenceText,
-                        }}
-                        quote={match.candidate.quote}
+            <TaskComparison
+                earlier={
+                    <>
+                        <CandidateDetails match={match} />
+                        <TaskEvidenceLink
+                            evidence={{
+                                itemId: match.candidate.homeItem.id,
+                                itemKind: match.candidate.homeItem.kind,
+                                audioAvailable:
+                                    match.candidate.homeItem.audioAvailable,
+                                startMs: match.candidate.evidenceStartMs,
+                                text: match.candidate.evidenceText,
+                            }}
+                            quote={match.candidate.quote}
+                            onNavigate={onNavigate}
+                            showQuote
+                            leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
+                        />
+                    </>
+                }
+            >
+                {status && (
+                    <StatusEvidence
+                        update={status}
+                        itemId={itemId}
                         onNavigate={onNavigate}
-                        showQuote
                     />
-                </section>
-                <section className="min-w-0 space-y-2 rounded-md bg-muted/40 p-3">
-                    <h4 className="text-xs font-semibold text-muted-foreground">
-                        {i18n("Said now")}
-                    </h4>
-                    <MatchEvidence
-                        match={match}
+                )}
+                {(!status || evidenceKey(match) !== evidenceKey(status)) && (
+                    <CurrentEvidence
+                        value={match}
                         itemId={itemId}
                         onNavigate={onNavigate}
                         showQuote
                     />
-                </section>
-            </div>
-            {updates.length > 0 && (
+                )}
+            </TaskComparison>
+            {status && (
+                <StatusProposalQuestion
+                    key={status.id}
+                    update={status}
+                    matchTicked={match.ticked}
+                    onChoose={(choice) => {
+                        if (choice === "different") {
+                            onToggle(false);
+                        } else if (choice === "attach") {
+                            onToggle(true);
+                            onToggleUpdate(status, false);
+                        } else {
+                            onToggleUpdate(status, true);
+                        }
+                    }}
+                />
+            )}
+            {remaining.length > 0 && (
                 <div className="space-y-2 border-t pt-3">
-                    {updates.map((update) => (
+                    {remaining.map((update) => (
                         <UpdateRow
                             key={update.id}
                             update={update}
                             itemId={itemId}
+                            showTaskSource={false}
                             onNavigate={onNavigate}
                             onToggle={(ticked) =>
                                 onToggleUpdate(update, ticked)
@@ -966,6 +1130,104 @@ function SuggestedMatchRow({
                 </div>
             )}
         </li>
+    );
+}
+
+function StandaloneUpdateGroup({
+    taskId,
+    updates,
+    itemId,
+    itemKind,
+    onNavigate,
+    onToggleUpdate,
+}: {
+    taskId: string;
+    updates: readonly TaskUpdateView[];
+    itemId: string;
+    itemKind: "audio" | "mail";
+    onNavigate: () => void;
+    onToggleUpdate: (update: TaskUpdateView, ticked: boolean) => void;
+}) {
+    const status = findStatusProposal(updates);
+    return (
+        <li
+            data-task-review-card={taskId}
+            className={cn(
+                "-mx-2 rounded-md border px-3 text-sm",
+                status ? "space-y-3 py-3" : "space-y-2 py-2",
+            )}
+        >
+            {status && (
+                <>
+                    <StatusProposalHeading
+                        kind={status.kind}
+                        itemKind={itemKind}
+                    />
+                    <TaskComparison
+                        earlier={
+                            <div className="space-y-1">
+                                <p className="font-medium">
+                                    {status.task.text}
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                    <UpdateTaskSource task={status.task} />
+                                </p>
+                            </div>
+                        }
+                    >
+                        <StatusEvidence
+                            update={status}
+                            itemId={itemId}
+                            onNavigate={onNavigate}
+                        />
+                    </TaskComparison>
+                    <StatusProposalQuestion
+                        key={status.id}
+                        update={status}
+                        onChoose={(choice) =>
+                            onToggleUpdate(status, choice === "apply")
+                        }
+                    />
+                </>
+            )}
+            {updates
+                .filter((update) => update !== status)
+                .map((update) => (
+                    <UpdateRow
+                        key={update.id}
+                        update={update}
+                        itemId={itemId}
+                        onNavigate={onNavigate}
+                        onToggle={(ticked) => onToggleUpdate(update, ticked)}
+                    />
+                ))}
+        </li>
+    );
+}
+
+function StatusEvidence({
+    update,
+    itemId,
+    onNavigate,
+}: {
+    update: StatusUpdate;
+    itemId: string;
+    onNavigate: () => void;
+}) {
+    return (
+        <div className="space-y-1">
+            <CurrentEvidence
+                value={update}
+                itemId={itemId}
+                onNavigate={onNavigate}
+                showQuote
+            />
+            {update.evidenceProvenance && (
+                <div>
+                    <ProvenanceNote provenance={update.evidenceProvenance} />
+                </div>
+            )}
+        </div>
     );
 }
 
@@ -1031,6 +1293,7 @@ function AmbiguousMatchRow({
                                             key={update.id}
                                             update={update}
                                             itemId={itemId}
+                                            showTaskSource={false}
                                             onNavigate={onNavigate}
                                             onToggle={(ticked) =>
                                                 onToggleUpdate(
@@ -1060,8 +1323,8 @@ function AmbiguousMatchRow({
                     )}
                 </div>
                 {matches[0] && (
-                    <MatchEvidence
-                        match={matches[0]}
+                    <CurrentEvidence
+                        value={matches[0]}
                         itemId={itemId}
                         onNavigate={onNavigate}
                         showQuote
@@ -1086,27 +1349,21 @@ function AmbiguousMatchRow({
 function UpdateRow({
     update,
     itemId,
+    showTaskSource = true,
     onNavigate,
     onToggle,
 }: {
     update: TaskUpdateView;
     itemId: string;
+    showTaskSource?: boolean;
     onNavigate: () => void;
     onToggle: (ticked: boolean) => void;
 }) {
     const i18n = useExtracted();
-    const playback = usePlayback();
     const evidence = (
-        <TaskEvidenceLink
-            evidence={{
-                itemId,
-                itemKind: update.evidenceText ? "mail" : "audio",
-                audioAvailable: playback !== null,
-                startMs: update.evidenceStartMs,
-                text: update.evidenceText,
-            }}
-            quote={update.quote}
-            currentItemId={itemId}
+        <CurrentEvidence
+            value={update}
+            itemId={itemId}
             onNavigate={onNavigate}
         />
     );
@@ -1124,37 +1381,32 @@ function UpdateRow({
             </div>
         );
     }
+    const statusChange = update.kind === "done" || update.kind === "drop";
+    const StatusIcon = update.kind === "done" ? CircleCheck : Ban;
     return (
         <div className="text-sm">
-            {update.kind === "done" ? (
+            {statusChange ? (
                 <label className="flex items-start gap-2">
                     <input
                         type="checkbox"
                         className="mt-1 size-4 shrink-0"
                         checked={update.ticked}
                         onChange={(event) => onToggle(event.target.checked)}
-                        aria-label={i18n("Confirm task completion")}
-                    />
-                    <span>
-                        <span className="block font-medium">
-                            {i18n("Needs confirmation")}
-                        </span>
-                        {update.task.text}
-                    </span>
-                </label>
-            ) : update.kind === "drop" ? (
-                <label className="flex items-start gap-2">
-                    <input
-                        type="checkbox"
-                        className="mt-1 size-4 shrink-0"
-                        checked={update.ticked}
-                        onChange={(event) => onToggle(event.target.checked)}
-                        aria-label={i18n("Confirm task is no longer needed")}
+                        aria-label={
+                            update.kind === "done"
+                                ? i18n("Confirm task completion")
+                                : i18n("Confirm task is no longer needed")
+                        }
                     />
                     <span>
                         <span className="flex items-center gap-1 font-medium">
-                            <Ban className="size-3.5" />
-                            {i18n("No longer needed")}
+                            <StatusIcon
+                                className="size-3.5"
+                                aria-hidden="true"
+                            />
+                            {update.kind === "done"
+                                ? i18n("Mark done")
+                                : i18n("No longer needed")}
                         </span>
                         {update.task.text}
                     </span>
@@ -1242,19 +1494,26 @@ function UpdateRow({
                 </fieldset>
             )}
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>
-                    {update.task.assigneeName
-                        ? i18n("{name}, from {recording}", {
-                              name: update.task.assigneeName,
-                              recording: update.task.recordingTitle,
-                          })
-                        : i18n("From {recording}", {
-                              recording: update.task.recordingTitle,
-                          })}
-                </span>
+                {showTaskSource && (
+                    <span>
+                        <UpdateTaskSource task={update.task} />
+                    </span>
+                )}
                 {evidence}
                 <ProvenanceNote provenance={update.evidenceProvenance} />
             </div>
         </div>
     );
+}
+
+function UpdateTaskSource({ task }: { task: TaskUpdateView["task"] }) {
+    const i18n = useExtracted();
+    return task.assigneeName
+        ? i18n("{name}, from {recording}", {
+              name: task.assigneeName,
+              recording: task.recordingTitle,
+          })
+        : i18n("From {recording}", {
+              recording: task.recordingTitle,
+          });
 }

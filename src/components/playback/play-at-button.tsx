@@ -92,9 +92,13 @@ export function PlayAtIcon({
     );
 }
 
-/** Plays a moment with an owner, showing pause only for its own playback. */
+/**
+ * Plays a moment with an owner, showing pause only for its own playback.
+ * `shownMs` is the time it names when playback starts earlier, as a lead-in.
+ */
 export function PlayAtButton({
     ms,
+    shownMs = ms,
     untilMs,
     label,
     playLabel,
@@ -102,6 +106,7 @@ export function PlayAtButton({
     withoutAudio = "nothing",
 }: {
     ms: number;
+    shownMs?: number;
     untilMs?: number;
     label?: string;
     playLabel?: string;
@@ -110,7 +115,7 @@ export function PlayAtButton({
 }) {
     const i18n = useExtracted();
     const { available, playing, toggle } = usePlayAt({ ms, untilMs });
-    const time = formatClock(ms);
+    const time = formatClock(shownMs);
     const shown = label ?? time;
     const isTime = label === undefined || label === time;
     if (!available) {

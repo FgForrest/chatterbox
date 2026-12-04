@@ -230,7 +230,7 @@ export function TaskRow({
                         ? i18n("Dropped")
                         : done
                           ? i18n("Done")
-                          : i18n("Open")
+                          : i18n({ id: "task-status-open", message: "Open" })
                 }
                 tabIndex={closeReason ? 0 : undefined}
                 className="mt-1 inline-flex size-4 shrink-0 rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"

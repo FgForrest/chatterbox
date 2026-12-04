@@ -75,10 +75,11 @@ Jakmile jsou změny úkolů připravené, otevře se za shrnutím vložený prve
 
 ![Kontrola navržených úkolů](images/task-review.png)
 
-- Nová akce může nabídnout **Navržené shody** s dřívějšími otevřenými úkoly ze stejného rozsahu složek. Každá karta porovnává **Dřívější úkol** s tím, co **Zaznělo teď**, včetně obou citací a časů, kdy zazněly. Volba **Tentýž úkol: připojit tuto zmínku** propojí novou zmínku, ale jinak dřívější úkol nezmění. Každá navržená shoda je zpočátku nezaškrtnutá bez ohledu na počet kandidátů nebo původ důkazu. Nezaškrtnuté jsou zpočátku také změny termínu a dokončení.
+- Část **Navržené shody** ukazuje dřívější otevřené úkoly ze stejného rozsahu složek. Každá karta porovnává **Dřívější úkol** s tím, co **Zaznělo teď**, včetně citací a odkazů na jejich zdroj. Na kartách s novou zmínkou, změnou termínu nebo řešitele volba **Tentýž úkol: připojit tuto zmínku** připojí zmínku. Shody ani změny polí nejsou předem vybrané.
+- Když z nahrávky nebo zprávy vyplývá, že je dřívější úkol nejspíš hotový, karta to napíše a **Zaznělo teď** ukáže proč. Otázka **Je to tentýž úkol?** nabízí **Ano, a je hotový**, **Ano, ale ještě není hotový** (jen připojí zmínku) a **Ne, jde o jiný úkol**. Nic není předvybrané; bez odpovědi se úkol nezmění. Stejně se karta ptá u úkolu, který už nejspíš není potřeba.
+- V části **Zaznělo o dřívějších úkolech** nabízí stejná otázka jen **Ano, a je hotový** a **Ne, jde o jiný úkol**, protože není co připojit.
 - Pokud je možných kandidátů více, vyberte správný, nebo zvolte **Ponechat jako nový**. **Sloučit do dřívějšího úkolu** prohledá všechny otevřené úkoly v rozsahu složek, nejen navržené kandidáty.
-- Změna termínu zobrazuje **Současný termín** i **Navržený termín**. Dokončení je označeno **Vyžaduje potvrzení**. Výrok starší než poslední úprava úkolu se zobrazí jako **Dřívější zmínka** a nevyžaduje rozhodnutí.
-- Shrnutí může také navrhnout **Už není potřeba** nebo **Předáno někomu jinému**. Tyto možnosti nejsou nikdy předem vybrané. Neznámý řešitel se zobrazí ke kontrole a nevytvoří se potají.
+- Změna termínu zobrazuje **Současný termín** i **Navržený termín**. U volby **Předáno někomu jinému** je vidět současný i navržený řešitel a neznámé jméno se označí ke kontrole. Výrok starší než poslední úprava úkolu se zobrazí jako **Dřívější zmínka** a nevyžaduje rozhodnutí.
 - Odškrtněte nový úkol, který není skutečný. Před přijetím opravte jeho text, řešitele nebo termín. Pod seznamem Úkoly **Přidat úkol** doplní a zaměří úkol, který shrnutí opomenulo. V přichyceném zápatí **Použít vybrané změny** použije vše, co zůstalo zaškrtnuté; **Uložit a pokračovat později** zachová kontrolu bez použití změn.
 
 Nadpis Úkoly obsahuje zaškrtávátko celé skupiny a počet vybraných položek. Při nulovém výběru hlavní akce uvádí **Dokončit bez úkolů**. Dokončení je konečné: všechny nezaškrtnuté návrhy se zamítnou, i když není vybraný žádný.
@@ -87,7 +88,7 @@ Dokud jste nic nezměnili, **Přeskočit** v záhlaví kontroly znamená „teď
 
 Vlastník může znovu otevřít **Přeskočené návrhy (n)** pod shrnutím vedle **Přidat úkol** nebo v záhlaví seznamu úkolů. Zavření okna je ponechá přeskočené; dokončení v něm je konečné. I pozdější shrnutí ponechají kontrolu této položky přeskočenou, dokud ji nedokončíte. Vlastník může následnou kontrolu úkolů přeskočit také volbou **Jen mluvčí a shrnutí** v Učení.
 
-Kontrola zobrazuje jednu kartu pro každý úkol. Shoda je hlavní rozhodnutí; změny termínu, dokončení, **Už není potřeba** a **Předáno někomu jinému** pro tento úkol jsou uvedeny pod ní. Tlačítko **Kde to zaznělo** ukazuje čas a během přehrávání pasáže se změní na pozastavení. Pokud citaci nelze v přepisu najít, kontrola to napíše místo nefunkčního odkazu.
+Další změny téhož úkolu se zobrazují pod porovnáním. Pokud je možných kandidátů více, návrh na dokončení se u příslušného kandidáta zobrazí jako **Označit jako hotové**. Tlačítko **Kde to zaznělo** ukazuje čas a během přehrávání pasáže se změní na pozastavení. Přehrávání začne 15 sekund před citací, abyste slyšeli, k čemu se vztahuje; stejně je tomu v **Návrzích pro vás**. Kontrola označí citace, které se v přepisu nepodařilo najít.
 
 ![Změny úkolu v kontrole](images/task-review-changes.png)
 
