@@ -19,24 +19,36 @@ export interface TaskEvidence {
     } | null;
 }
 
-/** Opens the exact audio or mail passage that supports a task proposal. */
+/**
+ * How long before a proposal's quote its audio starts in review, so the
+ * listener hears what the quote refers to before deciding.
+ */
+export const REVIEW_EVIDENCE_LEAD_IN_MS = 15_000;
+
+/**
+ * Opens the exact audio or mail passage that supports a task proposal.
+ * `leadInMs` starts audio that much earlier; the shown time stays the quote's.
+ */
 export function TaskEvidenceLink({
     evidence,
     quote,
     onNavigate,
     currentItemId,
     showQuote = false,
+    leadInMs = 0,
 }: {
     evidence: TaskEvidence;
     quote?: string | null;
     onNavigate?: () => void;
     currentItemId?: string;
     showQuote?: boolean;
+    leadInMs?: number;
 }) {
     const i18n = useExtracted();
     const className =
         "inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary hover:underline";
     const hasLocation = evidence.startMs !== null || evidence.text !== null;
+    const playFrom = (startMs: number) => Math.max(0, startMs - leadInMs);
 
     if (!hasLocation) {
         return (
@@ -65,7 +77,8 @@ export function TaskEvidenceLink({
         } else if (evidence.audioAvailable) {
             action = (
                 <PlayAtButton
-                    ms={evidence.startMs}
+                    ms={playFrom(evidence.startMs)}
+                    shownMs={evidence.startMs}
                     title={quote ?? undefined}
                 />
             );
@@ -86,7 +99,7 @@ export function TaskEvidenceLink({
             evidence.audioAvailable &&
             evidence.startMs !== null
         ) {
-            query.set("playFrom", String(evidence.startMs));
+            query.set("playFrom", String(playFrom(evidence.startMs)));
         }
         if (evidence.itemKind === "mail" && evidence.text) {
             query.set("evidenceSegment", String(evidence.text.segmentIndex));

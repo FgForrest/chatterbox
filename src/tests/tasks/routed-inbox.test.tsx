@@ -12,10 +12,16 @@ import { AppNav } from "@/components/app-nav";
 import { RoutedProposalsInbox } from "@/components/tasks/routed-proposals-inbox";
 
 vi.mock("next-intl", () => ({
-    useExtracted: () => (text: string, values?: Record<string, unknown>) =>
-        text.replace(/\{(\w+)\}/g, (_match, key: string) =>
-            String(values?.[key] ?? ""),
-        ),
+    useExtracted:
+        () =>
+        (
+            text: string | { id: string; message: string },
+            values?: Record<string, unknown>,
+        ) =>
+            (typeof text === "string" ? text : text.message).replace(
+                /\{(\w+)\}/g,
+                (_match, key: string) => String(values?.[key] ?? ""),
+            ),
     useLocale: () => "en",
 }));
 vi.mock("next/navigation", () => ({
@@ -141,6 +147,41 @@ describe("routed proposals inbox", () => {
         expect(screen.getByText("Handed to someone else")).toBeTruthy();
         expect(screen.getByText("Ada → Dana")).toBeTruthy();
         expect(screen.getByText("Open → No longer needed")).toBeTruthy();
+    });
+
+    it("opens routed audio evidence 15 seconds before the quote", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValueOnce(
+                Response.json({
+                    proposals: [
+                        {
+                            ...dueProposal,
+                            id: "routed-audio",
+                            kind: "done",
+                            evidenceStartMs: 30_000,
+                            evidenceText: null,
+                            sourceItem: {
+                                id: "recording-1",
+                                kind: "audio",
+                                title: "Weekly sync",
+                                audioAvailable: true,
+                            },
+                        },
+                    ],
+                }),
+            ),
+        );
+        render(<RoutedProposalsInbox />);
+
+        const link = await screen.findByRole("link", {
+            name: "Show in recording",
+        });
+        expect(link.getAttribute("href")).toBe(
+            "/dashboard?recording=recording-1&playFrom=15000",
+        );
+        expect(link.textContent).toBe("00:30");
+        expect(screen.getByText("Open → Done")).toBeTruthy();
     });
 
     it("shows the routed-proposal count in the Tasks navigation badge", async () => {
