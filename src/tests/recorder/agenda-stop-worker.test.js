@@ -399,8 +399,13 @@ it("keeps the start folder with No agenda on a server that omits folder override
     expect(h.completeSession.mock.calls[0][2]).not.toHaveProperty("folderId");
 });
 
-it("retries with the start folder when completion refuses the override after Stop without agenda", async () => {
-    const captureId = await start();
+it.each([
+    [1, false, "another"],
+    [1, true, "start"],
+    [2, false, "start"],
+    [2, true, "another"],
+])("waits for a folder choice on protocol %i (queued=%s, destination=%s)", async (protocol, queued, destination) => {
+    const captureId = await start(protocol);
     expect(
         await message({
             type: "set-recording-folder",
@@ -416,16 +421,160 @@ it("retries with the start folder when completion refuses the override after Sto
             field: "folderId",
         }),
     );
+    if (queued) offline();
     await captureStopped(captureId);
-    expect(h.completeSession.mock.calls[0][2]).toMatchObject({
+    if (queued) {
+        expect(h.completeSession).not.toHaveBeenCalled();
+        h.session.recordingState = {
+            state: "recording",
+            captureId: "other-capture",
+            stopped: false,
+        };
+        delete h.session.serverConnection;
+        await h.listeners.alarm({ name: "upload-retry" });
+        expect(h.session.recordingState.captureId).toBe("other-capture");
+    } else {
+        await vi.waitFor(() =>
+            expect(h.session.recordingState).toMatchObject({
+                ...chosenFolder,
+                state: "error",
+                stopped: true,
+                blocked: true,
+                completionFolderRefused: true,
+                error: "completionFolderRefused",
+            }),
+        );
+        expect(
+            await message({ type: "retry-upload", captureId }, extension),
+        ).toMatchObject({ ok: false });
+    }
+    const refusedIntent = h.completeSession.mock.calls[0][2];
+    expect(refusedIntent).toMatchObject({
         agendaId: null,
         folderId: chosenFolder.folderId,
     });
-    expect(h.completeSession).toHaveBeenCalledTimes(2);
-    const retryBody = h.completeSession.mock.calls[1][2];
-    expect(retryBody).toHaveProperty("agendaId", null);
-    expect(retryBody).not.toHaveProperty("folderId");
-    expect(h.session.recordingState).toMatchObject(plannedFolder);
+    expect(h.metas.get(captureId)).toMatchObject({
+        ...chosenFolder,
+        refusal: { field: "folderId" },
+        blocked: true,
+        completeIntent: refusedIntent,
+    });
+    expect(h.deleteLocalSession).not.toHaveBeenCalled();
+
+    delete h.session.recordingState;
+    vi.resetModules();
+    await vi.importActual("../../../extensions/recorder/service-worker.js");
+    await h.listeners.alarm({ name: "upload-retry" });
+    expect(h.completeSession).toHaveBeenCalledTimes(1);
+    expect(h.session.recordingState).toMatchObject({
+        ...chosenFolder,
+        captureId,
+        completionFolderRefused: true,
+        startFolderId: plannedFolder.folderId,
+        startFolderLabel: plannedFolder.folderLabel,
+    });
+    expect(h.deleteLocalSession).not.toHaveBeenCalled();
+
+    const folder = destination === "start" ? plannedFolder : defaultFolder;
+    const from = queued
+        ? { ...extension, url: "chrome-extension://test/options/options.html" }
+        : extension;
+    expect(
+        await message(
+            {
+                type: "retry-completion-folder",
+                captureId,
+                ...(destination === "start"
+                    ? { useStartFolder: true }
+                    : folder),
+            },
+            from,
+        ),
+    ).toEqual({ ok: true });
+    await vi.waitFor(() => expect(h.completeSession).toHaveBeenCalledTimes(2));
+    expect(h.completeSession.mock.calls[1][2]).toEqual({
+        ...refusedIntent,
+        folderId: folder.folderId,
+        agendaId: null,
+    });
+    expect(h.session.recordingState).toMatchObject(folder);
+    expect(h.local).toMatchObject(chosenFolder);
+    expect(h.deleteLocalSession).not.toHaveBeenCalled();
+});
+
+it("keeps a legacy session's start folder when another agenda is chosen", async () => {
+    delete h.local.serverDefaults.recordingFolderOverride;
+    const captureId = await start();
+    h.request.mockResolvedValueOnce(
+        response({
+            ...detail,
+            id: "agenda-two",
+            folderPath: "Private / Review",
+            folders: [{ id: "review", name: "Review", scope: "personal" }],
+        }),
+    );
+    expect(
+        await message(
+            {
+                type: "select-agenda",
+                captureId,
+                agendaId: "agenda-two",
+            },
+            extension,
+        ),
+    ).toMatchObject({ ok: true });
+    expect(h.session.recordingState).toMatchObject({
+        ...plannedFolder,
+        agendaId: "agenda-two",
+        recordingFolderOverride: false,
+    });
+    expect(h.metas.get(captureId)).toMatchObject(plannedFolder);
+    await captureStopped(captureId);
+    expect(h.completeSession.mock.calls[0][2]).toHaveProperty(
+        "agendaId",
+        "agenda-two",
+    );
+    expect(h.completeSession.mock.calls[0][2]).not.toHaveProperty("folderId");
+});
+
+it.each([
+    null,
+    undefined,
+    plannedFolder.folderId,
+])("reports sealed filing deferred only for an explicitly null session folder (%s)", async (folderId) => {
+    const captureId = await start(2);
+    h.completeSession.mockImplementationOnce(async () => {
+        h.getSession.mockResolvedValue({
+            status: "completed",
+            recording_id: "saved",
+            folder_id: folderId,
+        });
+        return { status: "completing" };
+    });
+    vi.useFakeTimers();
+    h.listChunkIndices.mockResolvedValue([0]);
+    h.listeners.message(
+        { type: "recording-stopped", captureId, stoppedAt, chunkCount: 1 },
+        offscreen,
+        () => {},
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.session.recordingState).toMatchObject({
+        state: "completed",
+        folderFilingDeferred: folderId === null,
+        recordingUrl: "https://recorder.example/dashboard?recording=saved",
+    });
+    expect(chrome.notifications.create).toHaveBeenCalledWith(
+        expect.stringContaining("completed:"),
+        expect.objectContaining({
+            message:
+                folderId === null
+                    ? expect.stringContaining("folderFilingDeferred")
+                    : "recordingSentBody",
+        }),
+    );
+    expect(h.deleteLocalSession).toHaveBeenCalledWith(captureId);
+    await vi.advanceTimersByTimeAsync(3900);
 });
 
 it("keeps None when a sealed capture opens its server session after stopping and completion is retried", async () => {

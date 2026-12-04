@@ -1,6 +1,7 @@
 import { listChunkIndices, readChunk } from "./chunk-store.js";
 import { t } from "./i18n.js";
 import { sealedRefusalMessage } from "./sealed-recording.js";
+import { folderRefusalMessage } from "./upload-state.js";
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -23,10 +24,11 @@ export function pendingRecordingStatus(meta, settings, unavailable, now = Date.n
     return {
         other,
         days: days >= 7 ? days : null,
-        title: other ? t("offlineOtherConnection") : meta.refusal ? t("offlineRefused") :
+        title: other ? t("offlineOtherConnection") : meta.refusal?.field === "folderId" ? folderRefusalMessage(meta) :
+            meta.refusal ? t("offlineRefused") :
             meta.serverSessionId && !meta.blocked && !unavailable ? t("offlineSending", [String(uploaded), String(total)]) :
                 t(meta.protocol === 2 ? "offlineWaiting" : "pendingEncryptedRecording"),
-        reason: !other && meta.refusal ? sealedRefusalMessage(meta.refusal) : null,
+        reason: !other && meta.refusal && meta.refusal.field !== "folderId" ? sealedRefusalMessage(meta.refusal) : null,
         local: !other && (unavailable || !meta.serverSessionId) && !meta.refusal,
     };
 }

@@ -1539,7 +1539,7 @@ describe("recorder 0.6.0 tab and folder targets", () => {
 
     const captureId = () => harness.sessionValues.recordingState.captureId;
 
-    async function finish() {
+    async function finish(expected = { state: "finalizing", jobId: "job-1" }) {
         harness.listChunkIndices.mockResolvedValue([0]);
         harness.completeSession.mockResolvedValue({ job_id: "job-1" });
         harness.getSession.mockResolvedValue({ status: "completing" });
@@ -1561,10 +1561,9 @@ describe("recorder 0.6.0 tab and folder targets", () => {
             () => {},
         );
         await vi.waitFor(() =>
-            expect(harness.sessionValues.recordingState).toMatchObject({
-                state: "finalizing",
-                jobId: "job-1",
-            }),
+            expect(harness.sessionValues.recordingState).toMatchObject(
+                expected,
+            ),
         );
     }
 
@@ -1766,7 +1765,7 @@ describe("recorder 0.6.0 tab and folder targets", () => {
         );
     });
 
-    it("retries completion without a rejected folder and restores the start target", async () => {
+    it("keeps the rejected folder visible and waits for a new completion choice", async () => {
         enableFolders();
         await start();
         await message({
@@ -1781,22 +1780,21 @@ describe("recorder 0.6.0 tab and folder targets", () => {
                 field: "folderId",
             }),
         );
-        await finish();
-        expect(harness.completeSession).toHaveBeenCalledTimes(2);
+        await finish({ state: "error", completionFolderRefused: true });
+        expect(harness.completeSession).toHaveBeenCalledOnce();
         expect(harness.completeSession.mock.calls[0][2].folderId).toBe(
             "deleted",
         );
-        expect(harness.completeSession.mock.calls[1][2]).not.toHaveProperty(
-            "folderId",
-        );
         expect(harness.localMetas.get(captureId())).toMatchObject({
-            folderId: "start",
-            folderScope: "personal",
+            folderId: "deleted",
+            blocked: true,
         });
         expect(harness.sessionValues.recordingState).toMatchObject({
-            folderId: "start",
-            folderScope: "personal",
+            folderId: "deleted",
+            folderLabel: "Private / Deleted",
+            startFolderLabel: "Private / Start",
         });
+        expect(harness.deleteLocalSession).not.toHaveBeenCalled();
     });
 
     it("does not retry unrelated completion failures", async () => {

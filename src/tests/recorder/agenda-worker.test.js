@@ -595,23 +595,71 @@ describe("reviewed agenda decisions", () => {
             folderLabel: "Chosen",
         });
     });
-    it("does not replace the saved default when an agenda folder is refused at session creation", async () => {
+    it("starts unfiled after a refused agenda folder and clears its notice when a folder is picked", async () => {
         h.local.serverDefaults.agendas = true;
         h.local.folderId = "private-default";
         h.local.folderLabel = "Private";
         h.createSession.mockRejectedValueOnce(
             Object.assign(new Error("Invalid folder"), {
+                kind: "server",
                 status: 400,
                 field: "folderId",
             }),
         );
-        await start();
+        const getMessage = vi.spyOn(chrome.i18n, "getMessage");
+        try {
+            await start();
+            expect(getMessage).toHaveBeenCalledWith(
+                "startFolderRefused",
+                "Acme",
+            );
+        } finally {
+            getMessage.mockRestore();
+        }
         expect(h.createSession).toHaveBeenCalledTimes(2);
+        expect(h.createSession.mock.calls[0][1].folderId).toBe("agenda-folder");
         expect(h.createSession.mock.calls[1][1]).not.toHaveProperty("folderId");
-        expect(h.session.recordingState.folderId).toBeNull();
+        expect(h.session.recordingState).toMatchObject({
+            folderId: null,
+            folderLabel: null,
+            folderScope: null,
+            startFolderNotice: "startFolderRefused",
+        });
+        expect(h.metas.get(captureId())).toMatchObject({
+            folderId: null,
+            folderLabel: null,
+            folderScope: null,
+            startFolderId: null,
+        });
+        expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+            7,
+            expect.objectContaining({
+                view: "recording",
+                state: expect.objectContaining({
+                    folderId: null,
+                    startFolderNotice: "startFolderRefused",
+                }),
+            }),
+            { frameId: 0 },
+        );
         expect(h.local).toMatchObject({
             folderId: "private-default",
             folderLabel: "Private",
+        });
+        expect(
+            await message(
+                {
+                    type: "set-recording-folder",
+                    captureId: captureId(),
+                    folderId: "private-default",
+                    folderLabel: "Private",
+                },
+                extension,
+            ),
+        ).toMatchObject({ ok: true });
+        expect(h.session.recordingState).toMatchObject({
+            folderId: "private-default",
+            startFolderNotice: null,
         });
     });
     it("keeps real 4xx refusals recoverable without deleting the encrypted buffer", async () => {
@@ -1387,6 +1435,8 @@ describe("0.9 agenda toolbar and session linking", () => {
                     payload: {
                         tabId: 7,
                         noticeAcknowledgedAt: "2026-10-20T12:30:00Z",
+                        folderId: "chosen",
+                        folderLabel: "Private / Chosen",
                     },
                 },
                 extension,
@@ -1408,7 +1458,12 @@ describe("0.9 agenda toolbar and session linking", () => {
             captureMode: "desktop",
             tabId: 7,
             agendaId: null,
+            folderId: "chosen",
+            folderLabel: "Private / Chosen",
         });
+        expect(
+            h.createSession.mock.calls.map(([, body]) => body.folderId),
+        ).toEqual(["chosen", "chosen"]);
         h.session["agenda-match:7"].agendas = [];
         await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
         expect(h.session["agenda-route:7"].agendaIds).toEqual(["agenda-one"]);

@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     captureAgendaTitleKey,
     captureHasGap,
 } from "../../../extensions/recorder/lib/capture-state.js";
+import {
+    canOverrideRecordingFolder,
+    recordingFolderLabel,
+    startRecordingFolder,
+} from "../../../extensions/recorder/lib/upload-state.js";
 
 const source = readFileSync("extensions/recorder/options/options.js", "utf8");
 const catalog = (locale) =>
@@ -22,11 +27,14 @@ function options(
         other = false,
         confirm = () => true,
         session = {},
+        settings = { hasApiKey: true },
     } = {},
 ) {
     const messages = catalog(locale);
-    const t = (key) => messages[key]?.message ?? key;
+    const t = (key, substitution) =>
+        (messages[key]?.message ?? key).replace("$1", substitution ?? "$1");
     const nodes = new Map();
+    const controls = [];
     function node() {
         return {
             children: [],
@@ -35,6 +43,9 @@ function options(
             checked: false,
             append(...children) {
                 this.children.push(...children);
+            },
+            prepend(...children) {
+                this.children.unshift(...children);
             },
             replaceChildren(...children) {
                 this.children = children;
@@ -57,13 +68,25 @@ function options(
         el,
         captureAgendaTitleKey,
         captureHasGap,
+        canOverrideRecordingFolder,
+        recordingFolderLabel,
+        startRecordingFolder,
+        createRecordingFolder: (controlOptions) => {
+            const control = {
+                options: controlOptions,
+                render: vi.fn(),
+                destroy: vi.fn(),
+            };
+            controls.push(control);
+            return control;
+        },
         t,
         document: { createElement: node },
         chrome: {
             runtime: { sendMessage },
             storage: { session: { get: async () => ({ ...session }) } },
         },
-        getSettings: async () => ({ hasApiKey: true }),
+        getSettings: async () => settings,
         serverUnavailable: async () => false,
         pendingRecordingBytes: async () => 12_000_000,
         formatBufferedBytes: () => "12 MB",
@@ -106,6 +129,7 @@ function options(
         sendMessage,
         el,
         t,
+        controls,
         remove: () => {
             ids = [];
         },
@@ -408,5 +432,154 @@ describe("pending recording retry controls", () => {
         await h.row().retry.events.click();
         expect(h.el("pending-buffer-list").children).toEqual([]);
         expect(h.el("pending-buffers").hidden).toBe(true);
+    });
+});
+
+describe("pending recording waiting for a folder choice", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+    const refused = {
+        protocol: 1,
+        stoppedAt: "2026-11-10T10:30:00Z",
+        blocked: true,
+        refusal: { field: "folderId" },
+        folderId: "work",
+        folderLabel: "Organization / Planning",
+        folderScope: "org",
+        recordingFolderOverride: true,
+        startFolderId: "original",
+        startFolderLabel: "Private / Original",
+        startFolderScope: "personal",
+    };
+    const overrideSettings = {
+        hasApiKey: true,
+        serverDefaults: { recordingFolderOverride: true },
+    };
+    function refusedRow(h) {
+        const item = h.el("pending-buffer-list").children[0];
+        return {
+            item,
+            container: item.children[3],
+            actions: item.children[4].children,
+        };
+    }
+
+    it.each([
+        ["en", "Save using original choice · Private / Original"],
+        ["cs", "Uložit podle původní volby · Private / Original"],
+    ])("replaces the retry with the folder control and the named start folder in %s", async (locale, label) => {
+        const h = options(locale, {
+            meta: {
+                ...refused,
+                verifiedPrefix: 0,
+                highestCommittedIndex: 2,
+                chunkCount: 3,
+            },
+            settings: overrideSettings,
+        });
+        await h.render();
+        const { container, actions } = refusedRow(h);
+        const [start, retry] = actions;
+        expect(retry.textContent).toBe(h.t("retryUpload"));
+        expect(retry.hidden).toBe(true);
+        expect(actions.map((action) => action.textContent)).not.toContain(
+            h.t("savePlayablePrefix"),
+        );
+        const [control] = h.controls;
+        expect(control.options).toMatchObject({
+            container,
+            prefix: "pending-folder-buffer-one",
+        });
+        expect(control.render).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                captureId: "buffer-one",
+                completionFolderRefused: true,
+                recordingFolderOverride: true,
+                folderId: "work",
+            }),
+            { refresh: true },
+        );
+        await control.options.send({
+            type: "retry-completion-folder",
+            captureId: "buffer-one",
+            folderId: null,
+        });
+        expect(h.sendMessage).toHaveBeenLastCalledWith({
+            type: "retry-completion-folder",
+            captureId: "buffer-one",
+            folderId: null,
+        });
+
+        expect(start.textContent).toBe(label);
+        await start.events.click();
+        expect(h.sendMessage).toHaveBeenLastCalledWith({
+            type: "retry-completion-folder",
+            bufferId: "buffer-one",
+            captureId: "buffer-one",
+            useStartFolder: true,
+        });
+        expect(control.destroy).toHaveBeenCalledOnce();
+        expect(h.controls).toHaveLength(2);
+        expect(refusedRow(h).item.children[5].textContent).toBe(
+            h.t("retryBufferResumed"),
+        );
+    });
+
+    it("keeps the folder read-only when the server no longer accepts a folder at completion", async () => {
+        const h = options("en", {
+            meta: refused,
+            settings: { hasApiKey: true, serverDefaults: {} },
+        });
+        await h.render();
+        expect(h.controls[0].render).toHaveBeenCalledWith(
+            expect.objectContaining({ recordingFolderOverride: false }),
+            { refresh: true },
+        );
+        expect(refusedRow(h).actions[0].textContent).toBe(
+            "Save using original choice · Private / Original",
+        );
+    });
+
+    it("names an unfiled start choice and omits the action when the start folder is unknown", async () => {
+        const messages = catalog("en");
+        vi.stubGlobal("chrome", {
+            i18n: { getMessage: (key) => messages[key]?.message },
+        });
+        const unfiled = options("en", {
+            meta: {
+                ...refused,
+                startFolderId: null,
+                startFolderLabel: null,
+                startFolderScope: null,
+            },
+            settings: overrideSettings,
+        });
+        await unfiled.render();
+        expect(refusedRow(unfiled).actions[0].textContent).toBe(
+            "Save using original choice · File later",
+        );
+
+        const { startFolderId: _start, ...unknownStart } = refused;
+        const unknown = options("en", {
+            meta: unknownStart,
+            settings: overrideSettings,
+        });
+        await unknown.render();
+        expect(
+            refusedRow(unknown).actions.map((action) => action.textContent),
+        ).toEqual([unknown.t("retryUpload"), undefined, unknown.t("discard")]);
+        expect(unknown.controls).toHaveLength(1);
+    });
+
+    it("offers no folder choice for a recording of another account", async () => {
+        const h = options("en", {
+            meta: refused,
+            other: true,
+            settings: overrideSettings,
+        });
+        await h.render();
+        expect(h.controls).toEqual([]);
+        expect(h.row().retry.hidden).toBe(true);
     });
 });

@@ -1,14 +1,14 @@
 ---
 title: The recorder asks before stopping a recording linked to an untouched agenda
 date: 2026-12-04
-updated: 2026-12-04 19:27
-status: accepted
+updated: 2026-12-04 19:51
+status: superseded
 kind: fix
 issues: []
 prs: []
 areas: [extensions/recorder/service-worker.js, extensions/recorder/lib/recording-stop.js]
 supersedes: [2026-10-27-meeting-agendas, 2026-12-04-recorder-capture-holds-agenda]
-superseded-by: []
+superseded-by: [2026-12-04-recorder-folder-choice-at-completion]
 relates: [2026-11-08-recorder-live-agendas]
 ---
 
@@ -17,6 +17,10 @@ relates: [2026-11-08-recorder-live-agendas]
 When someone presses Stop and the linked agenda is editable and entirely unticked, the recorder
 offers to stop with or without the agenda. Stopping without it leaves the agenda available for
 the next recording. Dismissing the choice lets capture continue.
+
+**Superseded in part.** [The recorder keeps the chosen folder at completion](2026-12-04-recorder-folder-choice-at-completion.md)
+replaces the automatic retry into the start folder with an explicit destination choice. The agenda
+prompt and the rule that clearing an agenda preserves the folder still hold.
 
 ## Why
 

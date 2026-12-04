@@ -44,7 +44,13 @@ beforeEach(() => {
     vi.useFakeTimers();
     send = vi.fn(async (message) => {
         if (message.type === "get-state") return { state };
-        if (message.type === "get-folders") return { ok: true, folders: [] };
+        if (message.type === "get-folders")
+            return message.id
+                ? { ok: false, status: 404 }
+                : {
+                      ok: true,
+                      folders: [{ id: "review", path: "Private / Review" }],
+                  };
         if (message.type === "set-recording-folder")
             return { ok: false, error: "Folder save refused" };
         return { ok: true };
@@ -67,6 +73,7 @@ beforeEach(() => {
                     serverUrl: "https://recorder.example.com",
                     encryptedApiKey: { nonce: [1] },
                     dataUseAcknowledgedAt: "now",
+                    serverDefaults: { recordingFolderOverride: true },
                 }),
                 set: vi.fn(async () => {}),
             },
@@ -135,6 +142,143 @@ it.each([
             askAgenda: true,
         },
     );
+});
+
+it.each([
+    "popup",
+    "panel",
+])("shows both folder recovery choices in the %s", async (variant) => {
+    document.documentElement.innerHTML = readFileSync(
+        "extensions/recorder/popup/popup.html",
+        "utf8",
+    );
+    await act(async () => {
+        widget = await mountRecordingControls(document.body, { variant });
+    });
+    expect(
+        send.mock.calls.some(
+            ([request]) => request.type === "set-recording-folder",
+        ),
+    ).toBe(false);
+    await act(async () =>
+        widget.render({
+            ...state,
+            captureId: "capture-one",
+            state: "error",
+            stopped: true,
+            blocked: true,
+            completionFolderRefused: true,
+            startFolderId: "original",
+            startFolderLabel: "Private / Original",
+            error: t("completionFolderRefused", state.folderLabel),
+        }),
+    );
+    const recovery = document.getElementById("folder-recovery");
+    const folderRow = document.getElementById("recording-folder-row");
+    expect(recovery.hidden).toBe(false);
+    expect(recovery.contains(folderRow)).toBe(true);
+    expect(document.getElementById("error-text").textContent).toContain(
+        state.folderLabel,
+    );
+    expect(document.getElementById("retry").hidden).toBe(true);
+    const original = document.getElementById("save-start-folder");
+    expect(original.textContent).toContain("Private / Original");
+    await act(async () => original.click());
+    expect(send).toHaveBeenCalledWith({
+        type: "retry-completion-folder",
+        captureId: "capture-one",
+        useStartFolder: true,
+    });
+    await act(async () =>
+        folderRow.querySelector(".recorder-folder-target button").click(),
+    );
+    await act(async () =>
+        [...document.querySelectorAll('[role="option"]')]
+            .find((option) => option.textContent.includes("Review"))
+            .click(),
+    );
+    expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+            type: "retry-completion-folder",
+            captureId: "capture-one",
+            folderId: "review",
+            folderLabel: "Private / Review",
+        }),
+    );
+    await act(async () => widget.render(state));
+    expect(recovery.hidden).toBe(true);
+    expect(folderRow.nextElementSibling).toBe(
+        document.getElementById("start-folder-notice"),
+    );
+});
+
+it.each([
+    "popup",
+    "panel",
+])("links a sealed recording the server saved without its folder in the %s", async (variant) => {
+    document.documentElement.innerHTML = readFileSync(
+        "extensions/recorder/popup/popup.html",
+        "utf8",
+    );
+    await act(async () => {
+        widget = await mountRecordingControls(document.body, { variant });
+    });
+    const completed = {
+        state: "completed",
+        protocol: 2,
+        folderId: "work",
+        folderLabel: "Organization / Planning",
+        recordingUrl: "https://recorder.example.com/recordings/one",
+    };
+    const notice = document.getElementById("completion-folder-notice");
+    const link = document.getElementById("open-unfiled-recording");
+    await act(async () =>
+        widget.render({ ...completed, folderFilingDeferred: true }),
+    );
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toBe(
+        "The server saved this recording without a folder because “Organization / Planning” was unavailable.",
+    );
+    expect(link.hidden).toBe(false);
+    expect(link.textContent).toBe("Open recording to choose a folder");
+    expect(link.getAttribute("href")).toBe(completed.recordingUrl);
+    await act(async () =>
+        widget.render({ ...completed, folderFilingDeferred: false }),
+    );
+    expect(notice.hidden).toBe(true);
+    expect(notice.textContent).toBe("");
+    expect(link.hidden).toBe(true);
+});
+
+it.each([
+    "popup",
+    "panel",
+])("shows the named start refusal and an Add to folder action in the %s", async (variant) => {
+    document.documentElement.innerHTML = readFileSync(
+        "extensions/recorder/popup/popup.html",
+        "utf8",
+    );
+    await act(async () => {
+        widget = await mountRecordingControls(document.body, { variant });
+    });
+    await act(async () =>
+        widget.render({
+            ...state,
+            folderId: null,
+            folderLabel: null,
+            folderScope: null,
+            startFolderNotice: t("startFolderRefused", state.folderLabel),
+        }),
+    );
+    const notice = document.getElementById("start-folder-notice");
+    const folderRow = document.getElementById("recording-folder-row");
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toBe(
+        "The server refused “Organization / Planning”. Recording without a folder.",
+    );
+    expect(folderRow.querySelector("button").textContent).toBe("Add to folder");
+    await act(async () => widget.render({ ...state, startFolderNotice: null }));
+    expect(notice.hidden).toBe(true);
 });
 
 it("sends stop-recording from the picker after the real bundled folder save is refused", async () => {
