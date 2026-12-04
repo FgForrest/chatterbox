@@ -529,7 +529,7 @@ export async function mountRecordingControls(
         if (live && state.state === STATE.error) state = { ...state, state: STATE.recording, uploadNotice: state.error };
         if (state.state !== STATE.error || !state.completionFolderRefused) {
             folderRecovery.hidden = true;
-            if (folderRow.parentNode === folderRecovery) el("upload-status").before(folderRow);
+            if (folderRow.parentNode === folderRecovery) el("start-folder-notice").before(folderRow);
         }
         switch (state.state) {
             case STATE.recording: {

@@ -205,6 +205,49 @@ it.each([
             folderLabel: "Private / Review",
         }),
     );
+    await act(async () => widget.render(state));
+    expect(recovery.hidden).toBe(true);
+    expect(folderRow.nextElementSibling).toBe(
+        document.getElementById("start-folder-notice"),
+    );
+});
+
+it.each([
+    "popup",
+    "panel",
+])("links a sealed recording the server saved without its folder in the %s", async (variant) => {
+    document.documentElement.innerHTML = readFileSync(
+        "extensions/recorder/popup/popup.html",
+        "utf8",
+    );
+    await act(async () => {
+        widget = await mountRecordingControls(document.body, { variant });
+    });
+    const completed = {
+        state: "completed",
+        protocol: 2,
+        folderId: "work",
+        folderLabel: "Organization / Planning",
+        recordingUrl: "https://recorder.example.com/recordings/one",
+    };
+    const notice = document.getElementById("completion-folder-notice");
+    const link = document.getElementById("open-unfiled-recording");
+    await act(async () =>
+        widget.render({ ...completed, folderFilingDeferred: true }),
+    );
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toBe(
+        "The server saved this recording without a folder because “Organization / Planning” was unavailable.",
+    );
+    expect(link.hidden).toBe(false);
+    expect(link.textContent).toBe("Open recording to choose a folder");
+    expect(link.getAttribute("href")).toBe(completed.recordingUrl);
+    await act(async () =>
+        widget.render({ ...completed, folderFilingDeferred: false }),
+    );
+    expect(notice.hidden).toBe(true);
+    expect(notice.textContent).toBe("");
+    expect(link.hidden).toBe(true);
 });
 
 it.each([

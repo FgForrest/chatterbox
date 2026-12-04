@@ -1,7 +1,7 @@
 ---
 title: The recorder keeps the chosen folder at completion
 date: 2026-12-04
-updated: 2026-12-04 20:04
+updated: 2026-12-04 21:44
 status: accepted
 kind: fix
 issues: []
@@ -32,21 +32,29 @@ agenda's folder while retaining the folder chosen at session creation.
 
 ## Options considered
 
-### Wait for an explicit folder choice
+### Option A: Wait for an explicit folder choice (chosen)
 
-The recording stays encrypted in the browser until the user picks a destination. This takes
-another action and can delay server processing when the user has left the meeting.
+The recording stays encrypted in the browser until the user picks a destination.
 
-### Automatically retry into the start folder
+- **Pros:** The recording only ever lands in a folder the user saw and chose, so its audience
+  and processing profile never change silently.
+- **Cons:** It takes another action and can delay server processing when the user has left the
+  meeting.
 
-The existing fallback can finish without interrupting the user, and the start folder may still
-be usable. It can also be unavailable or have a different audience.
+### Option B: Automatically retry into the start folder (declined)
 
-**Reason for rejection.** It treats a superseded folder choice as current consent.
+The existing fallback completes again without the folder field, into the folder sent at session
+creation.
+
+- **Pros:** It finishes without interrupting the user, and the start folder may still be usable.
+- **Cons:** The start folder can also be unavailable or have a different audience than the one
+  the user last saw.
+- **Rejected because:** it treats a superseded folder choice as current consent. Revisit only if
+  the recorder stops promising that the folder it shows is the destination.
 
 ## Decision
 
-A refusal names the folder and stops automatic completion. The folder control, including its
+**Chosen: Option A.** A refusal names the folder and stops automatic completion. The folder control, including its
 explicit **File later** option, and the named action for the original destination can restart
 completion. Folder recovery applies only to that recording and preserves the agenda decision.
 Protocol 1 sessions without the override capability show the start folder when the user switches
@@ -75,7 +83,9 @@ picker carries the user's explicit folder choice.
 `agenda-stop-worker.test.js` covers four refusal paths across the two protocols, immediate and
 queued completion, both recovery choices and a reloaded worker. It also checks fixed-folder
 agenda changes and three sealed response outcomes. `stop-after-folder-refusal.test.js`
-checks both recovery choices in the two shared recording surfaces. It and
+checks both recovery choices in the two shared recording surfaces and the notice with a link
+after a sealed completion saved without its folder. `pending-buffers.test.js` checks the same
+choices for a waiting recording in **Options**. `stop-after-folder-refusal.test.js` and
 `meeting-banner.test.js` also check the unfiled control and the named notice after a start
 refusal. `agenda-worker.test.js` checks the successful fallback, notice clearing on a folder
 pick, and the folder choice carried into Chrome's source picker. The 108 recorder regressions
@@ -85,8 +95,10 @@ cover clearing the refused default and reporting an error if the second session 
 
 The server can also lose filing access during the asynchronous save. Its session response
 reports the requested folder after that race, so the extension cannot tell that the recording
-arrived unfiled. An explicit final placement outcome or an opt-in strict placement contract
-would cover that case in both deployment modes.
+arrived unfiled. The recording is still saved, only without a folder. The maintainer left this
+out as an edge case: it needs a folder deletion or access change during the few seconds or
+minutes of the save. An additive field with the final placement on the session response would
+cover it if it turns out to matter.
 
 ## Related work
 
