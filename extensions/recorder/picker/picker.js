@@ -1,4 +1,5 @@
 import { createCaptureHost, openSystemAudio } from "../lib/capture-host.js";
+import { captureRefusalNotice } from "../lib/capture-refusals.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
 import { RECORDER_WINDOW_WIDTH, STATE } from "../lib/constants.js";
 import { fitWindowToContent } from "../lib/fit-window.js";
@@ -23,6 +24,7 @@ const completedView = document.getElementById("picker-completed");
 const micBar = document.getElementById("picker-mic-bar");
 const systemBar = document.getElementById("picker-system-bar");
 const silentHint = document.getElementById("picker-silent");
+const refusalNote = document.getElementById("picker-refusal");
 const SILENT_DB = -50;
 const SILENT_HINT_MS = 20_000;
 const recordingFolder = createRecordingFolder({
@@ -83,6 +85,12 @@ function renderFolder() {
         recordingFolder.render(currentState, { refresh: !unavailable });
 }
 
+function renderRefusal(state) {
+    const refusal = state.state === STATE.awaitingPicker ? state.captureRefusal : null;
+    refusalNote.hidden = !refusal;
+    refusalNote.textContent = refusal ? captureRefusalNotice(refusal) : "";
+}
+
 function renderState(state) {
     if (state.state === STATE.idle && completed) {
         window.close();
@@ -90,6 +98,7 @@ function renderState(state) {
     }
     if (state.pickerRequestId !== requestId) return;
     currentState = state;
+    renderRefusal(state);
     const live = state.state === STATE.recording && !state.stopped;
     const sealed = state.protocol === 2;
     const local = sealed && unavailable;
@@ -319,6 +328,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === "ping") sendResponse({ ok: true, captureId: capture.captureId() });
     return false;
 });
+
+void chrome.storage.session.get("recordingState").then(({ recordingState }) => {
+    if (!currentState && recordingState?.pickerRequestId === requestId) renderRefusal(recordingState);
+}).catch(() => {});
 
 (async () => {
     try {

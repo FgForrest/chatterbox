@@ -81,6 +81,14 @@ import {
     withCapture,
     withPairingBinding,
 } from "./lib/capture-state.js";
+import {
+    captureRefusalCause,
+    forgetCaptureTab,
+    noteCaptureInvocation,
+    noteTabCaptureStopped,
+    noteTabLoaded,
+    recordCaptureRefusal,
+} from "./lib/capture-refusals.js";
 import { lowCaptureStorage } from "./lib/capture-storage.js";
 import { recordingStartPath, sealedRecipient, sealedRefusalMessage, validSessionLimit } from "./lib/sealed-recording.js";
 import { createCaptureLeases } from "./lib/capture-lease.js";
@@ -492,6 +500,7 @@ const IDLE_STATE = Object.freeze({
     captureMode: null,
     captureWindowId: null,
     pickerRequestId: null,
+    captureRefusal: null,
     startPath: null,
     stopReason: "user",
     uploaded: [],
@@ -659,7 +668,7 @@ async function hasOffscreen() {
 }
 
 async function ensureOffscreen() {
-    if (await hasOffscreen()) return;
+    if (await hasOffscreen()) return true;
     await chrome.offscreen.createDocument({
         url: OFFSCREEN_URL,
         reasons: ["USER_MEDIA"],
@@ -695,6 +704,7 @@ async function openDesktopRecorder(input) {
         autoStarted: input.auto ?? false,
         noticeAcknowledgedAt: input.noticeAcknowledgedAt ?? null,
         withoutMicrophone: input.withoutMicrophone ?? false,
+        captureRefusal: input.refusal ?? null,
         error: null,
     });
     if (startCancelled) {
@@ -763,17 +773,24 @@ function messageDesktop(type, requestId, payload) {
     });
 }
 
-/** A media stream id for one tab's own audio output. */
+/** A media stream id for one tab's own audio output, or Chrome's reason for refusing it. */
 function getTabMediaStreamId(tabId) {
     return new Promise((resolve) => {
         try {
             chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
-                resolve(chrome.runtime.lastError || !id ? null : id);
+                const refused = chrome.runtime.lastError;
+                resolve(!refused && id ? { streamId: id } : { error: refused?.message ?? "Chrome returned no stream ID" });
             });
-        } catch {
-            resolve(null);
+        } catch (error) {
+            resolve({ error: error?.message ?? String(error) });
         }
     });
+}
+
+async function noteCaptureRefusal(tabId, message, details) {
+    console.warn("[recorder] Chrome refused direct tab capture:", message);
+    const entry = await recordCaptureRefusal({ tabId, message, ...details }).catch(() => null);
+    return { cause: entry?.cause ?? captureRefusalCause(message), message: entry?.message ?? message };
 }
 
 // ---- Start / stop ------------------------------------------------------
@@ -832,6 +849,7 @@ async function startRecordingLocked({
     withoutMicrophone = false,
     forceDesktop = false,
     fromPopup = false,
+    startedFrom = null,
     agendaId,
     folderId,
     folderLabel,
@@ -914,6 +932,7 @@ async function startRecordingLocked({
         withoutMicrophone,
         preparedAuth: auth,
         startPath,
+        startedFrom,
     });
 }
 
@@ -929,6 +948,7 @@ async function startCapturedRecording({
     pickerRequestId = null,
     preparedAuth,
     startPath,
+    startedFrom = null,
 }) {
     const settings = await getSettings();
     startPath ??= recordingStartPath(settings);
@@ -1086,23 +1106,24 @@ async function startCapturedRecording({
 
         let response;
         if (captureMode === "tab") {
-            await ensureOffscreen();
+            const offscreenOpen = await ensureOffscreen();
             if (!canStartCapture(await getState(), owner)) {
                 await closeUnusedOffscreen();
                 return { cancelled: true };
             }
             await requireStartTab(tabId, target);
-            const streamId = await getTabMediaStreamId(tabId);
+            const { streamId, error: refusal } = await getTabMediaStreamId(tabId);
             if (!canStartCapture(await getState(), owner)) {
                 await closeUnusedOffscreen();
                 return { cancelled: true };
             }
             await requireStartTab(tabId, target);
             if (!streamId) {
+                const reason = await noteCaptureRefusal(tabId, refusal, { source: startedFrom, platform: platformHint ?? null, offscreenOpen });
                 await closeOffscreen();
                 await withCapture(captureId, () => cleanFailedStart(captureId, auth));
                 if (stopRequests.has(captureId)) return { cancelled: true };
-                return openDesktopRecorder({ tabId, target, platformHint, auto, noticeAcknowledgedAt, withoutMicrophone, startPath });
+                return openDesktopRecorder({ tabId, target, platformHint, auto, noticeAcknowledgedAt, withoutMicrophone, startPath, refusal: reason });
             }
             response = await messageOffscreen("start", {
                 captureId,
@@ -3031,6 +3052,7 @@ async function reevaluateAllTabs() {
 }
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+    if (changeInfo.status === "loading") void noteTabLoaded(tabId).catch(() => {});
     if (changeInfo.url || changeInfo.status === "loading") {
         roomRecorderLookup.invalidate(tabId);
         stopPromptIcon(tabId, true);
@@ -3081,6 +3103,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
     await cleared;
     agendaTabs.delete(tabId); openPanels.delete(tabId);
     await chrome.storage.session.remove([agendaPanelKey(tabId), `agenda-match:${tabId}`, `agenda-route:${tabId}`, `agenda-open:${tabId}`]);
+    await forgetCaptureTab(tabId);
     void updateNextMeetingBadge().catch(() => {});
     await sendMeetingBanner(tabId, { view: "hidden" });
     await disarm(tabId);
@@ -3141,7 +3164,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
  * one-time policy acknowledgement; without it the options page opens so the
  * user can confirm once.
  */
-async function startFromInvocation(tab, startPath) {
+async function startFromInvocation(tab, startPath, startedFrom) {
     const state = await getState();
     if ((state.state === STATE.recording || isLiveCapture(state)) && !state.stopped && state.tabId === tab.id) {
         await stopRecording("user", { captureId: captureIdOf(state) });
@@ -3189,6 +3212,7 @@ async function startFromInvocation(tab, startPath) {
             auto: entry?.mode === "auto",
             noticeAcknowledgedAt: autoConsent || new Date().toISOString(),
             startPath: await startPath,
+            startedFrom,
         }, false, tab);
     } catch (error) {
         if (entry?.promptVisible && entry.bannerPrompt) await showMeetingBannerError(tab.id, tab.url, error);
@@ -3198,7 +3222,7 @@ async function startFromInvocation(tab, startPath) {
 
 async function handleToolbarClick(tab, startPath) {
     const entry = (await getArmed())[tab.id];
-    if (entry?.mode === "auto") await startFromInvocation(tab, startPath);
+    if (entry?.mode === "auto") await startFromInvocation(tab, startPath, "toolbar");
     else if (entry?.mode === "prompt" && chrome.action.openPopup) {
         await chrome.action.setPopup({ tabId: tab.id, popup: POPUP_URL });
         await chrome.action.openPopup({ windowId: tab.windowId });
@@ -3206,6 +3230,7 @@ async function handleToolbarClick(tab, startPath) {
 }
 
 chrome.action.onClicked.addListener((tab) => {
+    void noteCaptureInvocation(tab.id, "toolbar").catch(() => {});
     const startPath = getSettings().then(recordingStartPath).catch(() => null);
     if (!agendaRoutesReady) {
         let opened;
@@ -3251,7 +3276,9 @@ chrome.commands.onCommand.addListener(async (command) => {
         return;
     }
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab) await startFromInvocation(tab, startPath);
+    if (!tab) return;
+    await noteCaptureInvocation(tab.id, "shortcut").catch(() => {});
+    await startFromInvocation(tab, startPath, "shortcut");
 });
 
 // ---- Alarms: auto-stop and config refresh --------------------------------
@@ -3631,7 +3658,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse({ ok: false, error: t("unrecognizedSender") });
                 return false;
             }
-            startRecording({ ...message.payload, fromPopup: true, auto: false })
+            (async () => {
+                const startedFrom = isExtensionPage(sender.url, POPUP_URL) ? "popup" : "panel";
+                if (startedFrom === "popup") await noteCaptureInvocation(message.payload?.tabId, "popup").catch(() => {});
+                return startRecording({ ...message.payload, startedFrom, fromPopup: true, auto: false });
+            })()
                 .then((result) => sendResponse({ ok: true, ...result }))
                 .catch((error) =>
                     sendResponse({ ok: false, ...(isConnectionError(error) ? { connection: true } : {}), error: error?.message ?? String(error) }),
@@ -3871,6 +3902,7 @@ async function handleRecordingStopped(message, owner) {
 async function recordCaptureStopped(message, owner) {
     const state = await getState();
     if (!sameCapture(state, owner) || state.stopped) return;
+    void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     const meta = await markStopped(captureId, {
         stoppedAt: message.stoppedAt,
@@ -3934,6 +3966,7 @@ async function cleanEmptyCapture(state) {
 async function sealMissingHost(owner, reason = "browser-closed", { report = true } = {}) {
     const state = await getState();
     if (!sameCapture(state, owner) || !isLiveCapture(state)) return;
+    void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
     const previous = await readLocalMeta(captureId);

@@ -24,8 +24,10 @@ function panelWorker(stored, hydration = Promise.resolve({ ...stored })) {
     const open = vi.fn(async () => "panel:7");
     const close = vi.fn(async () => {});
     const capture = vi.fn();
+    const invoked = vi.fn(async () => {});
     const ctx = {
         URL,
+        noteCaptureInvocation: invoked,
         chrome: {
             storage: {
                 session: {
@@ -55,7 +57,7 @@ function panelWorker(stored, hydration = Promise.resolve({ ...stored })) {
         agendaPanelKey: (id) => `panel:${id}`,
     };
     vm.runInNewContext(init + action, ctx);
-    return { listeners, open, close, capture };
+    return { listeners, open, close, capture, invoked };
 }
 
 it.each([
@@ -76,6 +78,7 @@ it.each([
         await hydration;
     }
     h.listeners.click({ id: 7 });
+    expect(h.invoked).toHaveBeenCalledExactlyOnceWith(7, "toolbar");
     if (cold) {
         expect(h.open).toHaveBeenCalledOnce();
         deliver({ ...stored });
@@ -161,6 +164,7 @@ it.each([
         },
         openAgendaPanel: open,
         startFromInvocation: capture,
+        noteCaptureInvocation: async () => {},
         getSettings: async () => ({}),
         recordingStartPath: () => ({}),
         agendaPanelKey: (id) => `panel:${id}`,
@@ -236,6 +240,7 @@ it.each(
         isLiveCapture: (value) => value.state === "recording",
         stopRecording: stop,
         startRecording: start,
+        noteCaptureInvocation: async () => {},
         recordingStartPath: () => ({}),
         getSettings: async () => ({
             dataUseAcknowledgedAt: "yes",
@@ -253,6 +258,10 @@ it.each(
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(close).toHaveBeenCalledOnce();
     expect(state === "idle" ? start : stop).toHaveBeenCalledOnce();
+    if (state === "idle")
+        expect(start.mock.calls[0][0]).toMatchObject({
+            startedFrom: "toolbar",
+        });
     expect(state === "idle" ? stop : start).not.toHaveBeenCalled();
     if (state === "recording")
         expect(stop).toHaveBeenCalledWith("user", { captureId: "capture-one" });

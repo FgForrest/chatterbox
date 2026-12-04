@@ -1,6 +1,13 @@
 import { formatBufferedBytes, pendingRecordingBytes, pendingRecordingStatus } from "../lib/pending-recordings.js";
 import { serverUnavailable } from "../lib/server-connection.js";
 import { supportsAgendas } from "../lib/agendas.js";
+import {
+    CAPTURE_REFUSALS_KEY,
+    captureRefusalDetails,
+    captureRefusalNotice,
+    clearCaptureRefusals,
+    readCaptureRefusals,
+} from "../lib/capture-refusals.js";
 import { captureAgendaTitleKey, captureHasGap, listPendingCaptures, serverSessionFor } from "../lib/capture-state.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
 import { localizeDocument, t } from "../lib/i18n.js";
@@ -391,6 +398,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
         void renderSetup();
     }
     if (area === "local" && changes.serverDefaults) void renderAgendaSettings();
+    if (area === "local" && changes[CAPTURE_REFUSALS_KEY]) void renderCaptureRefusals();
     if (area === "local" && (changes.encryptedApiKey || changes.serverUrl)) {
         void restore();
     }
@@ -586,6 +594,39 @@ async function renderPendingBuffers() {
         list.append(item);
     }
 }
+
+async function renderCaptureRefusals() {
+    const entries = await readCaptureRefusals();
+    el("capture-refusals").hidden = entries.length === 0;
+    el("capture-refusal-list").replaceChildren(...entries.toReversed().map((entry) => {
+        const item = document.createElement("li");
+        const time = document.createElement("strong");
+        const at = Date.parse(entry.at);
+        time.textContent = Number.isFinite(at) ? new Date(at).toLocaleString() : t("unknown");
+        const notice = document.createElement("p");
+        notice.textContent = captureRefusalNotice(entry);
+        const details = document.createElement("p");
+        details.className = "hint";
+        details.textContent = captureRefusalDetails(entry).join(" · ");
+        item.append(time, notice, details);
+        return item;
+    }));
+}
+
+el("copy-capture-refusals").addEventListener("click", async () => {
+    try {
+        await navigator.clipboard.writeText(JSON.stringify(await readCaptureRefusals(), null, 2));
+        setStatus(el("capture-refusals-status"), t("captureRefusalsCopied"), true);
+    } catch (error) {
+        setStatus(el("capture-refusals-status"), error?.message ?? t("somethingWrong"), false);
+    }
+});
+
+el("clear-capture-refusals").addEventListener("click", async () => {
+    await clearCaptureRefusals();
+    setStatus(el("capture-refusals-status"), "", true);
+    await renderCaptureRefusals();
+});
 
 el("refresh-config").addEventListener("click", async () => {
     if (!requireDataUseConsent()) return;
@@ -915,6 +956,7 @@ async function restore() {
     }
     await Promise.all([
         renderPendingBuffers(),
+        renderCaptureRefusals(),
         renderPendingPair(),
         renderServerDefaults(),
         renderAgendaSettings(),
