@@ -63,7 +63,9 @@ A profile can run a summary 2 to 5 times and merge the results, so a point only 
 
 ### Tasks from a summary
 
-A summary looks for things someone agreed to do. A task no longer belongs to one summary: it collects mentions from recordings and mail filed in its folder scope. **Where it was said** opens the audio passage or highlights the relevant mail text. **Earlier mention** shows older evidence without changing the task.
+In recordings, Chatterbox proposes a task when someone takes responsibility for a concrete result. The proposal records who committed to what, and includes the recipient and deadline if they were stated. Ongoing work, quick actions handled on the spot and topics saved for the next meeting are left out.
+
+A task no longer belongs to one summary: it collects mentions from recordings and mail filed in its folder scope. **Where it was said** opens the audio passage or highlights the relevant mail text. **Earlier mention** shows older evidence without changing the task.
 
 Only the owner can review task proposals from their recording or email, including after sharing it with the Organization. Before the first share of a recording, the owner finishes or skips its review. Mail can be shared with its task review still pending.
 

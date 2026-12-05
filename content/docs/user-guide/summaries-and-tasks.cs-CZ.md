@@ -67,7 +67,9 @@ Profil může shrnout přepis 2krát až 5krát a výsledky sloučit, takže i b
 
 ### Úkoly ze shrnutí
 
-Shrnutí hledá věci, které někdo slíbil udělat. Úkol již nepatří jednomu shrnutí: shromažďuje zmínky z nahrávek a pošty zařazených do jeho rozsahu složek. **Kde to zaznělo** otevře zvukovou pasáž nebo zvýrazní odpovídající text pošty. **Dřívější zmínka** ukazuje starší důkaz bez změny úkolu.
+Z nahrávky Klepna navrhne úkol, když se někdo zaváže ke konkrétnímu výsledku. Návrh zachytí, kdo se k čemu zavázal, a také pro koho a dokdy, pokud to zaznělo. Průběžná práce, drobnosti vyřízené na místě a témata odložená na příští schůzku se do návrhů nedostanou.
+
+Úkol již nepatří jednomu shrnutí: shromažďuje zmínky z nahrávek a pošty zařazených do jeho rozsahu složek. **Kde to zaznělo** otevře zvukovou pasáž nebo zvýrazní odpovídající text pošty. **Dřívější zmínka** ukazuje starší důkaz bez změny úkolu.
 
 Návrhy úkolů z nahrávek a e-mailů může kontrolovat pouze jejich vlastník, i po sdílení s Organizací. Před prvním sdílením nahrávky vlastník její kontrolu dokončí nebo přeskočí. Poštu lze sdílet bez dokončené kontroly.
 
