@@ -32,6 +32,8 @@ describe("usesMaxCompletionTokens — model-name detection", () => {
         ["gpt-5-nano", true],
         ["GPT-5-mini", true],
         ["gpt-6.1-sol", true],
+        ["gpt-6.2-sol", true],
+        ["gpt-6.2-astra", true],
         ["gpt-35-turbo", false],
         ["gpt-35-turbo-16k", false],
         ["o1", true],

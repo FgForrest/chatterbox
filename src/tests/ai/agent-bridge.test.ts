@@ -45,6 +45,8 @@ describe("agent-bridge", () => {
             expect(resolveBackend("gpt-5-codex")).toBe("codex");
             expect(resolveBackend("gpt-6-sol")).toBe("codex");
             expect(resolveBackend("gpt-6.1-sol")).toBe("codex");
+            expect(resolveBackend("gpt-6.2-sol")).toBe("codex");
+            expect(resolveBackend("gpt-6.2-astra")).toBe("codex");
             expect(resolveBackend("gpt-4o-mini")).toBe("codex");
             expect(resolveBackend("gpt-oss-120b")).toBe("codex");
         });
@@ -798,6 +800,27 @@ describe("agent-bridge", () => {
                 completion_tokens: 100_000,
                 total_tokens: 1_100_000,
                 cost: 1.53,
+            });
+        });
+
+        it.each([
+            ["gpt-6.2-sol", 0.153],
+            ["gpt-6.2-astra", 0.612],
+        ])("prices %s at Standard short-context rates", (model, cost) => {
+            const stdout = JSON.stringify({
+                type: "turn.completed",
+                usage: {
+                    input_tokens: 120_000,
+                    cached_input_tokens: 80_000,
+                    cache_write_input_tokens: 30_000,
+                    output_tokens: 5_000,
+                },
+            });
+            expect(parseCodexUsage(stdout, model)).toEqual({
+                prompt_tokens: 120_000,
+                completion_tokens: 5_000,
+                total_tokens: 125_000,
+                cost,
             });
         });
 

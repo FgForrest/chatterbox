@@ -170,9 +170,9 @@ if ! docker compose exec -T "$SERVICE" touch "$SINCE" 2>/dev/null; then
 fi
 
 [ "$ONLY" = "codex" ]  || probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
-[ "$ONLY" = "claude" ] || probe "Codex" "${CODEX_PROBE_MODEL:-gpt-5.6-luna}"
+[ "$ONLY" = "claude" ] || probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 [ "$ONLY" = "codex" ]  || schema_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
-[ "$ONLY" = "claude" ] || schema_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-5.6-luna}"
+[ "$ONLY" = "claude" ] || schema_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 
 # The bridge runs both CLIs without session persistence. A transcript
 # landing here means the image predates that, or a flag stopped working.

@@ -44,7 +44,7 @@ This checks both CLIs run, both are authenticated *against a subscription*, `/he
 
 **6. Add the provider in Chatterbox** — Settings → AI Providers → Add, pick **Claude Code** or **Codex**. Base URL and model prefill; paste `BRIDGE_TOKEN` into the API Key field and tick *Use for AI enhancements*.
 
-> If your Chatterbox build predates those presets, add a **Custom** provider instead: Base URL `http://agent-bridge:8787/v1`, API Key `BRIDGE_TOKEN`, Default Model `claude-sonnet-5` or `gpt-5-codex`. Leave *Use for transcription* unticked — the bridge takes no audio.
+> If your Chatterbox build predates those presets, add a **Custom** provider instead: Base URL `http://agent-bridge:8787/v1`, API Key `BRIDGE_TOKEN`, Default Model `claude-sonnet-5` or `gpt-6-luna`. Leave *Use for transcription* unticked — the bridge takes no audio.
 
 ## Building the image
 
@@ -327,7 +327,7 @@ One sidecar serves both CLIs; the `model` field picks the backend.
 | Model id | Backend |
 |---|---|
 | `claude…` (e.g. `claude-sonnet-5`, `claude-haiku-4-5-20251001`) | Claude Code CLI |
-| `codex…`, `gpt-…` (any GPT model id, e.g. `gpt-6.1-sol`) | Codex CLI |
+| `codex…`, `gpt-…` (any GPT model id, e.g. `gpt-6.2-sol`) | Codex CLI |
 | exactly `claude` or `codex` | that CLI, with **no `--model`** — the account's own default |
 | anything else | **400** |
 
@@ -335,9 +335,9 @@ Every valid id starting with `gpt-` routes to Codex and passes through to the CL
 
 ### Pin a cheap model; the default is the expensive one
 
-Setting the Default Model to exactly **`claude`** or **`codex`** makes the bridge omit `--model`, so each CLI resolves whatever your plan grants. Convenient, but **that resolves to the account's most capable model** — on a ChatGPT plan, `gpt-6-astra`, "our most capable model for complex, demanding work". Summarizing a transcript into three JSON fields does not need that, and it draws on the same rolling window as your interactive coding.
+Setting the Default Model to exactly **`claude`** or **`codex`** makes the bridge omit `--model`, so each CLI resolves whatever your plan grants. Convenient, but **the CLI then picks its own default, which has been the account's most capable model** (on a ChatGPT plan, `gpt-6-astra` when this was tested). Summarizing a transcript into three JSON fields does not need that, and it draws on the same rolling window as your interactive coding.
 
-The `Codex` preset therefore ships `gpt-5.6-luna`, the model the catalog calls "fast and affordable". To see what your own account offers:
+The `Codex` preset therefore ships `gpt-6-luna`, which the catalog describes as a "Fast and affordable model for easier tasks". To see what your own account offers:
 
 ```sh
 docker compose exec -T agent-bridge node -e '
@@ -380,7 +380,7 @@ That is a real trade, not a free win -- N concurrent agent sessions draw on the 
 
 **Multi-pass merges are capped by the agent, not by Chatterbox.** Chatterbox asks for a higher `max_tokens` on the merge than on a pass, because the merged output is the union of every pass and so is longer than any one of them. The bridge drops `max_tokens` (see above), so on this provider the merge is bounded by the agent's own default instead. If merged summaries come back visibly cut off, that is the reason -- not the merge prompt.
 
-**Usage and cost are estimates.** Claude Code's JSON result supplies token counts and `total_cost_usd`; the bridge forwards them. Codex's JSONL `turn.completed` event supplies token counts, and the bridge applies published API rates for the listed GPT-5.6, GPT-6 and GPT-6.1 models, including cached input. These are API-equivalent values, not an allocation of your subscription fee or an authoritative bill. If a CLI omits usable data or a Codex model has no known rate, Chatterbox leaves the request unpriced. Recordings processed by an older bridge remain unpriced because their per-request usage was not saved.
+**Usage and cost are estimates.** Claude Code's JSON result supplies token counts and `total_cost_usd`, which the bridge forwards. Codex's JSONL `turn.completed` event supplies token counts, and the bridge applies published Standard short-context API rates (up to 272K input tokens) for the listed GPT-5.6, GPT-6, GPT-6.1 and GPT-6.2 models, including cached input and 30-minute cache writes. These are API-equivalent values, not an allocation of your subscription fee or an authoritative bill. If a CLI omits usable data or a Codex model has no known rate, Chatterbox leaves the request unpriced. Recordings processed by an older bridge remain unpriced because their per-request usage was not saved.
 
 **Terms.** Both subscriptions are licensed for the individual subscriber's use, and neither vendor documents the headless token as a backend integration path. Summarizing your own recordings on your own box is personal use, but there's no SLA on the token flow and either vendor can change it. Keeping one API-key provider configured as a fallback is cheap insurance.
 
