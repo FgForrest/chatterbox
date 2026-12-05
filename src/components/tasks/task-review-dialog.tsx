@@ -23,6 +23,7 @@ import {
     type SpeakerChoice,
 } from "@/components/tasks/assignee-picker";
 import { MergeTaskPicker } from "@/components/tasks/merge-task-picker";
+import type { TaskMergeOptions } from "@/components/tasks/task-api";
 import {
     REVIEW_EVIDENCE_LEAD_IN_MS,
     TaskEvidenceLink,
@@ -582,10 +583,11 @@ export function TaskReviewLink({
                                             speakers={speakers}
                                             organizationOnly={organizationOnly}
                                             onNavigate={() => setOpen(false)}
-                                            onMerge={(targetTaskId) =>
+                                            onMerge={(targetTaskId, options) =>
                                                 state.mergeInto(
                                                     task.id,
                                                     targetTaskId,
+                                                    options,
                                                 )
                                             }
                                             selection={
@@ -673,7 +675,10 @@ function ProposalRow({
     onNavigate: () => void;
     selection: { selected: boolean; onToggle: () => void } | null;
     onChange: TaskRowChange;
-    onMerge: (targetTaskId: string) => Promise<boolean>;
+    onMerge: (
+        targetTaskId: string,
+        options?: TaskMergeOptions,
+    ) => Promise<boolean>;
 }) {
     const i18n = useExtracted();
 
@@ -1247,7 +1252,7 @@ function AmbiguousMatchRow({
     onNavigate: () => void;
     updatesByTaskId: ReadonlyMap<string, readonly TaskUpdateView[]>;
     onChoose: (selected: string | "new") => void;
-    onMerge: (sourceTaskId: string, targetTaskId: string) => Promise<boolean>;
+    onMerge: RecordingTasksState["mergeInto"];
     onToggleUpdate: (
         match: TaskMatchView,
         update: TaskUpdateView,
@@ -1336,8 +1341,8 @@ function AmbiguousMatchRow({
                         sourceTaskId={proposal.id}
                         label={i18n("Merge into an earlier task")}
                         searchLabel={i18n("Search earlier tasks")}
-                        onMerge={(targetTaskId) =>
-                            onMerge(proposal.id, targetTaskId)
+                        onMerge={(targetTaskId, options) =>
+                            onMerge(proposal.id, targetTaskId, options)
                         }
                     />
                 )}

@@ -10,8 +10,11 @@ import {
 } from "vitest";
 import {
     chatterItems,
+    itemShares,
+    people,
     recordingFolderAssignments,
     recordingFolders,
+    recordings,
     recordingTasks,
     taskMentions,
     taskUpdateProposals,
@@ -25,7 +28,11 @@ import {
     applyRoutedTaskProposal,
     listRoutedTaskProposals,
 } from "@/lib/tasks/routing";
-import { mergeTaskIntoTask } from "@/lib/tasks/tasks";
+import {
+    getVisibleTask,
+    listRecordingTasks,
+    mergeTaskIntoTask,
+} from "@/lib/tasks/tasks";
 import {
     createMigratedTestDatabase,
     getTestDatabaseUrl,
@@ -70,6 +77,7 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/org/config", () => ({
     assertOrgScopeWritable: vi.fn(),
     getOrgUserId: async () => "merge-org",
+    isOrgScopeVisible: () => true,
 }));
 vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
@@ -92,6 +100,7 @@ function viewer(userId: string, isCurator = false): TaskViewer {
         isOrg: userId === ORG,
         isCurator,
         orgUserId: ORG,
+        includeReceived: true,
     };
 }
 
@@ -103,16 +112,38 @@ describeWithDatabase("task merges", () => {
         return database.db;
     }
 
-    async function item(id: string, userId: string, shared = false) {
+    async function item(
+        id: string,
+        userId: string,
+        shared = false,
+        kind: "audio" | "mail" = "mail",
+    ) {
         await db()
             .insert(chatterItems)
             .values({
                 id,
                 userId,
-                kind: "mail",
+                kind,
                 title: encryptText(id),
                 occurredAt: new Date("2026-10-01T10:00:00.000Z"),
             });
+        if (kind === "audio") {
+            await db()
+                .insert(recordings)
+                .values({
+                    id,
+                    userId,
+                    deviceSn: "test-recorder",
+                    plaudFileId: id,
+                    duration: 1_000,
+                    endTime: new Date("2026-10-01T10:00:00.000Z"),
+                    filesize: 0,
+                    fileMd5: "",
+                    storageType: "local",
+                    storagePath: id,
+                    plaudVersion: "1",
+                });
+        }
         if (shared) {
             await db().insert(recordingFolderAssignments).values({
                 itemId: id,
@@ -462,7 +493,7 @@ describeWithDatabase("task merges", () => {
         ).rejects.toMatchObject({ statusCode: 404 });
     });
 
-    it("refuses private into Organization until the source item is shared", async () => {
+    it("requires disclosure confirmation for an existing private task", async () => {
         await item("private-source-item", ALICE);
         await item("organization-target-item", BOB, true);
         await task({
@@ -504,6 +535,141 @@ describeWithDatabase("task merges", () => {
                 "organization-target",
             ),
         ).resolves.toMatchObject({ id: "organization-target" });
+    });
+
+    it("merges a private recording proposal without disclosing its content or evidence", async () => {
+        await item("private-review-audio", ALICE, false, "audio");
+        await item("team-task-audio", BOB, true, "audio");
+        await task({
+            id: "private-review-proposal",
+            itemId: "private-review-audio",
+            userId: ALICE,
+            status: "proposed",
+            text: "Check the prototype",
+            dueDate: "2026-10-20",
+            duePhrase: "Before the prototype demo",
+            statementAt: new Date("2026-10-05T00:00:00.000Z"),
+        });
+        await db()
+            .insert(people)
+            .values({
+                id: "private-assignee",
+                userId: ALICE,
+                displayName: encryptText("Jitka Dvořáková"),
+            });
+        await db()
+            .update(recordingTasks)
+            .set({
+                note: encryptText("Prototype detail"),
+                assigneePersonId: "private-assignee",
+            })
+            .where(eq(recordingTasks.id, "private-review-proposal"));
+        await db()
+            .update(taskMentions)
+            .set({ evidenceStartMs: 200 })
+            .where(eq(taskMentions.id, "private-review-proposal-mention"));
+        await task({
+            id: "team-task",
+            itemId: "team-task-audio",
+            userId: BOB,
+            text: "Review the release",
+            view: "org",
+        });
+        const before = await getVisibleTask(viewer(CAROL), "team-task");
+        expect(before).toMatchObject({
+            text: "Review the release",
+            note: null,
+            dueDate: null,
+            duePhrase: null,
+            assignee: null,
+            quote: "team-task evidence",
+            evidenceStartMs: null,
+            noteMailSourced: false,
+        });
+
+        await expect(
+            mergeTaskIntoTask(
+                viewer(ALICE),
+                "private-review-proposal",
+                "team-task",
+                { reviewItemId: "private-review-audio" },
+            ),
+        ).resolves.toMatchObject({ id: "team-task" });
+
+        expect(await getVisibleTask(viewer(CAROL), "team-task")).toEqual(
+            before,
+        );
+        expect(
+            await listRecordingTasks(viewer(CAROL), "private-review-audio"),
+        ).toBeNull();
+        expect(await listRoutedTaskProposals(viewer(BOB))).toEqual([]);
+        expect(await listRoutedTaskProposals(viewer(CAROL, true))).toEqual([]);
+        expect(
+            await listRecordingTasks(viewer(ALICE), "private-review-audio"),
+        ).toMatchObject({
+            tasks: [
+                expect.objectContaining({
+                    id: "team-task",
+                    quote: "private-review-proposal evidence",
+                    evidenceStartMs: 200,
+                }),
+            ],
+        });
+    });
+
+    it.each([
+        "mail",
+        "audio",
+    ] as const)("keeps disclosure confirmation for private %s with observable source information", async (kind) => {
+        await item("observable-source", ALICE, false, kind);
+        if (kind === "audio") {
+            await db().insert(itemShares).values({
+                itemId: "observable-source",
+                userId: ALICE,
+                receiverUserId: CAROL,
+                state: "accepted",
+            });
+        }
+        await item("observable-target", BOB, true, "audio");
+        await task({
+            id: "observable-proposal",
+            itemId: "observable-source",
+            userId: ALICE,
+            status: "proposed",
+        });
+        await task({
+            id: "observable-task",
+            itemId: "observable-target",
+            userId: BOB,
+            view: "org",
+        });
+        const merge = (confirmation?: boolean) =>
+            mergeTaskIntoTask(
+                viewer(ALICE),
+                "observable-proposal",
+                "observable-task",
+                {
+                    reviewItemId: "observable-source",
+                    confirmProposalDisclosure: confirmation,
+                },
+            );
+        await expect(merge()).rejects.toMatchObject({
+            statusCode: 403,
+            message: expect.stringContaining("private proposal's source"),
+        });
+        await expect(merge(true)).resolves.toMatchObject({
+            id: "observable-task",
+        });
+        const memberView = await getVisibleTask(
+            viewer(CAROL),
+            "observable-task",
+        );
+        if (kind === "mail") expect(memberView?.noteMailSourced).toBe(true);
+        else
+            expect(memberView?.visibleMentionQuotes).toContainEqual({
+                text: "observable-proposal evidence",
+                kind: "audio",
+            });
     });
 
     it("marks a reviewed proposal's moved home mention as an accepted manual match", async () => {

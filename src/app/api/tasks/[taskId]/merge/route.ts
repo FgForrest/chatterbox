@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiHandler } from "@/lib/errors";
 import { readEventOrigin } from "@/lib/events/origin";
-import {
-    searchAssignedMergeCandidates,
-    searchMergeCandidates,
-} from "@/lib/tasks/proposals";
+import { searchAssignedMergeCandidates } from "@/lib/tasks/proposals";
 import {
     enforceTaskMergeSearchRateLimit,
     enforceTaskWriteRateLimit,
@@ -13,11 +10,7 @@ import {
     readVersion,
     requireTaskViewer,
 } from "@/lib/tasks/route-helpers";
-import {
-    getCallerTask,
-    mergeTaskIntoTask,
-    previewTaskMerge,
-} from "@/lib/tasks/tasks";
+import { mergeTaskIntoTask, previewTaskMerge } from "@/lib/tasks/tasks";
 
 type TaskContext = { params: Promise<{ taskId: string }> };
 
@@ -49,26 +42,26 @@ export const POST = apiHandler<TaskContext>(async (request, context) => {
 export const GET = apiHandler<TaskContext>(async (request, context) => {
     const { taskId } = await (context as TaskContext).params;
     const viewer = await requireTaskViewer(request);
-    await enforceTaskMergeSearchRateLimit(viewer);
     const params = new URL(request.url).searchParams;
+    const similar = params.get("similar") === "1";
+    await enforceTaskMergeSearchRateLimit(viewer, similar);
     const target = params.get("target");
     if (target)
         return NextResponse.json(
             await previewTaskMerge(viewer, taskId, target),
         );
-    const task = await getCallerTask(viewer, taskId);
-    if (!task?.canMerge) throw invalid("Task cannot be merged");
     const query = {
         text: params.get("q") ?? "",
         offset: Math.max(0, Number(params.get("offset")) || 0),
         limit: 20,
-        sourceTaskId: taskId,
+        afterId: params.get("after") ?? undefined,
+        similar,
+        pageIds: params.has("id")
+            ? params.getAll("id").slice(0, 20)
+            : undefined,
+        signal: request.signal,
     };
-    const assigned = await searchAssignedMergeCandidates(viewer, taskId, query);
-    return NextResponse.json(
-        assigned ??
-            (task.recordingId
-                ? await searchMergeCandidates(viewer, task.recordingId, query)
-                : { candidates: [], nextOffset: null }),
-    );
+    const page = await searchAssignedMergeCandidates(viewer, taskId, query);
+    if (!page) throw invalid("Task cannot be merged");
+    return NextResponse.json(page);
 });

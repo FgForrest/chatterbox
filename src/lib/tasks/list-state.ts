@@ -284,10 +284,8 @@ export function taskListView(
     ownMatchesFolder: (row: TaskListItem) => boolean,
 ) {
     const openIds = state.openIds && new Set(state.openIds);
-    for (const id of state.merging) openIds?.delete(id);
     const tasks =
         state.confirmed?.flatMap<TaskListRow>((confirmed) => {
-            if (state.merging.has(confirmed.id)) return [];
             const patches = state.pending.get(confirmed.id) ?? [];
             const row = patches.length
                 ? Object.assign(

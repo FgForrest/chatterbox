@@ -74,7 +74,7 @@ When task changes are ready, the inline **Task review** widget opens after the s
 - **Suggested matches** shows earlier open tasks from the same folder scope. Each card compares the **Earlier task** with what was **Said now**, with quotes and links to the evidence. On cards for a new mention, deadline change or reassignment, **Same task: attach this mention** links the mention. Suggested matches and field changes start unselected.
 - When a recording or message suggests that an earlier task is done, the card says so and **Said now** shows why. **Is it the same task?** offers **Yes, and it is done**, **Yes, but it is not done yet** (this only links the mention) and **No, it is a different task**. Nothing is preselected; without an answer the task does not change. A task that is probably no longer needed gets the same question.
 - Under **Heard about earlier tasks**, the same question offers only **Yes, and it is done** and **No, it is a different task**, because there is no mention to link.
-- When several candidates are plausible, choose the right one or **Keep as new**. **Merge into an earlier task** searches all open tasks in the folder scope, not only the suggested candidates.
+- When several candidates are plausible, choose the right one or **Keep as new**. **Merge into an earlier task** searches open merge targets using the same picker as [Merging tasks](#merging-tasks). It includes Organization tasks in the recording’s intended folder before the recording is shared.
 - A deadline change shows the **Current deadline** and **Proposed deadline**. **Handed to someone else** shows the current and proposed assignees and flags unknown names for checking. An older statement than the task's latest edit appears as **Earlier mention** and needs no decision.
 - Untick a new task that is not real. Correct its text, assignee, or deadline before accepting it. Below the Tasks list, **Add task** adds and focuses a task the summary missed. In the sticky footer, **Apply selected changes** applies everything still ticked; **Save and continue later** preserves the review without applying it.
 
@@ -146,7 +146,11 @@ On the Tasks page the source is a small button under the text. Under a recording
 
 Use **Merge into another task** for duplicate open tasks. Assignees can choose from their other open tasks across recordings, mail and own tasks. The dialog previews the server's result: the kept text followed by the other text on a new line, the notes joined in the same order, and the earlier due date. Both items' links and followers stay, and pending proposals move. A result over 2,000 characters is refused so no text is lost.
 
-An Organization task always remains. Adding a private task to it requires confirming that its text and note become visible to everyone who sees the Organization task. A merge is irreversible. Cross-owner merges notify the kept task's owner through the existing proposal inbox.
+The picker starts with open tasks in the item's folder scope. Under **Outside this folder**, it searches the most recently updated open tasks you can merge into. Unfiled tasks and items show one list of matches. When you type, tasks containing the search words appear first. If similar results are available, **Similar tasks** appears below those matches.
+
+An Organization task always remains. Merging an existing private task into it requires confirming that the private text and note will become visible to its readers. Merging a proposal during Task review keeps the target’s fields and links the mention. When merging a private proposal into an Organization task, the picker asks for confirmation if the source is mail, has been shared separately, is kept private in an Organization folder, or is in a restricted folder.
+
+A merge is irreversible. Cross-owner merges notify the kept task's owner through the existing proposal inbox.
 
 ### Task backups and restore
 

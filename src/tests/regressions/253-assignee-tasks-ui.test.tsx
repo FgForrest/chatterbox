@@ -472,6 +472,8 @@ describe("#253 task desk UI", () => {
                     candidates: [
                         {
                             id: "target",
+                            group: "folder",
+                            version: 8,
                             text: "Kept task",
                             homeItem: null,
                             assignee: null,
@@ -1137,6 +1139,95 @@ describe("#253 task desk UI", () => {
         expect(css).toContain(".task-row:focus-within");
         expect(css).not.toContain("display: none");
     });
+    it("keeps the list picker open when the merge needs disclosure after preview", async () => {
+        const row = {
+            ...task(),
+            recording: null,
+            evidence: null,
+            visibleMentionQuotes: [],
+        };
+        const target = {
+            id: "kept",
+            text: "Kept task",
+            group: "other",
+            version: 8,
+            homeItem: null,
+            assignee: null,
+            dueDate: null,
+            duePhrase: null,
+        };
+        const confirmations: boolean[] = [];
+        fetchMock.mockImplementation(
+            async (url: string, init?: RequestInit) => {
+                if (url === "/api/folders")
+                    return Response.json({ folders: [] });
+                if (url.startsWith("/api/tasks?"))
+                    return Response.json({
+                        tasks: confirmations.length === 2 ? [] : [row],
+                    });
+                if (url === "/api/tasks/pending") return Response.json({});
+                if (init?.method === "POST") {
+                    const body = JSON.parse(String(init.body)) as {
+                        confirmPrivateToShared: boolean;
+                    };
+                    confirmations.push(body.confirmPrivateToShared);
+                    return body.confirmPrivateToShared
+                        ? Response.json({
+                              ...row,
+                              id: target.id,
+                              version: 9,
+                              mergeOwnerNotified: false,
+                          })
+                        : Response.json(
+                              {
+                                  error: "Confirm private disclosure",
+                                  code: "FORBIDDEN",
+                                  details: { field: "confirmPrivateToShared" },
+                              },
+                              { status: 403 },
+                          );
+                }
+                if (url.includes("target="))
+                    return Response.json({
+                        keepId: target.id,
+                        mergeId: row.id,
+                        keepVersion: target.version,
+                        mergeVersion: row.version,
+                        text: "Combined tasks",
+                        note: null,
+                        dueDate: null,
+                        privateToShared: confirmations.length > 0,
+                    });
+                return Response.json({
+                    candidates: [target],
+                    nextOffset: null,
+                    hasFolderScope: false,
+                });
+            },
+        );
+        render(<TaskList organization={false} />);
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: "Merge into another task",
+            }),
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Kept task/u }),
+        );
+        await screen.findByText("Combined tasks");
+        fireEvent.click(screen.getByRole("button", { name: "Merge task" }));
+        fireEvent.click(
+            await screen.findByRole("checkbox", {
+                name: /private text and note/u,
+            }),
+        );
+        const submit = screen.getByRole("button", { name: "Merge task" });
+        await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+        fireEvent.click(submit);
+        await waitFor(() => expect(confirmations).toEqual([false, true]));
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+
     it("renders a server preview and requires private disclosure confirmation before merging", async () => {
         const merge = vi.fn(async () => true);
         fetchMock.mockImplementation(async (url: string) =>
@@ -1155,6 +1246,8 @@ describe("#253 task desk UI", () => {
                       candidates: [
                           {
                               id: "target",
+                              group: "folder",
+                              version: 8,
                               text: "Kept text",
                               homeItem: null,
                               assignee: null,

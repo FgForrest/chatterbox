@@ -25,20 +25,31 @@ function boundedInteger(
     return parsed;
 }
 
-/** Search all open merge targets in this item's folder scope. */
+/** Search open merge targets for the item's Task review. */
 export const GET = apiHandler<RecordingContext>(async (request, context) => {
     const { id } = await (context as RecordingContext).params;
     const viewer = await requireTaskViewer(request);
-    await enforceTaskMergeSearchRateLimit(viewer);
     const params = new URL(request.url).searchParams;
+    const similar = params.get("similar") === "1";
+    await enforceTaskMergeSearchRateLimit(viewer, similar);
     const limit = boundedInteger(params.get("limit"), 20, 50);
     if (limit === 0) throw invalid("limit must be at least 1", "limit");
     return NextResponse.json(
         await searchMergeCandidates(viewer, id, {
             text: params.get("q") ?? "",
             sourceTaskId: params.get("sourceTaskId"),
-            offset: boundedInteger(params.get("offset"), 0, 10_000),
+            offset: boundedInteger(
+                params.get("offset"),
+                0,
+                Number.MAX_SAFE_INTEGER,
+            ),
             limit,
+            afterId: params.get("after") ?? undefined,
+            similar,
+            pageIds: params.has("id")
+                ? params.getAll("id").slice(0, limit)
+                : undefined,
+            signal: request.signal,
         }),
     );
 });
@@ -57,7 +68,13 @@ export const POST = apiHandler<RecordingContext>(async (request, context) => {
                 viewer,
                 body.sourceTaskId,
                 body.targetTaskId,
-                { reviewItemId: id },
+                {
+                    reviewItemId: id,
+                    confirmPrivateToShared:
+                        body.confirmPrivateToShared === true,
+                    confirmProposalDisclosure:
+                        body.confirmProposalDisclosure === true,
+                },
                 readEventOrigin(request.headers),
             ),
         );

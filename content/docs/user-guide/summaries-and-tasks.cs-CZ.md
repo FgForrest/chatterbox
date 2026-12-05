@@ -78,7 +78,7 @@ Jakmile jsou změny úkolů připravené, otevře se za shrnutím vložený prve
 - Část **Navržené shody** ukazuje dřívější otevřené úkoly ze stejného rozsahu složek. Každá karta porovnává **Dřívější úkol** s tím, co **Zaznělo teď**, včetně citací a odkazů na jejich zdroj. Na kartách s novou zmínkou, změnou termínu nebo řešitele volba **Tentýž úkol: připojit tuto zmínku** připojí zmínku. Shody ani změny polí nejsou předem vybrané.
 - Když z nahrávky nebo zprávy vyplývá, že je dřívější úkol nejspíš hotový, karta to napíše a **Zaznělo teď** ukáže proč. Otázka **Je to tentýž úkol?** nabízí **Ano, a je hotový**, **Ano, ale ještě není hotový** (jen připojí zmínku) a **Ne, jde o jiný úkol**. Nic není předvybrané; bez odpovědi se úkol nezmění. Stejně se karta ptá u úkolu, který už nejspíš není potřeba.
 - V části **Zaznělo o dřívějších úkolech** nabízí stejná otázka jen **Ano, a je hotový** a **Ne, jde o jiný úkol**, protože není co připojit.
-- Pokud je možných kandidátů více, vyberte správný, nebo zvolte **Ponechat jako nový**. **Sloučit do dřívějšího úkolu** prohledá všechny otevřené úkoly v rozsahu složek, nejen navržené kandidáty.
+- Pokud je možných kandidátů více, vyberte správný, nebo zvolte **Ponechat jako nový**. **Sloučit do dřívějšího úkolu** otevře stejný výběr jako při [slučování úkolů](#merging-tasks). Nabídne i úkoly Organizace v cílové složce nahrávky, která ještě nebyla sdílena.
 - Změna termínu zobrazuje **Současný termín** i **Navržený termín**. U volby **Předáno někomu jinému** je vidět současný i navržený řešitel a neznámé jméno se označí ke kontrole. Výrok starší než poslední úprava úkolu se zobrazí jako **Dřívější zmínka** a nevyžaduje rozhodnutí.
 - Odškrtněte nový úkol, který není skutečný. Před přijetím opravte jeho text, řešitele nebo termín. Pod seznamem Úkoly **Přidat úkol** doplní a zaměří úkol, který shrnutí opomenulo. V přichyceném zápatí **Použít vybrané změny** použije vše, co zůstalo zaškrtnuté; **Uložit a pokračovat později** zachová kontrolu bez použití změn.
 
@@ -148,11 +148,17 @@ Zaškrtnutí úkolu otevře nepovinnou poznámku. Zvolte **Přeskočit** nebo **
 
 Na stránce Úkoly je zdroj malé tlačítko pod textem. Pod nahrávkou nebo poštou je **Kde to zaznělo** v řádku řešitele a termínu. Akce se při použití myši zobrazují po najetí nebo zaměření klávesnicí, na dotykovém zařízení jsou stále viditelné.
 
+<span id="merging-tasks" />
+
 ### Slučování úkolů
 
 **Sloučit do jiného úkolu** spojí dva otevřené úkoly. Řešitel vybírá ze svých ostatních otevřených úkolů napříč nahrávkami, poštou a vlastními úkoly. Okno ukáže náhled vypočtený serverem: text ponechaného úkolu a za ním druhý text na novém řádku, poznámky ve stejném pořadí a dřívější termín. Odkazy na obě položky i sledující zůstanou, čekající návrhy se přesunou. Výsledek přes 2 000 znaků je odmítnut, aby se text neztratil.
 
-Úkol Organizace vždy zůstane. Připojení soukromého úkolu vyžaduje potvrzení, že jeho text a poznámku uvidí všichni čtenáři úkolu Organizace. Sloučení nelze vrátit. Při různých vlastnících dostane vlastník ponechaného úkolu oznámení do stávající schránky návrhů.
+Výběr zobrazí nejdřív otevřené úkoly v rozsahu složek položky. V části **Mimo složku** hledá mezi naposledy upravenými otevřenými úkoly, do kterých můžete úkol sloučit. U nezařazeného úkolu nebo položky se shody zobrazí v jednom seznamu. Po zadání dotazu se nejdřív zobrazí úkoly obsahující hledaná slova. Pokud jsou dostupné i podobné výsledky, najdete je pod shodami v části **Podobné úkoly**.
+
+Úkol Organizace vždy zůstane. Při sloučení existujícího soukromého úkolu je třeba potvrdit, že jeho text a poznámku uvidí čtenáři úkolu Organizace. Sloučením návrhu při kontrole úkolů připojíte zmínku a zachováte údaje cílového úkolu. Při sloučení soukromého návrhu do úkolu Organizace si Klepna vyžádá potvrzení, pokud návrh pochází z pošty nebo z položky, která byla sdílena samostatně, zůstává soukromá ve složce Organizace nebo je v omezené složce.
+
+Sloučení nelze vrátit. Při různých vlastnících dostane vlastník ponechaného úkolu oznámení do stávající schránky návrhů.
 
 ### Záloha a obnova úkolů
 

@@ -65,7 +65,6 @@ import {
     ANY_TASK_ITEM,
     assignedToViewer,
     lockFollowableTask,
-    mayMergeTaskOwners,
     personalTask,
     type TaskViewer,
     taskClosable,
@@ -88,6 +87,16 @@ import {
     loadVisibleTaskMentions,
     lockItemTaskGraphInTx,
 } from "@/lib/tasks/mentions";
+import {
+    cleanText,
+    MAX_TASK_TEXT,
+    type MergeTaskInput,
+    type MergeTaskOptions,
+    mergeRule,
+    prepareTaskMerge,
+    privateProposalMayDisclose,
+    type TaskMergePreview,
+} from "@/lib/tasks/merge-rules";
 import { taskFingerprint } from "@/lib/tasks/proposals";
 import {
     clearTaskReviewInTx,
@@ -112,9 +121,10 @@ import {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+export type { TaskMergePreview } from "@/lib/tasks/merge-rules";
+
 export type TaskStatus = "proposed" | "open" | "done" | "dropped";
 
-const MAX_TEXT = 2000;
 const LIST_LIMIT = 200;
 
 /** A task or proposal as the client gets it. */
@@ -1252,26 +1262,6 @@ async function assignablePerson(
     return row.id;
 }
 
-function cleanText(text: string): string {
-    const trimmed = text.trim();
-    if (trimmed.length > MAX_TEXT)
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            "Task text must be at most 2000 characters",
-            400,
-            { field: "text" },
-        );
-    if (!trimmed) {
-        throw new AppError(
-            ErrorCode.MISSING_REQUIRED_FIELD,
-            "A task needs a text",
-            400,
-            { field: "text" },
-        );
-    }
-    return trimmed;
-}
-
 function cleanDue(value: string | null): string | null {
     if (value === null) return null;
     const date = isoDateOrNull(value);
@@ -1418,7 +1408,7 @@ export async function updateTask(
                 throw forbidden();
 
             if (change.note !== undefined && !task.canClose) throw forbidden();
-            if (change.note && change.note.trim().length > MAX_TEXT)
+            if (change.note && change.note.trim().length > MAX_TASK_TEXT)
                 throw new AppError(
                     ErrorCode.INVALID_INPUT,
                     "Note must be at most 2000 characters",
@@ -1628,25 +1618,13 @@ async function rejectInTx(
         .onConflictDoNothing();
 }
 
-interface MergeTaskRow {
-    id: string;
-    itemId: string | null;
-    ownerUserId: string;
-    status: TaskStatus;
-    version: number;
-    dueDate: string | null;
+interface MergeTaskRow extends MergeTaskInput {
     duePhrase: string | null;
     statusEffectiveAt: Date | null;
     dueEffectiveAt: Date | null;
     occurredAt: Date;
-    text: string;
-    note: string | null;
     noteUpdatedAt: Date | null;
     noteUpdatedByUserId: string | null;
-    assigned: boolean;
-    visible: boolean;
-    shared: boolean;
-    received: boolean;
 }
 
 interface MergeMentionRow {
@@ -1671,10 +1649,6 @@ interface MergeMentionRow {
         | "kept_new";
     ticked: boolean;
     shared: boolean;
-}
-
-function mergeRule(message: string): AppError {
-    return new AppError(ErrorCode.FORBIDDEN, `Merge rule: ${message}`, 403);
 }
 
 async function lockMergeTasks(
@@ -2047,91 +2021,6 @@ function mergeDifferences(
     return differences;
 }
 
-interface MergeTaskOptions {
-    reviewItemId?: string;
-    sourceVersion?: number;
-    targetVersion?: number;
-    confirmPrivateToShared?: boolean;
-}
-
-function prepareTaskMerge(
-    viewer: TaskViewer,
-    pair: { source: MergeTaskRow; target: MergeTaskRow },
-    options: MergeTaskOptions = {},
-) {
-    let { source, target } = pair;
-    if (source.received || target.received) throw forbidden();
-    if (
-        (options.sourceVersion !== undefined &&
-            source.version !== options.sourceVersion) ||
-        (options.targetVersion !== undefined &&
-            target.version !== options.targetVersion)
-    )
-        throw versionConflict();
-    if (source.shared && !target.shared) [source, target] = [target, source];
-    if (!source.visible || !target.visible) {
-        throw mergeRule("both tasks must be visible to the person merging");
-    }
-    if (target.status !== "open") {
-        throw mergeRule("the target must be an open task");
-    }
-    const proposal = source.status === "proposed";
-    if (!proposal && source.status !== "open")
-        throw mergeRule("both tasks must be open");
-    if (proposal) {
-        if (options.reviewItemId !== source.itemId) {
-            throw mergeRule(
-                "a proposal may be merged only from its item's review",
-            );
-        }
-        if (source.ownerUserId !== viewer.userId) {
-            throw mergeRule("only the item's owner may accept its match");
-        }
-    } else if (
-        !(source.assigned && target.assigned) &&
-        !mayMergeTaskOwners(viewer, source.ownerUserId, target.ownerUserId)
-    ) {
-        if (target.ownerUserId === viewer.userId) {
-            throw mergeRule(
-                "merging someone else's task into your own requires a curator",
-            );
-        }
-        if (source.ownerUserId === target.ownerUserId) {
-            throw mergeRule(
-                "only the home owner or a curator may merge that owner's tasks",
-            );
-        }
-        throw mergeRule(
-            "only the merged task's home owner may attach it to someone else's task",
-        );
-    }
-    const privateToShared = !source.shared && target.shared;
-    const resultText = proposal
-        ? target.text
-        : cleanText(`${target.text}\n${source.text}`);
-    const resultNote = proposal
-        ? target.note
-        : [target.note, source.note].filter(Boolean).join("\n") || null;
-    if (resultNote && resultNote.length > MAX_TEXT)
-        throw mergeRule("the merged note exceeds 2000 characters");
-
-    const preview: TaskMergePreview = {
-        keepId: target.id,
-        mergeId: source.id,
-        keepVersion: target.version,
-        mergeVersion: source.version,
-        text: resultText,
-        note: resultNote,
-        dueDate: proposal
-            ? target.dueDate
-            : ([target.dueDate, source.dueDate]
-                  .filter((date): date is string => date !== null)
-                  .sort()[0] ?? null),
-        privateToShared,
-    };
-    return { source, target, proposal, preview };
-}
-
 function mergedNoteAuthorship(
     source: MergeTaskRow,
     target: MergeTaskRow,
@@ -2211,9 +2100,24 @@ export async function mergeTaskIntoTask(
             if (privateToShared && !options.confirmPrivateToShared)
                 throw mergeRule(
                     "confirm that private text becomes visible to the Organization",
+                    "confirmPrivateToShared",
                 );
-            if (viewer.isCurator && (source.shared || target.shared)) {
-                assertOrgScopeWritable();
+            if (
+                proposal &&
+                source.itemId &&
+                !source.shared &&
+                target.shared &&
+                !options.confirmProposalDisclosure &&
+                (await privateProposalMayDisclose(
+                    tx,
+                    source.itemId,
+                    source.ownerUserId,
+                ))
+            ) {
+                throw mergeRule(
+                    "confirm that the private proposal's source may become visible",
+                    "confirmProposalDisclosure",
+                );
             }
             const mentions = await tx
                 .select({
@@ -3760,17 +3664,6 @@ export async function markTasksSeen(viewer: TaskViewer): Promise<void> {
             target: userSettings.userId,
             set: { tasksSeenAt: now },
         });
-}
-
-export interface TaskMergePreview {
-    keepId: string;
-    mergeId: string;
-    keepVersion: number;
-    mergeVersion: number;
-    text: string;
-    note: string | null;
-    dueDate: string | null;
-    privateToShared: boolean;
 }
 
 /** Create a private task, owned and implicitly assigned to the caller. */
