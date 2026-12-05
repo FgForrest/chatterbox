@@ -340,3 +340,69 @@ it.each([
     await act(async () => fireEvent.click(submit));
     expect(merge).toHaveBeenLastCalledWith("target", { [field]: true });
 });
+
+it("offers a retry when the merge result cannot be loaded, and enables Merge once it loads", async () => {
+    let previews = 0;
+    const fetch = vi.fn(async (url: string) => {
+        const params = new URL(url, "https://example.test").searchParams;
+        if (params.has("target")) {
+            previews++;
+            if (previews === 1)
+                return Response.json(
+                    { error: "Unavailable", code: "INTERNAL_ERROR" },
+                    { status: 503 },
+                );
+            return Response.json({
+                keepId: "target",
+                mergeId: "proposal",
+                keepVersion: 4,
+                mergeVersion: 2,
+                text: "Review dock hardware",
+                note: null,
+                dueDate: null,
+                privateToShared: false,
+            });
+        }
+        return page([candidate("target", "Review dock hardware", "folder")]);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const merge = vi.fn(async () => true);
+    render(
+        <MergeTaskPicker
+            itemId={null}
+            sourceTaskId="proposal"
+            taskVersion={2}
+            onMerge={merge}
+        />,
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: "Merge into another task" }),
+    );
+    await advanceTimers(0);
+    await act(async () =>
+        fireEvent.click(
+            screen.getByRole("option", { name: /Review dock hardware/u }),
+        ),
+    );
+    const submit = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Merge task",
+    });
+    expect(screen.getByRole("alert").textContent).toContain(
+        "Could not load the merge result.",
+    );
+    expect(submit.disabled).toBe(true);
+
+    await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: "Try again" })),
+    );
+    expect(previews).toBe(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Result")).toBeTruthy();
+    expect(submit.disabled).toBe(false);
+    await act(async () => fireEvent.click(submit));
+    expect(merge).toHaveBeenCalledWith("target", {
+        sourceVersion: 2,
+        targetVersion: 4,
+        confirmPrivateToShared: false,
+    });
+});

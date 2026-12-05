@@ -91,6 +91,11 @@ export function MergeTaskPicker({
         afterRefusal: boolean;
         value: TaskMergePreview;
     } | null>(null);
+    const [previewFailure, setPreviewFailure] = useState<{
+        targetId: string;
+        afterRefusal: boolean;
+    } | null>(null);
+    const [previewAttempt, setPreviewAttempt] = useState(0);
     const [confirmed, setConfirmed] = useState(false);
     const [confirmation, setConfirmation] = useState<{
         id: string;
@@ -104,9 +109,15 @@ export function MergeTaskPicker({
         loadedPreview.afterRefusal === retryPreview
             ? loadedPreview.value
             : null;
+    const previewFailed =
+        !preview &&
+        previewFailure?.targetId === selected &&
+        previewFailure.afterRefusal === retryPreview;
 
     useEffect(() => {
+        void previewAttempt;
         setLoadedPreview(null);
+        setPreviewFailure(null);
         setConfirmed(false);
         if (!open || !selected || taskVersion === undefined) return;
         let current = true;
@@ -120,12 +131,23 @@ export function MergeTaskPicker({
                     });
             })
             .catch(() => {
-                if (current) toast.error(searchErrorRef.current);
+                if (current)
+                    setPreviewFailure({
+                        targetId: selected,
+                        afterRefusal: retryPreview,
+                    });
             });
         return () => {
             current = false;
         };
-    }, [open, selected, sourceTaskId, taskVersion, retryPreview]);
+    }, [
+        open,
+        selected,
+        sourceTaskId,
+        taskVersion,
+        retryPreview,
+        previewAttempt,
+    ]);
 
     const queryText = query.trim();
     const searchPage = useCallback(
@@ -573,6 +595,24 @@ export function MergeTaskPicker({
                         </Button>
                     )}
                 </div>
+                {previewFailed && (
+                    <div
+                        role="alert"
+                        className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 p-2 text-sm"
+                    >
+                        <span>{i18n("Could not load the merge result.")}</span>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                                setPreviewAttempt((attempt) => attempt + 1)
+                            }
+                        >
+                            {i18n("Try again")}
+                        </Button>
+                    </div>
+                )}
                 {preview && (
                     <div className="space-y-2 rounded-md border border-dashed p-3 text-sm">
                         <p className="font-medium">{i18n("Result")}</p>
