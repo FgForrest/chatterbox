@@ -1,14 +1,14 @@
 ---
 title: Tasks come out of the summary call, the owner reviews them, and they reach other people only through the Organization
 date: 2026-10-07
-updated: 2026-10-27 09:57
+updated: 2026-12-05 15:29
 status: superseded
 kind: feature
 issues: []
 prs: [91, 92, 93]
 areas: [src/lib/tasks, src/components/tasks, src/app/(app)/tasks, src/lib/export, src/db/schema.ts]
 supersedes: []
-superseded-by: [2026-10-19-processing-profiles-and-workflow, 2026-10-21-tasks-accepted-automatically, 2026-10-22-owner-reviews-tasks-sharing-ungated, 2026-10-22-person-to-person-sharing]
+superseded-by: [2026-10-19-processing-profiles-and-workflow, 2026-10-21-tasks-accepted-automatically, 2026-10-22-owner-reviews-tasks-sharing-ungated, 2026-10-22-person-to-person-sharing, 2026-12-05-task-proposals-are-commitments]
 relates: [2026-10-07-backup-scope, 2026-10-22-assignee-task-list, 2026-10-27-meeting-agendas]
 ---
 
@@ -29,8 +29,10 @@ changed the task lifetime, the candidate source and who edits tasks on a shared 
 the share gate, and [owner reviews tasks, sharing ungated](2026-10-22-owner-reviews-tasks-sharing-ungated.md)
 restored the review without the gate; with [person-to-person sharing](2026-10-22-person-to-person-sharing.md)
 an accepted receiver reads the tasks on a private item and closes or reopens those assigned to their
-login email, without the item being shared into the Organization. *Consequences & open follow-ups*
-lists the changed rules; the rest of this record (proposals from the summary call, one assignee, the
+login email, without the item being shared into the Organization.
+[Task proposals record commitments](2026-12-05-task-proposals-are-commitments.md) also changed
+recording prompt granularity to one entry per result. *Consequences & open follow-ups* lists the
+other changed rules. The rest of this record (proposals from the summary call, one assignee, the
 three states, backups) still holds.
 
 ## Why

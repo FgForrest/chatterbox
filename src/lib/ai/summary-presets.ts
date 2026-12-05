@@ -69,7 +69,7 @@ Respond with a single JSON object and nothing else. Do not wrap it in code fence
 Transcription:
 {transcription}
 
-Before returning the JSON, build actionItems from the entire transcription independently of the minutes. Revisit each speaker's turns in the beginning, middle and end. Retain every distinct deliverable they promise, request and accept, or explicitly undertake to investigate or decide, including brief side commitments and work awaiting an agreed prerequisite. Do not select only the main follow-ups. Fold only steps of the same deliverable for the same doer. Check that every owner, deadline and verbatim quote belongs to that task.`,
+Before returning the JSON, build actionItems from the entire transcription independently of the minutes. Revisit each speaker's turns in the beginning, middle and end. Retain every distinct result someone promised to deliver, announced as their next step, accepted as a request, took over for an absent colleague (also when an earlier arrangement is only confirmed), or undertook to decide or to find out for someone awaiting the answer, including brief side commitments and work awaiting an agreed prerequisite. Progress reports, standing duties, intentions without a result, quick actions done on the spot, rescheduling the next meeting and topics left for it do not belong in actionItems. Do not select only the main follow-ups. Fold only steps of the same deliverable for the same doer. Check that every owner, deadline and verbatim quote belongs to that task.`,
             "cs-CZ": `Nejprve z tohoto zvukového přepisu vyberte všechny doložené úkoly, poté jej shrňte a vyberte hlavní body. Seznam úkolů dokončete před psaním zápisu; pokud přepis neobsahuje závazky, vraťte prázdné pole actionItems.
 
 Odpovězte jediným objektem JSON a ničím jiným. Nevkládejte jej do bloku kódu.
@@ -84,7 +84,7 @@ Odpovězte jediným objektem JSON a ničím jiným. Nevkládejte jej do bloku k�
 Přepis:
 {transcription}
 
-Před vrácením JSON sestavte actionItems z celého přepisu nezávisle na zápisu. Znovu projděte promluvy každého mluvčího na začátku, uprostřed i na konci. Zachovejte každý odlišný výsledek, který někdo přislíbil, přijal jako požadavek nebo se zavázal prověřit či rozhodnout, včetně krátkých vedlejších závazků a práce čekající na dohodnutý předpoklad. Nevybírejte jen hlavní navazující kroky. Slučte pouze kroky téhož výsledku u stejného vykonavatele. Ověřte, že každý vlastník, termín i doslovná citace patří právě k danému úkolu.`,
+Před vrácením JSON sestavte actionItems z celého přepisu nezávisle na zápisu. Znovu projděte promluvy každého mluvčího na začátku, uprostřed i na konci. Zachovejte každý odlišný výsledek, který někdo slíbil dodat, ohlásil jako svůj další krok, přijal jako požadavek, převzal za nepřítomného kolegu (i dříve dohodnuté zastoupení) nebo se zavázal rozhodnout či zjistit pro někoho, kdo na odpověď čeká, včetně krátkých vedlejších závazků a práce čekající na dohodnutý předpoklad. Zprávy o průběžné práci, trvalé povinnosti, záměry bez výsledku, drobnosti vyřízené hned na místě, přesuny příští schůzky a témata odložená na ni do actionItems nepatří. Nevybírejte jen hlavní navazující kroky. Slučte pouze kroky téhož výsledku u stejného vykonavatele. Ověřte, že každý vlastník, termín i doslovná citace patří právě k danému úkolu.`,
         },
         focus: {
             en: "Match the summary to the recording.",
@@ -119,7 +119,7 @@ Respond with a single JSON object and nothing else. Do not wrap it in code fence
 Transcription:
 {transcription}
 
-Before returning the JSON, build actionItems from the entire transcription independently of the minutes. Revisit each speaker's turns in the beginning, middle and end. Retain every distinct deliverable they promise, request and accept, or explicitly undertake to investigate or decide, including brief side commitments and work awaiting an agreed prerequisite. Do not select only the main follow-ups. Fold only steps of the same deliverable for the same doer. Check that every owner, deadline and verbatim quote belongs to that task.`,
+Before returning the JSON, build actionItems from the entire transcription independently of the minutes. Revisit each speaker's turns in the beginning, middle and end. Retain every distinct result someone promised to deliver, announced as their next step, accepted as a request, took over for an absent colleague (also when an earlier arrangement is only confirmed), or undertook to decide or to find out for someone awaiting the answer, including brief side commitments and work awaiting an agreed prerequisite. Progress reports, standing duties, intentions without a result, quick actions done on the spot, rescheduling the next meeting and topics left for it do not belong in actionItems. Do not select only the main follow-ups. Fold only steps of the same deliverable for the same doer. Check that every owner, deadline and verbatim quote belongs to that task.`,
             "cs-CZ": `Nejprve z této schůzky vyberte všechny doložené úkoly, poté napište zápis se zmíněnými stranami a rozhodnutími. Seznam úkolů dokončete před psaním zápisu.
 
 Odpovězte jediným objektem JSON a ničím jiným. Nevkládejte jej do bloku kódu.
@@ -134,7 +134,7 @@ Odpovězte jediným objektem JSON a ničím jiným. Nevkládejte jej do bloku k�
 Přepis:
 {transcription}
 
-Před vrácením JSON sestavte actionItems z celého přepisu nezávisle na zápisu. Znovu projděte promluvy každého mluvčího na začátku, uprostřed i na konci. Zachovejte každý odlišný výsledek, který někdo přislíbil, přijal jako požadavek nebo se zavázal prověřit či rozhodnout, včetně krátkých vedlejších závazků a práce čekající na dohodnutý předpoklad. Nevybírejte jen hlavní navazující kroky. Slučte pouze kroky téhož výsledku u stejného vykonavatele. Ověřte, že každý vlastník, termín i doslovná citace patří právě k danému úkolu.`,
+Před vrácením JSON sestavte actionItems z celého přepisu nezávisle na zápisu. Znovu projděte promluvy každého mluvčího na začátku, uprostřed i na konci. Zachovejte každý odlišný výsledek, který někdo slíbil dodat, ohlásil jako svůj další krok, přijal jako požadavek, převzal za nepřítomného kolegu (i dříve dohodnuté zastoupení) nebo se zavázal rozhodnout či zjistit pro někoho, kdo na odpověď čeká, včetně krátkých vedlejších závazků a práce čekající na dohodnutý předpoklad. Zprávy o průběžné práci, trvalé povinnosti, záměry bez výsledku, drobnosti vyřízené hned na místě, přesuny příští schůzky a témata odložená na ni do actionItems nepatří. Nevybírejte jen hlavní navazující kroky. Slučte pouze kroky téhož výsledku u stejného vykonavatele. Ověřte, že každý vlastník, termín i doslovná citace patří právě k danému úkolu.`,
         },
         focus: {
             en: "Preserve the substance of the whole meeting: concrete facts, reasoning, variants and their proponents, agreements, dependencies and unresolved risks. keyPoints contains decisions and agreements, one line each; actionItems contains tasks. Explain their context in the relevant topic without copying either list into the summary.",
