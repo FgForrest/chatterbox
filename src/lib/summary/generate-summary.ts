@@ -12,6 +12,7 @@ import {
     SUMMARY_SPEAKER_DIRECTIVE,
     SUMMARY_TEMPLATE_KIND,
 } from "@/lib/ai/summary-presets";
+import { audioContentFrom } from "@/lib/content/audio-content";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { exportRecordingSidecarsIfEnabled } from "@/lib/export/document-sidecars";
@@ -325,7 +326,9 @@ export async function generateSummaryForRecording(
                   reviewer: await taskViewerById(
                       orgView ? ctx.settingsUserId : ctx.ownerUserId,
                   ),
-                  itemText: tasksEnabled ? transcriptText : "",
+                  rankingContent: tasksEnabled
+                      ? { content: audioContentFrom(transcription) }
+                      : undefined,
                   agendaTasks: agenda?.tasks,
               }).catch(async (error: unknown) => {
                   console.error("[summary] task context unavailable:", error);

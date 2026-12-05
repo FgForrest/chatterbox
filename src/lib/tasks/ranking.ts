@@ -130,29 +130,90 @@ function searchTokenMatches(queryToken: string, taskToken: string): boolean {
     );
 }
 
-/** Group lexical search matches while preserving the supplied ranking. */
-export function rankTaskSearchCandidates<T extends TaskRankingCandidate>(
-    ranked: readonly RankedTaskCandidate<T>[],
-    queryText: string,
-    includeUnmatched: boolean,
-): RankedTaskCandidate<T>[] {
+export type TaskSearchTier = "folder" | "other";
+export type TaskSearchGroup = TaskSearchTier | "similar";
+
+const SEARCH_TIERS: readonly TaskSearchTier[] = ["folder", "other"];
+const SIMILAR_TASK_LIMIT = 10;
+const MIN_QUERY_SIMILARITY = 0.5;
+
+function taskSearchMatcher(queryText: string) {
     const queryTokens = searchTokens(queryText);
-    if (queryTokens.length === 0) return includeUnmatched ? [...ranked] : [];
-    const complete: RankedTaskCandidate<T>[] = [];
-    const partial: RankedTaskCandidate<T>[] = [];
-    const unmatched: RankedTaskCandidate<T>[] = [];
-    for (const entry of ranked) {
-        const taskTokens = searchTokens(entry.candidate.text);
+    return (taskText: string) => {
+        if (queryTokens.length === 0) return "unmatched";
+        const taskTokens = searchTokens(taskText);
         const matched = queryTokens.filter((queryToken) =>
             taskTokens.some((taskToken) =>
                 searchTokenMatches(queryToken, taskToken),
             ),
         ).length;
-        if (matched === queryTokens.length) complete.push(entry);
-        else if (matched > 0) partial.push(entry);
-        else unmatched.push(entry);
-    }
-    return [...complete, ...partial, ...(includeUnmatched ? unmatched : [])];
+        if (matched === queryTokens.length) return "complete";
+        return matched > 0 ? "partial" : "unmatched";
+    };
+}
+
+/** Order empty or lexical results by tier, preserving ranking within each match group. */
+export function rankTaskSearchCandidates<
+    T extends TaskRankingCandidate & { tier: TaskSearchTier },
+>(ranked: readonly RankedTaskCandidate<T>[], queryText: string) {
+    const match = taskSearchMatcher(queryText);
+    const rankedMatches = ranked.map((entry) => ({
+        ...entry,
+        match: queryText ? match(entry.candidate.text) : "complete",
+    }));
+    return SEARCH_TIERS.flatMap((group) => {
+        const tier = rankedMatches.filter(
+            ({ candidate }) => candidate.tier === group,
+        );
+        return [
+            ...tier.filter((entry) => entry.match === "complete"),
+            ...tier.filter((entry) => entry.match === "partial"),
+        ].map((entry) => ({ ...entry, group }));
+    });
+}
+
+/** Exclude lexical hits and keep only close matches with current stored vectors. */
+export function rankSimilarTaskCandidates<
+    T extends TaskRankingCandidate & { tier: TaskSearchTier },
+>(
+    candidates: readonly T[],
+    queryText: string,
+    vectors: ReadonlyMap<string, Float32Array>,
+    queryVector?: Float32Array,
+) {
+    if (!queryVector) return [];
+    return filterTaskSearchCandidates(candidates, queryText, true)
+        .flatMap((candidate) => {
+            const vector = vectors.get(candidate.id);
+            if (!vector) return [];
+            const similarity = cosine(vector, queryVector);
+            return similarity >= MIN_QUERY_SIMILARITY
+                ? [{ candidate, similarity, group: "similar" as const }]
+                : [];
+        })
+        .sort(
+            (left, right) =>
+                right.similarity - left.similarity ||
+                left.candidate.id.localeCompare(right.candidate.id),
+        )
+        .slice(0, SIMILAR_TASK_LIMIT)
+        .sort(
+            (left, right) =>
+                SEARCH_TIERS.indexOf(left.candidate.tier) -
+                SEARCH_TIERS.indexOf(right.candidate.tier),
+        );
+}
+
+/** Retain only lexical matches or, for semantic search, only the remaining tasks. */
+export function filterTaskSearchCandidates<T extends { text: string }>(
+    candidates: readonly T[],
+    queryText: string,
+    unmatched: boolean,
+): T[] {
+    const match = taskSearchMatcher(queryText);
+    return candidates.filter(
+        (candidate) => (match(candidate.text) === "unmatched") === unmatched,
+    );
 }
 
 function wordOverlap(left: Set<string>, rightText: string): number {

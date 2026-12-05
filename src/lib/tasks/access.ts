@@ -139,12 +139,24 @@ export function mayMergeTaskOwners(
     sourceOwnerUserId: string,
     targetOwnerUserId: string,
 ): boolean {
-    if (sourceOwnerUserId === viewer.userId) return true;
-    if (!viewer.isCurator) return false;
-    return (
-        sourceOwnerUserId === targetOwnerUserId ||
-        targetOwnerUserId === viewer.userId
-    );
+    return taskMergeOwnerChecks(
+        viewer,
+        sourceOwnerUserId === viewer.userId,
+        targetOwnerUserId === viewer.userId,
+        sourceOwnerUserId === targetOwnerUserId,
+    ).some(Boolean);
+}
+
+/** The alternative ownership checks for a merge, expressed as booleans or SQL predicates. */
+export function taskMergeOwnerChecks<T>(
+    viewer: TaskViewer,
+    ownsSource: T,
+    ownsTarget: T,
+    sameOwner: T,
+): T[] {
+    return viewer.isCurator
+        ? [ownsSource, ownsTarget, sameOwner]
+        : [ownsSource];
 }
 
 /** SQL: a task may be merged by its editor or assignee. */

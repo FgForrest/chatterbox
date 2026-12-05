@@ -192,7 +192,7 @@ export async function generateMailSummary(
               ),
               noun: "mail",
               participants: content.participants,
-              itemText: mailText,
+              rankingContent: { content: stored, title },
           }).catch(async (error: unknown) => {
               console.error("[summary] task context unavailable:", error);
               return {

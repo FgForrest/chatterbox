@@ -1388,6 +1388,8 @@ describe("task review rows", () => {
                 candidates: [
                     {
                         id: "target-1",
+                        group: "folder",
+                        version: 0,
                         text: "Send the contract",
                         assignee: { personId: "person-1", name: "Ada" },
                         dueDate: "2026-10-20",
@@ -1415,6 +1417,7 @@ describe("task review rows", () => {
                 expect.objectContaining({ signal: expect.any(AbortSignal) }),
             ),
         );
+        await screen.findByRole("option", { name: /Send the contract/u });
         const search = await screen.findByRole("combobox", {
             name: "Search earlier tasks",
         });
@@ -1425,6 +1428,7 @@ describe("task review rows", () => {
             expect(current.mergeInto).toHaveBeenCalledWith(
                 "proposal-1",
                 "target-1",
+                undefined,
             ),
         );
     });
@@ -1432,6 +1436,8 @@ describe("task review rows", () => {
     it("loads every merge-candidate page through a keyboard-reachable row", async () => {
         const first = {
             id: "target-1",
+            group: "folder",
+            version: 0,
             text: "Routine follow-up 1",
             assignee: null,
             dueDate: null,
@@ -1447,7 +1453,11 @@ describe("task review rows", () => {
         const fetchMock = vi
             .fn()
             .mockResolvedValueOnce(
-                Response.json({ candidates: [first], nextOffset: 20 }),
+                Response.json({
+                    candidates: [first],
+                    nextOffset: 20,
+                    remaining: [{ id: second.id, group: second.group }],
+                }),
             )
             .mockResolvedValueOnce(
                 Response.json({ candidates: [second], nextOffset: null }),
@@ -1467,7 +1477,7 @@ describe("task review rows", () => {
 
         expect(await screen.findByText("Exact result")).toBeTruthy();
         expect(fetchMock).toHaveBeenLastCalledWith(
-            "/api/recordings/source-item/tasks/merge?q=&offset=20&limit=20&sourceTaskId=proposal-1",
+            "/api/recordings/source-item/tasks/merge?q=&offset=20&limit=20&sourceTaskId=proposal-1&id=target-21",
             expect.objectContaining({ signal: expect.any(AbortSignal) }),
         );
     });

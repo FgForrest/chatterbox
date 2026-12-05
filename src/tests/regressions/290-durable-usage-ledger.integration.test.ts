@@ -91,6 +91,8 @@ vi.mock("@/lib/env", () => ({
     env: {
         IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
+        ORG_ACCOUNT_EMAIL: "org@example.test",
+        ORG_ACCOUNT_PASSWORD: "test-password",
         KNOWLEDGE_MEMORY_MB: 1,
         EMBEDDING_BASE_URL: "https://example.com/v1",
         EMBEDDING_MODEL: "embed",
@@ -737,7 +739,7 @@ describe.skipIf(!url)("durable usage ledger (PostgreSQL)", () => {
     it.each([
         true,
         false,
-    ])("logs typed merge queries only when priced, while retaining task-vector usage (priced=%s)", async (priced) => {
+    ])("logs semantic merge queries only when priced and retains summary task-vector usage (priced=%s)", async (priced) => {
         const fetch = await sharedTaskScope();
         if (priced) await embeddingCard();
         try {
@@ -747,8 +749,33 @@ describe.skipIf(!url)("durable usage ledger (PostgreSQL)", () => {
                 limit: 10,
             });
             expect(result.candidates.map(({ id }) => id)).toEqual(["task"]);
+            expect(fetch).not.toHaveBeenCalled();
+            await loadTasksPromptContext({
+                recording: {
+                    id: "audio",
+                    userId: "owner",
+                    occurredAt: new Date(),
+                    timezone: null,
+                    zonemins: null,
+                },
+                transcriptionId: null,
+                orgView: true,
+                reviewer,
+                itemText: "Prepare example brief",
+            });
+            expect(fetch).toHaveBeenCalledTimes(1);
+
+            const similar = await searchMergeCandidates(reviewer, "audio", {
+                text: "project outline",
+                offset: 0,
+                limit: 10,
+                similar: true,
+            });
+            expect(
+                similar.candidates.map(({ id, group }) => [id, group]),
+            ).toEqual([["task", "similar"]]);
             expect(fetch).toHaveBeenCalledTimes(2);
-            let events = await database.db.select().from(aiUsageEvents);
+            const events = await database.db.select().from(aiUsageEvents);
             expect(events).toHaveLength(priced ? 2 : 1);
             for (const event of events)
                 expect(event).toMatchObject({
@@ -757,14 +784,6 @@ describe.skipIf(!url)("durable usage ledger (PostgreSQL)", () => {
                     payerUserId: priced ? "owner" : "org",
                     costUsd: priced ? "0.000200000" : null,
                 });
-            await searchMergeCandidates(reviewer, "audio", {
-                text: "another brief",
-                offset: 0,
-                limit: 10,
-            });
-            expect(fetch).toHaveBeenCalledTimes(3);
-            events = await database.db.select().from(aiUsageEvents);
-            expect(events).toHaveLength(priced ? 3 : 1);
         } finally {
             vi.unstubAllGlobals();
         }

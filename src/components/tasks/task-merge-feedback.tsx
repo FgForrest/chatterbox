@@ -53,6 +53,7 @@ export function showTaskMergeFailure(
     copy: MergeFailureCopy,
 ): void {
     if (error instanceof TaskRequestError && error.status === 403) {
+        if (error.requiredMergeConfirmation) throw error;
         toast.error(localizedMergeRule(error.message, copy));
         return;
     }
