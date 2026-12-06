@@ -15,6 +15,7 @@ import {
     AgendaBody,
     type AgendaVariant,
 } from "@/components/meetings/agenda-body";
+import * as outlineEditor from "@/components/meetings/outline-editor";
 import type { MeetingDetail } from "@/components/meetings/types";
 import { moveAgendaPoint } from "@/lib/meetings/point-order";
 import { at, blockSuggestion, detail, point, task } from "./ui-fixtures";
@@ -381,6 +382,31 @@ it("moves a task from Missing to Delivered immediately with its versioned comple
     );
 });
 
+it.each([
+    ["meeting", "preparation"],
+    ["recording", "read-only"],
+] as const)("shows a dropped placed task under Missing in the %s (%s) view", (variant, _view) => {
+    mount(
+        detail({
+            points: [block],
+            tasks: [
+                task("Ship notes", null, {
+                    status: "dropped",
+                    blockPointId: block.id,
+                    blockPosition: 0,
+                }),
+            ],
+        }),
+        variant,
+    );
+    const missing = within(screen.getByRole("group", { name: "Missing" }));
+    expect(missing.getByText("Ship notes")).toBeTruthy();
+    expect(missing.getByText("Dropped")).toBeTruthy();
+    expect(Boolean(missing.queryByRole("button", { name: "Restore" }))).toBe(
+        variant === "meeting",
+    );
+});
+
 it("unplaces a task from its row menu and preserves its membership and note", async () => {
     const data = outline();
     const tasks = data.tasks.map((entry) =>
@@ -558,6 +584,68 @@ it("keeps a task unplaced in the optimistic outline when its demoted block retur
     if (tasks) fireEvent.click(tasks);
     expect(screen.getByText("Ship notes")).toBeTruthy();
     expect(screen.getByText("Keep the note")).toBeTruthy();
+});
+
+it("clears task placements when their block is deleted before the server responds", async () => {
+    const otherBlock = point("Rollout", { position: 1 });
+    const placed = task("Ship notes", null, {
+        blockPointId: block.id,
+        blockPosition: 2,
+        agendaNote: "Keep the note",
+    });
+    const unaffected = task("Confirm rollout", null, {
+        blockPointId: otherBlock.id,
+        blockPosition: 0,
+    });
+    const data = detail({
+        points: [block, otherBlock],
+        tasks: [placed, unaffected],
+    });
+    let finish: (reply: Response) => void = () => {};
+    fetchMock.mockImplementation(
+        () =>
+            new Promise<Response>((resolve) => {
+                finish = resolve;
+            }),
+    );
+    const editor = vi.spyOn(outlineEditor, "OutlineEditor");
+    try {
+        mount(data);
+        const root = within(screen.getByRole("group", { name: block.text }));
+        await act(async () =>
+            fireEvent.click(root.getByRole("button", { name: "Remove point" })),
+        );
+        expect(fetchMock).toHaveBeenCalledWith(
+            "/api/meetings/agenda/points/Release?version=0&mergeUp=false",
+            expect.objectContaining({ method: "DELETE" }),
+        );
+        expect(screen.queryByRole("group", { name: block.text })).toBeNull();
+        const optimistic = editor.mock.lastCall?.[0].detail;
+        expect(optimistic?.tasks).toEqual([
+            { ...placed, blockPointId: null, blockPosition: null },
+            unaffected,
+        ]);
+    } finally {
+        editor.mockRestore();
+        await act(async () =>
+            finish(
+                Response.json({
+                    agenda: {
+                        ...data,
+                        points: [otherBlock],
+                        tasks: [
+                            {
+                                ...placed,
+                                blockPointId: null,
+                                blockPosition: null,
+                            },
+                            unaffected,
+                        ],
+                    },
+                }),
+            ),
+        );
+    }
 });
 
 it("renders the draft preview without a source window line when the window is omitted", () => {

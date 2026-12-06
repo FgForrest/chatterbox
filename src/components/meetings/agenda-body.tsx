@@ -872,24 +872,34 @@ export function AgendaBody({
                     onPatch={patchPoint}
                     renderTask={(task) => renderAgendaTask(task)}
                     onRemove={(point, mergeUp = false) => {
-                        const descendants = new Set([point.id]);
+                        const removedIds = new Set([point.id]);
                         if (!mergeUp)
                             for (let depth = 0; depth < 3; depth++)
                                 for (const entry of detail.points)
                                     if (
                                         entry.parentId &&
-                                        descendants.has(entry.parentId)
+                                        removedIds.has(entry.parentId)
                                     )
-                                        descendants.add(entry.id);
+                                        removedIds.add(entry.id);
                         void mutate(
                             `/points/${encodeURIComponent(point.id)}?version=${point.version}&mergeUp=${mergeUp}`,
                             "DELETE",
                             undefined,
                             (value) => ({
                                 ...value,
+                                tasks: value.tasks.map((task) =>
+                                    task.blockPointId &&
+                                    removedIds.has(task.blockPointId)
+                                        ? {
+                                              ...task,
+                                              blockPointId: null,
+                                              blockPosition: null,
+                                          }
+                                        : task,
+                                ),
                                 points: value.points
                                     .filter(
-                                        (entry) => !descendants.has(entry.id),
+                                        (entry) => !removedIds.has(entry.id),
                                     )
                                     .map((entry) =>
                                         mergeUp && entry.parentId === point.id

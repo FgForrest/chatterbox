@@ -10,7 +10,10 @@ export const PATCH = meetingRoute(async ({ userId, params, request }) => {
         .discriminatedUnion("state", [
             z.object({
                 state: z.literal("added"),
-                lineKeys: z.array(z.string().min(1).max(255)).optional(),
+                lineKeys: z
+                    .array(z.string().min(1).max(255))
+                    .max(100)
+                    .optional(),
             }),
             z.object({ state: z.literal("dismissed") }),
         ])

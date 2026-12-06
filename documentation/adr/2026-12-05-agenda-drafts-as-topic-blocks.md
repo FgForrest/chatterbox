@@ -1,7 +1,7 @@
 ---
 title: Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window
 date: 2026-12-05
-updated: 2026-12-06 12:23
+updated: 2026-12-06 13:13
 status: partially-implemented
 kind: feature
 issues: []
@@ -122,7 +122,8 @@ separate title provenance).
 - Migration `0164_wandering_thunderbird.sql` is additive: `agenda_points.group_key`,
   `agenda_tasks.block_point_id` (`ON DELETE SET NULL`) and `block_position`, origin `draft`,
   suggestion kind `block` and an encrypted `payload`. Old archives restore unplaced and ungrouped.
-- A task's group is derived from its live status (done: Delivered, open: Missing). Deleting or
+- A task's group is derived from its live status: done is Delivered, anything else Missing, so a
+  task dropped after placement stays visible with its restore action. Deleting or
   demoting a root, or moving a point to the root, unplaces tasks or clears the group in the same
   transaction. `snapshotTasks` keeps placed rows when the task source changes. Carry-over skips
   delivered points.
@@ -136,7 +137,11 @@ separate title provenance).
 - Output (`normalizeAgendaDraft`): at most 6 blocks with 6 delivered, 8 task and 6 discuss lines;
   lines whose sources were not supplied are dropped, a task appears once, titles that repeat a
   current point or a dismissed block are dropped, and a delivered line that only restates a task of
-  its block is dropped. A truncated or unparsable answer fails and keeps the previous draft.
+  its block is dropped. A truncated or unparsable answer fails and keeps the previous draft; a valid
+  answer that normalizes to no blocks replaces it, because "nothing new to suggest" is an answer.
+- Accepting a whole block takes the task lines that are still eligible and skips the rest; an
+  explicitly selected line whose task is no longer eligible returns 409, so the person sees the
+  change before anything is added.
 - The job publishes only under its active claim: lock order recording versions, then the job row,
   then the agenda.
 - The recorder response keeps its released shape: block drafts are omitted and group and placement
@@ -167,12 +172,15 @@ separate title provenance).
   `pipeline.integration.test.ts` (window, lineage, claim fence, normalization),
   `src/tests/meetings/recorder-routes.test.ts` (released shape), `agenda-body.test.tsx` and the
   profile, provider and export suites. The full suite, run with PostgreSQL and a local Keycloak,
-  passed 15,329 tests; its 3 failures, all in `src/tests/regressions/441-storage-range.test.ts`,
-  also occur on `dev`.
+  passed 15,329 tests. Its 3 failures, all in `src/tests/regressions/441-storage-range.test.ts`,
+  are local to the sandbox file system: the same file fails on `dev` there, and CI passes it.
 - An independent review found 5 major and 4 minor issues. Seven are fixed, each with a regression
   test that failed first; the two left predate this change and are listed under open follow-ups
   (raw source ids in archives, the sequential claim test). The web flow was checked in the demo
   stack in English and Czech with a draft produced by the real input builder and a model.
+- The automated review of PR #498 raised one major point (a task dropped after placement vanished
+  from its block) and seven minor ones. The major point and five minor ones are fixed with tests that
+  failed first; the two acceptance rules above were kept by decision.
 
 ## Consequences & open follow-ups
 

@@ -5,7 +5,8 @@ import { acceptAllBlockSuggestions, getMeeting } from "@/lib/meetings/service";
 const id = z.string().min(1).max(255);
 const bodySchema = z.strictObject({
     blocks: z
-        .array(z.strictObject({ id, lineKeys: z.array(id) }))
+        .array(z.strictObject({ id, lineKeys: z.array(id).max(100) }))
+        .max(100)
         .refine(
             (blocks) =>
                 new Set(blocks.map((block) => block.id)).size === blocks.length,

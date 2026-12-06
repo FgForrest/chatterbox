@@ -703,10 +703,11 @@ async function resolveUnpinned(
             },
         );
     }
+    const missingRoles = step === "agenda" ? "agenda or summary" : step;
     throw missingProvider(
         hasSeparateOrganization
-            ? `Neither you nor the Organization has a provider for ${selectedStep}. Add a provider in Settings or ask an administrator.`
-            : `No provider is configured for ${selectedStep}`,
+            ? `Neither you nor the Organization has a provider for ${missingRoles}. Add a provider in Settings or ask an administrator.`
+            : `No provider is configured for ${missingRoles}`,
         {
             providerSelection: "absent",
         },

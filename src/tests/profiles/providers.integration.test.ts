@@ -216,6 +216,38 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
         });
     }
 
+    it.each([
+        {
+            orgEnabled: false,
+            message: "No provider is configured for agenda or summary",
+        },
+        {
+            orgEnabled: true,
+            message:
+                "Neither you nor the Organization has a provider for agenda or summary. Add a provider in Settings or ask an administrator.",
+        },
+    ])("names both roles when no Agenda provider is available (Organization enabled: $orgEnabled)", async ({
+        orgEnabled,
+        message,
+    }) => {
+        state.orgEnabled = orgEnabled;
+        await databaseClient().delete(userSettings);
+        await databaseClient().delete(apiCredentials);
+
+        await expect(
+            resolveStepProvider({
+                step: "agenda",
+                pin: null,
+                actorUserId: "actor",
+            }),
+        ).rejects.toMatchObject({
+            code: "AI_PROVIDER_NOT_CONFIGURED",
+            statusCode: 400,
+            message,
+            details: { providerSelection: "absent" },
+        });
+    });
+
     it("accepts an owned personal pin and rejects a foreign one", async () => {
         await expect(
             resolveStepProvider({

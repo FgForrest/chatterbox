@@ -88,6 +88,12 @@ it("opens Agenda next to Topics and Learning and saves or clears its default ind
     const picker = screen.getByRole("combobox", { name: "Agenda provider" });
     await waitFor(() => expect(picker).toHaveProperty("disabled", false));
     expect(
+        screen.getByRole("heading", { name: "Agenda", level: 2 }),
+    ).toBeTruthy();
+    expect(
+        screen.getByText("Choose the default provider for agenda drafts."),
+    ).toBeTruthy();
+    expect(
         screen
             .getByRole("link", { name: "Set in your profiles" })
             .getAttribute("href"),

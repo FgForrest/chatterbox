@@ -1505,7 +1505,7 @@ export function OutlineEditor({
                 group.push(row);
             }
             const done = tasks.filter((task) => task.status === "done");
-            const open = tasks.filter((task) => task.status === "open");
+            const missing = tasks.filter((task) => task.status !== "done");
             outline.push(
                 renderPointRow(root, number),
                 <div
@@ -1522,10 +1522,10 @@ export function OutlineEditor({
                             )}
                         </AgendaBlockGroup>
                     )}
-                    {open.length > 0 && renderTask && (
+                    {missing.length > 0 && renderTask && (
                         <AgendaBlockGroup group="missing">
                             <ul className="divide-y">
-                                {open.map((task) => renderTask(task))}
+                                {missing.map((task) => renderTask(task))}
                             </ul>
                         </AgendaBlockGroup>
                     )}

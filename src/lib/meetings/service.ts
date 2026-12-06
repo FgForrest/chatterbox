@@ -2889,11 +2889,7 @@ export async function acceptBlockSuggestion(
             );
             if (!suggestion) staleSuggestion();
             if (suggestion.kind !== "block")
-                throw new AppError(
-                    ErrorCode.NOT_FOUND,
-                    "Suggestion not found",
-                    404,
-                );
+                invalid("Only block suggestions accept line keys");
             if (suggestion.state !== "open") return false;
             const selections =
                 lineKeys === undefined

@@ -49,6 +49,7 @@ import type {
 } from "@/lib/meetings/block-draft";
 import { AGENDA_TASK_POSITION_COMPACTION_BOUND } from "@/lib/meetings/positions";
 import { restoreMeetings } from "@/lib/meetings/restore";
+import * as meetingService from "@/lib/meetings/service";
 import {
     acceptAllBlockSuggestions,
     acceptBlockSuggestion,
@@ -734,6 +735,106 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
         expect((await detail()).pointTree).toMatchObject([
             { text: "Block", children: [{ text: "Keep this" }] },
         ]);
+    });
+
+    const oversizedLineKeys = Array.from(
+        { length: 101 },
+        (_, index) => `line-${index}`,
+    );
+
+    it.each([
+        {
+            field: "blocks",
+            handler: acceptDraft,
+            method: "POST",
+            sid: "accept-all",
+            body: {
+                blocks: Array.from({ length: 101 }, (_, index) => ({
+                    id: `block-${index}`,
+                    lineKeys: [],
+                })),
+            },
+        },
+        {
+            field: "lineKeys in a batch block",
+            handler: acceptDraft,
+            method: "POST",
+            sid: "accept-all",
+            body: { blocks: [{ id: "block", lineKeys: oversizedLineKeys }] },
+        },
+        {
+            field: "lineKeys on a single block",
+            handler: decideDraft,
+            method: "PATCH",
+            sid: "block",
+            body: { state: "added", lineKeys: oversizedLineKeys },
+        },
+    ])("rejects 101 entries for $field before calling the acceptance service", async ({
+        handler,
+        method,
+        sid,
+        body,
+    }) => {
+        vi.mocked(requireApiSession).mockResolvedValue({
+            user: { id: "owner" },
+        } as Awaited<ReturnType<typeof requireApiSession>>);
+        const acceptOne = vi
+            .spyOn(meetingService, "acceptBlockSuggestion")
+            .mockResolvedValue();
+        const acceptAll = vi
+            .spyOn(meetingService, "acceptAllBlockSuggestions")
+            .mockResolvedValue();
+        try {
+            const response = await handler(
+                new Request(
+                    `https://example.com/api/meetings/agenda/suggestions/${sid}`,
+                    { method, body: JSON.stringify(body) },
+                ),
+                { params: Promise.resolve({ id: "agenda", sid }) },
+            );
+            expect.soft(response.status).toBe(400);
+            expect.soft(acceptOne).not.toHaveBeenCalled();
+            expect.soft(acceptAll).not.toHaveBeenCalled();
+        } finally {
+            acceptOne.mockRestore();
+            acceptAll.mockRestore();
+        }
+    });
+
+    it("returns invalid input when accepting a flat suggestion with line keys", async () => {
+        vi.mocked(requireApiSession).mockResolvedValue({
+            user: { id: "owner" },
+        } as Awaited<ReturnType<typeof requireApiSession>>);
+        await db.insert(agendaSuggestions).values({
+            id: "flat",
+            agendaId: "agenda",
+            userId: "owner",
+            kind: "ai",
+            text: encryptText("Flat suggestion"),
+            sources: { itemIds: [], taskIds: [] },
+        });
+        const response = await decideDraft(
+            new Request(
+                "https://example.com/api/meetings/agenda/suggestions/flat",
+                {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        state: "added",
+                        lineKeys: ["line"],
+                    }),
+                },
+            ),
+            { params: Promise.resolve({ id: "agenda", sid: "flat" }) },
+        );
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+            code: ErrorCode.INVALID_INPUT,
+            error: "Only block suggestions accept line keys",
+        });
+        expect(await detail()).toMatchObject({
+            points: [],
+            suggestions: [{ id: "flat", state: "open" }],
+        });
     });
 
     it("returns a stale 409 when regeneration replaces a block before Add block", async () => {
