@@ -74,6 +74,7 @@ export function TaskRow({
     readOnlyCheckbox = false,
     pending = false,
     notesReadOnly = false,
+    completionNote,
     actions,
     badges,
     leading,
@@ -99,6 +100,7 @@ export function TaskRow({
     /** A save is in flight: fields lock, the done checkbox stays in place, disabled. */
     pending?: boolean;
     notesReadOnly?: boolean;
+    completionNote?: { open: boolean; onOpenChange: (open: boolean) => void };
     actions?: ReactNode;
     badges?: ReactNode;
     leading?: ReactNode;
@@ -148,7 +150,9 @@ export function TaskRow({
             { assignee: person, assigneeHint: null, assigneeCheck: false },
         );
     };
-    const [noteOpen, setNoteOpen] = useState(false);
+    const [localNoteOpen, setLocalNoteOpen] = useState(false);
+    const noteOpen = completionNote?.open ?? localNoteOpen;
+    const setNoteOpen = completionNote?.onOpenChange ?? setLocalNoteOpen;
     // The permission, not the pending-adjusted copy: ticking done opens the editor while that save is in flight.
     const canNote = suppliedTask.canClose && !readOnly && !notesReadOnly;
     const [reasonOpen, setReasonOpen] = useState(false);

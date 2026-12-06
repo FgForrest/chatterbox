@@ -17,6 +17,7 @@ import {
     archivedItemCondition,
     scopeUserId,
 } from "@/lib/export/archive-scope";
+import { agendaPointGroupSchema } from "@/lib/meetings/block-draft";
 import { taskGroupOrderInput } from "@/lib/meetings/model";
 import { projectAgendaTaskGroupOrder } from "@/lib/meetings/task-groups";
 import { archivedTaskCondition } from "@/lib/tasks/archive";
@@ -26,6 +27,7 @@ const date = z.iso.datetime({ offset: true });
 const pointArchive = z.object({
     id,
     parentId: id.nullable(),
+    groupKey: agendaPointGroupSchema.nullable().default(null),
     position: z.number().int().nonnegative(),
     text: z.string().max(2000),
     authorUserId: id.nullable(),
@@ -83,9 +85,16 @@ export const archivedMeetingSchema = z.object({
         .array(
             z.object({
                 taskId: id,
-                origin: z.enum(["last_meeting", "older"]),
+                origin: z.enum(["last_meeting", "older", "draft"]),
                 removedAt: date.nullable(),
                 position: z.number().int(),
+                blockPointId: id.nullable().default(null),
+                blockPosition: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(2147483647)
+                    .default(0),
                 note: z.string().max(2000).nullable(),
             }),
         )

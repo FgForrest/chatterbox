@@ -6,6 +6,7 @@ import {
 import {
     BUILTIN_PROMPTS_VERSION,
     promptLocaleForLanguage,
+    resolveAgendaPrompt,
     resolveSummaryPrompt,
     resolveTitlePrompt,
     resolveTopicPrompt,
@@ -327,5 +328,47 @@ describe("profile prompt resolution", () => {
                 uiLocale: "en",
             }).text,
         ).not.toBe("CUSTOM ENGLISH TOPICS");
+    });
+});
+
+describe("resolveAgendaPrompt", () => {
+    it.each([
+        ["en", "You prepare the agenda"],
+        ["cs-CZ", "Připravuješ agendu"],
+    ] as const)("uses the %s editorial preset", (uiLocale, opening) => {
+        const settings = defaultProfileSettings("audio").steps.agenda;
+        const result = resolveAgendaPrompt({
+            settings,
+            outputLanguage: "auto",
+            contentLanguage: null,
+            uiLocale,
+        });
+        expect(result.text).toContain(opening);
+        expect(result.formatLocale).toBe(uiLocale);
+    });
+
+    it("uses a locale override and lets a full override replace the editorial text", () => {
+        const settings = {
+            ...defaultProfileSettings("audio").steps.agenda,
+            prompt: { "cs-CZ": "Česká redakční pravidla" },
+        };
+        const options = {
+            settings,
+            outputLanguage: "cs",
+            contentLanguage: "en",
+            uiLocale: "en" as const,
+        };
+        expect(resolveAgendaPrompt(options).text).toBe(
+            "Česká redakční pravidla",
+        );
+        expect(
+            resolveAgendaPrompt({ ...options, outputLanguage: "en" }).text,
+        ).toContain("You prepare the agenda");
+        expect(
+            resolveAgendaPrompt({
+                ...options,
+                settings: { ...settings, fullPrompt: "All languages" },
+            }).text,
+        ).toBe("All languages");
     });
 });

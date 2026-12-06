@@ -80,6 +80,18 @@ const topicsStepSchema = z
     })
     .strict();
 
+const defaultAgendaStep = () => ({
+    provider: null,
+    prompt: {},
+    fullPrompt: null,
+});
+
+const agendaStepSchema = z.strictObject({
+    provider: providerPinSchema.nullable(),
+    prompt: localeTextSchema,
+    fullPrompt: z.string().nullable(),
+});
+
 const recordingSummaryPresetSchema = z.enum([
     "general",
     "meeting-notes",
@@ -145,7 +157,7 @@ const audioProfileSettingsV1Schema = z
 
 export const audioProfileSettingsSchema = z
     .object({
-        schemaVersion: z.literal(3),
+        schemaVersion: z.literal(4),
         steps: z
             .object({
                 trim: z
@@ -156,10 +168,16 @@ export const audioProfileSettingsSchema = z
                 ...sharedSteps,
                 summary: summaryStepSchema,
                 topics: topicsStepSchema,
+                agenda: agendaStepSchema,
             })
             .strict(),
     })
     .strict();
+
+const audioProfileSettingsLegacySchema = audioProfileSettingsSchema.extend({
+    schemaVersion: z.union([z.literal(2), z.literal(3)]),
+    steps: audioProfileSettingsSchema.shape.steps.omit({ agenda: true }),
+});
 
 const mailProfileSettingsV1Schema = z
     .object({
@@ -258,7 +276,7 @@ export function defaultProfileSettings(
         };
     }
     return {
-        schemaVersion: 3,
+        schemaVersion: 4,
         steps: {
             trim: { automatic: true, provider: null },
             transcribe: {
@@ -269,6 +287,7 @@ export function defaultProfileSettings(
                 plaudTranscript: "use",
             },
             ...shared,
+            agenda: defaultAgendaStep(),
             topics: {
                 automatic: false,
                 provider: null,
@@ -325,18 +344,23 @@ export function parseProfileSettings(
             }),
         );
         const upgraded = {
-            schemaVersion: parsedChannel === "audio" ? 3 : 2,
-            steps: upgradedSteps,
+            schemaVersion: parsedChannel === "audio" ? 4 : 2,
+            steps:
+                parsedChannel === "audio"
+                    ? { ...upgradedSteps, agenda: defaultAgendaStep() }
+                    : upgradedSteps,
         };
         return parsedChannel === "audio"
             ? audioProfileSettingsSchema.parse(upgraded)
             : mailProfileSettingsSchema.parse(upgraded);
     }
-    return parsedChannel === "audio"
-        ? audioProfileSettingsSchema.parse(
-              version === 2 && typeof value === "object" && value !== null
-                  ? { ...value, schemaVersion: 3 }
-                  : value,
-          )
-        : mailProfileSettingsSchema.parse(value);
+    if (parsedChannel === "mail") return mailProfileSettingsSchema.parse(value);
+    if (version === 2 || version === 3) {
+        const { steps } = audioProfileSettingsLegacySchema.parse(value);
+        return {
+            schemaVersion: 4,
+            steps: { ...steps, agenda: defaultAgendaStep() },
+        };
+    }
+    return audioProfileSettingsSchema.parse(value);
 }

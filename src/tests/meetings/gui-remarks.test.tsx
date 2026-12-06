@@ -310,7 +310,7 @@ it("shows visible task excerpts and full titles while retaining a generic hidden
     expect(screen.getByRole("link", { name: "Source task" }).title).toBe("");
     expect(
         screen
-            .getByRole("button", { name: "Suggest points" })
+            .getByRole("button", { name: "Draft agenda" })
             .querySelector("svg.lucide-wand-sparkles"),
     ).toBeTruthy();
 });

@@ -235,6 +235,7 @@ describeWithDatabase(
                     isDefaultEnhancement: true,
                     isDefaultLearn: true,
                     isDefaultTopics: true,
+                    isDefaultAgenda: true,
                     isDefaultTitle: true,
                     isDefaultTrim: true,
                 }),
@@ -250,6 +251,7 @@ describeWithDatabase(
                 summary: id,
                 learn: id,
                 topics: id,
+                agenda: id,
                 title: id,
                 trim: id,
             });
@@ -262,6 +264,7 @@ describeWithDatabase(
                 isDefaultEnhancement: true,
                 isDefaultLearn: true,
                 isDefaultTopics: true,
+                isDefaultAgenda: true,
                 isDefaultTitle: true,
                 isDefaultTrim: true,
             });
@@ -276,12 +279,15 @@ describeWithDatabase(
             expect(response.status).toBe(403);
         });
 
-        it("rejects a transcription-only Organization trim default", async () => {
+        it.each([
+            "isDefaultTrim",
+            "isDefaultAgenda",
+        ])("rejects a transcription-only Organization default for %s", async (role) => {
             const response = await createOrganizationProvider(
                 request("POST", {
                     provider: "ElevenLabs",
                     apiKey: "test-key",
-                    isDefaultTrim: true,
+                    [role]: true,
                 }),
             );
             expect(response.status).toBe(400);

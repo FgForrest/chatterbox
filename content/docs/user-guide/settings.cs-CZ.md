@@ -13,7 +13,7 @@ Otevřete **≡ → Nastavení** v Klepech, Almanachu nebo Úkolech, nebo stiskn
 
 V **Nastavení → Profily** volíte, jak se nahrávky a pošta přepisují, učí, pojmenovávají, shrnují a převádějí na úkoly. Profily nahrazují dřívější přepínače automatizace účtu a výběr šablony vedle tlačítka **Shrnout**.
 
-Použijte **Nový profil pro nahrávky** nebo **Nový profil pro poštu**, případně duplikujte existující profil. Každý krok má jeden přepínač **Spouštět automaticky**. Editor obsahuje také poskytovatele, model, jazyk, instrukce, formát výstupu a nastavení funkce **Vícenásobné shrnování**. Nahoře nastavíte samostatné výchozí profily pro nahrávky a poštu. Můžete sledovat výchozí profil Organizace, zvolit konkrétní profil Organizace nebo jeden z Vašich profilů. Nepotřebné osobní profily smažte; profily, na které odkazuje historie zpracování, se přesunou pod **Archivované** a lze je obnovit.
+Použijte **Nový profil pro nahrávky** nebo **Nový profil pro poštu**, případně duplikujte existující profil. Volbu **Spouštět automaticky** zapněte u kroků, které chcete spouštět při zpracování položky. Editor obsahuje také poskytovatele, model, jazyk, instrukce, formát výstupu a nastavení funkce **Vícenásobné shrnování**. Profily nahrávek mají v části **Pokročilé** krok **Agenda**, který spustíte ručně. Nahoře nastavíte samostatné výchozí profily pro nahrávky a poštu. Můžete sledovat výchozí profil Organizace, zvolit konkrétní profil Organizace nebo jeden z Vašich profilů. Nepotřebné osobní profily smažte; profily, na které odkazuje historie zpracování, se přesunou pod **Archivované** a lze je obnovit.
 
 Je-li Organizace povolena, noví členové sledují její výchozí profily a začínají bez osobních profilů. Členové mohou profily Organizace používat na soukromé položky a duplikovat je do osobních profilů. Kurátoři mohou sdílené verze upravovat. Viz [Zpracování a profily](processing-and-profiles.md).
 
@@ -68,6 +68,10 @@ Organizace pro shrnutí, poté Vašeho prvního povoleného poskytovatele chatu 
 nastavuje v sekci **Profily**. Šablony témat, které jste před zavedením profilů
 vytvořili nebo upravili, zůstávají jen pro čtení pod **Šablony z doby před
 profily**; pomocí **Zkopírovat do profilu** je můžete dál upravovat.
+
+## Agenda
+
+**Poskytovatel pro agendu** nastavuje výchozí volbu pro akci **Navrhnout agendu**. Přednost má poskytovatel připnutý v kroku **Agenda** profilu nahrávek, potom Vaše volba pro agendu, výchozí poskytovatel Organizace pro agendu a nakonec poskytovatel, kterého profil používá pro shrnutí. V části **Profily → Pokročilé → Agenda** můžete upravit české nebo anglické zadání nebo ho v obou jazycích nahradit úplným zadáním. Klepna vždy doplní formát odpovědi a pravidla pro práci se zdroji. Viz [Schůzky a agendy](meetings.md#draft-an-agenda).
 
 ## Učení
 

@@ -18,6 +18,10 @@ vi.mock("@/db", () => ({
 }));
 
 import {
+    DELETE as clearDefaultAgenda,
+    PUT as setDefaultAgenda,
+} from "@/app/api/settings/ai/providers/default-agenda/route";
+import {
     DELETE as clearDefaultTopics,
     PUT as setDefaultTopics,
 } from "@/app/api/settings/ai/providers/default-topics/route";
@@ -163,4 +167,46 @@ describe("Topics provider preference route", () => {
             },
         });
     });
+});
+
+it("sets and clears the independent agenda pointer without touching other roles", async () => {
+    queueProvider([{ provider: "OpenAI" }]);
+    const set = queueTransaction({
+        summary: "cred-summary",
+        topics: "cred-topics",
+    });
+    const url =
+        "https://app.example.com/api/settings/ai/providers/default-agenda";
+    expect(
+        (
+            await setDefaultAgenda(
+                new Request(url, {
+                    method: "PUT",
+                    body: JSON.stringify({ providerId: "cred-agenda" }),
+                }),
+            )
+        ).status,
+    ).toBe(200);
+    expect(set.values).toHaveBeenCalledWith({
+        userId: "user-1",
+        defaultProviders: {
+            summary: "cred-summary",
+            topics: "cred-topics",
+            agenda: "cred-agenda",
+        },
+    });
+    expect(set.set).not.toHaveBeenCalled();
+    const clear = queueTransaction({
+        summary: "cred-summary",
+        agenda: "cred-agenda",
+    });
+    expect(
+        (await clearDefaultAgenda(new Request(url, { method: "DELETE" })))
+            .status,
+    ).toBe(200);
+    expect(clear.values).toHaveBeenCalledWith({
+        userId: "user-1",
+        defaultProviders: { summary: "cred-summary" },
+    });
+    expect(clear.set).not.toHaveBeenCalled();
 });

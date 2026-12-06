@@ -17,6 +17,7 @@ export interface ProviderListItem {
     maxOutputTokens?: number | null;
     isDefaultTranscription: boolean;
     isDefaultEnhancement: boolean;
+    isDefaultAgenda?: boolean;
     isDefaultTopics?: boolean;
     isDefaultTitle?: boolean;
     isDefaultTrim?: boolean;
@@ -105,6 +106,7 @@ export async function listUserProviders(
                 rate: hasRate(rate) ? rate : null,
                 isDefaultTranscription: row.id === pointers.transcription,
                 isDefaultEnhancement: row.id === pointers.summary,
+                isDefaultAgenda: row.id === pointers.agenda,
                 isDefaultTopics: row.id === pointers.topics,
                 isDefaultTitle: row.id === pointers.title,
                 isDefaultTrim: row.id === pointers.trim,

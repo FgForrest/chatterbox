@@ -262,7 +262,7 @@ describe.each([
             const widget = screen
                 .getByRole("heading", { name: "2 · Discussion points" })
                 .closest("[data-workflow-widget]");
-            expect(widget?.querySelector("header")?.textContent).toBe(
+            expect(widget?.querySelector("header h2")?.textContent).toBe(
                 "2 · Discussion points",
             );
             expect(widget?.querySelector("footer")?.textContent).toContain(
@@ -276,18 +276,18 @@ describe.each([
     });
     it("groups invitees first, other assignees next and unassigned last; shows taskless invitees", async () => {
         await mount();
-        const names = screen
+        const headings = screen
             .getAllByRole("heading", { level: 3 })
-            .filter((element) => !element.textContent?.match(/^[12] ·/))
-            .map((element) => element.textContent);
+            .filter(
+                (element) =>
+                    !["1 · Tasks by person", "2 · Discussion points"].includes(
+                        element.textContent ?? "",
+                    ),
+            );
+        const names = headings.map((element) => element.textContent);
         expect(names[0]).toContain("Jitka Dvořáková");
         expect(names[1]).toContain("Alex Example");
-        expect(
-            screen
-                .getAllByRole("heading", { level: 3 })
-                .filter((element) => !element.textContent?.match(/^[12] ·/))[1]
-                .parentElement?.textContent,
-        ).toContain("Not invited");
+        expect(headings[1].parentElement?.textContent).toContain("Not invited");
         expect(names[2]).toContain("No assignee");
         expect(
             screen.getByText("Invitees without tasks: Dana Nováková"),
@@ -419,7 +419,7 @@ describe.each([
         for (const name of [
             "Start meeting",
             "End meeting",
-            "Suggest points",
+            "Draft agenda",
             "Attach recording…",
             "Done",
         ])
@@ -446,7 +446,7 @@ describe.each([
             screen.queryByText(/This agenda went with the recording/),
         ).toBeNull();
         expect(
-            screen.queryByRole("button", { name: "Suggest points" }),
+            screen.queryByRole("button", { name: "Draft agenda" }),
         ).toBeNull();
     });
 });
@@ -499,11 +499,12 @@ it("keeps live parent and child checkboxes independent of the top-level counters
 it("shows the server's unavailable AI suggestions error as a toast", async () => {
     render(<AgendaBody id="agenda" initial={server} userId="owner" />);
     await act(async () => {});
-    expect(
-        screen.getByRole("button", { name: "Suggest points" }),
-    ).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Draft agenda" })).toHaveProperty(
+        "disabled",
+        false,
+    );
     await act(async () =>
-        fireEvent.click(screen.getByRole("button", { name: "Suggest points" })),
+        fireEvent.click(screen.getByRole("button", { name: "Draft agenda" })),
     );
     expect(toastError).toHaveBeenCalledWith(
         "Someone else changed this agenda. Your input is kept. Review their changes and try again.",
@@ -513,32 +514,32 @@ it.each([
     [
         "CONFLICT",
         "Choose a default processing profile before running this step",
-        "Choose a default processing profile to suggest points.",
+        "Choose a default processing profile to draft the agenda.",
     ],
     [
         "CONFLICT",
         "The profile pin is disabled",
-        "The selected summary provider is disabled. Enable it or update the processing profile.",
+        "The selected agenda provider is disabled. Enable it or update the processing profile.",
     ],
     [
         "AI_PROVIDER_NOT_CONFIGURED",
         "No AI provider configured",
-        "Configure the processing profile’s summary provider and its default model to suggest points.",
+        "Configure an Agenda provider and its default model to draft the agenda.",
     ],
     [
         "FORBIDDEN",
         "Provider access denied",
-        "Your Organization access does not permit using the selected summary provider.",
+        "Your Organization access does not permit using the selected agenda provider.",
     ],
     [
         "NOT_FOUND",
         "Folder not found",
-        "The agenda folder or selected summary provider is unavailable. Check the folder and processing profile.",
+        "The agenda folder or selected agenda provider is unavailable. Check the folder and processing profile.",
     ],
     [
         "INVALID_INPUT",
         "Provider cannot run summary",
-        "Choose a chat provider for summaries in the processing profile to suggest points.",
+        "Choose a chat provider for Agenda in the processing profile.",
     ],
 ] as const)("disables suggestions with visible localized help for %s: %s", async (errorCode, reason, help) => {
     server = detail({
@@ -550,7 +551,7 @@ it.each([
     });
     render(<AgendaBody id="agenda" initial={server} userId="owner" />);
     await act(async () => {});
-    const button = screen.getByRole("button", { name: "Suggest points" });
+    const button = screen.getByRole("button", { name: "Draft agenda" });
     expect(button).toHaveProperty("disabled", true);
     const helper = screen.getByText(help);
     expect(helper.hidden).toBe(false);
@@ -619,6 +620,12 @@ it("offers one task source per recording across personal and Organization views"
     expect(
         screen.getAllByRole("option", { name: /Previous meeting/ }),
     ).toHaveLength(1);
+});
+
+it("translates the numbered task review heading into Czech", () => {
+    expect(translatedSourceMessage("cs-CZ", "1 · Tasks by person")).toBe(
+        "1 · Úkoly podle lidí",
+    );
 });
 
 it.each([

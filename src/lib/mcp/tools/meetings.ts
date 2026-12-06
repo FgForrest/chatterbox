@@ -191,17 +191,23 @@ async function projectDetail(
                 caller.orgUserId,
                 detail.id,
             );
-    const tasks = caller.roles.has("tasks:read")
-        ? detail.tasks.filter(
-              (task) =>
-                  mailAllowed ||
-                  (task.evidenceItemKind !== "mail" &&
-                      task.recording?.kind !== "mail" &&
-                      !task.noteMailSourced),
-          )
-        : [];
     const pointAllowed = (point: { id: string }) =>
         !mail?.pointIds.has(point.id);
+    const tasks = caller.roles.has("tasks:read")
+        ? detail.tasks
+              .filter(
+                  (task) =>
+                      mailAllowed ||
+                      (task.evidenceItemKind !== "mail" &&
+                          task.recording?.kind !== "mail" &&
+                          !task.noteMailSourced),
+              )
+              .map((task) =>
+                  task.blockPointId && mail?.pointIds.has(task.blockPointId)
+                      ? { ...task, blockPointId: null, blockPosition: null }
+                      : task,
+              )
+        : [];
     const points = detail.points.filter(pointAllowed).map((point) => ({
         ...point,
         parentId: detail.points.some(
@@ -710,10 +716,10 @@ const update = defineTool({
 
 const suggest = defineTool({
     name: "suggest_agenda_points",
-    title: "Suggest agenda points",
+    title: "Draft agenda topic blocks",
     anyOf: ["tasks:write"],
     description:
-        "Enqueue AI point suggestions using the web editor's provider, access, cost and context limits (100 summaries, 200 tasks, 160,000 prompt characters, up to 8 suggestions). This may incur provider costs and reserves a model call; an active job is reused. Nothing is accepted automatically. Returns jobId and the agenda with aiSuggestions.job state; poll get_meeting for results, then use add_suggestion or dismiss_suggestion. Requires an editable standalone agenda and a configured summary provider.",
+        "Draft agenda topic blocks for the user to accept or dismiss. This uses the web editor's provider and access rules, reserves a model call and may incur provider costs. An active job is reused. Returns jobId and the agenda with aiSuggestions.job state. Poll get_meeting, then use add_suggestion or dismiss_suggestion. Requires an editable standalone agenda and a configured AI provider.",
     annotations: { ...write, openWorldHint: true },
     input: {
         meetingId,
@@ -726,6 +732,7 @@ const suggest = defineTool({
     },
     output: {
         jobId: z.string(),
+        message: z.string(),
         available: z.boolean(),
         reason: z.null(),
         meeting: z.record(z.string(), z.unknown()),
@@ -743,7 +750,12 @@ const suggest = defineTool({
                 locale,
             );
             touched.push(meetingId);
-            return { ...result, meeting: await detailFor(caller, meetingId) };
+            return {
+                ...result,
+                message:
+                    "Agenda topic blocks queued for drafting. Poll get_meeting to review and accept the draft.",
+                meeting: await detailFor(caller, meetingId),
+            };
         }),
 });
 

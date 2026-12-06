@@ -192,16 +192,21 @@ export function useAgenda(
             const operation = queue.current.then(async () => {
                 let saved = false;
                 let staleSuggestion = false;
+                let returnedAgenda: MeetingDetail | undefined;
                 try {
                     const payload =
                         typeof body === "function" && base.current
                             ? body(base.current)
                             : body;
-                    const result = await meetingRequest(
+                    const result = await meetingRequest<
+                        { agenda?: MeetingDetail } | undefined
+                    >(
                         path.startsWith("/api/") ? path : meetingUrl(id, path),
                         method,
                         payload,
                     );
+                    if (result?.agenda?.unchanged === false)
+                        returnedAgenda = result.agenda;
                     saved = true;
                     onSaved?.(result);
                     if (mounted.current) setConflict(false);
@@ -248,27 +253,31 @@ export function useAgenda(
                         );
                     }
                 }
-                try {
-                    const next = await meetingRequest<
-                        MeetingDetail | { unchanged: true; version: number }
-                    >(
-                        meetingUrl(
-                            id,
-                            base.current && !staleSuggestion
-                                ? `?since=${encodeURIComponent(base.current.cursor ?? String(base.current.version))}`
-                                : "",
-                        ),
-                    );
-                    if (!next.unchanged) base.current = next;
-                    else if (saved)
-                        base.current = await meetingRequest<MeetingDetail>(
-                            meetingUrl(id),
+                if (returnedAgenda) {
+                    base.current = returnedAgenda;
+                } else {
+                    try {
+                        const next = await meetingRequest<
+                            MeetingDetail | { unchanged: true; version: number }
+                        >(
+                            meetingUrl(
+                                id,
+                                base.current && !staleSuggestion
+                                    ? `?since=${encodeURIComponent(base.current.cursor ?? String(base.current.version))}`
+                                    : "",
+                            ),
                         );
-                } catch {
-                    if (saved && base.current)
-                        base.current = optimistic(base.current);
-                    if (mounted.current)
-                        setError(i18n("Could not reload the agenda"));
+                        if (!next.unchanged) base.current = next;
+                        else if (saved)
+                            base.current = await meetingRequest<MeetingDetail>(
+                                meetingUrl(id),
+                            );
+                    } catch {
+                        if (saved && base.current)
+                            base.current = optimistic(base.current);
+                        if (mounted.current)
+                            setError(i18n("Could not reload the agenda"));
+                    }
                 }
                 overlays.current = overlays.current.filter(
                     (entry) => entry.token !== token,

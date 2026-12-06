@@ -6,7 +6,10 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { and, eq, inArray, isNull, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { cancelAgendaSuggestionsForRecordingInTx } from "@/db/queries/agenda-suggestions";
+import {
+    agendaSuggestionUsesRecording,
+    cancelAgendaSuggestionsForRecordingInTx,
+} from "@/db/queries/agenda-suggestions";
 import { lockPipelineTargetsInTx } from "@/db/queries/pipeline-jobs";
 import { wakeTrimDownstreamInTx } from "@/db/queries/trim-downstream";
 import { trimSnapshotMatches } from "@/db/queries/trim-proposal";
@@ -518,8 +521,8 @@ export async function commitRecordingCut(
                 ),
             );
     const cutSuggestionSource = and(
-        eq(agendaSuggestions.kind, "ai"),
-        sql`${agendaSuggestions.sources} -> 'itemIds' @> ${JSON.stringify([recording.id])}::jsonb`,
+        inArray(agendaSuggestions.kind, ["ai", "block"]),
+        agendaSuggestionUsesRecording(tx, userId, recording.id),
     );
     await tx
         .update(meetingAgendas)

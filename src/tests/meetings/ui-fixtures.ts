@@ -5,6 +5,27 @@ import type {
     MeetingTask,
 } from "@/components/meetings/types";
 export const at = "2026-11-03T10:00:00.000Z";
+export function blockSuggestion(
+    id: string,
+    text: string,
+    block: NonNullable<MeetingDetail["suggestions"][number]["block"]>,
+): MeetingDetail["suggestions"][number] {
+    return {
+        id,
+        text,
+        block,
+        kind: "block",
+        state: "open",
+        agendaId: "agenda",
+        userId: "owner",
+        parentPointId: null,
+        originPointId: null,
+        createdByUserId: "owner",
+        sources: { itemIds: [], taskIds: [] },
+        createdAt: at,
+        updatedAt: at,
+    };
+}
 export function point(
     id: string,
     overrides: Partial<MeetingPoint> = {},

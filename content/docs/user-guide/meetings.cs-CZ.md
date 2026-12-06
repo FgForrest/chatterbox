@@ -5,15 +5,18 @@ description: Příprava agendy, kontrola úkolů z minulé schůzky, body k proj
 
 **Agenda** je to, co v Klepně připravujete pro schůzku, obvykle propojenou s událostí v Google Kalendáři. Založíte ji volbou **Připravit agendu** v řádku ikon složky (viz [Složky](recordings.md#folders)). **Nastavení agendy**, smazání agendy a zařazení do složek popisuje kapitola [Nastavení](settings.md#the-other-sections).
 
-Agenda má dvě části: **1 · Kontrola úkolů** a **2 · Body k projednání**. Kolegové, kteří mohou agendu upravovat, na ní pracují současně s Vámi a jejich změny se načítají samy.
+Agenda obsahuje **Body k projednání** a **Úkoly podle lidí**. Kolegové, kteří mohou agendu upravovat, na ní pracují současně s Vámi a jejich změny se načítají samy.
 
 ![Agenda s kontrolou úkolů a body k projednání](images/meeting-agenda.png)
 
 <span id="task-review" />
+<span id="tasks-by-person" />
 
-## Kontrola úkolů
+## Úkoly podle lidí
 
-Kontrola úkolů ukazuje úkoly z minulé schůzky seskupené podle řešitele: nejdříve pozvaní, potom lidé označení **Není mezi pozvanými** a nakonec úkoly **Bez řešitele**. Patička uvádí, odkud úkoly pocházejí. U události z opakované série je to poslední nahrávka této série před schůzkou, jinak nejnovější dřívější nahrávka s úkoly ve složkách agendy. Tužkou vyberete jinou nahrávku, nebo **Žádný** pro agendu bez úkolů z jiných schůzek.
+Tento přehled ukazuje všechny úkoly agendy podle řešitele, včetně těch, které jsou v blocích. Nejdříve jsou pozvaní, potom lidé označení **Není mezi pozvanými** a nakonec úkoly **Bez řešitele**. Jakmile jsou v blocích úkoly, zobrazí se jako první body k projednání a část **Úkoly podle lidí** se zobrazí sbalená s počtem úkolů. Prohlížeč si u každé agendy pamatuje, zda jste ji rozbalili.
+
+Patička uvádí zdroj automaticky převzatých úkolů. U opakované události je to poslední nahrávka dané série před schůzkou. Jinak je to nejnovější dřívější nahrávka s úkoly ve složkách agendy. Tužkou vyberete jinou nahrávku nebo volbou **Žádný** vypnete automatický výběr. Úkoly zařazené do bloků v agendě zůstanou.
 
 - **Přidat starší úkoly…**, ikona v záhlaví sekce, přidá otevřené úkoly z dřívějších schůzek.
 - Pořadí změníte přetažením úkolu za úchyt, jeho šipkami nebo klávesami **Alt+↑** / **Alt+↓** na úkolu, který má fokus.
@@ -31,7 +34,17 @@ Body tvoří osnovu až o třech úrovních. Napište text do pole **Přidat bod
 
 ![Body k projednání s pod-bodem](images/meeting-points.png)
 
-**Navrhnout body**, ikona hůlky v záhlaví sekce, navrhne body podle dění ve složkách agendy od minulé schůzky. Použije poskytovatele shrnutí z Vašeho výchozího profilu zpracování. Návrhy se objeví pod agendou v části **Návrhy z dění ve složce od minulé schůzky**, každý s volbami **Přidat** a **Zamítnout**. Body, které minule zůstaly otevřené, najdete v části **Neprobráno minule**.
+<span id="draft-an-agenda" />
+
+### Návrh agendy
+
+Nad osnovou klikněte na **Navrhnout agendu**. Klepna využije dostupná shrnutí a úkoly ze složek agendy od předchozí schůzky v sérii, pokud ji najde, jinak z posledních 30 dnů. V části **Návrh agendy** nad osnovou uvidíte období i datum předchozí schůzky, pokud k ní máte přístup.
+
+Každé navržené téma tvoří očíslovaný blok. V části **Dodáno** je dokončená práce a hotové úkoly, v části **Chybí** jsou otevřené úkoly a v části **K diskusi** body k projednání. Všechny řádky jsou předem zaškrtnuté. Zrušte zaškrtnutí u těch, které chcete vynechat, a klikněte na **Přidat blok** nebo na **Přidat vše** pro celý návrh. Blok bez zaškrtnutých řádků se přidá jen s názvem. Volbou **Zahodit** zahodíte jeden navržený blok. Do agendy se návrhy zapíšou až po přidání.
+
+Přijaté úkoly se v blocích zobrazují s řešitelem, termínem a zaškrtávacím polem. Označením úkolu jako hotového jej přesunete z části **Chybí** do části **Dodáno**. Volba **Odebrat z bloku** v nabídce úkolu jej ponechá v agendě v části **Úkoly podle lidí**. Klávesou **Enter** na bodu ve skupině přidáte další bod do téže skupiny.
+
+Body, které minule zůstaly otevřené, se mohou objevit pod **Neprobráno minule**. Poskytovatele pro návrh zvolíte v [nastavení agendy](settings.md#agenda) nebo jej připnete v profilu zpracování.
 
 <span id="keyboard-shortcuts" />
 

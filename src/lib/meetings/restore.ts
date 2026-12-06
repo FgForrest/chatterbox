@@ -327,6 +327,7 @@ export async function restoreMeetings(
                             parentId: point.parentId
                                 ? pointIds.get(point.parentId)
                                 : null,
+                            groupKey: point.parentId ? point.groupKey : null,
                             text: encryptText(point.text),
                             note: point.note ? encryptText(point.note) : null,
                             authorUserId: userId,
@@ -372,6 +373,11 @@ export async function restoreMeetings(
                           )
                     : [];
                 const allowed = new Set(allowedTasks.map((task) => task.id));
+                const rootPointIds = new Set(
+                    meeting.points
+                        .filter((point) => point.parentId === null)
+                        .map((point) => point.id),
+                );
                 for (const task of meeting.tasks) {
                     const taskId = input.taskIdMap[task.taskId];
                     if (!taskId || !allowed.has(taskId)) {
@@ -381,12 +387,18 @@ export async function restoreMeetings(
                         });
                         continue;
                     }
+                    const blockPointId =
+                        task.blockPointId && rootPointIds.has(task.blockPointId)
+                            ? (pointMap.get(task.blockPointId) ?? null)
+                            : null;
                     await tx.insert(agendaTasks).values({
                         userId,
                         agendaId: id,
                         taskId,
                         origin: task.origin,
                         position: task.position,
+                        blockPointId,
+                        blockPosition: blockPointId ? task.blockPosition : 0,
                         note: task.note ? encryptText(task.note) : null,
                         removedAt: at(task.removedAt),
                     });

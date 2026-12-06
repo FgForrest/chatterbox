@@ -7,11 +7,12 @@ import {
     type SummaryPromptParts,
 } from "@/lib/ai/summary-presets";
 import type { AppLocale } from "@/lib/i18n/config";
+import { AGENDA_PROMPTS_BY_LOCALE } from "@/lib/meetings/agenda-presets";
 import { TOPIC_PROMPTS_BY_LOCALE } from "@/lib/topics/topic-presets";
 import type { AudioProfileSettings, MailProfileSettings } from "./settings";
 
 /** Bump this value whenever any built-in prompt text changes. */
-export const BUILTIN_PROMPTS_VERSION = "2026-12-05.1";
+export const BUILTIN_PROMPTS_VERSION = "2026-12-05.2";
 
 type SummaryStepSettings =
     | AudioProfileSettings["steps"]["summary"]
@@ -166,6 +167,30 @@ export function resolveTopicPrompt(
         text:
             (useLocaleOverride ? settings.prompt[locale] : undefined) ??
             TOPIC_PROMPTS_BY_LOCALE[settings.preset][locale],
+        builtinVersion: BUILTIN_PROMPTS_VERSION,
+        formatLocale: locale,
+    };
+}
+
+/** Resolve the editorial part of a localized agenda prompt. */
+export function resolveAgendaPrompt(
+    options: PromptLanguageOptions & {
+        settings: AudioProfileSettings["steps"]["agenda"];
+    },
+): ResolvedProfilePrompt {
+    const { settings } = options;
+    if (settings.fullPrompt !== null) {
+        return {
+            text: settings.fullPrompt,
+            builtinVersion: null,
+            formatLocale: "custom",
+        };
+    }
+    const { locale, useLocaleOverride } = resolvePromptLocale(options);
+    return {
+        text:
+            (useLocaleOverride ? settings.prompt[locale] : undefined) ??
+            AGENDA_PROMPTS_BY_LOCALE[locale],
         builtinVersion: BUILTIN_PROMPTS_VERSION,
         formatLocale: locale,
     };

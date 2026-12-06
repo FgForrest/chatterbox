@@ -12,11 +12,13 @@ import {
     SUMMARY_PRESETS,
     SUMMARY_PROMPT_PARTS,
 } from "@/lib/ai/summary-presets";
+import { AGENDA_PROMPTS_BY_LOCALE } from "@/lib/meetings/agenda-presets";
 import {
     TOPIC_PRESETS,
     TOPIC_PROMPTS_BY_LOCALE,
 } from "@/lib/topics/topic-presets";
 import {
+    ORIGINAL_AGENDA_PROMPTS,
     ORIGINAL_MAIL_SUMMARY_PROMPT,
     ORIGINAL_SUMMARY_PROMPTS,
     ORIGINAL_TITLE_PROMPTS,
@@ -65,4 +67,8 @@ describe("English built-in prompt byte identity", () => {
             ORIGINAL_TOPIC_PROMPTS.default,
         );
     });
+});
+
+it("preserves both editorial agenda presets byte for byte", () => {
+    expect(AGENDA_PROMPTS_BY_LOCALE).toEqual(ORIGINAL_AGENDA_PROMPTS);
 });

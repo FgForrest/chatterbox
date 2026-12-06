@@ -11,6 +11,7 @@ export type SettingsSection =
     | "webhooks"
     | "transcription"
     | "topics"
+    | "agenda"
     | "learning"
     | "summary"
     | "profiles"
@@ -97,5 +98,6 @@ export interface SettingsProfileBuiltins {
     builtins: {
         focus: Record<"en" | "cs-CZ", string>;
         outputFormat: Record<"en" | "cs-CZ", string>;
+        agenda?: Record<"en" | "cs-CZ", string>;
     };
 }

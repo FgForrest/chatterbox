@@ -218,7 +218,7 @@ describe("block-heading counts", () => {
         const agenda = detail();
         mocks.fetch.mockResolvedValue(Response.json(agenda));
         render(<AgendaBody id="agenda" variant={variant} initial={agenda} />);
-        for (const title of ["1 · Task review", "2 · Discussion points"]) {
+        for (const title of ["1 · Tasks by person", "2 · Discussion points"]) {
             if (variant === "recording") {
                 const section = screen
                     .getByRole("heading", { name: title })
@@ -241,12 +241,17 @@ describe("block-heading counts", () => {
                 .closest("[data-workflow-widget]");
             expect(frame).toBeTruthy();
             const header = frame?.querySelector("header");
-            expect(header?.textContent).toBe(title);
+            expect(header?.querySelector("h2")?.textContent).toBe(title);
             expect(
                 header?.querySelector('[data-slot="heading-count"]'),
             ).toBeNull();
             expect(header?.querySelector("select")).toBeNull();
+            if (variant === "meeting" && title === "2 · Discussion points")
+                expect(
+                    screen.getByRole("button", { name: "Draft agenda" }),
+                ).toBeTruthy();
             for (const button of header?.querySelectorAll("button") ?? []) {
+                if (button.textContent === "Draft agenda") continue;
                 expect(button.textContent).toBe("");
                 expect(button.getAttribute("aria-label")).toBeTruthy();
             }
@@ -254,7 +259,7 @@ describe("block-heading counts", () => {
             expect(
                 footer?.querySelector(".text-xs.text-muted-foreground"),
             ).toBeTruthy();
-            if (title === "1 · Task review") {
+            if (title === "1 · Tasks by person") {
                 expect(footer?.textContent).toContain("0 tasks");
                 expect(footer?.textContent).toContain("0 done");
                 expect(footer?.textContent).toContain(
@@ -807,7 +812,9 @@ describe("neutral commands and coloured open views", () => {
             }
             expect(
                 Boolean(
-                    screen.queryByRole("heading", { name: "1 · Task review" }),
+                    screen.queryByRole("heading", {
+                        name: "1 · Tasks by person",
+                    }),
                 ),
             ).toBe(expanded);
             fireEvent.click(trigger);
