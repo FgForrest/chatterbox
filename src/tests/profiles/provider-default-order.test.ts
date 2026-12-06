@@ -94,6 +94,73 @@ describe.each([
     });
 });
 
+describe("agenda default-provider order", () => {
+    it("uses the member and Organization agenda defaults before the effective summary selection", () => {
+        const member = {
+            ...empty(),
+            agenda: "member-agenda",
+            summary: "member-summary",
+        };
+        const organization = {
+            ...empty(),
+            agenda: "org-agenda",
+            summary: "org-summary",
+        };
+        const inherited = {
+            title: null,
+            summary: {
+                scope: "personal" as const,
+                credentialId: "pinned-summary",
+            },
+        };
+        expect(
+            defaultProviderCandidates(
+                "agenda",
+                member,
+                organization,
+                [],
+                [],
+                inherited,
+            ),
+        ).toEqual([{ source: "member-role", providerId: "member-agenda" }]);
+        const followsOrganization = { ...member, agenda: null };
+        expect(
+            defaultProviderCandidates(
+                "agenda",
+                followsOrganization,
+                organization,
+                [],
+                [],
+                inherited,
+            ),
+        ).toEqual([{ source: "organization-role", providerId: "org-agenda" }]);
+        const followsSummary = { ...organization, agenda: null };
+        expect(
+            defaultProviderCandidates(
+                "agenda",
+                followsOrganization,
+                followsSummary,
+                [],
+                [],
+                inherited,
+            ),
+        ).toEqual([
+            {
+                source: "profile-pin",
+                scope: "personal",
+                providerId: "pinned-summary",
+            },
+        ]);
+        expect(
+            defaultProviderCandidates(
+                "agenda",
+                followsOrganization,
+                followsSummary,
+            ),
+        ).toEqual([{ source: "member-summary", providerId: "member-summary" }]);
+    });
+});
+
 describe("provider-default terminal behavior", () => {
     it("keeps an explicit disabled member pointer terminal instead of falling through", () => {
         const member = empty();

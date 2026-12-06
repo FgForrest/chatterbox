@@ -143,6 +143,7 @@ function publicProvider(
         isDefaultTranscription: pointers?.transcription === row.id,
         isDefaultEnhancement: pointers?.summary === row.id,
         isDefaultLearn: pointers?.learn === row.id,
+        isDefaultAgenda: pointers?.agenda === row.id,
         isDefaultTopics: pointers?.topics === row.id,
         isDefaultTitle: pointers?.title === row.id,
         isDefaultTrim: pointers?.trim === row.id,
@@ -165,6 +166,7 @@ async function applyOrganizationDefaults(
         "summary",
         "learn",
         "topics",
+        "agenda",
         "title",
         "trim",
     ];
@@ -210,6 +212,7 @@ function validateOrganizationDefaults(
         "summary",
         "learn",
         "topics",
+        "agenda",
         "title",
         "trim",
     ];
@@ -575,6 +578,7 @@ export async function organizationProviderMemberDefaultCount(
                     sql`${userSettings.defaultProviders} ->> 'summary' = ${credentialId}`,
                     sql`${userSettings.defaultProviders} ->> 'learn' = ${credentialId}`,
                     sql`${userSettings.defaultProviders} ->> 'topics' = ${credentialId}`,
+                    sql`${userSettings.defaultProviders} ->> 'agenda' = ${credentialId}`,
                     sql`${userSettings.defaultProviders} ->> 'title' = ${credentialId}`,
                     sql`${userSettings.defaultProviders} ->> 'trim' = ${credentialId}`,
                 ),

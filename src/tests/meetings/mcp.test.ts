@@ -696,6 +696,7 @@ it.each([
         await run("suggest_agenda_points", { meetingId: "agenda", locale }),
     ).toMatchObject({
         jobId: "job",
+        message: expect.stringContaining("topic blocks"),
         meeting: { aiSuggestions: { job: { state: "queued" } } },
     });
     expect(service.enqueue).toHaveBeenCalledWith("owner", "agenda", locale);

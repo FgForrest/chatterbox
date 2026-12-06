@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { agendaPointGroupSchema } from "./block-draft";
 
 const id = z.string().min(1).max(255);
 export const agendaTaskIdsInput = z
@@ -104,12 +105,13 @@ export const patchMeetingInput = z
 export const createPointInput = z.object({
     text: line.min(1),
     parentId: id.nullable().optional(),
+    groupKey: agendaPointGroupSchema.optional(),
     position: z.number().int().nonnegative().max(100000).optional(),
     siblingIndex: z.number().int().nonnegative().max(100000).optional(),
     origin: z.enum(["manual", "live"]).optional(),
 });
 export const patchPointInput = createPointInput
-    .omit({ origin: true })
+    .omit({ origin: true, groupKey: true })
     .partial()
     .extend({
         version: z.number().int().nonnegative(),
@@ -121,6 +123,7 @@ export const patchPointInput = createPointInput
 export const patchAgendaTaskInput = z.object({
     note: line.nullable().optional(),
     removed: z.boolean().optional(),
+    blockPointId: id.nullable().optional(),
 });
 
 export interface TreePoint {

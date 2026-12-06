@@ -1102,11 +1102,19 @@ suite("meeting planning server (PostgreSQL)", () => {
     it("uses the UTC previous-agenda cutoff under a non-UTC process timezone", async () => {
         const previous = await create();
         await patchMeeting("owner", previous.id, { state: "held" });
+        await db
+            .update(meetingAgendas)
+            .set({ calendarSeriesId: "series" })
+            .where(eq(meetingAgendas.id, previous.id));
         const meeting = await prepareMeeting("owner", {
             folderId: "owner-folder",
             title: "Next",
             start: "2026-11-04T10:00:00Z",
         });
+        await db
+            .update(meetingAgendas)
+            .set({ calendarSeriesId: "series" })
+            .where(eq(meetingAgendas.id, meeting.id));
         await recording("before", "owner-folder");
         await recording("after", "owner-folder");
         for (const [itemId, createdAt] of [
@@ -1114,9 +1122,9 @@ suite("meeting planning server (PostgreSQL)", () => {
             ["after", "2026-11-03T10:30:00Z"],
         ]) {
             await db
-                .update(recordingFolderAssignments)
-                .set({ createdAt: new Date(createdAt) })
-                .where(eq(recordingFolderAssignments.itemId, itemId));
+                .update(chatterItems)
+                .set({ occurredAt: new Date(createdAt) })
+                .where(eq(chatterItems.id, itemId));
             await db.insert(aiEnhancements).values({
                 userId: "owner",
                 itemId,
@@ -1140,7 +1148,7 @@ suite("meeting planning server (PostgreSQL)", () => {
                 orgUserId: "org",
                 viewer: await taskViewerById("owner"),
             });
-            expect(inputs.summaries.map((row) => row.itemId)).toEqual([
+            expect(inputs.draft.folderItems.map((row) => row.itemId)).toEqual([
                 "after",
             ]);
         } finally {

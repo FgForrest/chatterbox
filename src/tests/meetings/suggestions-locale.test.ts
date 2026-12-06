@@ -20,10 +20,14 @@ vi.mock("@/lib/meetings/suggestions-provider", () => ({
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: mocks.nudge }));
 
+import { agendaSystemPrompt } from "@/lib/meetings/agenda-presets";
+import { suggestionLanguage } from "@/lib/meetings/suggestion-language";
 import {
     agendaSuggestionsJobHandler,
     enqueueAgendaSuggestions,
 } from "@/lib/meetings/suggestions-job";
+import { resolveAgendaPrompt } from "@/lib/profiles/prompts";
+import { defaultProfileSettings } from "@/lib/profiles/settings";
 
 beforeEach(() => {
     mocks.enqueue
@@ -56,4 +60,26 @@ it("still parses already queued jobs without a locale and ignores malformed loca
             uiLocale: 23,
         }),
     ).toEqual({ agendaId: "agenda", uiLocale: undefined });
+});
+
+it("keeps the language and grounding contract with custom editorial text", () => {
+    const settings = {
+        ...defaultProfileSettings("audio").steps.agenda,
+        fullPrompt: "Our meeting rules",
+    };
+    const language = suggestionLanguage(
+        "auto",
+        [{ itemId: "source", language: "cs" }],
+        "en",
+    );
+    const { text } = resolveAgendaPrompt({
+        settings,
+        outputLanguage: "auto",
+        contentLanguage: language,
+        uiLocale: "en",
+    });
+    const system = agendaSystemPrompt(text, language);
+    expect(system).toMatch(/^Our meeting rules\n\nThe user message/);
+    expect(system).toContain("Write all text in cs.");
+    expect(system).toContain('Return {"blocks":[]}');
 });

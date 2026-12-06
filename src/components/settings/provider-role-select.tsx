@@ -31,6 +31,7 @@ type Role =
     | "trim"
     | "transcription"
     | "topics"
+    | "agenda"
     | "learning"
     | "summary"
     | "title";
@@ -44,6 +45,7 @@ const endpoints: Record<Role, string> = {
     trim: "/api/settings/ai/providers/default-trim",
     transcription: "/api/settings/ai/providers/default-transcription",
     topics: "/api/settings/ai/providers/default-topics",
+    agenda: "/api/settings/ai/providers/default-agenda",
     learning: "/api/settings/ai/providers/default-learn",
     summary: "/api/settings/ai/providers/default-enhancement",
     title: "/api/settings/ai/providers/default-title",
@@ -90,6 +92,7 @@ const EMPTY_DEFAULTS: DefaultProviderPointers = {
     summary: null,
     learn: null,
     topics: null,
+    agenda: null,
     title: null,
 };
 
@@ -183,10 +186,16 @@ export function ProviderRoleSelect({ purpose }: { purpose: Role }) {
     if (
         candidate?.source === "organization-title" ||
         candidate?.source === "organization-role" ||
-        candidate?.source === "organization-summary"
+        (candidate?.source === "organization-summary" && purpose !== "agenda")
     ) {
         value = ORGANIZATION_DEFAULT;
     }
+    if (
+        purpose === "agenda" &&
+        !selectedId &&
+        candidate?.source !== "organization-role"
+    )
+        value = FOLLOW_SUMMARY;
     const organizationDefaultId =
         organizationPointers[role] ??
         (followsSummary ? organizationPointers.summary : null);
@@ -243,6 +252,7 @@ export function ProviderRoleSelect({ purpose }: { purpose: Role }) {
     let label = i18n("Summary provider");
     if (purpose === "transcription") label = i18n("Transcription provider");
     if (purpose === "topics") label = i18n("Topics provider");
+    if (purpose === "agenda") label = i18n("Agenda provider");
     if (purpose === "learning") label = i18n("Learning provider");
     if (purpose === "title") label = i18n("Title provider");
     if (purpose === "trim") label = i18n("Trim proposal");
@@ -283,8 +293,8 @@ export function ProviderRoleSelect({ purpose }: { purpose: Role }) {
                             {i18n("Title, then Summary")}
                         </SelectItem>
                     )}
-                    {followsSummary &&
-                        defaults?.summary &&
+                    {(purpose === "agenda" ||
+                        (followsSummary && defaults?.summary)) &&
                         !(candidateUnavailable && value === FOLLOW_SUMMARY) && (
                             <SelectItem value={FOLLOW_SUMMARY}>
                                 {i18n("Same as summaries")}
@@ -303,7 +313,8 @@ export function ProviderRoleSelect({ purpose }: { purpose: Role }) {
                                 })}
                             </SelectItem>
                         )}
-                    {!candidateUnavailable &&
+                    {purpose !== "agenda" &&
+                        !candidateUnavailable &&
                         !selectedId &&
                         !organizationDefaultAvailable &&
                         automaticProvider && (
@@ -359,21 +370,31 @@ export function ProviderRoleSelect({ purpose }: { purpose: Role }) {
                     )}
                 </p>
             )}
-            {organization.length > 0 && !loading && purpose !== "trim" && (
+            {purpose === "agenda" && !loading && (
                 <p className="text-xs text-muted-foreground">
-                    {purpose === "transcription"
-                        ? i18n(
-                              "Without a choice, transcription uses the Organization default, then its oldest enabled transcription provider.",
-                          )
-                        : followsSummary
-                          ? i18n(
-                                "Without a role choice, Learn, topics and titles try your summary choice first. Then come the Organization defaults, your first enabled chat provider, and the Organization’s oldest enabled chat provider.",
-                            )
-                          : i18n(
-                                "Without a choice, summaries use the Organization default, then your first enabled chat provider, then the Organization’s oldest enabled chat provider.",
-                            )}
+                    {i18n(
+                        "An Agenda provider pinned in the processing profile takes precedence. Without an Agenda choice, drafting uses the Organization’s Agenda provider if set, then the provider for summaries.",
+                    )}
                 </p>
             )}
+            {organization.length > 0 &&
+                !loading &&
+                purpose !== "trim" &&
+                purpose !== "agenda" && (
+                    <p className="text-xs text-muted-foreground">
+                        {purpose === "transcription"
+                            ? i18n(
+                                  "Without a choice, transcription uses the Organization default, then its oldest enabled transcription provider.",
+                              )
+                            : followsSummary
+                              ? i18n(
+                                    "Without a role choice, Learn, topics and titles try your summary choice first. Then come the Organization defaults, your first enabled chat provider, and the Organization’s oldest enabled chat provider.",
+                                )
+                              : i18n(
+                                    "Without a choice, summaries use the Organization default, then your first enabled chat provider, then the Organization’s oldest enabled chat provider.",
+                                )}
+                    </p>
+                )}
             {candidateUnavailable && !loading && (
                 <p className="text-xs text-muted-foreground">
                     {i18n(

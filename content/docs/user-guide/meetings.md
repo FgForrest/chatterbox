@@ -5,13 +5,17 @@ description: Prepare an agenda, review tasks from the last meeting, collect disc
 
 An **agenda** is what you prepare in Chatterbox for a meeting, usually tied to its Google Calendar event. Start one with **Prepare an agenda** in a folder's icon row (see [Folders](recordings.md#folders)). **Agenda settings**, deleting an agenda and filing it in folders are described in [Settings](settings.md#the-other-sections).
 
-An agenda has two parts: **1 · Task review** and **2 · Discussion points**. Colleagues who can edit the agenda work on it at the same time, and their changes appear without reloading.
+An agenda has **Discussion points** and **Tasks by person**. Colleagues who can edit the agenda work on it at the same time, and their changes appear without reloading.
 
 ![An agenda with its task review and discussion points](images/meeting-agenda.png)
 
-## Task review
+<span id="task-review" />
 
-The task review lists the tasks from the previous meeting, grouped by assignee: invitees first, then people marked **Not invited**, then tasks with **No assignee**. The footer names where the tasks come from. For an event of a recurring series it is the last recording of that series before the meeting; otherwise the newest earlier recording with tasks in the agenda's folders. Its pencil picks another recording, or **No source** for an agenda without tasks from other meetings.
+## Tasks by person
+
+This view lists all agenda tasks by assignee, including tasks that appear in a block. Invitees come first, followed by people marked **Not invited**, then tasks with **No assignee**. When tasks are placed in blocks, the discussion points come first and **Tasks by person** starts collapsed with a task count. The agenda remembers whether you expand it in this browser.
+
+The footer shows the source of the automatic task review. For a recurring event it is the last recording of the series before the meeting. Otherwise it is the newest earlier recording with tasks in the agenda's folders. Use the pencil to pick another recording or choose **No source** to turn off that automatic selection. Tasks placed in blocks stay on the agenda.
 
 - **Add older tasks…**, the icon in the section header, adds open tasks from earlier meetings.
 - To change the order, drag a task by its handle, use its arrows, or press **Alt+↑** / **Alt+↓** on a focused task.
@@ -27,7 +31,15 @@ Points form an outline up to three levels deep. Type in **Add a point…** at th
 
 ![Discussion points with a sub-point](images/meeting-points.png)
 
-**Suggest points**, the wand icon in the section header, proposes points from activity in the agenda's folders since the last meeting. It uses the summary provider of your default processing profile. Proposals appear below the agenda under **Suggestions from activity since the last meeting**, each with **Add** and **Dismiss**. Points left open last time appear under **Not covered last time**.
+### Draft an agenda
+
+Click **Draft agenda** above the outline. Chatterbox uses accessible summaries and tasks from the agenda's folders, starting from the previous meeting in the series when available, or from the last 30 days. The **Agenda draft** preview above the outline shows the date range and a reference to the previous meeting when you can see it.
+
+Each proposed topic is a numbered block. **Delivered** contains completed work and done tasks. **Missing** lists open tasks. **To discuss** contains points for the meeting. All lines start checked. Clear any you want to leave out, then use **Add block** on one block or **Add all** to add the entire selection. A block with no lines checked adds just its title. **Dismiss** discards one proposed block. The agenda changes only when you add a proposal.
+
+Accepted tasks appear inside their blocks with their assignee, due date and completion checkbox. Marking a task done moves it from **Missing** to **Delivered**. Use **Remove from block** in its menu to leave it on the agenda under **Tasks by person**. Pressing **Enter** on a grouped point adds the next point in the same group.
+
+Points left open last time can still appear under **Not covered last time**. Set the drafting provider in [Agenda settings](settings.md#agenda) or pin one in the processing profile.
 
 ### Keyboard shortcuts
 

@@ -12,6 +12,10 @@ export const PATCH = meetingRoute(async ({ userId, params, request }) => {
             .parse(await request.json()),
     );
     if (!point) return point;
-    const { summaryOutcome: _outcome, ...livePoint } = point;
+    const {
+        groupKey: _groupKey,
+        summaryOutcome: _outcome,
+        ...livePoint
+    } = point;
     return livePoint;
 }, true);

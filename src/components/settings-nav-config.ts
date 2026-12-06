@@ -1,6 +1,7 @@
 import {
     Bell,
     Bot,
+    CalendarDays,
     Cloud,
     CreditCard,
     Download,
@@ -44,6 +45,7 @@ const baseSettingsNavGroups: { label: string; items: NavItem[] }[] = [
             { name: "Providers", id: "providers", icon: Bot },
             { name: "Transcription", id: "transcription", icon: FileText },
             { name: "Topics", id: "topics", icon: ListTree },
+            { name: "Agenda", id: "agenda", icon: CalendarDays },
             { name: "Learning", id: "learning", icon: GraduationCap },
             { name: "Summary", id: "summary", icon: ListChecks },
             { name: "Profiles", id: "profiles", icon: SlidersHorizontal },

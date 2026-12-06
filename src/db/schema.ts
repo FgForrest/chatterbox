@@ -5411,6 +5411,9 @@ export const agendaPoints = pgTable(
             itemIds: string[];
             taskIds: string[];
         }>(),
+        groupKey: varchar("group_key", { length: 16 }).$type<
+            "delivered" | "discuss"
+        >(),
         version: integer("version").notNull().default(0),
         createdAt: timestamp("created_at").notNull().defaultNow(),
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -5435,6 +5438,10 @@ export const agendaPoints = pgTable(
             "agenda_points_outcome_check",
             sql`${table.summaryOutcome} in ('covered', 'not_covered')`,
         ),
+        groupCheck: check(
+            "agenda_points_group_check",
+            sql`${table.groupKey} in ('delivered', 'discuss')`,
+        ),
     }),
 );
 
@@ -5451,10 +5458,14 @@ export const agendaTasks = pgTable(
             .notNull()
             .references(() => recordingTasks.id, { onDelete: "cascade" }),
         origin: varchar("origin", { length: 16 })
-            .$type<"last_meeting" | "older">()
+            .$type<"last_meeting" | "older" | "draft">()
             .notNull(),
         removedAt: timestamp("removed_at"),
         position: integer("position").notNull().default(0),
+        blockPointId: text("block_point_id").references(() => agendaPoints.id, {
+            onDelete: "set null",
+        }),
+        blockPosition: integer("block_position").notNull().default(0),
         note: text("note"),
         version: integer("version").notNull().default(0),
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -5465,12 +5476,15 @@ export const agendaTasks = pgTable(
     (table) => ({
         pk: primaryKey({ columns: [table.agendaId, table.taskId] }),
         taskIdx: index("agenda_tasks_task_idx").on(table.taskId),
+        blockPointIdx: index("agenda_tasks_block_point_idx").on(
+            table.blockPointId,
+        ),
         updatedByIdx: index("agenda_tasks_updated_by_idx").on(
             table.updatedByUserId,
         ),
         originCheck: check(
             "agenda_tasks_origin_check",
-            sql`${table.origin} in ('last_meeting', 'older')`,
+            sql`${table.origin} in ('last_meeting', 'older', 'draft')`,
         ),
     }),
 );
@@ -5536,9 +5550,10 @@ export const agendaSuggestions = pgTable(
             .notNull()
             .references(() => meetingAgendas.id, { onDelete: "cascade" }),
         kind: varchar("kind", { length: 16 })
-            .$type<"carry_over" | "ai">()
+            .$type<"carry_over" | "ai" | "block">()
             .notNull(),
         text: text("text").notNull(),
+        payload: jsonb("payload").$type<EncryptedJsonEnvelope>(),
         parentPointId: text("parent_point_id").references(
             () => agendaPoints.id,
             { onDelete: "set null" },
@@ -5570,7 +5585,7 @@ export const agendaSuggestions = pgTable(
         ),
         kindCheck: check(
             "agenda_suggestions_kind_check",
-            sql`${table.kind} in ('carry_over', 'ai')`,
+            sql`${table.kind} in ('carry_over', 'ai', 'block')`,
         ),
         stateCheck: check(
             "agenda_suggestions_state_check",

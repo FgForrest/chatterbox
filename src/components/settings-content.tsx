@@ -6,6 +6,7 @@ import { RecorderSection } from "./settings/recorder-section";
 import { WebhooksSection } from "./settings/webhooks-section";
 import { isPersonalSettingsSection } from "./settings-nav-config";
 import { AccessSection } from "./settings-sections/access-section";
+import { AgendaSettingsSection } from "./settings-sections/agenda-section";
 import { BillingSection } from "./settings-sections/billing-section";
 import { DevSection } from "./settings-sections/dev-section";
 import { DisplaySection } from "./settings-sections/display-section";
@@ -73,6 +74,8 @@ export function SettingsContent({
             return <TranscriptionSection />;
         case "topics":
             return <TranscriptionSection mode="topics" />;
+        case "agenda":
+            return <AgendaSettingsSection />;
         case "learning":
             return <TranscriptionSection mode="learning" />;
         case "summary":

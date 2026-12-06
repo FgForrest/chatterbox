@@ -32,6 +32,7 @@ export type ProcessingStep =
     | "summary"
     | "trim"
     | "learn"
+    | "agenda"
     | "topics"
     | "title";
 
@@ -586,6 +587,7 @@ async function resolveUnpinned(
                   summary: null,
                   learn: null,
                   topics: null,
+                  agenda: null,
                   title: null,
               },
               credentials: [],
@@ -611,6 +613,12 @@ async function resolveUnpinned(
         hasSeparateOrganization ? organizationState?.credentials : [],
         inheritedPins,
     );
+    const selectedStep =
+        step === "agenda" &&
+        candidate?.source !== "member-role" &&
+        candidate?.source !== "organization-role"
+            ? "summary"
+            : step;
     if (candidate) {
         if (candidate.source === "profile-pin") {
             const pin: ProviderPin = {
@@ -618,22 +626,26 @@ async function resolveUnpinned(
                 scope: candidate.scope ?? "personal",
             };
             return pin.scope === "personal"
-                ? resolvePinnedPersonal({ step, pin, actorUserId })
+                ? resolvePinnedPersonal({
+                      step: selectedStep,
+                      pin,
+                      actorUserId,
+                  })
                 : resolvePinnedOrganization({
-                      step,
+                      step: selectedStep,
                       pin,
                       actorUserId,
                       readOnly,
                       readOnlyAccess,
                   });
         }
-        const choice = candidateChoice(candidate, step);
+        const choice = candidateChoice(candidate, selectedStep);
         const personal = actorState.credentials.find(
             (credential) => credential.id === candidate.providerId,
         );
         if (personal) {
             assertEnabled(personal, choice);
-            assertSupportsStep(personal, step);
+            assertSupportsStep(personal, selectedStep);
             return {
                 ...resolvedCredentialSelection(
                     personal,
@@ -648,7 +660,7 @@ async function resolveUnpinned(
         );
         if (organization) {
             const resolved = await resolvePinnedOrganization({
-                step,
+                step: selectedStep,
                 pin: {
                     scope: "organization",
                     credentialId: candidate.providerId,
@@ -663,7 +675,7 @@ async function resolveUnpinned(
             return { ...resolved, actorSettings: actorState.settings };
         }
         const resolved = await resolvePointer({
-            step,
+            step: selectedStep,
             pointer: candidate.providerId,
             actorUserId,
             choice,
@@ -691,10 +703,11 @@ async function resolveUnpinned(
             },
         );
     }
+    const missingRoles = step === "agenda" ? "agenda or summary" : step;
     throw missingProvider(
         hasSeparateOrganization
-            ? `Neither you nor the Organization has a provider for ${step}. Add a provider in Settings or ask an administrator.`
-            : `No provider is configured for ${step}`,
+            ? `Neither you nor the Organization has a provider for ${missingRoles}. Add a provider in Settings or ask an administrator.`
+            : `No provider is configured for ${missingRoles}`,
         {
             providerSelection: "absent",
         },

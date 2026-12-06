@@ -114,7 +114,7 @@ describe("attached agenda block", () => {
             ),
         ).toBeNull();
         expect(
-            screen.queryByRole("heading", { name: "1 · Task review" }),
+            screen.queryByRole("heading", { name: "1 · Tasks by person" }),
         ).toBeNull();
         fireEvent.click(expand);
         const widget = screen
@@ -131,14 +131,14 @@ describe("attached agenda block", () => {
                 "[data-agenda-variant] > .flex > div > section",
             ),
         ).toHaveLength(2);
-        for (const name of ["1 · Task review", "2 · Discussion points"]) {
+        for (const name of ["1 · Tasks by person", "2 · Discussion points"]) {
             const section = within(widget)
                 .getByRole("heading", { name })
                 .closest("section");
             expect(section?.querySelector("footer")).toBeNull();
             expect(
                 section?.querySelector(
-                    'button[aria-label="Collapse task review"], button[aria-label="Collapse discussion points"]',
+                    'button[aria-label="Collapse tasks by person"], button[aria-label="Collapse discussion points"]',
                 ),
             ).toBeNull();
         }

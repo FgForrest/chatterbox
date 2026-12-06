@@ -27,6 +27,7 @@ import {
     SUMMARY_PROMPT_PARTS,
     type SummaryPreset,
 } from "@/lib/ai/summary-presets";
+import { AGENDA_PROMPTS_BY_LOCALE } from "@/lib/meetings/agenda-presets";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import {
     defaultProfileSettings,
@@ -59,6 +60,7 @@ type CommonStepName =
     | "title"
     | "topics"
     | "summary";
+type AdvancedStepName = CommonStepName | "agenda" | "tasks";
 
 interface CommonStep {
     automatic: boolean;
@@ -149,7 +151,7 @@ function summaryLanguageOptions(locale: string, autoLabel: string) {
     ));
 }
 
-function useStepLabels(): Record<CommonStepName | "tasks", string> {
+function useStepLabels(): Record<AdvancedStepName, string> {
     const i18n = useExtracted();
     return {
         transcribe: i18n("Transcribe"),
@@ -157,6 +159,7 @@ function useStepLabels(): Record<CommonStepName | "tasks", string> {
         learn: i18n("Learn"),
         title: i18n("Title"),
         topics: i18n("Topics"),
+        agenda: i18n("Agenda"),
         summary: i18n("Summary"),
         tasks: i18n("Tasks"),
     };
@@ -269,7 +272,7 @@ function LocaleTextEditor({
     disabled,
     onChange,
 }: {
-    kind: "output-format" | "title-prompt" | "topics-prompt";
+    kind: "output-format" | "title-prompt" | "topics-prompt" | "agenda-prompt";
     values: Partial<Record<PromptLocale, string>>;
     builtins: Record<PromptLocale, string>;
     disabled?: boolean;
@@ -277,7 +280,9 @@ function LocaleTextEditor({
 }) {
     const i18n = useExtracted();
     const uiLocale = useLocale();
-    const [activeLocale, setActiveLocale] = useState<PromptLocale>("en");
+    const [activeLocale, setActiveLocale] = useState<PromptLocale>(
+        kind === "agenda-prompt" && uiLocale === "cs-CZ" ? "cs-CZ" : "en",
+    );
     const customized = values[activeLocale] !== undefined;
     const label =
         kind === "output-format" ? i18n("Output format") : i18n("Prompt");
@@ -1062,13 +1067,13 @@ function AdvancedEditor({
     const i18n = useExtracted();
     const stepLabels = useStepLabels();
     const settings = profile.settings;
-    const steps: (CommonStepName | "tasks")[] = [
+    const steps: AdvancedStepName[] = [
         ...(profile.channel === "audio"
             ? (["transcribe", "trim"] as const)
             : []),
         "learn",
         "title",
-        ...(profile.channel === "audio" ? (["topics"] as const) : []),
+        ...(profile.channel === "audio" ? (["topics", "agenda"] as const) : []),
         "summary",
         "tasks",
     ];
@@ -1103,6 +1108,17 @@ function AdvancedEditor({
                                 }
                             />
                         </div>
+                    ) : name === "agenda" ? (
+                        <AgendaSettings
+                            settings={settings}
+                            builtins={
+                                builtins.builtins.agenda ??
+                                AGENDA_PROMPTS_BY_LOCALE
+                            }
+                            providers={providers}
+                            readOnly={readOnly}
+                            updateSettings={updateSettings}
+                        />
                     ) : (
                         <CommonStepControls
                             name={name}
@@ -1172,6 +1188,87 @@ function AdvancedEditor({
                     )}
                 </section>
             ))}
+        </div>
+    );
+}
+
+function AgendaSettings({
+    settings,
+    builtins,
+    providers,
+    readOnly,
+    updateSettings,
+}: {
+    settings: ProfileSettings;
+    builtins: Record<PromptLocale, string>;
+    providers: ProviderOption[];
+    readOnly: boolean;
+    updateSettings: (change: (next: ProfileSettings) => void) => void;
+}) {
+    const i18n = useExtracted();
+    if (!("agenda" in settings.steps)) return null;
+    const step = settings.steps.agenda;
+    const update = (patch: Partial<typeof step>) =>
+        updateSettings((next) => {
+            if ("agenda" in next.steps) Object.assign(next.steps.agenda, patch);
+        });
+    return (
+        <div className="space-y-4">
+            <div className="space-y-2">
+                <Label htmlFor="agenda-provider">
+                    {i18n("Agenda provider")}
+                </Label>
+                <ProviderPinSelect
+                    id="agenda-provider"
+                    value={step.provider}
+                    options={providers}
+                    purpose="text"
+                    defaultLabel={i18n("Default for this role")}
+                    disabled={readOnly}
+                    onChange={(provider) => update({ provider })}
+                />
+            </div>
+            <p className="text-sm text-muted-foreground">
+                {i18n(
+                    "The app sets the answer format and source rules and always adds them to the prompt.",
+                )}
+            </p>
+            <LocaleTextEditor
+                kind="agenda-prompt"
+                values={step.prompt}
+                builtins={builtins}
+                disabled={readOnly || step.fullPrompt !== null}
+                onChange={(prompt) => update({ prompt })}
+            />
+            <div className="space-y-2">
+                <Label htmlFor="agenda-full-prompt">
+                    {i18n("Full agenda prompt")}
+                </Label>
+                <textarea
+                    {...getPasswordManagerAttributes()}
+                    id="agenda-full-prompt"
+                    className="min-h-28 w-full resize-y rounded-md border bg-background px-3 py-2 text-sm"
+                    value={step.fullPrompt ?? ""}
+                    disabled={readOnly}
+                    onChange={(event) =>
+                        update({ fullPrompt: event.target.value || null })
+                    }
+                />
+                <p className="text-xs text-muted-foreground">
+                    {i18n(
+                        "A full prompt replaces the editorial prompt in both languages.",
+                    )}
+                </p>
+                <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={readOnly || step.fullPrompt === null}
+                    onClick={() => update({ fullPrompt: null })}
+                >
+                    {i18n("Clear full prompt")}
+                </Button>
+            </div>
         </div>
     );
 }

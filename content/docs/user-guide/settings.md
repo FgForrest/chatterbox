@@ -13,7 +13,7 @@ Open **≡ → Settings** from Chatter, Almanac or Tasks, or press `,`. The sect
 
 **Settings → Profiles** is where you choose how recordings and mail are transcribed, learned from, titled, summarized, and turned into tasks. Profiles replace the old per-account automation switches and the template picker beside **Summarize**.
 
-Use **New profile for recordings** or **New profile for mail**, or duplicate an existing profile. Each step has one **Run automatically** switch. The editor also holds its provider, model, language, instructions, output format, and multi-pass choices. At the top, set separate defaults for recordings and mail. You can follow the Organization default, select a specific Organization profile, or select one of your profiles. Delete personal profiles you no longer need; profiles referenced by processing history move to **Archived** and can be restored.
+Use **New profile for recordings** or **New profile for mail**, or duplicate an existing profile. Use **Run automatically** on the steps you want to run when processing an item. The editor also holds provider, model, language, instructions, output format, and multi-pass choices. Recording profiles have an **Agenda** step in **Advanced** for drafting on request. At the top, set separate defaults for recordings and mail. You can follow the Organization default, select a specific Organization profile, or select one of your profiles. Delete personal profiles you no longer need; profiles referenced by processing history move to **Archived** and can be restored.
 
 If the Organization is enabled, new members follow its defaults and start without personal profiles. Members can use Organization profiles for private items and duplicate them into personal ones. Curators can edit the shared versions. See [Processing and profiles](processing-and-profiles.md).
 
@@ -64,6 +64,10 @@ first enabled chat provider, then the Organization’s oldest enabled chat provi
 **Profiles**. Topic templates you created or edited before profiles remain
 read-only under **Templates from before profiles**; use **Copy into a profile**
 to keep editing one.
+
+## Agenda
+
+**Agenda provider** sets the default for **Draft agenda**. A provider pinned in the recording profile's **Agenda** step takes precedence, followed by your Agenda choice, the Organization's Agenda default, and the provider the profile uses for summaries. In **Profiles → Advanced → Agenda**, edit the English or Czech editorial prompt or enter a full prompt that replaces both. The app always adds its answer format and source rules. See [Meetings and agendas](meetings.md#draft-an-agenda).
 
 ## Learning
 

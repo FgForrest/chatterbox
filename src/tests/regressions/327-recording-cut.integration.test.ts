@@ -394,6 +394,10 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
     }
     async function sourceAgenda() {
         const meeting = await agenda();
+        await database.db
+            .update(chatterItems)
+            .set({ occurredAt: new Date(Date.now() - 60_000) })
+            .where(eq(chatterItems.id, "recording"));
         await database.db.insert(recordingFolders).values({
             id: "source-folder",
             userId: "owner",
@@ -421,6 +425,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             }),
             folders: [{ id: "source-folder" }],
             pin: null,
+            editorial: { provider: null, prompt: {}, fullPrompt: null },
             outputLanguage: "en",
         }));
         return meeting;
@@ -1978,9 +1983,10 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             userId: "owner",
             kind: "agenda.suggestions",
             subjectId: meeting.id,
-            status: "processing",
             payload: { agendaId: meeting.id },
         });
+        const [claim] = await claimDueJobs("agenda.suggestions", 1);
+        expect(claim.id).toBe("suggestions");
         mocks.complete.mockImplementation(async () => {
             const [running] = await database.db
                 .select()
@@ -2004,13 +2010,18 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
                     {
                         message: {
                             content: JSON.stringify({
-                                suggestions: [
+                                blocks: [
                                     {
-                                        text: "Old private suggestion restored",
-                                        sources: {
-                                            itemIds: ["recording"],
-                                            taskIds: [],
-                                        },
+                                        title: "Old private suggestion restored",
+                                        delivered: [
+                                            {
+                                                text: "Old source",
+                                                itemIds: ["recording"],
+                                                taskIds: [],
+                                            },
+                                        ],
+                                        taskIds: [],
+                                        discuss: [],
                                     },
                                 ],
                             }),
@@ -2022,7 +2033,8 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
         await expect(
             agendaSuggestionsJobHandler.run({
                 userId: "owner",
-                jobId: "suggestions",
+                jobId: claim.id,
+                claimToken: claim.claimToken,
                 payload: { agendaId: meeting.id },
                 attempt: 1,
                 maxAttempts: 3,

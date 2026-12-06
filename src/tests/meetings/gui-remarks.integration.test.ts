@@ -198,7 +198,14 @@ suite("meeting GUI visibility and source languages (PostgreSQL)", () => {
         const web = await getMeeting("owner", "agenda", undefined, true);
         if (web.unchanged) throw new Error("Expected detail");
         expect(web.suggestionTasks).toEqual([
-            { id: "visible-task", text: "visible task text" },
+            {
+                id: "visible-task",
+                text: "visible task text",
+                status: "open",
+                assignee: null,
+                assigneeHint: null,
+                dueDate: null,
+            },
         ]);
         expect(web.suggestions.map((suggestion) => suggestion.id)).toEqual([
             "visible-suggestion",
@@ -317,7 +324,7 @@ suite("meeting GUI visibility and source languages (PostgreSQL)", () => {
             viewer: await taskViewerById("owner"),
         });
         expect(
-            result.summaries.map(({ itemId, language }) => ({
+            result.languages.map(({ itemId, language }) => ({
                 itemId,
                 language,
             })),

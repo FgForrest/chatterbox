@@ -22,14 +22,17 @@ import {
     agendaTextBase64,
     createAgendaTextDoc,
 } from "@/lib/meetings/text-model";
-import { at, detail, point } from "../meetings/ui-fixtures";
+import { at, blockSuggestion, detail, point } from "../meetings/ui-fixtures";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock("next-intl", () => ({
     useExtracted: () => (text: string, values?: TranslationValues) =>
         translatedSourceMessage("en", text, values),
     useLocale: () => "en",
-    useFormatter: () => ({ dateTime: (value: Date) => value.toISOString() }),
+    useFormatter: () => ({
+        dateTime: (value: Date) => value.toISOString(),
+        number: String,
+    }),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 beforeEach(() => {
@@ -57,7 +60,7 @@ it.each([
         { wrapper: ConfirmDialogProvider },
     );
     const section = screen.getByRole("region", {
-        name: "Suggestions from activity since the last meeting",
+        name: "Agenda draft",
     });
     expect(within(section).getByRole("status").textContent).toContain(
         state === "queued"
@@ -98,10 +101,10 @@ it.each([
         }),
         { wrapper: ConfirmDialogProvider },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Suggest points" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draft agenda" }));
     await act(async () => {});
     const section = screen.getByRole("region", {
-        name: "Suggestions from activity since the last meeting",
+        name: "Agenda draft",
     });
     expect(within(section).getByRole("status").textContent).toContain(
         "Suggestions queued…",
@@ -110,7 +113,9 @@ it.each([
         behavior: reduced ? "instant" : "smooth",
         block: "nearest",
     });
-    expect(document.activeElement).toBe(within(section).getByRole("heading"));
+    expect(document.activeElement).toBe(
+        within(section).getByRole("heading", { name: "Agenda draft" }),
+    );
     server = {
         ...server,
         aiSuggestions: { ...server.aiSuggestions, job: { state: "running" } },
@@ -124,20 +129,10 @@ it.each([
         ...server,
         aiSuggestions: { ...server.aiSuggestions, job: { state: null } },
         suggestions: [
-            {
-                id: "ai",
-                agendaId: "agenda",
-                userId: "owner",
-                kind: "ai",
-                state: "open",
-                text: "Review the plan",
-                parentPointId: null,
-                originPointId: null,
-                createdByUserId: "owner",
-                sources: { itemIds: [], taskIds: [] },
-                createdAt: at,
-                updatedAt: at,
-            },
+            blockSuggestion("draft", "Review the plan", {
+                order: 0,
+                lines: [],
+            }),
         ],
     };
     await act(async () =>
@@ -150,7 +145,7 @@ it.each([
         within(section).queryByText("Analyzing previous meetings and tasks…"),
     ).toBeNull();
     expect(section.getAttribute("aria-busy")).toBe("false");
-    const announcement = screen.getByText("Point suggestions are ready.");
+    const announcement = screen.getByText("The agenda draft is ready.");
     expect(announcement.closest('[aria-live="polite"]')).toBeTruthy();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledOnce();
 });
@@ -186,7 +181,7 @@ it("shows failure and retry in the same suggestion section", async () => {
         { wrapper: ConfirmDialogProvider },
     );
     const section = screen.getByRole("region", {
-        name: "Suggestions from activity since the last meeting",
+        name: "Agenda draft",
     });
     server = {
         ...server,
@@ -235,10 +230,10 @@ it("keeps a failed queue request visible with retry", async () => {
         { wrapper: ConfirmDialogProvider },
     );
     await act(async () =>
-        fireEvent.click(screen.getByRole("button", { name: "Suggest points" })),
+        fireEvent.click(screen.getByRole("button", { name: "Draft agenda" })),
     );
     const section = screen.getByRole("region", {
-        name: "Suggestions from activity since the last meeting",
+        name: "Agenda draft",
     });
     expect(within(section).getByRole("alert")).toBeTruthy();
     expect(
@@ -270,7 +265,7 @@ it("announces a completed job with no suggestions and does not scroll for a remo
         ),
     );
     const section = screen.getByRole("region", {
-        name: "Suggestions from activity since the last meeting",
+        name: "Agenda draft",
     });
     server = {
         ...server,
@@ -283,12 +278,12 @@ it("announces a completed job with no suggestions and does not scroll for a remo
     );
     await waitFor(() =>
         expect(
-            within(section).getByText("No new points to suggest."),
+            within(section).getByText("No new agenda blocks to suggest."),
         ).toBeTruthy(),
     );
     expect(
         screen
-            .getAllByText("No new points to suggest.")
+            .getAllByText("No new agenda blocks to suggest.")
             .some((node) => node.closest('[aria-live="polite"]')),
     ).toBeTruthy();
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
@@ -867,10 +862,10 @@ it.each([
         { wrapper: ConfirmDialogProvider },
     );
     await act(async () =>
-        fireEvent.click(screen.getByRole("button", { name: "Suggest points" })),
+        fireEvent.click(screen.getByRole("button", { name: "Draft agenda" })),
     );
     const section = screen.getByRole("region", {
-        name: "Suggestions from activity since the last meeting",
+        name: "Agenda draft",
     });
     expect(within(section).getByRole("alert")).toBeTruthy();
     await act(async () =>
@@ -906,7 +901,9 @@ it.each([
     );
     expect(section.getAttribute("aria-busy")).toBe("false");
     expect(within(section).queryByRole("alert")).toBeNull();
-    expect(within(section).getByText("No new points to suggest.")).toBeTruthy();
+    expect(
+        within(section).getByText("No new agenda blocks to suggest."),
+    ).toBeTruthy();
 });
 
 it("keeps a queued child attached to the point that is still saving", async () => {
@@ -1080,7 +1077,7 @@ it.each([
     expect(
         view.container.querySelector('[aria-live][aria-atomic="true"]'),
     ).toBeNull();
-    expect(screen.queryByText("No new points to suggest.")).toBeNull();
+    expect(screen.queryByText("No new agenda blocks to suggest.")).toBeNull();
     expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(document.body);
     server = {
@@ -1094,7 +1091,7 @@ it.each([
             new CustomEvent("agenda-text-saved", { detail: "agenda" }),
         ),
     );
-    expect(screen.queryByText("No new points to suggest.")).toBeNull();
+    expect(screen.queryByText("No new agenda blocks to suggest.")).toBeNull();
 });
 
 it.each([
@@ -1253,7 +1250,7 @@ it.each([
         fireEvent.click(screen.getByRole("button", { name: "Try again" })),
     );
     const section = screen.getByRole("region", {
-        name: "Suggestions from activity since the last meeting",
+        name: "Agenda draft",
     });
     server = {
         ...server,
@@ -1288,7 +1285,7 @@ it.each([
     else
         expect(
             screen.queryByRole("region", {
-                name: "Suggestions from activity since the last meeting",
+                name: "Agenda draft",
             }),
         ).toBeNull();
 });

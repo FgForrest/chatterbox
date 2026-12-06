@@ -82,7 +82,9 @@ export function AgendaTaskSource({
                         taskSource: null,
                         snapshotSourceItemId: null,
                         tasks: value.tasks.filter(
-                            (task) => task.agendaOrigin === "older",
+                            (task) =>
+                                task.agendaOrigin !== "last_meeting" ||
+                                task.blockPointId,
                         ),
                     }),
                 );

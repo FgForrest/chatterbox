@@ -14,6 +14,7 @@ export type ProviderRole =
     | "summary"
     | "trim"
     | "learn"
+    | "agenda"
     | "topics"
     | "title";
 
@@ -22,6 +23,7 @@ export interface DefaultProviderPointers {
     summary: string | null;
     learn: string | null;
     topics: string | null;
+    agenda?: string | null;
     title: string | null;
     trim?: string | null;
 }
@@ -102,6 +104,7 @@ function defaultProviderPointers(
             providerPointer(settings?.defaultProviders, "learn") ??
             legacyLearn ??
             null,
+        agenda: providerPointer(settings?.defaultProviders, "agenda"),
         topics: providerPointer(settings?.defaultProviders, "topics"),
         title: providerPointer(settings?.defaultProviders, "title"),
         trim: providerPointer(settings?.defaultProviders, "trim"),
@@ -201,7 +204,12 @@ export async function setDefaultProvider(
 
         if (pointers[role] !== value)
             await requestProviderRecoveryInTx(tx, userId);
-        if (role === "topics" || role === "title" || role === "trim")
+        if (
+            role === "agenda" ||
+            role === "topics" ||
+            role === "title" ||
+            role === "trim"
+        )
             return true;
         if (role === "transcription") {
             await tx

@@ -54,19 +54,21 @@ function publishedItemCondition(
     return orgUserId ? sharedItemCondition(orgUserId, itemId) : sql`false`;
 }
 
-function originalMeetingVisibility(
+/** Visibility of an agenda retained after its recording became the primary item. */
+export function originalMeetingVisibility(
     userId: string,
     orgUserId: string | null,
     isCurator: boolean,
     organizationOnly: boolean | undefined,
+    item: Record<"id" | "userId", AnyColumn> = chatterItems,
 ) {
-    if (organizationOnly) return publishedItemCondition(orgUserId);
+    if (organizationOnly) return publishedItemCondition(orgUserId, item.id);
     return or(
-        eq(chatterItems.userId, userId),
-        receivedThroughFolderCondition(userId),
-        restrictedItemCondition({ userId, isCurator }),
-        receivedMeetingCondition(userId),
-        orgUserId ? sharedItemCondition(orgUserId) : undefined,
+        eq(item.userId, userId),
+        receivedThroughFolderCondition(userId, item.id),
+        restrictedItemCondition({ userId, isCurator }, item.id),
+        receivedMeetingCondition(userId, item.id),
+        orgUserId ? sharedItemCondition(orgUserId, item.id) : undefined,
     );
 }
 
