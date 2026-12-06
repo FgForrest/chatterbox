@@ -417,7 +417,8 @@ export function AgendaBody({
                         ? {
                               ...entry,
                               ...patch,
-                              ...(patch.parentId === null
+                              ...(patch.parentId !== undefined &&
+                              patch.parentId !== point.parentId
                                   ? { groupKey: null }
                                   : {}),
                               ...(patch.discussed !== undefined

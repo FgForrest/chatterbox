@@ -8,13 +8,25 @@ import {
     waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ProviderRoleSelect } from "@/components/settings/provider-role-select";
 import { SettingsContent } from "@/components/settings-content";
 import { SettingsNavSidebar } from "@/components/settings-nav-sidebar";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import type { SettingsSection } from "@/types/settings";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+beforeEach(() => {
+    vi.stubGlobal(
+        "ResizeObserver",
+        class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+});
 
 afterEach(() => {
     cleanup();
@@ -52,14 +64,6 @@ it("opens Agenda next to Topics and Learning and saves or clears its default ind
         );
     });
     vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal(
-        "ResizeObserver",
-        class {
-            observe() {}
-            unobserve() {}
-            disconnect() {}
-        },
-    );
     function Settings() {
         const [section, setSection] = useState<SettingsSection>("agenda");
         return (
@@ -122,4 +126,44 @@ it("opens Agenda next to Topics and Learning and saves or clears its default ind
         "/api/settings/ai/providers/default-agenda",
         expect.objectContaining({ method: "DELETE" }),
     );
+});
+
+it.each([
+    ["agenda", "Agenda provider", "Same as summaries"],
+    ["summary", "Summary provider", "Automatic: custom · Chat model"],
+] as const)("shows the expected fallback for the %s provider", async (purpose, label, fallback) => {
+    vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof fetch>(async (url) =>
+            Response.json(
+                String(url).includes("organization-providers")
+                    ? { providers: [] }
+                    : {
+                          providers: [
+                              {
+                                  id: "chat",
+                                  provider: "custom",
+                                  defaultModel: "Chat model",
+                              },
+                          ],
+                          defaults: { agenda: null, summary: null },
+                      },
+            ),
+        ),
+    );
+    render(<ProviderRoleSelect purpose={purpose} />);
+
+    const picker = screen.getByRole("combobox", { name: label });
+    await waitFor(() => expect(picker).toHaveProperty("disabled", false));
+    expect(picker.textContent).toContain(fallback);
+    fireEvent.keyDown(picker, { key: "Enter" });
+    const option = await screen.findByRole("option", { name: fallback });
+    if (purpose === "agenda") {
+        expect(option.getAttribute("aria-selected")).toBe("true");
+        expect(
+            screen.queryByRole("option", { name: /^Automatic:/ }),
+        ).toBeNull();
+    } else {
+        expect(option.getAttribute("aria-disabled")).toBe("true");
+    }
 });

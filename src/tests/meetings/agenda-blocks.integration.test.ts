@@ -1390,6 +1390,64 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
         expect(moved).toMatchObject({ parentId: null, groupKey: null });
     });
 
+    it.each([
+        "block",
+        "plain root",
+    ])("keeps a group on reorder and clears it when moving to a different %s", async (target) => {
+        const origin = await addPoint("owner", "agenda", {
+            text: "Original block",
+        });
+        const destination = await addPoint("owner", "agenda", {
+            text: "Destination",
+        });
+        const existing = await addPoint("owner", "agenda", {
+            text: "Existing child",
+            parentId: destination.id,
+            ...(target === "block" ? { groupKey: "discuss" } : {}),
+        });
+        await addPoint("owner", "agenda", {
+            text: "Another delivery",
+            parentId: origin.id,
+            groupKey: "delivered",
+        });
+        const child = await addPoint("owner", "agenda", {
+            text: "Delivery",
+            parentId: origin.id,
+            groupKey: "delivered",
+        });
+
+        const reordered = await changePoint("owner", "agenda", child.id, {
+            version: child.version,
+            parentId: origin.id,
+            siblingIndex: 0,
+        });
+        expect(reordered).toMatchObject({
+            parentId: origin.id,
+            groupKey: "delivered",
+        });
+        expect(
+            (await detail()).pointTree.find(({ id }) => id === origin.id)
+                ?.children[0],
+        ).toMatchObject({ id: child.id, groupKey: "delivered" });
+
+        const moved = await changePoint("owner", "agenda", child.id, {
+            version: reordered?.version ?? child.version,
+            parentId: destination.id,
+            siblingIndex: 1,
+        });
+        expect.soft(moved).toMatchObject({
+            parentId: destination.id,
+            groupKey: null,
+        });
+        expect(
+            (await detail()).pointTree.find(({ id }) => id === destination.id)
+                ?.children,
+        ).toMatchObject([
+            { id: existing.id, groupKey: existing.groupKey },
+            { id: child.id, groupKey: null },
+        ]);
+    });
+
     it("places existing memberships at the end of a block and validates its root", async () => {
         await source("source");
         await task("first", "source");

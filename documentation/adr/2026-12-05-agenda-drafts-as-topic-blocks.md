@@ -1,7 +1,7 @@
 ---
 title: Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window
 date: 2026-12-05
-updated: 2026-12-06 13:13
+updated: 2026-12-06 13:52
 status: partially-implemented
 kind: feature
 issues: []
@@ -123,10 +123,12 @@ separate title provenance).
   `agenda_tasks.block_point_id` (`ON DELETE SET NULL`) and `block_position`, origin `draft`,
   suggestion kind `block` and an encrypted `payload`. Old archives restore unplaced and ungrouped.
 - A task's group is derived from its live status: done is Delivered, anything else Missing, so a
-  task dropped after placement stays visible with its restore action. Deleting or
-  demoting a root, or moving a point to the root, unplaces tasks or clears the group in the same
-  transaction. `snapshotTasks` keeps placed rows when the task source changes. Carry-over skips
-  delivered points.
+  task dropped after placement stays visible with its restore action. Deleting or demoting a root
+  unplaces its tasks in the same transaction. A point's group is fixed when it is added and cleared
+  whenever it moves to another parent: in another block it then shows under To discuss, under a
+  plain point it stays plain, and a plain root never turns into a block by receiving one.
+  `snapshotTasks` keeps placed rows when the task source changes. Carry-over skips delivered
+  points.
 - The accepted root carries the sources of the whole block, not only the selected lines, so a
   partial acceptance keeps the title as restricted as the draft it came from. Lines that cite the
   previous meeting inherit the sources of its agenda points (`predecessorLineage`).
@@ -180,7 +182,8 @@ separate title provenance).
   stack in English and Czech with a draft produced by the real input builder and a model.
 - The automated review of PR #498 raised one major point (a task dropped after placement vanished
   from its block) and seven minor ones. The major point and five minor ones are fixed with tests that
-  failed first; the two acceptance rules above were kept by decision.
+  failed first; the two acceptance rules above were kept by decision. Its second round found that a
+  moved point kept its group; the move rule above fixes it.
 
 ## Consequences & open follow-ups
 

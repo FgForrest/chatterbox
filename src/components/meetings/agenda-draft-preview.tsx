@@ -66,7 +66,7 @@ export function AgendaDraftPreview({
             .filter((line) => !unchecked.get(id)?.has(line.key))
             .map((line) => line.key),
     }));
-    const window = blocks[0]?.block.window;
+    const activityWindow = blocks[0]?.block.window;
     const windowDate = (date: string) =>
         format.dateTime(new Date(date), { dateStyle: "medium", timeZone });
     const titleOnlyTip = i18n(
@@ -174,20 +174,26 @@ export function AgendaDraftPreview({
                     >
                         {i18n("Agenda draft")}
                     </h3>
-                    {window && (
+                    {activityWindow && (
                         <p className="mt-1 text-xs text-muted-foreground">
-                            {window.predecessorItemId
+                            {activityWindow.predecessorItemId
                                 ? i18n(
                                       "From {since} to {until} · follows the meeting of {date}",
                                       {
-                                          since: windowDate(window.since),
-                                          until: windowDate(window.until),
-                                          date: windowDate(window.since),
+                                          since: windowDate(
+                                              activityWindow.since,
+                                          ),
+                                          until: windowDate(
+                                              activityWindow.until,
+                                          ),
+                                          date: windowDate(
+                                              activityWindow.since,
+                                          ),
                                       },
                                   )
                                 : i18n("From {since} to {until}", {
-                                      since: windowDate(window.since),
-                                      until: windowDate(window.until),
+                                      since: windowDate(activityWindow.since),
+                                      until: windowDate(activityWindow.until),
                                   })}
                         </p>
                     )}

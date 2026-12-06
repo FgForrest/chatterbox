@@ -3,6 +3,7 @@
 import {
     act,
     cleanup,
+    createEvent,
     fireEvent,
     render,
     screen,
@@ -502,6 +503,104 @@ it("navigates between points across tasks and headings and keeps the group on En
             screen.getByRole("group", { name: "Delivered" }),
         ).getByDisplayValue(added.text),
     ).toBeTruthy();
+});
+
+it.each([
+    "plain root",
+    "another block",
+])("drops a grouped point under %s as an ungrouped child before the server responds", async (target) => {
+    const destination = point("Rollout", { position: 1 });
+    const child = point("Review complete", {
+        parentId: block.id,
+        groupKey: "delivered",
+    });
+    const existing = point("Open question", { parentId: destination.id });
+    const delivered = point("Notes complete", {
+        parentId: destination.id,
+        position: 1,
+        groupKey: "delivered",
+    });
+    const isBlock = target === "another block";
+    const data = detail({
+        points: [
+            block,
+            child,
+            destination,
+            existing,
+            ...(isBlock ? [delivered] : []),
+        ],
+    });
+    const expected = {
+        parentId: destination.id,
+        siblingIndex: 0,
+        version: child.version,
+    };
+    let finish: (reply: Response) => void = () => {};
+    fetchMock.mockImplementation(
+        () =>
+            new Promise<Response>((resolve) => {
+                finish = resolve;
+            }),
+    );
+    mount(data);
+
+    const root = within(screen.getByRole("group", { name: destination.text }));
+    expect(root.getByText("2.")).toBeTruthy();
+    const source = within(screen.getByRole("group", { name: child.text }));
+    const targetRow = screen.getByRole("group", { name: existing.text });
+    const dataTransfer = { effectAllowed: "", setData: vi.fn() };
+    fireEvent.dragStart(source.getByRole("button", { name: "Drag point" }), {
+        dataTransfer,
+    });
+    const drop = createEvent.drop(targetRow, { dataTransfer });
+    Object.defineProperties(drop, {
+        clientX: { value: 20 },
+        clientY: { value: 0 },
+    });
+    try {
+        await act(async () => fireEvent(targetRow, drop));
+        expect.soft(fetchMock).toHaveBeenCalledWith(
+            "/api/meetings/agenda/points/Review%20complete",
+            expect.objectContaining({
+                method: "PATCH",
+                body: JSON.stringify(expected),
+            }),
+        );
+        const moved = screen.getByRole("group", { name: child.text });
+        expect(moved.style.paddingLeft).toBe("20px");
+        if (isBlock) {
+            expect.soft(screen.queryByText("Point 4 of 5")).toBeTruthy();
+            const discuss = within(
+                screen.getByRole("group", {
+                    name: "To discuss",
+                }),
+            );
+            expect(
+                discuss
+                    .getAllByRole("group")
+                    .map((row) => row.getAttribute("aria-label")),
+            ).toEqual([child.text, existing.text]);
+        } else {
+            expect(root.queryByText("2.")).toBeNull();
+            expect(
+                screen.queryByRole("group", {
+                    name: /^(Delivered|To discuss)$/,
+                }),
+            ).toBeNull();
+        }
+    } finally {
+        const points = moveAgendaPoint(
+            data.points,
+            child.id,
+            expected.parentId,
+            expected.siblingIndex,
+        )?.map((entry) =>
+            entry.id === child.id ? { ...entry, groupKey: null } : entry,
+        );
+        await act(async () =>
+            finish(Response.json({ agenda: { ...data, points } })),
+        );
+    }
 });
 
 it("indents under the preceding visible point and keeps focus when the point leaves its group", async () => {

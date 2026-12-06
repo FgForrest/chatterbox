@@ -313,7 +313,8 @@ export function ProviderRoleSelect({ purpose }: { purpose: Role }) {
                                 })}
                             </SelectItem>
                         )}
-                    {!candidateUnavailable &&
+                    {purpose !== "agenda" &&
+                        !candidateUnavailable &&
                         !selectedId &&
                         !organizationDefaultAvailable &&
                         automaticProvider && (

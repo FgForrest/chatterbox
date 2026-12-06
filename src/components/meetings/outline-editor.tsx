@@ -148,8 +148,10 @@ function storedMove(
     );
     if (ordered.every((entry, index) => entry.id === siblings[index].id))
         return move;
+    const groupKey =
+        move.parentId === point.parentId ? (point.groupKey ?? null) : null;
     const sameGroup = (sibling: OutlinePoint) =>
-        (sibling.groupKey ?? null) === (point.groupKey ?? null);
+        (sibling.groupKey ?? null) === groupKey;
     const next = ordered.slice(move.siblingIndex).find(sameGroup);
     const previous = ordered.slice(0, move.siblingIndex).findLast(sameGroup);
     const siblingIndex = next
@@ -646,10 +648,17 @@ export function OutlineEditor({
                       move.siblingIndex,
                   ) ?? detail.points)
                 : detail.points;
+        const shown = pointsInGroupOrder(
+            next.map((entry) =>
+                entry.id === point.id && entry.parentId !== point.parentId
+                    ? { ...entry, groupKey: null }
+                    : entry,
+            ),
+        );
         announce(
             i18n("Point {position, number} of {count, number}", {
                 position:
-                    outlineRows(pointsInGroupOrder(next)).findIndex(
+                    outlineRows(shown).findIndex(
                         (row) => row.point.id === point.id,
                     ) + 1,
                 count: next.length,

@@ -2304,7 +2304,10 @@ export async function changePoint(
                     ...(input.parentId !== undefined
                         ? { parentId: input.parentId }
                         : {}),
-                    ...(input.parentId === null ? { groupKey: null } : {}),
+                    ...(input.parentId !== undefined &&
+                    input.parentId !== point.parentId
+                        ? { groupKey: null }
+                        : {}),
                     ...(input.siblingIndex !== undefined
                         ? {
                               position: moved.find(
