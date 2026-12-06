@@ -40,7 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-05 | [Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window](2026-12-05-agenda-drafts-as-topic-blocks.md) | feature | partially-implemented |  |
+| 2026-12-05 | [Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window](2026-12-05-agenda-drafts-as-topic-blocks.md) | feature | partially-implemented | [PR #498](https://github.com/FgForrest/chatterbox/pull/498) |
 | 2026-12-05 | [Task proposals from recordings describe commitments](2026-12-05-task-proposals-are-commitments.md) | feature | accepted |  |
 | 2026-12-04 | [The recorder asks before stopping a recording linked to an untouched agenda](2026-12-04-recorder-agenda-choice-at-stop.md) | fix | superseded by [2026-12-04-recorder-folder-choice-at-completion](2026-12-04-recorder-folder-choice-at-completion.md) |  |
 | 2026-12-04 | [A recording of a meeting tab holds the agenda its panel shows past the Calendar end](2026-12-04-recorder-capture-holds-agenda.md) | fix | superseded by [2026-12-04-recorder-agenda-choice-at-stop](2026-12-04-recorder-agenda-choice-at-stop.md) |  |

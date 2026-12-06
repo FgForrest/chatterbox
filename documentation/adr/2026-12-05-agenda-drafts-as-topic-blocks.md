@@ -1,11 +1,11 @@
 ---
 title: Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window
 date: 2026-12-05
-updated: 2026-12-06 11:57
+updated: 2026-12-06 12:23
 status: partially-implemented
 kind: feature
 issues: []
-prs: []
+prs: [498]
 areas: [src/lib/meetings, src/db/queries/agenda-suggestions.ts, src/db/schema.ts, src/lib/profiles, src/lib/ai/default-provider.ts, src/components/meetings, src/app/api/meetings]
 supersedes: [2026-10-27-meeting-agendas, 2026-10-28-agendas-use-all-folder-placements]
 superseded-by: []
@@ -166,8 +166,9 @@ separate title provenance).
 - `src/tests/meetings/agenda-blocks.integration.test.ts`, `block-draft.test.ts`,
   `pipeline.integration.test.ts` (window, lineage, claim fence, normalization),
   `src/tests/meetings/recorder-routes.test.ts` (released shape), `agenda-body.test.tsx` and the
-  profile, provider and export suites. The full suite passed 15,198 tests; the one failure, in
-  `src/tests/regressions/441-storage-range.test.ts`, also fails on `dev`.
+  profile, provider and export suites. The full suite, run with PostgreSQL and a local Keycloak,
+  passed 15,329 tests; its 3 failures, all in `src/tests/regressions/441-storage-range.test.ts`,
+  also occur on `dev`.
 - An independent review found 5 major and 4 minor issues. Seven are fixed, each with a regression
   test that failed first; the two left predate this change and are listed under open follow-ups
   (raw source ids in archives, the sequential claim test). The web flow was checked in the demo
