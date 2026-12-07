@@ -1,4 +1,9 @@
 import {
+    DuplicateNameSignals,
+    prepareDuplicateName,
+    thingNameSignal,
+} from "@/lib/knowledge/duplicate-name-signals";
+import {
     boundedLevenshtein,
     NameIndex,
     normalizeName,
@@ -16,6 +21,10 @@ export type DuplicateSignal =
     | "heard_as"
     | "email_domain"
     | "legal_form"
+    | "single_name"
+    | "login_surname"
+    | "acronym"
+    | "adjacent_swap"
     | "different_types"
     | "both_speakers"
     | "different_emails";
@@ -161,6 +170,7 @@ function prepareRecord(record: DuplicateRecord) {
     return {
         record,
         name,
+        exactName: prepareDuplicateName(record),
         canonical:
             record.kind === "person" ? personForm(name) : legalName(name),
         digits: (name.match(/\d+/g) ?? []).join(":"),
@@ -176,17 +186,35 @@ export function scoreDuplicate(
     right: DuplicateRecord,
     bothSpeakers = false,
 ): DuplicateScore | null {
-    return scorePrepared(
-        prepareRecord(left),
-        prepareRecord(right),
-        bothSpeakers,
-    );
+    const result = scorePrepared(prepareRecord(left), prepareRecord(right));
+    return result && bothSpeakers ? withCoSpeakerEvidence(result) : result;
+}
+
+function duplicateScore(
+    score: number,
+    positive: DuplicateSignal[],
+    against: DuplicateSignal[],
+): DuplicateScore {
+    return {
+        score: Math.max(0.05, Math.min(1, score)),
+        confidence: score >= 0.82 ? "high" : score >= 0.6 ? "medium" : "low",
+        for: positive,
+        against,
+    };
+}
+
+/** Apply confirmed co-speaker evidence to a ranked pair without losing its scoped signals. */
+export function withCoSpeakerEvidence(result: DuplicateScore): DuplicateScore {
+    return duplicateScore(result.score - 0.38, result.for, [
+        ...result.against,
+        "both_speakers",
+    ]);
 }
 
 function scorePrepared(
     leftPrepared: ReturnType<typeof prepareRecord>,
     rightPrepared: ReturnType<typeof prepareRecord>,
-    bothSpeakers = false,
+    exactNames?: DuplicateNameSignals,
 ): DuplicateScore | null {
     const { record: left, name: a } = leftPrepared;
     const { record: right, name: b } = rightPrepared;
@@ -223,6 +251,10 @@ function scorePrepared(
         if (a === b && left.typeKey !== right.typeKey)
             add("different_types", 0.92);
     }
+    const personSignal = exactNames?.personSignal(leftPrepared, rightPrepared);
+    if (personSignal) add(personSignal, 0.64);
+    const thingSignal = thingNameSignal(leftPrepared, rightPrepared);
+    if (thingSignal) add(thingSignal, 0.68);
     for (const [record, name] of [
         [leftPrepared, b],
         [rightPrepared, a],
@@ -255,18 +287,8 @@ function scorePrepared(
         against.push("different_emails");
         score -= 0.28;
     }
-    if (bothSpeakers) {
-        against.push("both_speakers");
-        score -= 0.38;
-    }
     if (!positive.some((signal) => signal !== "email_domain")) return null;
-    score = Math.max(0.05, Math.min(1, score));
-    return {
-        score,
-        confidence: score >= 0.82 ? "high" : score >= 0.6 ? "medium" : "low",
-        for: positive,
-        against,
-    };
+    return duplicateScore(score, positive, against);
 }
 
 /** Index the same forms the scorer understands, including nicknames and legal suffixes. */
@@ -319,20 +341,27 @@ export async function rankDuplicateRecords(
     records: readonly DuplicateRecord[],
     sourceId?: string,
 ): Promise<{ candidates: ScoredDuplicatePair[]; limited: boolean }> {
-    const byId = new Map(records.map((record) => [record.id, record]));
     const index = duplicateNameIndex(records);
     const prepared = new Map(
-        records.map((record) => [record, prepareRecord(record)]),
+        records.map((record) => [record.id, prepareRecord(record)]),
+    );
+    const exactNames = new DuplicateNameSignals(
+        prepared.values(),
+        MAX_DUPLICATE_NEIGHBORS,
     );
     const pairs = new Map<string, ScoredDuplicatePair>();
     let limited = false;
     let processed = 0;
-    for (const record of sourceId
-        ? records.filter((record) => record.id === sourceId)
-        : records) {
+    for (const source of prepared.values()) {
+        const { record } = source;
+        if (sourceId && record.id !== sourceId) continue;
         const matches = new Map<string, number>();
         const forms = duplicateNameForms(record);
+        const queried = new Set<string>();
         for (const form of sourceId ? forms : forms.slice(0, 2)) {
+            const normalized = normalizeName(form);
+            if (queried.has(normalized)) continue;
+            queried.add(normalized);
             for (const match of index.match(form)) {
                 if (match.id !== record.id)
                     matches.set(
@@ -341,6 +370,12 @@ export async function rankDuplicateRecords(
                     );
             }
         }
+        const exact = exactNames.neighbours(source);
+        limited ||= exact.limited;
+        for (const id of exact.ids) {
+            if (id !== record.id)
+                matches.set(id, Math.max(0.9, matches.get(id) ?? 0));
+        }
         const nearest = [...matches].sort(
             (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
         );
@@ -348,14 +383,17 @@ export async function rankDuplicateRecords(
         for (const [id] of nearest.slice(0, MAX_DUPLICATE_NEIGHBORS)) {
             const key = `${record.kind}:${[record.id, id].sort().join(":")}`;
             if (pairs.has(key)) continue;
-            const other = byId.get(id);
+            const other = prepared.get(id);
             if (!other) continue;
-            const [left, right] =
-                record.id < id ? [record, other] : [other, record];
-            const leftPrepared = prepared.get(left);
-            const rightPrepared = prepared.get(right);
-            if (!leftPrepared || !rightPrepared) continue;
-            const score = scorePrepared(leftPrepared, rightPrepared);
+            const [leftPrepared, rightPrepared] =
+                record.id < id ? [source, other] : [other, source];
+            const { record: left } = leftPrepared;
+            const { record: right } = rightPrepared;
+            const score = scorePrepared(
+                leftPrepared,
+                rightPrepared,
+                exactNames,
+            );
             if (score)
                 pairs.set(key, {
                     key,
