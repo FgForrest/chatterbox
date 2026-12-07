@@ -7,6 +7,8 @@ import { config, proxy } from "@/proxy";
 const mockEnv = vi.hoisted(() => ({
     APP_URL: "https://example.com",
     ADMIN_HOSTNAME: undefined as string | undefined,
+    IS_HOSTED: true,
+    ADMIN_EMAILS: ["admin@example.com"],
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 

@@ -1,56 +1,12 @@
-import { headers as nextHeaders } from "next/headers";
-import { redirect } from "next/navigation";
 import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { AdminNav } from "./_components/admin-nav";
 
-function sanitizeAdminPath(p: string | null | undefined): string {
-    // Only `/admin` exact or `/admin/<sub>` prefixes are valid; anything
-    // else (or a missing header) collapses to `/admin`. This keeps the
-    // audit label honest and prevents a forged `?next=` from bouncing
-    // through to non-admin paths after reauth.
-    if (!p) return "/admin";
-    if (p === "/admin") return p;
-    if (p.startsWith("/admin/") && !p.includes("..")) return p;
-    return "/admin";
-}
-
-/**
- * Admin layout. Runs the gate on every render (server component, no caching).
- * On reauth-needed bounce to /admin/reauth?next=...; on hard failure the
- * gate calls notFound() before this code runs.
- *
- * Note: /admin/reauth has its own page-level gate (lighter -- doesn't require
- * the elevated cookie) and renders inside this layout group, so we must NOT
- * re-trigger the reauth bounce here for that specific path. Next.js layouts
- * don't easily know the current pathname, so /admin/reauth/page.tsx duplicates
- * the lightweight checks and we let the layout's full gate run elsewhere.
- *
- * To keep the reauth page renderable, we use a child-rendered wrapper that
- * skips the gate when the URL is /admin/reauth -- but server layouts can't
- * read pathname directly. Instead we put /admin/reauth OUTSIDE this layout
- * by giving it its own segment with a minimal layout. Done by colocating a
- * `layout.tsx` in /admin/reauth/ that overrides this one.
- */
 export default async function AdminLayout({
     children,
 }: {
     children: React.ReactNode;
 }) {
-    // Middleware sets `x-pathname` for every /admin/* request so the
-    // layout audit row records the actual page (not a collapsed
-    // "/admin") and the reauth bounce returns the user to the page they
-    // asked for, not the dashboard root.
-    const hdrs = await nextHeaders();
-    const pathname = sanitizeAdminPath(hdrs.get("x-pathname"));
-    const result = await requireAdminPage({
-        route: pathname,
-        method: "GET",
-        returnTo: pathname,
-    });
-
-    if (result.mode === "reauth") {
-        redirect(`/admin/reauth?next=${encodeURIComponent(result.returnTo)}`);
-    }
+    const result = await requireAdminPage();
 
     return (
         <div className="min-h-screen flex flex-col">

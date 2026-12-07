@@ -3,11 +3,13 @@ import {
     topServerTranscriptionUsers,
     transcriptionByProvider,
 } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { formatNumber } from "../_components/metrics";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminTranscriptionPage() {
+    await requireAdminPage();
     const [byProvider, topUsers] = await Promise.all([
         transcriptionByProvider(),
         topServerTranscriptionUsers(50),

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { NativeSelect } from "@/components/ui/native-select";
 import { listUsers } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import {
     formatBytes,
@@ -27,6 +28,7 @@ export default async function AdminUsersPage({
 }: {
     searchParams: Promise<{ q?: string; sort?: string; page?: string }>;
 }) {
+    await requireAdminPage();
     const sp = await searchParams;
     const q = (sp.q ?? "").trim();
     const sort: SortKey = (SORTS.find((s) => s.key === sp.sort)?.key ??

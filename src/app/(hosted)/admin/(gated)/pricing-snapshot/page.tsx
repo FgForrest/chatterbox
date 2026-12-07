@@ -1,4 +1,5 @@
 import { pricingSnapshot } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { formatBytes, formatNumber } from "../_components/metrics";
 import { ExportCsvButton } from "./export-csv-button";
 
@@ -36,6 +37,7 @@ function summary(sorted: number[]): Summary {
 }
 
 export default async function AdminPricingSnapshotPage() {
+    await requireAdminPage();
     const snap = await pricingSnapshot();
     const storage = summary(snap.storageBytesPerUser);
     const recordings = summary(snap.recordingsPerUser);

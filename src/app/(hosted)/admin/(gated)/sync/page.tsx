@@ -1,4 +1,5 @@
 import { syncHealth } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { formatNumber } from "../_components/metrics";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,7 @@ const BUCKET_LABEL: Record<string, { label: string; tone: string }> = {
 const BUCKET_ORDER = ["fresh", "stale_24h", "stale_7d", "stale_old", "never"];
 
 export default async function AdminSyncPage() {
+    await requireAdminPage();
     const buckets = await syncHealth();
     const map = new Map(
         buckets.map((b: { bucket: string; n: number }) => [b.bucket, b.n]),

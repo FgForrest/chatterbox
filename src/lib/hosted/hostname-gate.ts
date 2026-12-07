@@ -24,7 +24,7 @@ function pathStartsWith(
     );
 }
 
-function isAdminPath(pathname: string): boolean {
+export function isAdminPath(pathname: string): boolean {
     return pathStartsWith(pathname, ADMIN_ONLY_PREFIXES);
 }
 
