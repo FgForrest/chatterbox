@@ -1,5 +1,16 @@
+import { request as httpsRequest } from "node:https";
+import { decryptText } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
-import { requireHttpUrl } from "@/lib/net/http-url";
+import { AppError, ErrorCode } from "@/lib/errors";
+import { createPinnedLookup } from "@/lib/net/public-target";
+import {
+    type PublicWebhookTarget,
+    resolveWebhookUrl,
+    webhookTargetsRequirePublic,
+} from "@/lib/webhooks/url";
+
+const BARK_TIMEOUT_MS = 3000;
+const BARK_CONTENT_TYPE = "application/json; charset=utf-8";
 
 interface BarkNotificationOptions {
     title?: string;
@@ -20,14 +31,90 @@ interface BarkNotificationOptions {
     delete?: boolean;
 }
 
-/**
- * Send a push notification via Bark with timeout
- * Times out after 3 seconds to avoid blocking sync
- */
+async function withBarkTimeout<T>(
+    timeoutMs: number,
+    run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+    const controller = new AbortController();
+    const error = new DOMException("Bark request timed out", "TimeoutError");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                reject(error);
+                controller.abort(error);
+            }, timeoutMs);
+        });
+        return await Promise.race([timeout, run(controller.signal)]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** Validate a Bark URL against the deployment's webhook target policy. */
+export async function validateBarkPushUrl(value: unknown): Promise<string> {
+    try {
+        const { url } = await withBarkTimeout(BARK_TIMEOUT_MS, () =>
+            resolveWebhookUrl(typeof value === "string" ? value : ""),
+        );
+        return url.href;
+    } catch {
+        throw new AppError(
+            ErrorCode.INVALID_INPUT,
+            webhookTargetsRequirePublic()
+                ? "Enter an HTTPS Bark push URL with a public destination and no embedded credentials."
+                : "Enter an HTTP or HTTPS Bark push URL without embedded credentials.",
+            400,
+            { field: "barkPushUrl" },
+        );
+    }
+}
+
+async function postBarkRequest(
+    { url, addresses }: PublicWebhookTarget,
+    body: string,
+    signal: AbortSignal,
+): Promise<number> {
+    if (!addresses) {
+        const response = await fetch(url.href, {
+            method: "POST",
+            headers: { "Content-Type": BARK_CONTENT_TYPE },
+            body,
+            signal,
+            redirect: "manual",
+        });
+        void response.body?.cancel().catch(() => undefined);
+        return response.status;
+    }
+
+    return new Promise((resolve, reject) => {
+        const request = httpsRequest(
+            url,
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": BARK_CONTENT_TYPE,
+                    "Content-Length": Buffer.byteLength(body),
+                },
+                lookup: createPinnedLookup(addresses),
+                agent: false,
+                signal,
+            },
+            (response) => {
+                resolve(response.statusCode ?? 0);
+                response.destroy();
+            },
+        );
+        request.on("error", reject);
+        request.end(body);
+    });
+}
+
+/** Send a notification to a stored Bark URL within the given deadline. */
 export async function sendBarkNotification(
-    pushUrl: string,
+    storedPushUrl: string,
     options: BarkNotificationOptions,
-    timeoutMs: number = 3000,
+    timeoutMs: number = BARK_TIMEOUT_MS,
 ): Promise<boolean> {
     const payload: Record<string, unknown> = {
         body: options.body,
@@ -50,37 +137,35 @@ export async function sendBarkNotification(
     if (options.id) payload.id = options.id;
     if (options.delete) payload.delete = "1";
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
     try {
-        requireHttpUrl(pushUrl, { allowCredentials: true });
-        const response = await fetch(pushUrl, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json; charset=utf-8",
-            },
-            body: JSON.stringify(payload),
-            signal: controller.signal,
-        });
+        return await withBarkTimeout(timeoutMs, async (signal) => {
+            let target: PublicWebhookTarget;
+            try {
+                target = await resolveWebhookUrl(decryptText(storedPushUrl));
+            } catch {
+                signal.throwIfAborted();
+                console.warn(
+                    "Bark notification skipped: stored URL is invalid, blocked, or could not be resolved",
+                );
+                return false;
+            }
+            signal.throwIfAborted();
 
-        clearTimeout(timeoutId);
+            const status = await postBarkRequest(
+                target,
+                JSON.stringify(payload),
+                signal,
+            );
+            if (status >= 200 && status < 300) return true;
 
-        if (!response.ok) {
-            const errorText = await response
-                .text()
-                .catch(() => "Unknown error");
-            console.error(`Bark API error: ${response.status} ${errorText}`);
+            console.warn("Bark notification failed with HTTP status", status);
             return false;
-        }
-
-        return true;
+        });
     } catch (error) {
-        clearTimeout(timeoutId);
-        if (error instanceof Error && error.name === "AbortError") {
-            console.warn("Bark notification timed out after 3 seconds");
+        if (error instanceof DOMException && error.name === "TimeoutError") {
+            console.warn("Bark notification timed out");
         } else {
-            console.error("Failed to send Bark notification:", error);
+            console.warn("Failed to send Bark notification");
         }
         return false;
     }
@@ -90,10 +175,10 @@ export async function sendBarkNotification(
  * Send a notification for new recordings synced with timeout
  */
 export async function sendNewRecordingBarkNotification(
-    pushUrl: string,
+    storedPushUrl: string,
     count: number,
     recordingNames?: string[],
-    timeoutMs: number = 3000,
+    timeoutMs: number = BARK_TIMEOUT_MS,
 ): Promise<boolean> {
     const baseUrl = env.APP_URL;
     const dashboardUrl = `${baseUrl}/dashboard`;
@@ -113,7 +198,7 @@ export async function sendNewRecordingBarkNotification(
             : undefined;
 
     return sendBarkNotification(
-        pushUrl,
+        storedPushUrl,
         {
             title,
             subtitle,
