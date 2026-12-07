@@ -1628,6 +1628,57 @@ describe.skipIf(!url)("Direct tasks", () => {
         }
     });
 
+    it("puts the sub-points of a point left out of the calendar in its place", async () => {
+        const { meeting } = await agendaWithPrivatePoint();
+        await db()
+            .update(agendaPoints)
+            .set({ position: 1 })
+            .where(eq(agendaPoints.id, "private-point"));
+        const point = (
+            id: string,
+            position: number,
+            parentId: string | null = null,
+        ) => ({
+            id,
+            agendaId: meeting.id,
+            userId: "author",
+            authorUserId: "author",
+            text: encryptText(`Point ${id}`),
+            position,
+            parentId,
+        });
+        await db()
+            .insert(agendaPoints)
+            .values([
+                point("first", 0),
+                point("last", 2),
+                point("child-a", 0, "private-point"),
+                point("child-b", 1, "private-point"),
+                point("grandchild", 0, "child-a"),
+            ]);
+        const detail = await getMeeting("author", meeting.id);
+        if (detail.unchanged) throw new Error("Missing agenda");
+        const points = (markdown: string) =>
+            markdown
+                .split("\n")
+                .filter((line) => /^\s*- (Point|Sensitive)/u.test(line));
+        expect(points(meetingMarkdown(detail, false, "en", true))).toEqual([
+            "- Point first",
+            "- Point child-a",
+            "  - Point grandchild",
+            "- Point child-b",
+            "- Point last",
+        ]);
+        expect(points(meetingMarkdown(detail, false))).toEqual([
+            "- Point first",
+            "- Sensitive agenda point",
+            "  - Point child-a",
+            "    - Point grandchild",
+            "  - Point child-b",
+            "- Point last",
+        ]);
+    });
+
     it("preserves agenda provenance and editing when an own task is merged", async () => {
         const { own, meeting } = await agendaWithPrivatePoint();
         const survivor = await createPersonalTask(viewer("author"), {

@@ -8,6 +8,7 @@ import { GOOGLE_CALENDAR_EVENTS_WRITE_SCOPE } from "@/lib/integrations/google/co
 import { getGoogleConnectionStatus } from "@/lib/integrations/google/connection";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { inviteeNames } from "@/lib/meetings/invitee-names";
+import { pointSiblings } from "@/lib/meetings/point-order";
 import { getMeeting } from "@/lib/meetings/service";
 
 type Detail = Exclude<
@@ -77,22 +78,15 @@ export function meetingMarkdown(
         `## ${includeTasks ? "2. " : ""}${cs ? "Body k projednání" : "Discussion points"}`,
         "",
     );
-    const points = calendar
-        ? detail.points.filter((point) => !point.hasItemlessTaskSource)
-        : detail.points;
-    const pointIds = new Set(points.map((point) => point.id));
+    function shownChildren(parentId: string | null): Detail["points"] {
+        return pointSiblings(detail.points, parentId).flatMap((point) =>
+            calendar && point.hasItemlessTaskSource
+                ? shownChildren(point.id)
+                : [point],
+        );
+    }
     function append(parentId: string | null, depth: number) {
-        for (const point of points
-            .filter((entry) => {
-                const parent =
-                    entry.parentId && pointIds.has(entry.parentId)
-                        ? entry.parentId
-                        : null;
-                return parent === parentId;
-            })
-            .sort(
-                (a, b) => a.position - b.position || a.id.localeCompare(b.id),
-            )) {
+        for (const point of shownChildren(parentId)) {
             lines.push(`${"  ".repeat(depth)}- ${escapeMarkdown(point.text)}`);
             if (depth < 2) append(point.id, depth + 1);
         }
