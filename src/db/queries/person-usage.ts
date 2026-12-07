@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+    chatterItems,
     knowledgeFacts,
     people,
+    recordings,
     recordingTasks,
     taskUpdateProposals,
     transcriptions,
@@ -29,18 +31,29 @@ export async function countPersonUsage(
             (
                 select count(*)::int
                 from ${taskUpdateProposals}
+                inner join ${recordingTasks}
+                    on ${recordingTasks.id} = ${taskUpdateProposals.taskId}
+                left join ${chatterItems}
+                    on ${chatterItems.id} = ${recordingTasks.itemId}
                 where ${taskUpdateProposals.proposedAssigneePersonId} = ${people.id}
                     and ${taskUpdateProposals.state} in (
                         'awaiting_source_review', 'awaiting_share', 'awaiting_target_review'
                     )
+                    and ${chatterItems.deletedAt} is null
             ) as "pendingTaskUpdates",
             (
                 select count(distinct ${transcriptions.recordingId})::int
                 from ${transcriptSpeakers}
                 inner join ${transcriptions}
                     on ${transcriptions.id} = ${transcriptSpeakers.transcriptionId}
+                inner join ${recordings}
+                    on ${recordings.id} = ${transcriptions.recordingId}
+                inner join ${chatterItems}
+                    on ${chatterItems.id} = ${recordings.id}
                 where ${transcriptSpeakers.personId} = ${people.id}
                     and ${transcriptSpeakers.status} = 'confirmed'
+                    and ${recordings.deletedAt} is null
+                    and ${chatterItems.deletedAt} is null
             ) as recordings,
             (
                 select count(*)::int
@@ -56,7 +69,10 @@ export async function countPersonUsage(
                 count(*) filter (where ${recordingTasks.status} in ('proposed', 'open'))::int as "openTasks",
                 count(*) filter (where ${recordingTasks.status} in ('done', 'dropped'))::int as "otherTasks"
             from ${recordingTasks}
+            left join ${chatterItems}
+                on ${chatterItems.id} = ${recordingTasks.itemId}
             where ${recordingTasks.assigneePersonId} = ${people.id}
+                and ${chatterItems.deletedAt} is null
         ) tasks
         where ${people.id} = ${personId}
             and ${people.userId} = ${authorizedOwnerId}

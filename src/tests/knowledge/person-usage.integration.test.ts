@@ -127,16 +127,22 @@ describe.skipIf(!testDatabaseUrl)("person erasure usage", () => {
         const sharedItem = "shared-recording";
         const suggestedItem = "suggested-recording";
         const rejectedItem = "rejected-recording";
+        const trashedItem = "trashed-recording";
         for (const id of [
             sharedItem,
             privateItem,
             suggestedItem,
             rejectedItem,
+            trashedItem,
         ]) {
             await insertRecording(db, {
                 id,
                 userId: colleague,
                 title: id === privateItem ? privateTitle : undefined,
+                deletedAt:
+                    id === trashedItem
+                        ? new Date("2026-09-02T10:00:00Z")
+                        : null,
             });
         }
         await db.insert(recordingFolders).values({
@@ -175,6 +181,11 @@ describe.skipIf(!testDatabaseUrl)("person erasure usage", () => {
             {
                 id: "rejected-transcript",
                 recordingId: rejectedItem,
+                source: "riffado",
+            },
+            {
+                id: "trashed-transcript",
+                recordingId: trashedItem,
                 source: "riffado",
             },
         ] as const;
@@ -250,6 +261,15 @@ describe.skipIf(!testDatabaseUrl)("person erasure usage", () => {
                 text: encryptText("Copy plan"),
             },
             {
+                id: "trashed-task",
+                userId: colleague,
+                itemId: trashedItem,
+                source: "manual",
+                status: "open",
+                assigneePersonId: subject,
+                text: encryptText("Archive plan"),
+            },
+            {
                 id: "own-task",
                 userId: "curator",
                 source: "personal",
@@ -268,7 +288,7 @@ describe.skipIf(!testDatabaseUrl)("person erasure usage", () => {
         const taskIds = [
             privateTask,
             "done-task",
-            "dropped-task",
+            "direct-task",
             "direct-task",
             "direct-task",
             "direct-task",
@@ -286,6 +306,15 @@ describe.skipIf(!testDatabaseUrl)("person erasure usage", () => {
                 }),
             ),
         );
+        await db.insert(taskUpdateProposals).values({
+            id: "trashed-task-update",
+            taskId: "trashed-task",
+            itemId: privateItem,
+            userId: colleague,
+            kind: "assignee",
+            state: "awaiting_source_review",
+            proposedAssigneePersonId: subject,
+        });
 
         const subjectKey = `p:${subject}`;
         const privateKey = `p:${privatePerson}`;
@@ -347,7 +376,7 @@ describe.skipIf(!testDatabaseUrl)("person erasure usage", () => {
         currentFacts: 3,
     };
 
-    it("counts private and shared dependencies and sends only counts", async () => {
+    it("counts live dependencies and itemless direct tasks without exposing details", async () => {
         const response = await usage("curator");
         expect(response.status).toBe(200);
         const body = await response.text();

@@ -24,7 +24,7 @@ Kliknutím na osobu otevřete její stránku:
 - **Co je známo**: fakta jako *pracuje pro Bluefin Logistics* nebo *má roli provozního ředitele*. **Přidat faktum** umožní zvolit vztah a druhou stranu z Almanachu, nebo použít prostý text. Klepna odmítá fakta o zdraví, rodině, osobnosti, výkonnosti nebo demografii.
 - **Nahrávky**: kde tato osoba mluví.
 - **To jsem já** určuje aplikaci Klepna, která osoba jste Vy. Učení pak ví, kdo nahrávku vytvořil, a Vaše úkoly se zobrazují pod záložkou **Moje**.
-- **Přejmenovat**, **Sloučit do…** (pokud dvě položky představují tutéž osobu) a **Smazat**. Před smazáním osoby uvidíte, u kolika úkolů se zruší její přiřazení, z kolika čekajících změn úkolů zmizí jako navržený řešitel, z kolika nahrávek zmizí její jméno u mluvčího a kolik aktuálních faktů se smaže.
+- **Přejmenovat**, **Sloučit do…** (pokud dvě položky představují tutéž osobu) a **Smazat**. Před smazáním osoby uvidíte, u kolika úkolů se zruší její přiřazení, z kolika čekajících změn úkolů zmizí jako navržený řešitel, z kolika nahrávek zmizí její jméno u mluvčího (do těchto počtů se nezahrnují smazané položky) a kolik aktuálních faktů se smaže.
 
 <span id="things" />
 
