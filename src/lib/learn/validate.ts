@@ -86,6 +86,7 @@ import {
 } from "@/lib/learn/validate-new-records";
 import { appendSpeakerGuesses } from "@/lib/learn/validate-speaker-guesses";
 import { parseClock } from "@/lib/topics/timeline";
+import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
 export const MAX_NEW_FACTS = 10;
@@ -297,7 +298,7 @@ export function heardAsKey(
     return JSON.stringify([
         "personId" in target ? target.personId : target.entityId,
         normalizeText(heard),
-        language ?? "",
+        transcriptionLanguageKey(language),
         provider ?? "",
     ]);
 }
