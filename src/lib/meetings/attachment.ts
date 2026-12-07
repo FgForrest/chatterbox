@@ -85,6 +85,7 @@ async function candidatesInTx(
         orgUserId,
         {
             includePast: true,
+            includeCounts: false,
             isCurator,
             limit: 1000,
             overlapWith: {

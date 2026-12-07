@@ -10,6 +10,7 @@ import {
     useState,
 } from "react";
 import { toast } from "sonner";
+import { useRestrictedFolders } from "@/components/sharing/restricted-folder-context";
 import {
     announceTasksChanged,
     changeTask,
@@ -24,7 +25,10 @@ import { useOrgEvents } from "@/hooks/use-org-events";
 import { useTaskFolderTree } from "@/hooks/use-task-folder-tree";
 import { tabEventOrigin } from "@/lib/events/tab-origin";
 import { descendantFolderIds } from "@/lib/folders/hierarchy";
-import { privateTreeFolders } from "@/lib/folders/private-tree";
+import {
+    privateTreeFolders,
+    taskFilingFolders,
+} from "@/lib/folders/private-tree";
 import { dateInTimeZone } from "@/lib/format-date";
 import { taskFilterFolders } from "@/lib/tasks/folder-filter";
 import {
@@ -82,7 +86,7 @@ export function useTaskListData({
     const folderScope = `${tab}:${allOrganization}`;
     const [taskFolders, setTaskFolders] = useState(new Map<string, string[]>());
     const folderCache = useRef(taskFolders);
-    const ownInserts = useRef(
+    const inserts = useRef(
         new Map<
             string,
             {
@@ -96,19 +100,53 @@ export function useTaskListData({
     const loadedFolders = useTaskFolderTree(initialFolders === undefined);
     const folders = initialFolders ?? loadedFolders;
     const privateFolders = privateTreeFolders(folders);
-    const selectedPrivate = privateFolders.find((entry) => entry.id === folder);
-    const ownMatchesFolder = (task: TaskView): boolean =>
-        folder === ALL ||
-        !task.own ||
-        Boolean(
-            selectedPrivate &&
-                (selectedPrivate.kind === "private" ||
-                    (task.folder &&
-                        descendantFolderIds(
-                            privateFolders,
-                            selectedPrivate.id,
-                        ).has(task.folder.id))),
+    const { userId, writable } = useRestrictedFolders();
+    const selectedFilingFolder = taskFilingFolders(
+        folders,
+        !userId || writable,
+    ).find((entry) => entry.id === folder);
+    const selectedFolder = folders.find(
+        (entry) => entry.id === folder && entry.access !== false,
+    );
+    const scopeFolders = selectedFolder
+        ? descendantFolderIds(
+              folders.filter((entry) => entry.access !== false),
+              selectedFolder.id,
+          )
+        : new Set<string>();
+    const matchesTaskScope = (task: TaskView): boolean => {
+        const direct = task.source === "direct";
+        const authored = task.canEdit || task.automaticFollow;
+        if (
+            ((direct || task.own) && allOrganization) ||
+            (direct && tab === "mine" && authored)
+        )
+            return false;
+        if (
+            direct &&
+            tab !== "mine" &&
+            assignee !== ALL &&
+            (task.assignee?.personId ?? "none") !== assignee
+        )
+            return false;
+        return (
+            folder === ALL ||
+            (!task.own && !direct) ||
+            Boolean(
+                selectedFolder &&
+                    (selectedFolder.scope === "org"
+                        ? task.folder && scopeFolders.has(task.folder.id)
+                        : (!direct || authored) &&
+                          (selectedFolder.kind === "private"
+                              ? !task.folder ||
+                                privateFolders.some(
+                                    (entry) => entry.id === task.folder?.id,
+                                )
+                              : task.folder &&
+                                scopeFolders.has(task.folder.id))),
+            )
         );
+    };
     const [assignees, setAssignees] = useState<{
         search: string;
         options: TaskAssignee[];
@@ -120,7 +158,7 @@ export function useTaskListData({
     const assigneeSearch = useMemo(() => {
         const params = new URLSearchParams();
         if (tab === "all") params.set("tab", "all");
-        else if (allOrganization) params.set("organization", "true");
+        if (allOrganization) params.set("organization", "true");
         if (folder !== ALL) params.set("folder", folder);
         return params.size ? `?${params}` : "";
     }, [tab, allOrganization, folder]);
@@ -166,9 +204,9 @@ export function useTaskListData({
     const confirmTask = useCallback((row: TaskView) => {
         if (row.version < (versions.current.get(row.id) ?? row.version)) return;
         versions.current.set(row.id, row.version);
-        const insert = ownInserts.current.get(row.id);
+        const insert = inserts.current.get(row.id);
         if (insert)
-            ownInserts.current.set(row.id, {
+            inserts.current.set(row.id, {
                 ...insert,
                 task: { ...insert.task, ...row },
             });
@@ -250,9 +288,9 @@ export function useTaskListData({
         if (scope !== currentScope.current) return;
         const request = ++loadRequest.current;
         dispatch({ type: "loading", scope });
-        for (const [id, entry] of ownInserts.current) {
+        for (const [id, entry] of inserts.current) {
             if (entry.reconciled && entry.scope !== scope)
-                ownInserts.current.delete(id);
+                inserts.current.delete(id);
         }
         try {
             const taskQuery = new URLSearchParams(query);
@@ -290,7 +328,7 @@ export function useTaskListData({
                 type: "loaded",
                 scope,
                 rows: body.tasks,
-                inserts: [...ownInserts.current.values()]
+                inserts: [...inserts.current.values()]
                     .filter((entry) => entry.scope === scope)
                     .map((entry) => entry.task),
                 openRows,
@@ -386,6 +424,18 @@ export function useTaskListData({
                     patch,
                     saved,
                 });
+                if (
+                    tab === "mine" &&
+                    task.source === "personal" &&
+                    saved.source === "direct"
+                )
+                    toast.success(i18n("Task moved to Followed"));
+                if (
+                    tab === "followed" &&
+                    task.source === "direct" &&
+                    saved.source === "personal"
+                )
+                    toast.success(i18n("Task moved to Mine"));
                 return (
                     change.assigneePersonId !== undefined ||
                     change.folderId !== undefined ||
@@ -424,7 +474,7 @@ export function useTaskListData({
             const { mergeOwnerNotified, ...survivor } =
                 await mergeTaskIntoTarget(id, targetTaskId, options);
             const deletedId = survivor.id === id ? targetTaskId : id;
-            ownInserts.current.delete(deletedId);
+            inserts.current.delete(deletedId);
             versions.current.delete(deletedId);
             saves.current.delete(deletedId);
             confirmTask(survivor);
@@ -447,18 +497,18 @@ export function useTaskListData({
     };
 
     const onReconciled = (temporaryId: string, task: TaskListItem | null) => {
-        const entry = ownInserts.current.get(temporaryId);
-        ownInserts.current.delete(temporaryId);
+        const entry = inserts.current.get(temporaryId);
+        inserts.current.delete(temporaryId);
         versions.current.delete(temporaryId);
         const current = currentScope.current;
         const show =
             task &&
-            ownMatchesFolder(task) &&
+            matchesTaskScope(task) &&
             entry?.scope?.query === current.query;
         if (task) {
             confirmTask(task);
             if (entry)
-                ownInserts.current.set(task.id, {
+                inserts.current.set(task.id, {
                     task,
                     scope: show ? current : null,
                     reconciled: true,
@@ -473,8 +523,8 @@ export function useTaskListData({
         if (task && filterFolders) void latestReload.current();
     };
     const onAdded = (task: TaskListItem) => {
-        const matchesFolder = ownMatchesFolder(task);
-        ownInserts.current.set(task.id, {
+        const matchesFolder = matchesTaskScope(task);
+        inserts.current.set(task.id, {
             task,
             scope: matchesFolder ? scope : null,
             reconciled: false,
@@ -482,7 +532,7 @@ export function useTaskListData({
         if (matchesFolder) dispatch({ type: "insert", scope, row: task });
     };
 
-    const { tasks, openCount } = taskListView(list, ownMatchesFolder);
+    const { tasks, openCount } = taskListView(list, matchesTaskScope);
 
     return {
         tasks,
@@ -499,24 +549,27 @@ export function useTaskListData({
                   folders,
                   [
                       ...(taskFolders.get(folderScope) ?? []),
-                      ...(tab === "mine" || tab === "all"
-                          ? [...ownInserts.current.values()].flatMap(
-                                ({ task }) =>
-                                    task.folder
-                                        ? [task.folder.id]
-                                        : privateFolders
-                                              .filter(
-                                                  (entry) =>
-                                                      entry.kind === "private",
-                                              )
-                                              .map((entry) => entry.id),
-                            )
-                          : []),
+                      ...[...inserts.current.values()]
+                          .filter(
+                              ({ task, scope: rowScope }) =>
+                                  rowScope === scope &&
+                                  (tab !== "followed" ||
+                                      task.source === "direct"),
+                          )
+                          .flatMap(({ task }) =>
+                              task.folder
+                                  ? [task.folder.id]
+                                  : privateFolders
+                                        .filter(
+                                            (entry) => entry.kind === "private",
+                                        )
+                                        .map((entry) => entry.id),
+                          ),
                   ],
                   folder === ALL ? undefined : folder,
               )
             : [],
-        selectedPrivate,
+        selectedFilingFolder,
         visibleAssignees,
         selectedAssigneeLabel,
     };

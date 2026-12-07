@@ -1,7 +1,7 @@
 ---
 title: Items are filed before anything is processed, and a processing profile is a recipe with one automatic switch per step
 date: 2026-10-19
-updated: 2026-11-21 15:50
+updated: 2026-12-06 19:10
 status: superseded
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [134, 135, 138, 139, 140, 141, 145, 156, 159]
 areas: [src/lib/pipeline, src/lib/profiles, src/components/pipeline, src/lib/tasks, src/lib/recordings/title-after-summary.ts, src/lib/folders/permissions.ts, src/db/schema.ts]
 supersedes: [2026-10-07-tasks-from-summaries, 2026-09-23-shared-organization-scope, 2026-10-18-inbound-mail]
 superseded-by: [2026-10-19-provider-defaults-and-no-fallback, 2026-10-21-tasks-accepted-automatically, 2026-10-22-owner-reviews-tasks-sharing-ungated, 2026-10-22-pipeline-steps-settle-their-jobs, 2026-11-08-ai-trim-proposal-before-learn, 2026-11-18-owner-review-before-share, 2026-11-20-one-store-per-open-item, 2026-11-21-speakerless-plaud-transcript-queues-own]
-relates: [2026-09-13-durable-job-queue, 2026-10-02-almanac-guided-transcript-correction, 2026-10-14-identity-provider-authorization, 2026-10-22-summary-reads-the-preferred-transcript]
+relates: [2026-09-13-durable-job-queue, 2026-10-02-almanac-guided-transcript-correction, 2026-10-14-identity-provider-authorization, 2026-10-22-summary-reads-the-preferred-transcript, 2026-12-06-tasks-assigned-without-a-recording]
 ---
 
 # Items are filed before anything is processed, and a processing profile is a recipe with one automatic switch per step
@@ -247,6 +247,7 @@ else") shipped as extensions; a "reopen" outcome did not.
 - [2026-10-18-inbound-mail](../2026-10-18-inbound-mail/README.md): its D9 let any member delete an Organization folder after a confirmation; deleting became curator-only here (superseded in that part).
 - [2026-10-14-identity-provider-authorization](../2026-10-14-identity-provider-authorization.md): defines `access.manage` and `org.curate`, which gate Organization providers and profiles.
 - [2026-10-22-summary-reads-the-preferred-transcript](../2026-10-22-summary-reads-the-preferred-transcript.md): made summaries and titles read the transcript a profile chooses, Plaud's included.
+- [2026-12-06-tasks-assigned-without-a-recording](../2026-12-06-tasks-assigned-without-a-recording.md): own and direct tasks filed in the folder scope are candidates too, for reviewers who can see them.
 
 ## Supporting material
 

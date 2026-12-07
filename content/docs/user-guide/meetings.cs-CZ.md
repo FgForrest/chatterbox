@@ -18,6 +18,8 @@ Tento přehled ukazuje všechny úkoly agendy podle řešitele, včetně těch, 
 
 Patička uvádí zdroj automaticky převzatých úkolů. U opakované události je to poslední nahrávka dané série před schůzkou. Jinak je to nejnovější dřívější nahrávka s úkoly ve složkách agendy. Tužkou vyberete jinou nahrávku nebo volbou **Žádný** vypnete automatický výběr. Úkoly zařazené do bloků v agendě zůstanou.
 
+Do přehledu, mezi starší úkoly i do návrhu agendy se mohou dostat vlastní a přímo přiřazené úkoly zařazené ve složkách agendy. Každý čtenář vidí jen úkoly, ke kterým má přístup. Při sdílení agendy Klepna upozorní na úkoly, které pozvaní neuvidí.
+
 - **Přidat starší úkoly…**, ikona v záhlaví sekce, přidá otevřené úkoly z dřívějších schůzek.
 - Pořadí změníte přetažením úkolu za úchyt, jeho šipkami nebo klávesami **Alt+↑** / **Alt+↓** na úkolu, který má fokus.
 - **×** vpravo nahoře u úkolu ho odebere jen z této agendy. Úkol samotný se nezmění. Odebrané úkoly jsou vypsané pod kontrolou s volbou **Obnovit**.

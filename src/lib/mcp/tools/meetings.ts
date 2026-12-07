@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { agendaMailDerivedContent } from "@/db/queries/agenda-mail-sources";
 import { AppError } from "@/lib/errors";
+import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { McpToolError } from "@/lib/mcp/errors";
 import { defineTool, type McpToolDef } from "@/lib/mcp/registry";
@@ -292,6 +293,10 @@ const list = defineTool({
             const meetings = await listMeetings(actorId(caller), {
                 ...input,
                 organizationOnly: caller.kind === "service",
+                emailHash:
+                    caller.kind === "user"
+                        ? lookupHash(caller.email)
+                        : undefined,
                 isCurator: caller.kind === "service" ? false : caller.isCurator,
             });
             touched.push(...meetings.map((meeting) => meeting.id));

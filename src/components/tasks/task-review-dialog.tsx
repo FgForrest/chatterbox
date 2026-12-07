@@ -834,9 +834,11 @@ function CandidateDetails({ match }: { match: TaskMatchView }) {
                 · {status}
             </p>
             <p className="text-xs text-muted-foreground">
-                {i18n("From {recording}", {
-                    recording: match.candidate.homeItem.title,
-                })}
+                {match.candidate.homeItem
+                    ? i18n("From {recording}", {
+                          recording: match.candidate.homeItem.title,
+                      })
+                    : i18n("Task without a recording")}
             </p>
         </div>
     );
@@ -1068,20 +1070,22 @@ function SuggestedMatchRow({
                 earlier={
                     <>
                         <CandidateDetails match={match} />
-                        <TaskEvidenceLink
-                            evidence={{
-                                itemId: match.candidate.homeItem.id,
-                                itemKind: match.candidate.homeItem.kind,
-                                audioAvailable:
-                                    match.candidate.homeItem.audioAvailable,
-                                startMs: match.candidate.evidenceStartMs,
-                                text: match.candidate.evidenceText,
-                            }}
-                            quote={match.candidate.quote}
-                            onNavigate={onNavigate}
-                            showQuote
-                            leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
-                        />
+                        {match.candidate.homeItem && (
+                            <TaskEvidenceLink
+                                evidence={{
+                                    itemId: match.candidate.homeItem.id,
+                                    itemKind: match.candidate.homeItem.kind,
+                                    audioAvailable:
+                                        match.candidate.homeItem.audioAvailable,
+                                    startMs: match.candidate.evidenceStartMs,
+                                    text: match.candidate.evidenceText,
+                                }}
+                                quote={match.candidate.quote}
+                                onNavigate={onNavigate}
+                                showQuote
+                                leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
+                            />
+                        )}
                     </>
                 }
             >
@@ -1513,6 +1517,8 @@ function UpdateRow({
 
 function UpdateTaskSource({ task }: { task: TaskUpdateView["task"] }) {
     const i18n = useExtracted();
+    if (!task.recordingTitle)
+        return task.assigneeName ?? i18n("Task without a recording");
     return task.assigneeName
         ? i18n("{name}, from {recording}", {
               name: task.assigneeName,

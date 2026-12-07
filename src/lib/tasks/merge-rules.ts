@@ -1,4 +1,4 @@
-import { and, eq, exists, isNotNull, not, or, sql } from "drizzle-orm";
+import { and, eq, exists, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { outgoingItemShareCondition } from "@/db/queries/item-shares";
 import {
@@ -14,7 +14,9 @@ import {
     assignedToViewer,
     mayMergeTaskOwners,
     type TaskViewer,
+    taskEditable,
     taskMergeOwnerChecks,
+    taskReceived,
     taskRecordingShared,
 } from "@/lib/tasks/access";
 import type { TaskStatus } from "@/lib/tasks/tasks";
@@ -26,6 +28,7 @@ export interface MergeTaskInput {
     itemId: string | null;
     ownerUserId: string;
     status: TaskStatus;
+    source: (typeof recordingTasks.$inferSelect)["source"];
     version: number;
     dueDate: string | null;
     text: string;
@@ -36,6 +39,10 @@ export interface MergeTaskInput {
     received: boolean;
 }
 
+export type TaskMergeLoss =
+    | { kind: "person"; name: string }
+    | { kind: "itemShares" | "restrictedFolders" };
+
 export interface TaskMergePreview {
     keepId: string;
     mergeId: string;
@@ -45,6 +52,10 @@ export interface TaskMergePreview {
     note: string | null;
     dueDate: string | null;
     privateToShared: boolean;
+    losses?: TaskMergeLoss[];
+    audience?:
+        | { kind: "organization" | "item" }
+        | { kind: "person"; name: string };
 }
 
 export function mergeRule(
@@ -87,36 +98,74 @@ export interface MergeTaskOptions {
     confirmProposalDisclosure?: boolean;
 }
 
-/** Prefilter open targets by the same ownership alternatives as the merge, before limiting the query. */
+/** Prefilter open targets by the same survivor and ownership rules as the merge. */
 export function mergeTargetPermission(
     viewer: TaskViewer,
     source: MergeTaskInput,
 ) {
     if (source.status === "proposed") return undefined;
-    const ownsSource = sql`${source.ownerUserId === viewer.userId}`;
-    const ownsTarget = eq(recordingTasks.userId, viewer.userId);
-    const sameOwner = eq(recordingTasks.userId, source.ownerUserId);
-    const forward = or(
-        ...taskMergeOwnerChecks(viewer, ownsSource, ownsTarget, sameOwner),
-    );
+    if (source.received) return sql`false`;
+    const sourceOwned = source.ownerUserId === viewer.userId;
+    const targetOwned = eq(recordingTasks.userId, viewer.userId);
+    const targetAssigned = assignedToViewer(viewer);
     const targetShared = taskRecordingShared(viewer, ANY_TASK_ITEM);
-    const byOwner = source.shared
-        ? or(
-              and(targetShared, forward),
-              and(
-                  not(targetShared),
-                  or(
-                      ...taskMergeOwnerChecks(
-                          viewer,
-                          ownsTarget,
-                          ownsSource,
-                          sameOwner,
-                      ),
+    const targetIsItem = isNotNull(recordingTasks.itemId);
+    const targetIsDirect = eq(recordingTasks.source, "direct");
+    const sameOwner = eq(recordingTasks.userId, source.ownerUserId);
+    const bothAssigned = source.assigned ? targetAssigned : undefined;
+    const sourceKeeps = source.shared
+        ? not(targetShared)
+        : source.source === "direct"
+          ? sql`(not (${targetShared}) and not (${targetIsDirect}))`
+          : sql`false`;
+    const sourceMayChange =
+        sourceOwned || source.assigned || (source.shared && viewer.isCurator);
+    const targetMayChange = or(
+        targetOwned,
+        targetAssigned,
+        and(targetIsItem, taskEditable(viewer, ANY_TASK_ITEM)),
+    );
+    const sourceMayDisappear = source.itemId
+        ? and(
+              or(
+                  ...taskMergeOwnerChecks(
+                      viewer,
+                      sql`${sourceOwned}`,
+                      targetOwned,
+                      sameOwner,
                   ),
+                  bothAssigned,
               ),
+              or(not(targetIsDirect), targetMayChange),
           )
-        : forward;
-    return or(byOwner, source.assigned ? assignedToViewer(viewer) : undefined);
+        : and(sql`${sourceOwned}`, targetMayChange);
+    const targetMayDisappear = or(
+        and(
+            targetIsItem,
+            sql`${source.source !== "direct" || sourceMayChange}`,
+            or(
+                ...taskMergeOwnerChecks(
+                    viewer,
+                    targetOwned,
+                    sql`${sourceOwned}`,
+                    sameOwner,
+                ),
+                bothAssigned,
+            ),
+        ),
+        and(
+            isNull(recordingTasks.itemId),
+            targetOwned,
+            sql`${sourceMayChange}`,
+        ),
+    );
+    return and(
+        not(taskReceived(viewer, ANY_TASK_ITEM)),
+        or(
+            and(sourceKeeps, targetMayDisappear),
+            and(not(sourceKeeps), sourceMayDisappear),
+        ),
+    );
 }
 
 /** Validate the pair and determine which task survives. */
@@ -143,7 +192,12 @@ export function prepareTaskMerge<T extends MergeTaskInput>(
             "The task changed meanwhile; reload it",
             409,
         );
-    if (source.shared && !target.shared) [source, target] = [target, source];
+    const rank = (task: MergeTaskInput) =>
+        task.shared ? 2 : task.source === "direct" ? 1 : 0;
+    if (source.status !== "proposed" && rank(source) > rank(target))
+        [source, target] = [target, source];
+    if (source.status === "proposed" && source.shared && !target.shared)
+        throw mergeRule("a shared proposal needs a shared task");
     if (!source.visible || !target.visible) {
         throw mergeRule("both tasks must be visible to the person merging");
     }
@@ -162,6 +216,16 @@ export function prepareTaskMerge<T extends MergeTaskInput>(
         if (source.ownerUserId !== viewer.userId) {
             throw mergeRule("only the item's owner may accept its match");
         }
+    } else if (!source.itemId) {
+        if (viewer.isOrg || source.ownerUserId !== viewer.userId)
+            throw mergeRule("only the task's author may merge it away");
+        const mayChangeSurvivor =
+            target.ownerUserId === viewer.userId ||
+            (target.itemId
+                ? (target.shared && viewer.isCurator) || target.assigned
+                : target.source === "direct" && target.assigned);
+        if (!mayChangeSurvivor)
+            throw mergeRule("you may not change the remaining task");
     } else if (
         !(source.assigned && target.assigned) &&
         !mayMergeTaskOwners(viewer, source.ownerUserId, target.ownerUserId)
@@ -180,10 +244,17 @@ export function prepareTaskMerge<T extends MergeTaskInput>(
             "only the merged task's home owner may attach it to someone else's task",
         );
     }
+    if (
+        target.source === "direct" &&
+        target.ownerUserId !== viewer.userId &&
+        !target.assigned
+    )
+        throw mergeRule(
+            "only the author or assignee may change the remaining direct task",
+        );
     if (viewer.isCurator && (source.shared || target.shared)) {
         assertOrgScopeWritable();
     }
-    const privateToShared = !proposal && !source.shared && target.shared;
     const resultText = proposal
         ? target.text
         : cleanText(`${target.text}\n${source.text}`);
@@ -193,7 +264,7 @@ export function prepareTaskMerge<T extends MergeTaskInput>(
     if (resultNote && resultNote.length > MAX_TASK_TEXT)
         throw mergeRule("the merged note exceeds 2000 characters");
 
-    const preview: TaskMergePreview = {
+    const preview: Omit<TaskMergePreview, "privateToShared" | "audience"> = {
         keepId: target.id,
         mergeId: source.id,
         keepVersion: target.version,
@@ -205,7 +276,6 @@ export function prepareTaskMerge<T extends MergeTaskInput>(
             : ([target.dueDate, source.dueDate]
                   .filter((date): date is string => date !== null)
                   .sort()[0] ?? null),
-        privateToShared,
     };
     return { source, target, proposal, preview };
 }

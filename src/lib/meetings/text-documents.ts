@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import * as Y from "yjs";
 import { db } from "@/db";
 import { bumpAgendaInTx } from "@/db/queries/agenda-events";
+import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
 import type { MeetingTx } from "@/db/queries/meetings";
 import { ANY_TASK_ITEM, taskVisible } from "@/db/queries/task-visibility";
 import {
@@ -175,12 +176,10 @@ async function withTextField<T>(
     const ref = parseAgendaTextField(field);
     const [viewer, tasksViewer] = await Promise.all([
         meetingViewer(userId),
-        ref.kind === "task"
-            ? taskViewerById(userId).then((value) => ({
-                  ...value,
-                  includeReceived: true,
-              }))
-            : null,
+        taskViewerById(userId).then((value) => ({
+            ...value,
+            includeReceived: true,
+        })),
     ]);
     return db.transaction(async (tx) => {
         const access = await requireMeetingAccess(
@@ -199,6 +198,7 @@ async function withTextField<T>(
                         eq(agendaPoints.agendaId, agenda.id),
                         eq(agendaPoints.userId, agenda.userId),
                         eq(agendaPoints.id, ref.id),
+                        agendaPointTaskSourcesVisible(tasksViewer),
                     ),
                 );
             if (!point)
@@ -226,7 +226,6 @@ async function withTextField<T>(
                 point.version,
             );
         }
-        if (!tasksViewer) invalid();
         const [link] = await tx
             .select({ note: agendaTasks.note, version: agendaTasks.version })
             .from(agendaTasks)

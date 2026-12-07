@@ -400,7 +400,7 @@ describeWithKeycloak("MCP with Keycloak", () => {
             {
                 name: "create_task",
                 arguments: { text: "Own task" },
-                error: "Service clients cannot create own tasks",
+                error: "Service clients cannot create tasks without a recording",
             },
             {
                 name: "prepare_meeting",

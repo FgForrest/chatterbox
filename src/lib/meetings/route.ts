@@ -7,6 +7,7 @@ import { gateRecordingSessionRequest } from "@/lib/recording-sessions/route-gate
 type Context = { params: Promise<Record<string, string>> };
 export interface MeetingRequest {
     userId: string;
+    email?: string;
     params: Record<string, string>;
     url: URL;
     request: Request;
@@ -18,15 +19,16 @@ export function meetingRoute(
     recorder = false,
 ) {
     return apiHandler<Context>(async (request, context) => {
-        let userId: string;
+        let user: { id: string; email?: string };
         if (recorder) {
             const gate = await gateRecordingSessionRequest(request);
             if (gate.response) return gate.response;
-            userId = gate.authn.user.id;
-        } else userId = (await requireApiSession(request)).user.id;
+            user = gate.authn.user;
+        } else user = (await requireApiSession(request)).user;
         try {
             const value = await run({
-                userId,
+                userId: user.id,
+                email: user.email,
                 params: context ? await context.params : {},
                 url: new URL(request.url),
                 request,

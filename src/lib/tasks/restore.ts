@@ -1,7 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { lockPrivateFolderTree } from "@/db/queries/private-folder-tree";
 import {
     chatterItems,
     itemProcessing,
@@ -13,7 +12,10 @@ import {
 } from "@/db/schema";
 import { encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { visibleOwnerCondition } from "@/lib/knowledge/org-people";
+import {
+    lockOrgPeopleShared,
+    visibleOwnerCondition,
+} from "@/lib/knowledge/org-people";
 import { assertOrgScopeWritable } from "@/lib/org/config";
 import {
     ANY_TASK_ITEM,
@@ -22,15 +24,15 @@ import {
     taskRecordingShared,
     taskViewerById,
 } from "@/lib/tasks/access";
-import { loadTaskFolders } from "@/lib/tasks/folders";
+import { lockTaskFolderTrees, requireTaskFolder } from "@/lib/tasks/folders";
 import { isoDateOrNull } from "@/lib/tasks/summary-items";
-import { setTaskFollowInTx } from "@/lib/tasks/tasks";
+import { findDirectAssigneeInTx, setTaskFollowInTx } from "@/lib/tasks/tasks";
 
 const archivedTask = z.object({
     id: z.string().min(1),
     status: z.enum(["proposed", "open", "done", "dropped"]),
     text: z.string().trim().min(1).max(2000),
-    source: z.enum(["personal", "manual", "riffado", "plaud"]),
+    source: z.enum(["personal", "direct", "manual", "riffado", "plaud"]),
     folderId: z.string().min(1).nullable().optional(),
     assignee: z
         .object({ personId: z.string(), name: z.string() })
@@ -56,6 +58,7 @@ const archivedTask = z.object({
     noteUpdatedByUserId: z.string().nullable().optional(),
     createdAt: z.iso.datetime(),
     acceptedAt: z.iso.datetime().nullable().default(null),
+    assignedAt: z.iso.datetime().nullable().optional(),
     statusChangedAt: z.iso.datetime().nullable().default(null),
     statusTransitions: z
         .array(
@@ -154,13 +157,17 @@ export async function restoreTaskArchive(
             403,
         );
     return db.transaction(async (tx) => {
-        await lockPrivateFolderTree(tx, viewer.userId);
-        const privateFolders = bundle.folders.length
-            ? await loadTaskFolders(viewer.userId, tx)
-            : new Map();
-        const folderMap = new Map<string, string>();
+        if (bundle.folders.length) await lockTaskFolderTrees(tx, viewer);
+        if (
+            viewer.orgUserId &&
+            bundle.personal.some(
+                (task) => task.source === "direct" && task.assignee,
+            )
+        )
+            await lockOrgPeopleShared(tx);
+        const folderMap = new Map<string, string | null>();
         for (const folder of bundle.folders) {
-            if (viewer.isOrg || !privateFolders.has(folder.restoredId))
+            if (viewer.isOrg)
                 throw new AppError(
                     ErrorCode.NOT_FOUND,
                     "Folder not found",
@@ -172,7 +179,19 @@ export async function restoreTaskArchive(
                     "Duplicate folder in archive",
                     400,
                 );
-            folderMap.set(folder.id, folder.restoredId);
+            try {
+                folderMap.set(
+                    folder.id,
+                    await requireTaskFolder(viewer, folder.restoredId, tx),
+                );
+            } catch (error) {
+                if (
+                    !(error instanceof AppError) ||
+                    ![403, 404].includes(error.statusCode)
+                )
+                    throw error;
+                folderMap.set(folder.id, null);
+            }
         }
         const itemIds = [
             ...new Set([
@@ -263,15 +282,17 @@ export async function restoreTaskArchive(
         );
         const restoredProposalItems = new Set<string>();
         let count = 0;
+        let skippedReferences = 0;
         for (const { task, itemId, owner } of rows) {
             if (
-                (task.source === "personal") !== (itemId === null) ||
+                (task.source === "personal" || task.source === "direct") !==
+                    (itemId === null) ||
                 (itemId !== null && task.folderId != null) ||
                 (itemId === null && task.status === "proposed")
             )
                 throw new AppError(
                     ErrorCode.INVALID_INPUT,
-                    "Invalid own task",
+                    "Invalid task without an item",
                     400,
                 );
             if (task.dueDate && !isoDateOrNull(task.dueDate))
@@ -301,23 +322,44 @@ export async function restoreTaskArchive(
                         400,
                     );
             }
+            let source = task.source;
+            let assigneePersonId = itemId
+                ? (task.assignee?.personId ?? null)
+                : null;
+            if (source === "direct") {
+                if (task.assignee) {
+                    const person = await findDirectAssigneeInTx(
+                        tx,
+                        viewer,
+                        task.assignee.personId,
+                    );
+                    assigneePersonId = person?.id ?? null;
+                }
+                if (!assigneePersonId) {
+                    source = "personal";
+                    skippedReferences++;
+                }
+            }
+            const folderId =
+                itemId === null && task.folderId
+                    ? (folderMap.get(task.folderId) ?? null)
+                    : null;
+            if (task.folderId && folderMap.has(task.folderId) && !folderId)
+                skippedReferences++;
             await tx.insert(recordingTasks).values({
                 id: task.id,
                 userId: owner,
                 itemId,
-                folderId:
-                    itemId === null && task.folderId
-                        ? (folderMap.get(task.folderId) ?? null)
-                        : null,
+                folderId,
                 status: task.status,
-                source: task.source,
+                source,
                 text: encryptText(task.text),
                 note: task.note ? encryptText(task.note) : null,
                 noteUpdatedAt: task.noteUpdatedAt
                     ? new Date(task.noteUpdatedAt)
                     : null,
                 noteUpdatedByUserId: task.note ? viewer.userId : null,
-                assigneePersonId: itemId ? task.assignee?.personId : null,
+                assigneePersonId,
                 assigneeHint: task.assigneeHint
                     ? encryptText(task.assigneeHint)
                     : null,
@@ -331,6 +373,10 @@ export async function restoreTaskArchive(
                 evidenceProvenance: task.evidenceProvenance,
                 createdAt: new Date(task.createdAt),
                 acceptedAt: task.acceptedAt ? new Date(task.acceptedAt) : null,
+                assignedAt:
+                    source === "direct" && task.assignedAt
+                        ? new Date(task.assignedAt)
+                        : null,
                 statusChangedAt: task.statusChangedAt
                     ? new Date(task.statusChangedAt)
                     : null,
@@ -446,7 +492,11 @@ export async function restoreTaskArchive(
         return {
             tasks: count,
             follows,
-            skipped: existing.length + bundle.follows.length - follows,
+            skipped:
+                existing.length +
+                skippedReferences +
+                bundle.follows.length -
+                follows,
         };
     });
 }

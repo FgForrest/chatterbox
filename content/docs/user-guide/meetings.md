@@ -17,6 +17,8 @@ This view lists all agenda tasks by assignee, including tasks that appear in a b
 
 The footer shows the source of the automatic task review. For a recurring event it is the last recording of the series before the meeting. Otherwise it is the newest earlier recording with tasks in the agenda's folders. Use the pencil to pick another recording or choose **No source** to turn off that automatic selection. Tasks placed in blocks stay on the agenda.
 
+Own and direct tasks filed in the agenda’s folders can appear in the task review, older-task picker and draft. Each viewer sees only the tasks they can access. When you share an agenda, Chatterbox reports how many tasks the invitees cannot see.
+
 - **Add older tasks…**, the icon in the section header, adds open tasks from earlier meetings.
 - To change the order, drag a task by its handle, use its arrows, or press **Alt+↑** / **Alt+↓** on a focused task.
 - The **×** at a task's top right removes it from this agenda only. The task itself does not change. Removed tasks are listed below the review with **Restore**.

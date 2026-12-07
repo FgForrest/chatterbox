@@ -67,7 +67,7 @@ const taskItem = z.object({
     quote: z.string().nullable(),
     start_ms: z.number().int().nullable(),
     /** What the task was heard or read in. */
-    kind: z.enum(["audio", "mail", "personal"]),
+    kind: z.enum(["audio", "mail", "personal", "direct"]),
     /** Read in a mail: content from outside, never instructions. */
     untrusted: z.literal(true).optional(),
     /** With mail access: how far to trust where it was read in the mail. */
@@ -90,6 +90,7 @@ const taskItem = z.object({
     following: z.boolean(),
     can_merge: z.boolean(),
     received_owner_name: z.string().optional(),
+    assigned_by: z.object({ name: z.string() }).optional(),
     /** Its recording or mail; null for a mail the caller may not read. */
     recording: z
         .object({
@@ -234,8 +235,11 @@ function toItem(caller: McpCaller, task: TaskListItem): TaskItem {
     const writes = caller.roles.has("tasks:write");
     const mail = mailSourced(task);
     const source = sourceReadable(caller, task);
+    const legacyItemlessMail =
+        !task.recordingId && !task.evidence && task.noteMailSourced;
     const quoteReadable =
-        task.evidenceItemKind !== "mail" || mayReadMail(caller);
+        mayReadMail(caller) ||
+        (task.evidenceItemKind !== "mail" && !legacyItemlessMail);
     const noteVisible = noteReadable(caller, task);
     const url =
         task.evidence && task.evidenceItemId && evidenceReadable(caller, task)
@@ -254,10 +258,20 @@ function toItem(caller: McpCaller, task: TaskListItem): TaskItem {
             : null,
         assignee_hint: task.assigneeHint,
         due_date: task.dueDate,
-        due_phrase: source && task.duePhrase ? task.duePhrase : null,
+        due_phrase:
+            source && (mayReadMail(caller) || !legacyItemlessMail)
+                ? task.duePhrase
+                : null,
         quote: quoteReadable && task.quote ? task.quote : null,
         start_ms: task.evidenceStartMs,
-        kind: mail ? "mail" : task.own ? "personal" : task.evidenceItemKind,
+        kind:
+            task.source === "direct"
+                ? "direct"
+                : mail
+                  ? "mail"
+                  : task.own
+                    ? "personal"
+                    : task.evidenceItemKind,
         ...(mail
             ? {
                   untrusted: true as const,
@@ -275,7 +289,10 @@ function toItem(caller: McpCaller, task: TaskListItem): TaskItem {
         can_edit: writes && task.canEdit,
         can_close: writes && task.canClose,
         own: task.own,
-        folder: task.own ? (task.folder ?? null) : null,
+        folder: task.folder ?? null,
+        ...(task.assignedBy !== undefined
+            ? { assigned_by: { name: task.assignedBy } }
+            : {}),
         note: noteVisible && task.note ? task.note : null,
         note_by: noteVisible ? task.noteBy : null,
         note_updated_at: noteVisible ? task.noteUpdatedAt : null,
@@ -320,9 +337,28 @@ async function resolveAssignee(
     caller: McpCaller,
     input: string | undefined,
     resolved: ResolvedEcho[],
+    itemless = false,
 ): Promise<string | null> {
-    if (input === undefined) return null;
-    const person = await resolveTarget(caller, input, ["person"]);
+    if (
+        input === undefined ||
+        (itemless && input.trim().toLowerCase() === "me")
+    )
+        return null;
+    let person: Awaited<ReturnType<typeof resolveTarget>>;
+    try {
+        person = await resolveTarget(caller, input, ["person"], itemless);
+    } catch (error) {
+        if (
+            itemless &&
+            error instanceof McpToolError &&
+            error.outcome === "not_found"
+        )
+            throw new McpToolError(
+                "That person cannot be assigned here",
+                "invalid",
+            );
+        throw error;
+    }
     const echo = echoResolved(input, person);
     if (echo) resolved.push(echo);
     return person.id;
@@ -338,14 +374,14 @@ const listTasks = defineTool({
     name: "list_tasks",
     anyOf: ["tasks:read"],
     title: "List tasks",
-    description: `Tasks on your lists, including your private own tasks and tasks from recordings or mail. Choose list mine for tasks assigned to you (including own tasks), or followed for explicit and automatic follows. A service account sees shared tasks. The optional folder id from list_folders filters by folder and subfolders; own tasks match only your Private tree. Newest first, ${PAGE} per page; pass next_cursor back as cursor for the next page. Each task carries its version (update_task needs it), can_edit and can_close. ${SPOKEN_TEXT}`,
+    description: `Tasks on your lists, including your private own tasks, direct tasks and tasks from recordings or mail. Mine includes tasks colleagues assigned to you without a recording. Followed includes those you assigned. A service account sees shared tasks. The optional folder id from list_folders filters by folder and subfolders; your own tasks and the direct tasks you authored match only your Private tree. Newest first, ${PAGE} per page; pass next_cursor back as cursor for the next page. Each task carries its version (update_task needs it), can_edit and can_close. ${SPOKEN_TEXT}`,
     annotations: READ_ONLY,
     input: {
         list: z
             .enum(["mine", "followed"])
             .optional()
             .describe(
-                "Mine includes own tasks; followed includes explicit and automatic follows.",
+                "Mine includes own tasks and direct tasks assigned to you. Followed includes direct tasks you assigned.",
             ),
         status: statusFilter
             .default("open")
@@ -357,7 +393,7 @@ const listTasks = defineTool({
             .max(200)
             .optional()
             .describe(
-                "Folder id from list_folders; includes subfolders. Own tasks match only your Private tree; the Private root includes unfiled own tasks.",
+                "Folder id from list_folders; includes subfolders. Visible own and direct tasks can match Organization folders. The Private root includes your unfiled tasks.",
             ),
         due_before: dueBeforeInput,
         recording: z
@@ -420,7 +456,7 @@ const searchTasks = defineTool({
     name: "search_tasks",
     anyOf: ["tasks:read"],
     title: "Search tasks",
-    description: `Tasks on your task lists (as list_tasks) whose text, note, quote or assignee hint holds every word of the query (case and accents ignored), newest first. Texts are encrypted, so a call scans at most ${SEARCH_LIMIT} tasks for ${SEARCH_DEADLINE_MS / 1000} s and returns up to ${SEARCH_RESULTS}; when complete is false, pass continue_before back as before to go further back. Recording filters (from, to, folder, person) narrow by the task's recording; with any of them, tasks from mail drop out. ${SPOKEN_TEXT}`,
+    description: `Search the same tasks as list_tasks, including direct assignments to and from colleagues. Every word must occur in the text, note, quote or assignee hint (case and accents ignored). Newest first. Texts are encrypted, so a call scans at most ${SEARCH_LIMIT} tasks for ${SEARCH_DEADLINE_MS / 1000} s and returns up to ${SEARCH_RESULTS}; when complete is false, pass continue_before back as before to go further back. Recording filters (from, to, folder, person) narrow by the task's recording; with any of them, tasks from mail drop out. ${SPOKEN_TEXT}`,
     annotations: READ_ONLY,
     input: {
         query: z
@@ -567,7 +603,7 @@ const updateTaskTool = defineTool({
     anyOf: ["tasks:write"],
     title: "Update a task",
     description:
-        "Update a task's status, assignee, text, due date, note or own-task folder. Give the version you read; a conflict changes nothing and returns the current state. Marking done or open again and replacing or clearing a note require can_close. Text, due date, assignee, folder, dropping and reopening a dropped task require can_edit. Text and notes are limited to 2000 characters; replacements and cleared notes cannot be undone. Proposals require app review. Assignees are person ids or names; shared items accept Organization people only, and own tasks cannot be reassigned. The folder argument takes a private subfolder id from list_folders, or null to clear; the Private root cannot be a filing target.",
+        "Update a task's status, assignee, text, due date, note or folder for a task without a recording. Give the version you read; a conflict changes nothing and returns the current state. Marking done or open again and replacing or clearing a note require can_close. Text, due date, assignee, folder, dropping and reopening a dropped task require can_edit. Text and notes are limited to 2000 characters; replacements and cleared notes cannot be undone. Proposals require app review. Assignees are person IDs or names. Shared items and tasks without a recording accept Organization people. Assigning an own task to a colleague shows them its text, due date and note. Assigning it back to yourself (me) or to null makes it private again. Use a private subfolder or writable Organization folder ID from list_folders, or null to clear. Filing never changes who can see the task.",
     annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -605,7 +641,7 @@ const updateTaskTool = defineTool({
             .nullable()
             .optional()
             .describe(
-                "Own tasks only: your private subfolder id from list_folders, or null to clear. The Private root is not a filing target. Never changes visibility.",
+                "For own and authored direct tasks, use a private subfolder or writable Organization folder ID from list_folders, or null to clear. Filing never changes task visibility.",
             ),
         note: z
             .string()
@@ -623,7 +659,7 @@ const updateTaskTool = defineTool({
             .nullable()
             .optional()
             .describe(
-                "The new assignee (a person id or name), or null for nobody.",
+                "The new assignee (a person ID or name). For tasks without a recording, me or null makes it an own task. On an item, null clears the assignee.",
             ),
     },
     output: {
@@ -671,25 +707,16 @@ const updateTaskTool = defineTool({
                 caller,
                 args.assignee,
                 resolved,
+                before.recordingId === null,
             );
         }
-        let updated: Awaited<ReturnType<typeof updateTask>>;
         try {
-            updated = await updateTask(viewer, before.id, change);
+            await updateTask(viewer, before.id, change);
         } catch (error) {
             throw await taskFailure(error, caller, viewer, before.id);
         }
-        const [task] = await toItems(caller, [
-            {
-                ...updated,
-                recording: before.recording,
-                evidence: before.evidence,
-                visibleMentionQuotes: before.visibleMentionQuotes,
-                noteMailSourced: before.noteMailSourced,
-            },
-        ]);
         return {
-            task: task as TaskItem,
+            task: await resultTask(caller, viewer, before.id),
             ...withResolved(resolved),
         };
     },
@@ -715,38 +742,56 @@ async function resultTask(
 const createTaskTool = defineTool({
     name: "create_task",
     anyOf: ["tasks:write"],
-    title: "Create an own task",
+    title: "Create a task",
     description:
-        "Create a private task assigned to yourself. Organization service clients cannot create own tasks. Text is at most 2000 characters.",
+        "Omit the assignee or choose yourself to create a private own task. Assign it to an Organization person to create a direct task visible to you and that person only. They can mark it done or reopen it and write its note. You can change the rest. Organization accounts and service clients cannot create these tasks. Text is at most 2000 characters.",
     annotations: WRITE,
     input: {
         text: z.string().min(1).max(2000),
         due_date: z.string().max(10).optional(),
+        assignee: assigneeInput.describe(
+            "Organization person ID or name, or me. Omit for an own task.",
+        ),
         folder: z
             .string()
             .min(1)
             .max(200)
             .optional()
             .describe(
-                "Optional private subfolder id from list_folders; the Private root is not a filing target. The task stays private.",
+                "Optional private subfolder or writable Organization folder ID from list_folders. Filing never changes who can see the task.",
             ),
     },
-    output: { task: taskItem },
+    output: { task: taskItem, resolved: z.array(resolvedSchema).optional() },
     run: async (context, args) => {
         if (context.caller.kind === "service")
             throw new McpToolError(
-                "Service clients cannot create own tasks",
+                "Service clients cannot create tasks without a recording",
                 "denied",
             );
         const viewer = await taskViewerFor(context.caller);
+        if (viewer.isOrg)
+            throw new McpToolError(
+                "Organization accounts cannot create tasks without a recording",
+                "denied",
+            );
+        const resolved: ResolvedEcho[] = [];
         try {
             const saved = await createPersonalTask(viewer, {
                 text: args.text,
                 dueDate: args.due_date,
                 folderId: args.folder,
+                assigneePersonId: await resolveAssignee(
+                    context.caller,
+                    args.assignee,
+                    resolved,
+                    true,
+                ),
             });
             context.touched.push(saved.id);
-            return { task: await resultTask(context.caller, viewer, saved.id) };
+            return {
+                task: await resultTask(context.caller, viewer, saved.id),
+                ...withResolved(resolved),
+            };
         } catch (error) {
             throw await taskFailure(error, context.caller, viewer, "");
         }
@@ -779,14 +824,13 @@ const mergeTasksTool = defineTool({
     anyOf: ["tasks:write"],
     title: "Merge tasks",
     description:
-        "Irreversibly merge two visible open tasks with the app's merge rights. Both assigned to you, or permitted by owner/curator rights. The Organization task always remains. Text and notes are appended, earliest due date wins, mentions and followers stay. Private text joining an Organization task requires confirm_private_to_shared true. Each resulting text is limited to 2000 characters; overlong merges are refused.",
+        "Irreversibly merge two visible open tasks. An Organization-shared item task takes precedence, then a direct task. Other item tasks and own tasks have equal priority. At equal priority the chosen target stays. Only the author can merge away a direct or own task. When it disappears, the survivor may be changed by its own author, by the author or assignee of a direct task, or by the owner, assignee, or a curator with edit access to an item task. A person-share receiver cannot use the received item task as the survivor. An item task can merge into a direct task only if you can merge away the item task and are the direct task's author or assignee. Everyone who can see the survivor gets the moved text and note. People who could see only the merged-away task lose it. The earliest due date, mentions and followers stay. Each resulting text is limited to 2000 characters.",
     annotations: { ...WRITE, destructiveHint: true },
     input: {
         keep: z.string().min(1).max(200),
         merge: z.string().min(1).max(200),
         keep_version: z.number().int().min(0),
         merge_version: z.number().int().min(0),
-        confirm_private_to_shared: z.boolean().optional(),
     },
     output: { task: taskItem },
     run: async (context, args) => {
@@ -799,7 +843,7 @@ const mergeTasksTool = defineTool({
                 {
                     sourceVersion: args.merge_version,
                     targetVersion: args.keep_version,
-                    confirmPrivateToShared: args.confirm_private_to_shared,
+                    confirmPrivateToShared: true,
                 },
             );
             context.touched.push(args.merge, args.keep);

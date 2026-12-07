@@ -309,6 +309,17 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             decision: "suggested",
         });
 
+        await db()
+            .insert(recordingTasks)
+            .values({
+                id: "filed-own-candidate",
+                userId: OWNER,
+                source: "personal",
+                status: "open",
+                folderId: "private-a-child",
+                text: encryptText("Review the launch brief"),
+            });
+
         const context = await loadTasksPromptContext({
             recording: {
                 id: TARGET,
@@ -326,7 +337,12 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
         const ids = [...context.refs.values()];
 
         expect(ids).toEqual(
-            expect.arrayContaining(["task-a", "task-b", "task-org"]),
+            expect.arrayContaining([
+                "task-a",
+                "task-b",
+                "task-org",
+                "filed-own-candidate",
+            ]),
         );
         expect(ids).not.toEqual(
             expect.arrayContaining([

@@ -3,13 +3,16 @@ import { db } from "@/db";
 import { restrictedMemberCondition } from "@/db/queries/restricted-folders";
 
 /** Folder ids in an owner's item scope, including descendants and excluding roots. */
-export async function queryItemScopeFolderIds(input: {
-    itemId: string;
-    view: "private" | "org";
-    ownerUserId: string;
-    orgUserId: string | null;
-}): Promise<string[]> {
-    const rows = await db.execute<{ id: string }>(sql`
+export async function queryItemScopeFolderIds(
+    input: {
+        itemId: string;
+        view: "private" | "org";
+        ownerUserId: string;
+        orgUserId: string | null;
+    },
+    executor: Pick<typeof db, "execute"> = db,
+): Promise<string[]> {
+    const rows = await executor.execute<{ id: string }>(sql`
         with recursive placed_folders as (
             select a.folder_id
             from recording_folder_assignments a

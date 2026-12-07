@@ -27,7 +27,10 @@ import {
     originalMeetingVisibility,
 } from "@/db/queries/meetings";
 import { agendaInputItemCondition } from "@/db/queries/restricted-agenda-sources";
-import { placementVisibleCondition } from "@/db/queries/restricted-folders";
+import {
+    placementVisibleCondition,
+    restrictedFolderVisibleCondition,
+} from "@/db/queries/restricted-folders";
 import {
     ANY_TASK_ITEM,
     type TaskViewer,
@@ -101,15 +104,29 @@ function visibleInputItem(
     );
 }
 
-/** Tasks that may become block lines, with the live home item joined. */
+/** Tasks that may become block lines, with the live home item left-joined. */
 export function blockTaskEligibility(viewer: TaskViewer, itemId: string) {
     return and(
         taskVisible(viewer, ANY_TASK_ITEM, true),
-        ne(recordingTasks.source, "personal"),
         inArray(recordingTasks.status, ["open", "done"]),
         isNull(chatterItems.deletedAt),
-        inArray(chatterItems.kind, ["audio", "mail"]),
-        agendaInputItemCondition(itemId),
+        or(
+            and(
+                inArray(chatterItems.kind, ["audio", "mail"]),
+                agendaInputItemCondition(itemId),
+            ),
+            and(
+                isNull(recordingTasks.itemId),
+                sql`exists (
+                select 1 from ${recordingFolderAssignments}
+                inner join ${recordingFolders} on ${recordingFolders.id} = ${recordingFolderAssignments.folderId}
+                where ${recordingFolderAssignments.itemId} = ${itemId}
+                    and ${recordingFolders.id} = ${recordingTasks.folderId}
+                    and (${recordingFolders.userId} = ${viewer.userId} or
+                         (${recordingFolders.userId} = ${viewer.orgUserId} and ${restrictedFolderVisibleCondition(viewer)}))
+            )`,
+            ),
+        ),
     );
 }
 
@@ -478,14 +495,18 @@ async function suggestionTasks(
                 total: sql<number>`count(*) over ()`.mapWith(Number),
             })
             .from(recordingTasks)
-            .innerJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+            .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
             .leftJoin(people, eq(people.id, recordingTasks.assigneePersonId))
             .where(
                 and(
                     blockTaskEligibility(viewer, agendaItemId(agenda)),
                     sql`${recordingTasks.createdAt} <= ${window.until.toISOString()}::timestamp`,
                     not(exists(removed)),
-                    or(exists(homePlacement), exists(folderMentions())),
+                    or(
+                        exists(homePlacement),
+                        exists(folderMentions()),
+                        inArray(recordingTasks.folderId, folderIds),
+                    ),
                     isRecent
                         ? recent
                         : and(eq(recordingTasks.status, "open"), not(recent)),
@@ -700,7 +721,7 @@ export async function agendaSuggestionInputs(input: {
                 assignee: decryptText(row.assignee) ?? null,
                 created: row.created.toISOString(),
                 statusSince: row.statusSince.toISOString(),
-                sourceDate: row.sourceDate.toISOString(),
+                sourceDate: row.sourceDate?.toISOString() ?? null,
             });
             const previousSourcesByRoot: NonNullable<Point["sources"]>[][] = [];
             const draft: AgendaDraftInput = {

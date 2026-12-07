@@ -174,8 +174,9 @@ export function PersonShareDialog({
     const [shares, setShares] = useState<Share[]>([]);
     const [taskDisclosure, setTaskDisclosure] = useState<{
         count: number;
-        title: string;
-        recordingItemId: string;
+        itemlessCount?: number;
+        title: string | null;
+        recordingItemId: string | null;
         canInvite: boolean;
     } | null>(null);
     const [folderAudience, setFolderAudience] = useState<FolderAudience>([]);
@@ -311,67 +312,81 @@ export function PersonShareDialog({
             )}
             {taskDisclosure && (
                 <div className="rounded border p-3 text-sm">
-                    <p>
-                        {i18n(
-                            "Invited people will not see {count, plural, one {# task} other {# tasks}} from the task-source recording “{title}”, which is not shared with them.",
-                            {
-                                count: taskDisclosure.count,
-                                title: taskDisclosure.title,
-                            },
-                        )}
-                    </p>
-                    {taskDisclosure.canInvite && (
-                        <Button
-                            disabled={busy}
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                                void act(async () => {
-                                    const response = await fetch(
-                                        `/api/meetings/${encodeURIComponent(itemId)}/recording-shares`,
-                                        {
-                                            method: "POST",
-                                            headers: {
-                                                "Content-Type":
-                                                    "application/json",
+                    {!!taskDisclosure.itemlessCount && (
+                        <p>
+                            {i18n(
+                                "Invited people will not see {count, plural, one {# task} other {# tasks}} without a recording or email.",
+                                { count: taskDisclosure.itemlessCount },
+                            )}
+                        </p>
+                    )}
+                    {taskDisclosure.title && (
+                        <p>
+                            {i18n(
+                                "Invited people will not see {count, plural, one {# task} other {# tasks}} from the task-source recording “{title}”, which is not shared with them.",
+                                {
+                                    count:
+                                        taskDisclosure.count -
+                                        (taskDisclosure.itemlessCount ?? 0),
+                                    title: taskDisclosure.title,
+                                },
+                            )}
+                        </p>
+                    )}
+                    {taskDisclosure.canInvite &&
+                        taskDisclosure.recordingItemId && (
+                            <Button
+                                disabled={busy}
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                    void act(async () => {
+                                        const response = await fetch(
+                                            `/api/meetings/${encodeURIComponent(itemId)}/recording-shares`,
+                                            {
+                                                method: "POST",
+                                                headers: {
+                                                    "Content-Type":
+                                                        "application/json",
+                                                },
+                                                body: JSON.stringify({
+                                                    recordingItemId:
+                                                        taskDisclosure.recordingItemId,
+                                                    taskSource: true,
+                                                }),
                                             },
-                                            body: JSON.stringify({
-                                                recordingItemId:
-                                                    taskDisclosure.recordingItemId,
-                                                taskSource: true,
-                                            }),
-                                        },
-                                    );
-                                    if (!response.ok)
-                                        throw new Error(
-                                            await getApiErrorMessage(
-                                                response,
-                                                i18n(
-                                                    "Could not update sharing",
+                                        );
+                                        if (!response.ok)
+                                            throw new Error(
+                                                await getApiErrorMessage(
+                                                    response,
+                                                    i18n(
+                                                        "Could not update sharing",
+                                                    ),
                                                 ),
+                                            );
+                                        const result =
+                                            (await response.json()) as {
+                                                recordingShare: {
+                                                    skipped: {
+                                                        userId: string;
+                                                        reason: string;
+                                                    }[];
+                                                };
+                                            };
+                                        setInvitationsSkipped(
+                                            result.recordingShare.skipped.some(
+                                                (person) =>
+                                                    person.reason !==
+                                                    "already_visible_or_invited",
                                             ),
                                         );
-                                    const result = (await response.json()) as {
-                                        recordingShare: {
-                                            skipped: {
-                                                userId: string;
-                                                reason: string;
-                                            }[];
-                                        };
-                                    };
-                                    setInvitationsSkipped(
-                                        result.recordingShare.skipped.some(
-                                            (person) =>
-                                                person.reason !==
-                                                "already_visible_or_invited",
-                                        ),
-                                    );
-                                })
-                            }
-                        >
-                            {i18n("Invite them to the recording too")}
-                        </Button>
-                    )}
+                                    })
+                                }
+                            >
+                                {i18n("Invite them to the recording too")}
+                            </Button>
+                        )}
                 </div>
             )}
             {invitationsSkipped && (

@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { db } from "@/db";
+import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
 import { findMeeting } from "@/db/queries/meetings";
 import {
     agendaPoints,
@@ -45,12 +46,16 @@ export interface RecordingAgendaContext {
 export async function loadRecordingAgenda(
     userId: string,
     recordingId: string,
-    options: { authoredByUserId?: string } = {},
+    options: { authoredByUserId?: string; organizationOnly?: boolean } = {},
 ): Promise<RecordingAgendaContext | null> {
     const row = await findMeeting(userId, await getOrgUserId(), recordingId);
     if (!row || row.agenda.recordingItemId !== recordingId) return null;
     const { agenda } = row;
-    const [points, links, viewer] = await Promise.all([
+    const viewer = await taskViewerById(userId);
+    const taskViewer = options.organizationOnly
+        ? { ...viewer, isOrg: true, includeReceived: false }
+        : { ...viewer, includeReceived: true };
+    const [points, links] = await Promise.all([
         db
             .select()
             .from(agendaPoints)
@@ -58,6 +63,7 @@ export async function loadRecordingAgenda(
                 and(
                     eq(agendaPoints.agendaId, agenda.id),
                     eq(agendaPoints.userId, agenda.userId),
+                    agendaPointTaskSourcesVisible(taskViewer),
                     options.authoredByUserId
                         ? eq(
                               agendaPoints.authorUserId,
@@ -80,12 +86,11 @@ export async function loadRecordingAgenda(
                       ),
                   )
                   .orderBy(asc(agendaTasks.position), asc(agendaTasks.taskId)),
-        taskViewerById(userId),
     ]);
     const visible = new Map(
         (
             await getVisibleTasks(
-                { ...viewer, includeReceived: true },
+                taskViewer,
                 links.map((link) => link.taskId),
             )
         ).map((task) => [task.id, task]),
@@ -110,11 +115,7 @@ export async function loadRecordingAgenda(
                           inArray(taskStatusTransitions.taskId, [
                               ...visible.keys(),
                           ]),
-                          taskVisible(
-                              { ...viewer, includeReceived: true },
-                              ANY_TASK_ITEM,
-                              true,
-                          ),
+                          taskVisible(taskViewer, ANY_TASK_ITEM, true),
                           gte(taskStatusTransitions.createdAt, start),
                           lte(taskStatusTransitions.createdAt, end),
                       ),

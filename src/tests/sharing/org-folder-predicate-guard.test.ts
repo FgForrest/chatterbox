@@ -4,6 +4,8 @@ import { expect, it } from "vitest";
 
 const ROOT = join(__dirname, "../..");
 const ALLOWED: Record<string, string> = {
+    "db/queries/agenda-suggestions.ts":
+        "The folder placement scopes draft task lines after checking task visibility and restricted folder membership.",
     "db/queries/folder-restriction-contacts.ts":
         "Creator contact lookup is scoped to a custom Organization folder already resolved through the caller's read authorization.",
     "db/queries/task-list.ts":
@@ -67,7 +69,9 @@ const ALLOWED: Record<string, string> = {
     "lib/tasks/mentions.ts":
         "Task-home withdrawal counts only open, released Organization placements.",
     "lib/tasks/folders.ts":
-        "Personal task filing selects the caller's own tree.",
+        "Task folder labels are limited to the caller's Private tree and readable Organization folders. Filing reuses current item placement authority.",
+    "lib/tasks/tasks.ts":
+        "Merge previews compare the audiences of two authorized tasks, including restricted folders and withheld placements.",
     "lib/meetings/service.ts":
         "Display placements and source preparation apply viewer and agenda audience predicates.",
     "lib/meetings/folders.ts":

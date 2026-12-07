@@ -44,6 +44,7 @@ export interface ArchivedTask {
     noteUpdatedByUserId?: string | null;
     version?: number;
     folderId?: string | null;
+    assignedAt?: string | null;
     assignee: { personId: string; name: string } | null;
     assigneeHint: string | null;
     dueDate: string | null;
@@ -248,6 +249,7 @@ export async function tasksForArchive(
             ticked: recordingTasks.ticked,
             createdAt: recordingTasks.createdAt,
             acceptedAt: recordingTasks.acceptedAt,
+            assignedAt: recordingTasks.assignedAt,
             statusChangedAt: recordingTasks.statusChangedAt,
         })
         .from(recordingTasks)
@@ -339,7 +341,7 @@ export async function tasksForArchive(
             noteUpdatedAt: row.noteUpdatedAt?.toISOString() ?? null,
             noteUpdatedByUserId: row.noteUpdatedByUserId,
             version: row.version,
-            ...(row.source === "personal" ? { folderId: row.folderId } : {}),
+            ...(row.recordingId === null ? { folderId: row.folderId } : {}),
             assignee:
                 row.assigneePersonId && row.assigneeName
                     ? {
@@ -365,6 +367,9 @@ export async function tasksForArchive(
                 : {}),
             ...(provenance ? { evidenceProvenance: provenance } : {}),
             source: row.source,
+            ...(row.source === "direct"
+                ? { assignedAt: row.assignedAt?.toISOString() ?? null }
+                : {}),
             createdAt: row.createdAt.toISOString(),
             acceptedAt: row.acceptedAt?.toISOString() ?? null,
             statusChangedAt: row.statusChangedAt?.toISOString() ?? null,
@@ -565,6 +570,7 @@ export async function taskMentionsForArchive(
                           containedItemIds.size > 0
                               ? and(
                                     eq(taskMentions.userId, scope.userId),
+                                    isNotNull(recordingTasks.itemId),
                                     inArray(taskMentions.itemId, [
                                         ...containedItemIds,
                                     ]),
@@ -698,7 +704,7 @@ export interface ArchivedTaskFollow {
     createdAt: string;
 }
 
-/** Own tasks belong only to their author's personal archive. */
+/** Own and direct tasks belong only to their author's personal archive. */
 export async function personalTasksForArchive(
     scope: ArchiveScope,
 ): Promise<ArchivedTask[]> {

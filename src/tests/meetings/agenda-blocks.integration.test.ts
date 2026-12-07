@@ -549,6 +549,7 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
 
     it("validates the requested keys and refuses a title with a missing unselected source", async () => {
         await source("keep");
+        await task("missing-task", "keep");
         const [suggestion] = await replace(
             block(
                 "Selected",
@@ -558,6 +559,9 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
                 taskLine("missing-task"),
             ),
         );
+        await db
+            .delete(recordingTasks)
+            .where(eq(recordingTasks.id, "missing-task"));
         const before = await detail();
         await expect(
             acceptBlockSuggestion("owner", "agenda", suggestion.id, [

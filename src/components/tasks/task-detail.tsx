@@ -22,7 +22,9 @@ export function TaskDetail({ initialTask }: { initialTask: TaskListItem }) {
     const showMergeFailure = useTaskMergeFailure();
     const { refresh, replace } = useRouter();
     const [task, setTask] = useState(initialTask);
-    const folders = useTaskFolderTree(initialTask.own);
+    const folders = useTaskFolderTree(
+        initialTask.recordingId === null && initialTask.canEdit,
+    );
     const version = useRef(initialTask.version);
     const pending = useRef(Promise.resolve());
     useEffect(() => {

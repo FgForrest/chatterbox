@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CalendarEventCandidate } from "@/lib/integrations/google/calendar-events";
+import { lookupHash } from "@/lib/knowledge/lookup-hash";
 
 const mocks = vi.hoisted(() => ({
     reason: vi.fn(),
     connection: vi.fn(),
     events: vi.fn(),
     agendas: vi.fn(),
+}));
+vi.mock("@/lib/knowledge/lookup-hash", () => ({
+    lookupHash: (email: string) => `hash:${email}`,
 }));
 vi.mock("@/lib/meetings/calendar", () => ({
     calendarUnavailableReason: mocks.reason,
@@ -115,7 +119,8 @@ describe("next recorder meeting", () => {
         mocks.events.mockResolvedValue([
             event("event", "2026-11-08T09:00:00Z", "2026-11-08T11:00:00Z"),
         ]);
-        const response = await nextRecorderMeeting("viewer", at);
+        const email = "viewer@example.com";
+        const response = await nextRecorderMeeting("viewer", at, email);
         expect(mocks.events).toHaveBeenCalledWith(
             "viewer",
             at,
@@ -132,6 +137,7 @@ describe("next recorder meeting", () => {
             calendarEventId: "event",
             includePast: true,
             includeAbsorbed: true,
+            emailHash: lookupHash(email),
         });
     });
     it("returns a neutral failure reason without leaking provider details", async () => {

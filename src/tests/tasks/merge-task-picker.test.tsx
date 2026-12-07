@@ -306,7 +306,10 @@ it("shows unfiled results as plain options and refills the ordered ids after rep
 });
 
 it.each([
-    ["confirmPrivateToShared", /Your private text and note/u],
+    [
+        "confirmPrivateToShared",
+        /remaining task will see the moved text and note/u,
+    ],
     ["confirmProposalDisclosure", /Merging may reveal/u],
 ] as const)("recovers a disclosure refusal by asking for %s", async (field, label) => {
     vi.stubGlobal(

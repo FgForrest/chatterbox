@@ -399,7 +399,7 @@ describe.skipIf(!url)("older agenda task batches (PostgreSQL)", () => {
         expect((await post({ taskIds: ["one", "two"] })).status).toBe(404);
         expect(await links()).toHaveLength(1);
     });
-    it("refuses deleted sources and personal tasks while allowing current members", async () => {
+    it("refuses deleted sources in a batch that includes a visible filed own task", async () => {
         await database.db
             .update(chatterItems)
             .set({ deletedAt: new Date() })
@@ -417,10 +417,14 @@ describe.skipIf(!url)("older agenda task batches (PostgreSQL)", () => {
         });
         expect(response.status).toBe(404);
         expect(await response.json()).toMatchObject({
-            details: { refusedTaskIds: ["two", "personal"] },
+            details: { refusedTaskIds: ["two"] },
         });
         expect(await links()).toHaveLength(1);
         expect(await version()).toBe(0);
+        expect((await post({ taskIds: ["personal"] })).status).toBe(200);
+        expect((await links()).map((link) => link.taskId)).toContain(
+            "personal",
+        );
     });
     it("still refuses an active member that is no longer eligible", async () => {
         await database.db

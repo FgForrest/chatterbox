@@ -32,6 +32,7 @@ import {
     getVisibleTask,
     listRecordingTasks,
     mergeTaskIntoTask,
+    previewTaskMerge,
 } from "@/lib/tasks/tasks";
 import {
     createMigratedTestDatabase,
@@ -506,6 +507,18 @@ describeWithDatabase("task merges", () => {
             itemId: "organization-target-item",
             userId: BOB,
             view: "org",
+        });
+
+        expect(
+            await previewTaskMerge(
+                viewer(ALICE),
+                "private-source",
+                "organization-target",
+            ),
+        ).toMatchObject({
+            keepId: "organization-target",
+            privateToShared: true,
+            audience: { kind: "organization" },
         });
 
         await expect(

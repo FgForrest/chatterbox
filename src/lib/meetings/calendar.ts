@@ -87,6 +87,7 @@ export async function meetingCalendarEvents(
             to: new Date(now.getTime() + 14 * 86400000),
             includePast: true,
             includeAbsorbed: true,
+            includeCounts: false,
         }),
         db
             .select({
@@ -184,6 +185,7 @@ export async function nextMeeting(userId: string, itemId: string) {
     if (!event) return { event: null };
     const meetings = await listMeetings(userId, {
         calendarEventId: event.id,
+        includeCounts: false,
         includePast: true,
         includeAbsorbed: true,
     });
@@ -214,6 +216,7 @@ export async function matchRecorderAgendas(
     at: Date,
     identity?: string | { room: string },
     scheduleRefresh?: (refresh: () => Promise<void>) => void,
+    emailHash?: string,
 ) {
     const room = typeof identity === "object" ? identity.room : null;
     const meetCode = typeof identity === "string" ? identity : null;
@@ -224,12 +227,14 @@ export async function matchRecorderAgendas(
         to: new Date(at.getTime() + 15 * 60000),
         includePast: true,
         excludeAbsorbed: true,
+        emailHash,
     };
     const rows = await listMeetings(userId, window);
     const viewer = await meetingViewer(userId);
     const agendas = await listMeetingRows(userId, viewer.orgUserId, {
         ...window,
         includeCalendarSnapshot: true,
+        includeCounts: false,
     });
     const byId = new Map(agendas.map((row) => [row.agenda.id, row.agenda]));
     scheduleRefresh?.(async () => {

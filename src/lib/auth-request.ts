@@ -11,7 +11,7 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import { isIdpAuthorization } from "@/lib/identity/factory";
 
 export type AuthenticatedRequest = {
-    user: { id: string };
+    user: { id: string; email?: string };
     via: "session" | "api-key";
     apiKeyId?: string;
     /** Scopes of the API key that authenticated this request. Absent for sessions. */
@@ -190,9 +190,12 @@ function getBearerToken(request: Request): string | null {
     return match?.[1]?.trim() || null;
 }
 
-async function assertUserNotSuspended(userId: string): Promise<void> {
+async function assertUserNotSuspended(userId: string, includeEmail = false) {
     const [user] = await db
-        .select({ suspendedAt: users.suspendedAt })
+        .select({
+            suspendedAt: users.suspendedAt,
+            ...(includeEmail ? { email: users.email } : {}),
+        })
         .from(users)
         .where(eq(users.id, userId))
         .limit(1);
@@ -204,6 +207,7 @@ async function assertUserNotSuspended(userId: string): Promise<void> {
             403,
         );
     }
+    return user?.email;
 }
 
 /**
@@ -233,6 +237,7 @@ async function assertHolderAccess(userId: string): Promise<void> {
 
 export async function authenticateRequest(
     request: Request,
+    { includeUserEmail = false }: { includeUserEmail?: boolean } = {},
 ): Promise<AuthenticatedRequest | null> {
     const bearerToken = getBearerToken(request);
 
@@ -253,7 +258,10 @@ export async function authenticateRequest(
             .limit(1);
 
         if (!apiKey) return null;
-        await assertUserNotSuspended(apiKey.userId);
+        const email = await assertUserNotSuspended(
+            apiKey.userId,
+            includeUserEmail,
+        );
         await assertHolderAccess(apiKey.userId);
 
         void db
@@ -270,7 +278,7 @@ export async function authenticateRequest(
             });
 
         return {
-            user: { id: apiKey.userId },
+            user: { id: apiKey.userId, ...(email ? { email } : {}) },
             via: "api-key",
             apiKeyId: apiKey.id,
             scopes: normalizeApiKeyScopes(apiKey.scopes),
@@ -290,7 +298,10 @@ export async function authenticateRequest(
     await assertUserNotSuspended(session.user.id);
 
     return {
-        user: { id: session.user.id },
+        user: {
+            id: session.user.id,
+            ...(includeUserEmail ? { email: session.user.email } : {}),
+        },
         via: "session",
     };
 }

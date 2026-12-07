@@ -80,7 +80,7 @@ export function FolderTasksPanel({
         merge,
         onAdded,
         onReconciled,
-        selectedPrivate,
+        selectedFilingFolder,
         visibleAssignees,
         selectedAssigneeLabel,
         openCount,
@@ -93,7 +93,7 @@ export function FolderTasksPanel({
         countOpen: true,
         revision,
     });
-    const canAdd = !isOrgAccount && tab !== "followed";
+    const canAdd = !isOrgAccount;
     const byId = new Map(folders.map((entry) => [entry.id, entry]));
     const placements = new Map<string, Set<string>>();
     for (const assignment of assignments) {
@@ -108,7 +108,7 @@ export function FolderTasksPanel({
     for (const task of tasks ?? []) {
         const groupFolder =
             task.retainedGroup ??
-            (task.own
+            (task.recordingId === null
                 ? ordered.find((entry) => entry.id === task.folder?.id)
                 : ordered.find(
                       (entry) =>
@@ -218,12 +218,15 @@ export function FolderTasksPanel({
                         onOpenChange={setAddOpen}
                         triggerRef={addTrigger}
                         onSavingChange={setAddSaving}
+                        tab={tab}
+                        onOpenMine={() => setTab("mine")}
+                        onOpenFollowed={() => setTab("followed")}
                         folders={folders}
                         defaultFolderId={
-                            selectedPrivate?.kind === "private" ||
-                            selectedPrivate?.receivedFolder
+                            selectedFilingFolder?.kind === "private" ||
+                            selectedFilingFolder?.receivedFolder
                                 ? null
-                                : (selectedPrivate?.id ?? null)
+                                : (selectedFilingFolder?.id ?? null)
                         }
                         onAdded={onAdded}
                         onReconciled={onReconciled}

@@ -3,6 +3,8 @@ import { db } from "@/db";
 import {
     ANY_TASK_ITEM,
     assignedToViewer,
+    authoredItemlessTask,
+    directTaskAssignee,
     personalTask,
     RECORDING_TASK_ITEM,
     type TaskItemColumns,
@@ -95,8 +97,13 @@ export function taskClosable(
         not(taskReceived(viewer, item)),
     );
     const received = and(taskReceived(viewer, item), assignedToViewer(viewer));
-    if (viewer.isCurator) return or(own, shared, received) as SQL;
-    return or(own, and(shared, assignedToViewer(viewer)), received) as SQL;
+    const direct = includePersonal ? directTaskAssignee(viewer) : undefined;
+    return or(
+        own,
+        viewer.isCurator ? shared : and(shared, assignedToViewer(viewer)),
+        received,
+        direct,
+    ) as SQL;
 }
 
 /** SQL: the viewer may change the task (`recordings` joined, or `item`). */
@@ -117,7 +124,7 @@ function ownedByViewer(
 ): SQL {
     return or(
         eq(item.userId, viewer.userId),
-        includePersonal ? personalTask(viewer) : undefined,
+        includePersonal ? authoredItemlessTask(viewer) : undefined,
     ) as SQL;
 }
 
@@ -167,7 +174,10 @@ export function taskMergeable(
     return and(
         taskVisible(viewer, item, true),
         not(taskReceived(viewer, item)),
-        or(taskEditable(viewer, item, true), assignedToViewer(viewer)),
+        or(
+            taskEditable(viewer, item, true),
+            and(ne(recordingTasks.source, "direct"), assignedToViewer(viewer)),
+        ),
     ) as SQL;
 }
 

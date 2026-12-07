@@ -226,29 +226,29 @@ export async function agendaTaskShareDisclosure(userId: string, id: string) {
     if (access.agenda.userId !== userId)
         throw new AppError(ErrorCode.NOT_FOUND, "Agenda not found", 404);
     const sourceId = access.agenda.snapshotSourceItemId;
-    if (!sourceId || !people.length) return null;
-    const [source] = await db
-        .select({
-            id: chatterItems.id,
-            title: chatterItems.title,
-            userId: chatterItems.userId,
-        })
-        .from(chatterItems)
-        .where(
-            and(
-                eq(chatterItems.id, sourceId),
-                meetingVisibility(userId, access.viewer.orgUserId),
-            ),
-        );
-    if (!source) return null;
+    if (!people.length) return null;
+    const [source] = !sourceId
+        ? []
+        : await db
+              .select({
+                  id: chatterItems.id,
+                  title: chatterItems.title,
+                  userId: chatterItems.userId,
+              })
+              .from(chatterItems)
+              .where(
+                  and(
+                      eq(chatterItems.id, sourceId),
+                      meetingVisibility(userId, access.viewer.orgUserId),
+                  ),
+              );
     const links = await db
-        .select({ taskId: agendaTasks.taskId })
+        .select({ taskId: agendaTasks.taskId, origin: agendaTasks.origin })
         .from(agendaTasks)
         .where(
             and(
                 eq(agendaTasks.agendaId, access.agenda.id),
                 eq(agendaTasks.userId, userId),
-                eq(agendaTasks.origin, "last_meeting"),
                 isNull(agendaTasks.removedAt),
             ),
         );
@@ -257,32 +257,49 @@ export async function agendaTaskShareDisclosure(userId: string, id: string) {
         { ...(await taskViewerById(userId)), includeReceived: true },
         taskIds,
     );
-    const hidden = new Set<string>();
+    const snapshotTasks = new Set(
+        links
+            .filter((link) => link.origin === "last_meeting")
+            .map((link) => link.taskId),
+    );
+    const hiddenItemless = new Set<string>();
+    const hiddenSnapshot = new Set<string>();
     for (const person of people) {
-        const [visible] = await db
-            .select({ id: chatterItems.id })
-            .from(chatterItems)
-            .where(
-                and(
-                    eq(chatterItems.id, sourceId),
-                    meetingVisibility(person.id, access.viewer.orgUserId),
-                ),
-            );
-        if (visible) continue;
+        const [visibleSource] = !sourceId
+            ? []
+            : await db
+                  .select({ id: chatterItems.id })
+                  .from(chatterItems)
+                  .where(
+                      and(
+                          eq(chatterItems.id, sourceId),
+                          meetingVisibility(person.id, access.viewer.orgUserId),
+                      ),
+                  );
         const tasks = await getVisibleTasks(
             { ...(await taskViewerById(person.id)), includeReceived: true },
             taskIds,
         );
         const visibleIds = new Set(tasks.map((task) => task.id));
-        for (const task of ownTasks)
-            if (!visibleIds.has(task.id)) hidden.add(task.id);
+        for (const task of ownTasks) {
+            if (visibleIds.has(task.id)) continue;
+            if (!task.recordingId) hiddenItemless.add(task.id);
+            else if (source && !visibleSource && snapshotTasks.has(task.id))
+                hiddenSnapshot.add(task.id);
+        }
     }
-    return hidden.size
+    const count = hiddenItemless.size + hiddenSnapshot.size;
+    return count
         ? {
-              count: hidden.size,
-              title: decryptText(source.title),
-              recordingItemId: source.id,
-              canInvite: source.userId === userId,
+              count,
+              itemlessCount: hiddenItemless.size,
+              ...(hiddenSnapshot.size
+                  ? {
+                        title: decryptText(source?.title ?? null),
+                        recordingItemId: source?.id ?? null,
+                        canInvite: source?.userId === userId,
+                    }
+                  : { title: null, recordingItemId: null, canInvite: false }),
           }
         : null;
 }

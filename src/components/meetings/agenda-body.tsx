@@ -1537,6 +1537,7 @@ function AgendaTaskRow({
             task={task}
             pending={pending}
             readOnlyCheckbox
+            hideFolderControl
             notesReadOnly={live}
             badges={
                 <>

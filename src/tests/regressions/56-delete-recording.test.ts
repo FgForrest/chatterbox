@@ -327,11 +327,13 @@ describe("Issue #56 — delete recording tombstone", () => {
 
 import { DELETE as deleteRecording } from "@/app/api/recordings/[id]/route";
 import {
+    agendaTasks,
     aiEnhancements,
     asyncJobs,
     chatterItems,
     itemShares,
     learnDismissals,
+    meetingAgendas,
     recordings as recordingsTable,
     recordingTaskRejections,
     recordingTasks,
@@ -492,6 +494,24 @@ describe("DELETE /api/recordings/[id]", () => {
                                                 kind: "audio",
                                             },
                                         ]),
+                                    }),
+                                };
+                            }
+                            // The task graph lock reads the agendas linking
+                            // its tasks; none link this recording's task.
+                            if (table === agendaTasks) {
+                                return { where: vi.fn().mockReturnValue({}) };
+                            }
+                            if (table === meetingAgendas) {
+                                const ordered = Object.assign(
+                                    Promise.resolve([]),
+                                    { for: vi.fn().mockResolvedValue([]) },
+                                );
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        orderBy: vi
+                                            .fn()
+                                            .mockReturnValue(ordered),
                                     }),
                                 };
                             }

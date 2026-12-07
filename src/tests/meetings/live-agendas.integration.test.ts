@@ -767,7 +767,7 @@ suite("live agenda concurrency and access (PostgreSQL)", () => {
     it.each([
         false,
         true,
-    ])("invalidates two owners' reviewing agendas despite a concurrent delete (%s)", async (deleteAfterSelect) => {
+    ])("invalidates two owners' reviewing agendas despite a concurrent delete (%s)", async (deleteDuringUpdate) => {
         await insertRecordings(database.db, {
             id: "shared-recording",
             userId: "owner",
@@ -834,9 +834,20 @@ suite("live agenda concurrency and access (PostgreSQL)", () => {
         ).rejects.toMatchObject({ statusCode: 404 });
         const bump = agendaEvents.bumpAgendaIfPresentInTx;
         const bumpSpy = vi.spyOn(agendaEvents, "bumpAgendaIfPresentInTx");
-        if (deleteAfterSelect)
+        let deletion: ReturnType<typeof deleteMeeting> | undefined;
+        if (deleteDuringUpdate)
             bumpSpy.mockImplementationOnce(async (tx, agenda) => {
-                await deleteMeeting("editor", "private-agenda");
+                deletion = deleteMeeting("editor", "private-agenda");
+                void deletion.catch(() => {});
+                await expect
+                    .poll(async () => {
+                        const [row] = await database.sql`select exists (
+                        select 1 from pg_stat_activity where datname = current_database()
+                            and cardinality(pg_blocking_pids(pid)) > 0
+                    ) as waiting`;
+                        return row?.waiting;
+                    })
+                    .toBe(true);
                 return bump(tx, agenda);
             });
         let messages: unknown[];
@@ -846,6 +857,7 @@ suite("live agenda concurrency and access (PostgreSQL)", () => {
                     version: 0,
                     status: "done",
                 });
+                await deletion;
             });
             expect(bumpSpy.mock.calls.map(([, agenda]) => agenda)).toEqual([
                 { id: "agenda", userId: "owner" },
@@ -855,11 +867,16 @@ suite("live agenda concurrency and access (PostgreSQL)", () => {
                 await Promise.all(
                     bumpSpy.mock.results.map((result) => result.value),
                 ),
-            ).toEqual([true, !deleteAfterSelect]);
+            ).toEqual([true, true]);
         } finally {
             bumpSpy.mockRestore();
         }
-        expect(messages).toHaveLength(2);
+        expect(messages).toHaveLength(deleteDuringUpdate ? 3 : 2);
+        if (deleteDuringUpdate)
+            expect(messages.at(-1)).toEqual({
+                agendaId: "private-agenda",
+                cursor: "2",
+            });
         expect(messages).toEqual(
             expect.arrayContaining([
                 { agendaId: "agenda", cursor: "1" },
@@ -884,14 +901,14 @@ suite("live agenda concurrency and access (PostgreSQL)", () => {
             .from(meetingAgendas)
             .orderBy(meetingAgendas.id);
         expect(agendas.map(({ id, version }) => ({ id, version }))).toEqual(
-            deleteAfterSelect
+            deleteDuringUpdate
                 ? [{ id: "agenda", version: 1 }]
                 : [
                       { id: "agenda", version: 1 },
                       { id: "private-agenda", version: 1 },
                   ],
         );
-        if (!deleteAfterSelect) {
+        if (!deleteDuringUpdate) {
             const after = await getMeeting(
                 "editor",
                 "private-agenda",

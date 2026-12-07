@@ -79,6 +79,10 @@ describe("routed proposals inbox", () => {
         expect(
             screen.getByRole("link", { name: "Show evidence in mail" }),
         ).toBeTruthy();
+        expect(fetchMock).toHaveBeenLastCalledWith(
+            "/api/tasks/proposals/routed-due",
+            expect.objectContaining({ method: "PATCH" }),
+        );
         expect(screen.getByText("Proposed by Boris")).toBeTruthy();
         expect(screen.getByText("2026-10-20 → 2026-10-29")).toBeTruthy();
     });
@@ -111,7 +115,7 @@ describe("routed proposals inbox", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
         await waitFor(() =>
             expect(fetchMock).toHaveBeenLastCalledWith(
-                "/api/recordings/mail-1/tasks/updates/notice-1",
+                "/api/tasks/proposals/notice-1",
                 expect.objectContaining({ method: "PATCH" }),
             ),
         );
