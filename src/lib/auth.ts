@@ -139,6 +139,7 @@ function createAuthInstance(includeProvider: boolean) {
             schema,
             usePlural: true,
         }),
+        rateLimit: { enabled: false },
         ...(ssoEnabled
             ? {
                   disabledPaths: [

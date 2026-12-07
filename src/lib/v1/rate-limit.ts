@@ -46,13 +46,14 @@ function rateLimitResponse(result: RateLimitResult): NextResponse {
 export async function enforceV1IpRateLimit(
     request: Request,
 ): Promise<NextResponse | null> {
-    const result = await consumeRateLimitBucket(
-        `v1:ip:${getClientIp(request)}`,
-        {
-            limit: IP_LIMIT,
-            windowMs: WINDOW_MS,
-        },
-    );
+    const clientIp = getClientIp(request);
+    // A shared "unknown" IP bucket would let one client lock out everyone.
+    if (clientIp === "unknown") return null;
+
+    const result = await consumeRateLimitBucket(`v1:ip:${clientIp}`, {
+        limit: IP_LIMIT,
+        windowMs: WINDOW_MS,
+    });
     return result.allowed ? null : rateLimitResponse(result);
 }
 

@@ -33,10 +33,7 @@ export const restoreMeetingsInput = z.object({
 });
 
 /** Restore meeting content onto authorized imported items and folders; never create users or shares. */
-export async function restoreMeetings(
-    userId: string,
-    raw: z.input<typeof restoreMeetingsInput>,
-) {
+export async function restoreMeetings(userId: string, raw: unknown) {
     const input = restoreMeetingsInput.parse(raw);
     const scope = await resolveArchiveScope(userId);
     const restored: { oldId: string; id: string; meetingItemId: string }[] = [];

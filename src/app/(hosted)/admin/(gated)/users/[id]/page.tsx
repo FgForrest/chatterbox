@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getTimeZone } from "next-intl/server";
 import { getUserDetail } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import {
     formatBytes,
     formatDate,
@@ -18,6 +19,7 @@ export default async function AdminUserDetailPage({
 }: {
     params: Promise<{ id: string }>;
 }) {
+    await requireAdminPage();
     const { id } = await params;
     const [user, timeZone] = await Promise.all([
         getUserDetail(id),

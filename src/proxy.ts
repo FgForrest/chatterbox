@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { LOGIN_RETURN_PATH_HEADER } from "@/lib/auth/return-path";
 import { env } from "@/lib/env";
-import { decideHostnameGate } from "@/lib/hosted/hostname-gate";
+import { decideHostnameGate, isAdminPath } from "@/lib/hosted/hostname-gate";
 
 function withSecurityHeaders(response: NextResponse, pathname: string) {
     if (env.APP_URL?.startsWith("https://")) {
@@ -18,6 +18,10 @@ function withSecurityHeaders(response: NextResponse, pathname: string) {
 
 function gatedResponse(request: NextRequest): NextResponse {
     const { pathname } = request.nextUrl;
+    const adminPath = isAdminPath(pathname);
+    if (adminPath && (!env.IS_HOSTED || !env.ADMIN_EMAILS.length)) {
+        return new NextResponse(null, { status: 404 });
+    }
 
     /* ── hostname gate (admin host isolation) ── */
     const requestHostname = (request.headers.get("host") ?? "")
@@ -54,7 +58,7 @@ function gatedResponse(request: NextRequest): NextResponse {
         LOGIN_RETURN_PATH_HEADER,
         `${pathname}${request.nextUrl.search}`,
     );
-    if (pathname.startsWith("/admin")) {
+    if (adminPath) {
         /* ── Admin: expose pathname to server components ── */
         headers.set("x-pathname", pathname);
     }
@@ -82,6 +86,7 @@ export const config = {
     // passed, and a raw mail may be 36 MB. Each route applies the admin-host
     // gate itself.
     matcher: [
+        "/admin/:path*",
         "/((?!api/recordings/upload$|api/mcp$|api/internal/mail/precheck$|api/internal/mail/ingest$|_next/static|_next/image|favicon\\.ico|robots\\.txt|sitemap\\.xml|.*\\.(?:png|jpg|jpeg|gif|svg|webp|ico|css|woff|woff2|ttf|otf|map)).*)",
     ],
 };

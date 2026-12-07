@@ -45,7 +45,7 @@ jobs:
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -64,10 +64,10 @@ jobs:
           fi
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -75,7 +75,7 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           # Canonical tags (applied to the merged multi-arch manifest by the
@@ -89,17 +89,20 @@ jobs:
 
       - name: Compute arch-suffixed tags
         id: arch_tags
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          ARCH: ${{ matrix.arch }}
         run: |
           {
             echo 'tags<<EOF'
             while IFS= read -r tag; do
-              [ -n "$tag" ] && echo "${tag}-${{ matrix.arch }}"
-            done <<< "${{ steps.meta.outputs.tags }}"
+              [ -n "$tag" ] && echo "${tag}-${ARCH}"
+            done <<< "$TAGS"
             echo EOF
           } >> "$GITHUB_OUTPUT"
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: ${{ matrix.platform }}
@@ -108,13 +111,11 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
-          # PostHog source-map upload. Empty on forks / other repos (no
-          # access to these secrets) -- the guarded Dockerfile step and
-          # next.config.ts's productionBrowserSourceMaps gate both no-op
-          # on empty strings, so this is safe to leave unconditional.
+          secrets: |
+            "POSTHOG_CLI_API_KEY=${{ secrets.POSTHOG_CLI_API_KEY }}"
+            "POSTHOG_CLI_PROJECT_ID=${{ secrets.POSTHOG_CLI_PROJECT_ID }}"
           build-args: |
-            POSTHOG_CLI_API_KEY=${{ secrets.POSTHOG_CLI_API_KEY }}
-            POSTHOG_CLI_PROJECT_ID=${{ secrets.POSTHOG_CLI_PROJECT_ID }}
+            POSTHOG_SOURCEMAPS=${{ secrets.POSTHOG_CLI_API_KEY != '' && secrets.POSTHOG_CLI_PROJECT_ID != '' }}
             DOCS_REPOSITORY=${{ github.repository }}
             APP_VERSION=${{ steps.version.outputs.app }}
 
@@ -147,10 +148,10 @@ jobs:
           fi
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -158,7 +159,7 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -167,15 +168,17 @@ jobs:
             type=raw,value=dev,enable=${{ steps.version.outputs.release != 'true' }}
 
       - name: Create and push multi-arch manifest
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           # Any one canonical tag works as the source reference -- they
           # all point at the same per-arch build. Use the first.
-          source_tag="$(head -n1 <<< "${{ steps.meta.outputs.tags }}")"
+          source_tag="$(head -n1 <<< "$TAGS")"
 
           dest_flags=()
           while IFS= read -r tag; do
             [ -n "$tag" ] && dest_flags+=(-t "$tag")
-          done <<< "${{ steps.meta.outputs.tags }}"
+          done <<< "$TAGS"
 
           docker buildx imagetools create "${dest_flags[@]}" \
             "${source_tag}-amd64" \

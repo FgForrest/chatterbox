@@ -67,6 +67,9 @@ async function main(): Promise<void> {
             "[mail-receiver] no MAIL_TLS_KEY_FILE/MAIL_TLS_CERT_FILE: STARTTLS is off",
         );
     }
+    const maxConcurrentIngests = Number(
+        process.env.MAIL_MAX_CONCURRENT_INGESTS || "4",
+    );
     const server = createReceiver({
         domain: required("MAIL_DOMAIN").toLowerCase(),
         hostname: required("MAIL_HOSTNAME"),
@@ -82,9 +85,11 @@ async function main(): Promise<void> {
         maxConnectionsPerIp: Number(
             process.env.MAIL_MAX_CONNECTIONS_PER_IP || "10",
         ),
-        maxConcurrentIngests: Number(
-            process.env.MAIL_MAX_CONCURRENT_INGESTS || "4",
-        ),
+        maxConcurrentIngests:
+            Number.isSafeInteger(maxConcurrentIngests) &&
+            maxConcurrentIngests > 0
+                ? maxConcurrentIngests
+                : 4,
     });
     const port = Number(process.env.MAIL_PORT || "2525");
     server.listen(port, () => {

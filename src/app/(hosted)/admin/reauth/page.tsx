@@ -43,7 +43,12 @@ export default async function AdminReauthPage({
 
     const session = await auth.api.getSession({ headers: hdrs });
     if (!session?.user) redirect("/login");
-    if (!isAdminEmail(session.user.email)) notFound();
+    if (
+        session.user.emailVerified !== true ||
+        !isAdminEmail(session.user.email)
+    ) {
+        notFound();
+    }
 
     const sp = await searchParams;
     const rawNext = Array.isArray(sp.next) ? sp.next[0] : sp.next;

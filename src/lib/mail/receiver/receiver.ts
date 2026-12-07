@@ -8,7 +8,7 @@
  *
  * Answers: other domains 550 at RCPT; after DATA 250 for every recipient
  * of the domain whatever the app decided (D7), 452 when an owner is over
- * their daily limit, 451 when the app cannot be reached or fails, 552
+ * their daily limit or the spool queue is full, 451 on processing errors, 552
  * past the size limit. Logs carry verdicts, codes and sizes, never
  * addresses or subjects.
  */
@@ -51,6 +51,8 @@ export interface ReceiverConfig {
     maxRecipients?: number;
     maxConnectionsPerIp?: number;
     maxConcurrentIngests?: number;
+    /** Extra spool slots beyond the active ingest slots. */
+    maxQueuedMessages?: number;
     /** Milliseconds a call to the app may take. */
     appTimeoutMs?: number;
     resolver?: DNSResolver;
@@ -88,15 +90,17 @@ class Semaphore {
     constructor(private readonly limit: number) {}
 
     async run<T>(task: () => Promise<T>): Promise<T> {
-        if (this.active >= this.limit) {
+        if (this.active < this.limit) {
+            this.active++;
+        } else {
             await new Promise<void>((resolve) => this.waiting.push(resolve));
         }
-        this.active++;
         try {
             return await task();
         } finally {
-            this.active--;
-            this.waiting.shift()?.();
+            const next = this.waiting.shift();
+            if (next) next();
+            else this.active--;
         }
     }
 }
@@ -110,7 +114,11 @@ function messageTag(raw: Buffer): string {
 export function createReceiver(config: ReceiverConfig): SMTPServer {
     const maxRecipients = config.maxRecipients ?? 100;
     const perIp = config.maxConnectionsPerIp ?? 10;
-    const ingests = new Semaphore(config.maxConcurrentIngests ?? 4);
+    const maxConcurrentIngests = config.maxConcurrentIngests ?? 4;
+    const ingests = new Semaphore(maxConcurrentIngests);
+    const maxSpooled = maxConcurrentIngests + (config.maxQueuedMessages ?? 2);
+    let spooled = 0;
+    const dataTransfers = new WeakMap<SMTPServerSession, AbortController>();
     const appTimeoutMs = config.appTimeoutMs ?? 60_000;
     const connections = new Map<string, number>();
     const counted = new WeakSet<SMTPServerSession>();
@@ -218,6 +226,7 @@ export function createReceiver(config: ReceiverConfig): SMTPServer {
             return callback();
         },
         onClose(session) {
+            dataTransfers.get(session)?.abort();
             if (!counted.delete(session)) return;
             const address = session.remoteAddress;
             const open = (connections.get(address) ?? 1) - 1;
@@ -239,10 +248,29 @@ export function createReceiver(config: ReceiverConfig): SMTPServer {
             return callback();
         },
         onData(stream: SMTPServerDataStream, session, callback) {
-            void (async () => {
-                const dir = await mkdtemp(join(config.spoolDir, "msg-"));
-                const file = join(dir, "message.eml");
+            if (spooled >= maxSpooled) {
+                stream.once("end", () => {
+                    if (stream.sizeExceeded) {
+                        return callback(
+                            smtpError(552, "5.3.4 Message too big"),
+                        );
+                    }
+                    log({ event: "data", verdict: "queue_full", code: 452 });
+                    return callback(
+                        smtpError(452, "4.3.1 Receiver busy, try later"),
+                    );
+                });
+                stream.resume();
+                return;
+            }
+            spooled++;
+            const transfer = new AbortController();
+            dataTransfers.set(session, transfer);
+            const receive = async (): Promise<Error | undefined> => {
+                let dir: string | undefined;
                 try {
+                    dir = await mkdtemp(join(config.spoolDir, "msg-"));
+                    const file = join(dir, "message.eml");
                     let size = 0;
                     let tooBig = false;
                     // Past the limit the rest is read and dropped: the
@@ -260,6 +288,7 @@ export function createReceiver(config: ReceiverConfig): SMTPServer {
                             }
                         },
                         createWriteStream(file),
+                        { signal: transfer.signal },
                     );
                     if (tooBig || stream.sizeExceeded) {
                         log({
@@ -268,44 +297,55 @@ export function createReceiver(config: ReceiverConfig): SMTPServer {
                             code: 552,
                             size,
                         });
-                        return callback(
-                            smtpError(552, "5.3.4 Message too big"),
-                        );
+                        return smtpError(552, "5.3.4 Message too big");
                     }
-                    const raw = await readFile(file);
-                    const outcome = await ingests.run(() =>
-                        deliver(raw, session),
-                    );
-                    log({
-                        event: "data",
-                        verdict: outcome.verdict,
-                        code: outcome.code,
-                        size: raw.length,
-                        recipients: session.envelope.rcptTo.length,
-                        tag: messageTag(raw),
-                        dkim: outcome.dkim,
-                    });
-                    if (outcome.code === 452) {
-                        return callback(
-                            smtpError(
+                    return await ingests.run(async () => {
+                        transfer.signal.throwIfAborted();
+                        const raw = await readFile(file);
+                        const outcome = await deliver(raw, session);
+                        log({
+                            event: "data",
+                            verdict: outcome.verdict,
+                            code: outcome.code,
+                            size: raw.length,
+                            recipients: session.envelope.rcptTo.length,
+                            tag: messageTag(raw),
+                            dkim: outcome.dkim,
+                        });
+                        if (outcome.code === 452) {
+                            return smtpError(
                                 452,
                                 "4.2.2 Mailbox over quota, try later",
-                            ),
-                        );
-                    }
-                    return callback();
+                            );
+                        }
+                    });
                 } catch (error) {
+                    if (transfer.signal.aborted) return;
+                    stream.resume();
                     log({
                         event: "data",
                         verdict: "app_error",
                         code: 451,
                         error: error instanceof Error ? error.message : "error",
                     });
-                    return callback(smtpError(451, "4.3.0 Try again later"));
+                    return smtpError(451, "4.3.0 Try again later");
                 } finally {
-                    await rm(dir, { recursive: true, force: true });
+                    if (dir) {
+                        await rm(dir, { recursive: true, force: true }).catch(
+                            () =>
+                                log({
+                                    event: "data",
+                                    verdict: "spool_cleanup_failed",
+                                }),
+                        );
+                    }
+                    dataTransfers.delete(session);
+                    spooled--;
                 }
-            })();
+            };
+            void receive().then((error) => {
+                if (!transfer.signal.aborted) callback(error);
+            });
         },
     };
     if (config.trustedProxies?.length) options.useProxy = config.trustedProxies;

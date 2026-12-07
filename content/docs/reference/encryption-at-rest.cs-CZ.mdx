@@ -36,10 +36,16 @@ Předchozí šifrování (beze změny):
 
 Mimo rozsah této vrstvy:
 
-- **Zvukové soubory v úložišti** (lokální FS / S3). Šifrování na úrovni objektu je
-  samostatná, náročnější změna. Pro S3 doporučujeme v současnosti šifrování na straně serveru
-  na úrovni kontejneru; k šifrování na úrovni jednotlivých objektů v aplikaci se lze
-  případně vrátit později.
+- **Čitelné názvy.** `recordings.storage_path` a `recordings.storage_filename` mohou
+  obsahovat názvy odvozené od názvů nahrávek. Názvy adresářů ve složkových exportech
+  vycházejí z názvů složek, názvů nahrávek a předmětů e-mailů. Databáze je ukládá bez
+  šifrování do `folder_export_directories.directory_name` a `.logical_path`,
+  `folder_export_placements.directory_name` a `.logical_path` a do polí `logical_path`
+  v tabulkách `folder_export_materializations`, `filesystem_export_nodes` a `drive_export_nodes`.
+- **Zvukové soubory, přepisy a shrnutí v úložišti a složkové exporty.** Klepna je
+  zapisuje bez aplikačního šifrování. Kdo může číst z úložiště nebo z cíle exportu,
+  může číst zde uložené názvy i soubory včetně exportované pošty. Původní e-mailové
+  zprávy jsou v primárním úložišti zašifrované a jejich klíče vycházejí z identifikátorů.
 - **Vyhledávání.** Fulltextové vyhledávání v přepisech zatím není implementováno,
   takže šifrováním `text` nedochází ke zhoršení funkce. Pokud bude vyhledávání
   doplněno později, bude potřeba HMAC index ztokenizovaných dat — nikoliv tato úprava.
@@ -51,8 +57,9 @@ Mimo rozsah této vrstvy:
 - Odcizené zálohy nebo snímky databáze
 - Přístup k replikám pro čtení bez přístupu k aplikačnímu serveru
 - SQL-injection, která pouze čte, ale nespouští kód aplikace
-- Operátoři s přístupem pouze k databázi (např. přes administrační konzoli)
-  nemohou číst obsah, aniž by měli také klíč aplikačního serveru
+- Operátoři s přístupem pouze k databázi potřebují ke čtení šifrovaných polí klíč
+  aplikačního serveru. Z výše uvedených čitelných názvů mohou odvodit názvy složek,
+  názvy nahrávek a předměty e-mailů.
 
 <span id="what-this-does-not-protect-against" />
 

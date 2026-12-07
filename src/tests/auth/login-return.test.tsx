@@ -7,6 +7,7 @@ import {
     screen,
     waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginForm } from "@/components/auth/login-form";
 import { SsoLogin } from "@/components/auth/sso-login";
@@ -132,5 +133,49 @@ describe("login return destination", () => {
         );
         get.mockRestore();
         set.mockRestore();
+    });
+});
+
+describe("password sign-in errors", () => {
+    function submit() {
+        render(<LoginForm />);
+        fireEvent.change(screen.getByLabelText("Email"), {
+            target: { value: "jitka@example.com" },
+        });
+        fireEvent.change(screen.getByLabelText("Password"), {
+            target: { value: "test-password" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    }
+
+    it("tells the user the account is temporarily locked", async () => {
+        email.mockResolvedValueOnce({
+            data: null,
+            error: {
+                status: 429,
+                code: "SIGN_IN_TEMPORARILY_LOCKED",
+                message: "server text",
+            },
+        });
+        submit();
+        await waitFor(() =>
+            expect(toast.error).toHaveBeenCalledWith(
+                "Your account is temporarily locked due to too many login attempts. Try again later.",
+            ),
+        );
+        expect(push).not.toHaveBeenCalled();
+    });
+
+    it("keeps the server message for other errors", async () => {
+        email.mockResolvedValueOnce({
+            data: null,
+            error: { status: 401, message: "Invalid email or password" },
+        });
+        submit();
+        await waitFor(() =>
+            expect(toast.error).toHaveBeenCalledWith(
+                "Invalid email or password",
+            ),
+        );
     });
 });

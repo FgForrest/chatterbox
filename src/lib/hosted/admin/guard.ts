@@ -1,5 +1,6 @@
 import { cookies, headers as nextHeaders } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { cache } from "react";
 import { db } from "@/db";
 import { adminAuditLog } from "@/db/schema";
 import { auth } from "@/lib/auth";
@@ -27,28 +28,20 @@ export type AdminGuardOk = {
     elevatedIssuedAt: number;
 };
 
-export type AdminGuardReauth = {
-    mode: "reauth";
-    user: { id: string; email: string };
-    returnTo: string;
-};
-
-export type AdminGuardResult = AdminGuardOk | AdminGuardReauth;
-
 interface AssertOptions {
     mutation?: boolean;
     route: string;
     method: string;
-    returnTo?: string;
 }
 
 async function evaluateAdminGate(
     opts: AssertOptions,
-): Promise<AdminGuardResult | null> {
+    requestHeaders?: Headers,
+): Promise<AdminGuardOk | { mode: "reauth" } | null> {
     if (!env.IS_HOSTED) return null;
     if (env.ADMIN_EMAILS.length === 0) return null;
 
-    const hdrs = await nextHeaders();
+    const hdrs = requestHeaders ?? (await nextHeaders());
 
     if (env.ADMIN_IP_ALLOWLIST.length > 0) {
         const ip = clientIpFromHeaders(hdrs);
@@ -56,7 +49,7 @@ async function evaluateAdminGate(
     }
 
     const session = await auth.api.getSession({ headers: hdrs });
-    if (!session?.user) return null;
+    if (session?.user?.emailVerified !== true) return null;
 
     const email = session.user.email?.trim().toLowerCase();
     if (!email || !env.ADMIN_EMAILS.includes(email)) return null;
@@ -68,23 +61,10 @@ async function evaluateAdminGate(
     if (
         !payload ||
         payload.userId !== session.user.id ||
-        payload.sessionId !== session.session.id
+        payload.sessionId !== session.session.id ||
+        !isWithinReauthTtl(payload)
     ) {
-        if (opts.mutation) return null;
-        return {
-            mode: "reauth",
-            user: { id: session.user.id, email },
-            returnTo: opts.returnTo ?? "/admin",
-        };
-    }
-
-    if (!isWithinReauthTtl(payload)) {
-        if (opts.mutation) return null;
-        return {
-            mode: "reauth",
-            user: { id: session.user.id, email },
-            returnTo: opts.returnTo ?? "/admin",
-        };
+        return opts.mutation ? null : { mode: "reauth" };
     }
 
     if (opts.mutation && !isWithinMutationTtl(payload)) return null;
@@ -109,14 +89,30 @@ async function evaluateAdminGate(
     };
 }
 
-/** Server-component admin gate. Hard failures 404; soft failures return `'reauth'`. */
-export async function requireAdminPage(
-    opts: Omit<AssertOptions, "mutation">,
-): Promise<AdminGuardResult> {
-    const res = await evaluateAdminGate({ ...opts, mutation: false });
-    if (!res) notFound();
-    return res;
+function sanitizeAdminPath(pathname: string | null): string {
+    if (
+        pathname === "/admin" ||
+        (pathname?.startsWith("/admin/") && !pathname.includes(".."))
+    ) {
+        return pathname;
+    }
+    return "/admin";
 }
+
+/** Require admin elevation before server rendering, with one audit row per request. */
+export const requireAdminPage = cache(async (): Promise<AdminGuardOk> => {
+    const hdrs = await nextHeaders();
+    const pathname = sanitizeAdminPath(hdrs.get("x-pathname"));
+    const res = await evaluateAdminGate(
+        { route: pathname, method: "GET" },
+        hdrs,
+    );
+    if (!res) notFound();
+    if (res.mode === "reauth") {
+        redirect(`/admin/reauth?next=${encodeURIComponent(pathname)}`);
+    }
+    return res;
+});
 
 export async function requireAdminApi(
     opts: Omit<AssertOptions, "mutation">,
@@ -138,7 +134,7 @@ export async function requireAdminMutation(
     return res;
 }
 
-/** Nav-render predicate; does NOT verify the elevated cookie. Never use to authorise. */
+/** Match the configured admin email allowlist. Callers verify the session separately. */
 export function isAdminEmail(email: string | null | undefined): boolean {
     if (!env.IS_HOSTED) return false;
     if (env.ADMIN_EMAILS.length === 0) return false;

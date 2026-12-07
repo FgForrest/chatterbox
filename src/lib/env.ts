@@ -79,6 +79,14 @@ const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 const MIN_CONNECTOR_KEY_LENGTH = 32;
 
+/** Public template and build values rejected as Better Auth signing secrets. */
+export const BETTER_AUTH_SECRET_PLACEHOLDERS: readonly string[] = [
+    "your-secret-key-here-generate-with-openssl-rand-hex-32",
+    "<generated-secret>",
+    "your-secret-here",
+    "dummy-secret-for-build-only-not-used-in-production",
+];
+
 /** An optional Keycloak object id (UUID). */
 function keycloakGroupId(name: string) {
     return z
@@ -1773,7 +1781,8 @@ export function readEnvInput(): Record<EnvInputKey, string | undefined> {
     };
 }
 
-function validateEnv(): Env {
+/** Validates the server environment for the current Next.js phase. */
+export function validateEnv(): Env {
     if (typeof window !== "undefined") {
         throw new Error(
             "Environment variables cannot be accessed on the client side. " +
@@ -1797,6 +1806,18 @@ function validateEnv(): Env {
             if (!parsed.BETTER_AUTH_SECRET) {
                 throw new Error(
                     "BETTER_AUTH_SECRET must be set in non-build runtime (dev/prod server)",
+                );
+            }
+            if (
+                BETTER_AUTH_SECRET_PLACEHOLDERS.includes(
+                    parsed.BETTER_AUTH_SECRET,
+                )
+            ) {
+                throw new Error(
+                    "BETTER_AUTH_SECRET is a placeholder. Generate a new value with `openssl rand -hex 32` and restart the app.\n" +
+                        "Rotation signs users out, interrupts in-progress SSO and invalidates admin elevation cookies and outstanding email verification, email change and unsubscribe links.\n" +
+                        "If API_TOKEN_HASH_SECRET was unset, this also invalidates API keys, recorder keys, stored lookup hashes and Learn tokens and fingerprints, and resets rate-limit buckets.\n" +
+                        "To preserve the hashes and other HMAC values, pass the old secret as API_TOKEN_HASH_SECRET.",
                 );
             }
             if (parsed.BETTER_AUTH_SECRET.length < 32) {

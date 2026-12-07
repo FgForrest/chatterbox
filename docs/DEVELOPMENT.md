@@ -316,12 +316,14 @@ pnpm dev
 
 ## Environment Variables
 
-See `.env.example` for all variables. Required for development:
+See `.env.example` for all variables. For development, run
+`openssl rand -hex 32` separately for each secret and paste the two values
+into `.env.local` with these settings. The auth placeholder blocks startup.
 
 ```env
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/riffado
-BETTER_AUTH_SECRET=your-secret-here
-ENCRYPTION_KEY=your-64-char-hex-key-here
+BETTER_AUTH_SECRET=
+ENCRYPTION_KEY=
 APP_URL=http://localhost:3000
 ```
 

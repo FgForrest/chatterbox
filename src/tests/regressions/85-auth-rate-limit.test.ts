@@ -1,9 +1,8 @@
 /**
  * Regression coverage for issue #85: better-auth's email/password endpoints
  * were entirely un-throttled. `enforceAuthRateLimit` wraps the
- * `/api/auth/[...all]` POST handler and enforces per-IP (and, for the
- * SMTP-triggering `/request-password-reset` path, per-email) limits using the
- * project's DB-backed bucket store.
+ * `/api/auth/[...all]` POST handler and enforces per-IP and per-email limits
+ * using the project's DB-backed bucket store.
  *
  * Pinned behaviours:
  *   1. Unknown auth paths pass through untouched (return null).
@@ -116,6 +115,10 @@ describe("enforceAuthRateLimit", () => {
         );
         expect(result).not.toBeNull();
         expect(result?.status).toBe(429);
+        expect(consumeRateLimitBucket).toHaveBeenCalledExactlyOnceWith(
+            "auth:ip:/sign-in/email:198.51.100.1",
+            { limit: 10, windowMs: 60_000 },
+        );
         const retryAfter = result?.headers.get("Retry-After");
         expect(retryAfter).toBeTruthy();
         expect(Number(retryAfter)).toBeGreaterThan(0);
@@ -130,7 +133,8 @@ describe("enforceAuthRateLimit", () => {
     it("skips the per-IP bucket when the client IP is unknown (no cross-user lockout)", async () => {
         // Proxy-header trust off: every client resolves to "unknown". A shared
         // low-limit IP bucket would let one actor lock everyone out, so the IP
-        // dimension fails open. request-password-reset still gets its per-email cap.
+        // dimension fails open. Sign-in keeps its per-address cap and
+        // request-password-reset its per-email cap.
         clientIp.value = "unknown";
         (consumeRateLimitBucket as Mock).mockResolvedValue(allowed());
 
@@ -138,15 +142,18 @@ describe("enforceAuthRateLimit", () => {
             authRequest("/sign-in/email", { email: "a@b.com", password: "x" }),
         );
         expect(signIn).toBeNull();
-        expect(consumeRateLimitBucket).not.toHaveBeenCalled();
+        expect(consumeRateLimitBucket).toHaveBeenCalledExactlyOnceWith(
+            "auth:account:/sign-in/email:a@b.com:unknown",
+            { limit: 20, windowMs: 900_000 },
+        );
 
         const forget = await enforceAuthRateLimit(
             authRequest("/request-password-reset", { email: "a@b.com" }),
         );
         expect(forget).toBeNull();
         // only the email bucket runs, never an `auth:ip:...:unknown` bucket
-        expect(consumeRateLimitBucket).toHaveBeenCalledTimes(1);
-        expect(consumeRateLimitBucket).toHaveBeenCalledWith(
+        expect(consumeRateLimitBucket).toHaveBeenCalledTimes(2);
+        expect(consumeRateLimitBucket).toHaveBeenLastCalledWith(
             "auth:email:/request-password-reset:a@b.com",
             expect.objectContaining({ limit: 3 }),
         );

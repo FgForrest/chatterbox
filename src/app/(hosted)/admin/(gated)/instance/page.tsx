@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { env } from "@/lib/env";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminInstancePage() {
+    await requireAdminPage();
     // Encryption-key fingerprint: HMAC of a known string would be ideal, but
     // a simple SHA-256 prefix of the raw key is enough as an identity marker
     // (we never display the key itself). 8 hex chars = 32 bits of identity --

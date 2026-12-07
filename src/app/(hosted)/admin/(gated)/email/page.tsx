@@ -7,6 +7,7 @@ import {
     suppressionCountsByReason,
 } from "@/db/queries/admin-email";
 import type { CampaignKind } from "@/db/queries/email-campaigns";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { isSmtpConfigured } from "@/lib/smtp";
 import { formatDate, formatNumber } from "../_components/metrics";
 
@@ -22,6 +23,7 @@ const KIND_LABEL: Record<CampaignKind, string> = {
 };
 
 export default async function AdminEmailPage() {
+    await requireAdminPage();
     const [
         campaigns,
         campaignTotal,

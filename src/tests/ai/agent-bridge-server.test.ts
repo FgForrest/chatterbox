@@ -70,6 +70,23 @@ process.stdin.on("end", () => {
             status: 403,
             error: { message: "account access was denied" },
         }));
+    } else if (prompt.includes("ENVIRONMENT_CASE")) {
+        const env = process.env;
+        const isolated = env.BRIDGE_TOKEN === undefined &&
+            env.BRIDGE_LEARN_MCP_URL === undefined &&
+            env.DATABASE_URL === undefined &&
+            env.RIFFADO_MCP_TOKEN === undefined &&
+            env.HOME === "/example/bridge-home" &&
+            env.CODEX_HOME === "/example/bridge-home/.codex" &&
+            env.CLAUDE_CONFIG_DIR === "/example/bridge-home/.claude" &&
+            env.CLAUDE_CODE_OAUTH_TOKEN === "example-oauth" &&
+            env.ANTHROPIC_API_KEY === "example-anthropic-key" &&
+            env.OPENAI_API_KEY === "example-openai-key";
+        console.error("ERROR: " + JSON.stringify({
+            type: "error",
+            status: 403,
+            error: { message: isolated ? "isolated environment" : "wrong environment" },
+        }));
     } else {
         console.log(JSON.stringify({
             type: "error",
@@ -99,7 +116,16 @@ process.stdin.on("end", () => {
                 BRIDGE_TOKEN: TOKEN,
                 BRIDGE_LEARN_MCP_URL: "http://app.test/api/mcp/learn",
                 BRIDGE_WORKDIR: directory,
+                CLAUDE_BIN: fakeCodex,
                 CODEX_BIN: fakeCodex,
+                HOME: "/example/bridge-home",
+                CODEX_HOME: "/example/bridge-home/.codex",
+                CLAUDE_CONFIG_DIR: "/example/bridge-home/.claude",
+                CLAUDE_CODE_OAUTH_TOKEN: "example-oauth",
+                ANTHROPIC_API_KEY: "example-anthropic-key",
+                OPENAI_API_KEY: "example-openai-key",
+                DATABASE_URL: "postgres://example.com/db",
+                RIFFADO_MCP_TOKEN: "example-stale-run-token",
                 PORT: String(port),
             },
             stdio: ["pipe", "pipe", "pipe"],
@@ -191,5 +217,27 @@ process.stdin.on("end", () => {
 
         expect(response.status).toBe(403);
         expect(body.error.message).toContain("account access was denied");
+    });
+
+    it.each([
+        "claude-sonnet-5",
+        "gpt-6.1-sol",
+    ])("passes CLI configuration and omits bridge-only credentials for %s", async (model) => {
+        const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${TOKEN}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                model,
+                messages: [{ role: "user", content: "ENVIRONMENT_CASE" }],
+            }),
+        });
+
+        expect(response.status).toBe(403);
+        expect((await response.json()).error.message).toContain(
+            "isolated environment",
+        );
     });
 });

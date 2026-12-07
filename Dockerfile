@@ -27,19 +27,6 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
-# PostHog source-map upload credentials. Empty by default -- only the
-# canonical riffado/riffado GitHub Actions build passes these (from repo
-# secrets, see .github/workflows/docker.yml). A self-hosted `docker build .`
-# or a fork's build gets empty strings here, which short-circuits the guarded
-# step below entirely: no `productionBrowserSourceMaps` in next.config.ts, no
-# posthog-cli install, no network call, no Riffado credentials required.
-ARG POSTHOG_CLI_API_KEY
-ARG POSTHOG_CLI_PROJECT_ID
-ARG POSTHOG_CLI_HOST=https://eu.posthog.com
-ENV POSTHOG_CLI_API_KEY=$POSTHOG_CLI_API_KEY
-ENV POSTHOG_CLI_PROJECT_ID=$POSTHOG_CLI_PROJECT_ID
-ENV POSTHOG_CLI_HOST=$POSTHOG_CLI_HOST
-
 # The GitHub repository the docs' "Edit on GitHub" links point at, read
 # when the docs are prerendered. The image workflow passes its own
 # repository; a plain `docker build .` keeps the upstream one.
@@ -65,29 +52,43 @@ RUN apt-get update \
 # Compile MDX docs into `src/.source/` before `next build` -- this is what
 # the postinstall hook would have done on a non-Docker install.
 RUN bunx fumadocs-mdx source.config.ts src/.source
-RUN bun run build
 
-# Source map upload -- only runs when POSTHOG_CLI_API_KEY was passed as a
-# build arg. `next build` only emitted `.js.map` files in the first place if
-# `productionBrowserSourceMaps` was true (next.config.ts gates that on the
-# same var), so this is a true no-op, not just a skipped upload, when unset.
-# Injects release/chunk metadata into the built assets and uploads them to
-# PostHog. Deliberately non-fatal (`||`) -- a CLI download hiccup or a
-# PostHog outage must never block shipping a release. The trailing `find`
-# runs unconditionally and deletes any `.js.map` regardless of how far the
-# step got (inject-only, upload failure, or full success with
-# `--delete-after` already having run), since that cleanup -- not the
-# upload -- is what guarantees raw source maps never reach the `runner`
-# stage's COPY below.
-RUN if [ -n "$POSTHOG_CLI_API_KEY" ]; then \
-        ( \
-            curl --proto '=https' --tlsv1.2 -LsSf https://download.posthog.com/cli | sh && \
-            export PATH="$HOME/.local/bin:/usr/local/bin:$PATH" && \
-            posthog-cli sourcemap inject --directory .next && \
-            posthog-cli sourcemap upload --directory .next --release-name riffado --delete-after \
-        ) || echo "[docker-build] posthog-cli source-map step failed; continuing without it"; \
-        find .next -name '*.js.map' -delete; \
-    fi
+ARG TARGETARCH
+ARG POSTHOG_CLI_HOST=https://eu.posthog.com
+# BuildKit omits secret values from cache keys, so source-map builds need a distinct cache key.
+ARG POSTHOG_SOURCEMAPS=false
+# Delete emitted source map files before BuildKit commits the layer.
+RUN --mount=type=secret,id=POSTHOG_CLI_API_KEY \
+    --mount=type=secret,id=POSTHOG_CLI_PROJECT_ID \
+    set -e; \
+    if [ "$POSTHOG_SOURCEMAPS" != true ] || \
+       [ ! -s /run/secrets/POSTHOG_CLI_API_KEY ] || [ ! -s /run/secrets/POSTHOG_CLI_PROJECT_ID ]; then \
+        exec bun run build; \
+    fi; \
+    POSTHOG_CLI_API_KEY=enabled bun run build; \
+    upload_sourcemaps() ( \
+        case "$TARGETARCH" in \
+            amd64) arch=x86_64; checksum=29f2d4409f08205bab7d52f9cc919e964ea2c867ec568b3acdd9ee3eb4149c3d ;; \
+            arm64) arch=aarch64; checksum=eb3d4135fdeac40d7fe8f5706830216d1220d3d20a600f0afa6a0621b6b437a8 ;; \
+            *) echo "[docker-build] unsupported posthog-cli architecture: $TARGETARCH"; exit 1 ;; \
+        esac; \
+        dir="$(mktemp -d)" || exit 1; \
+        trap 'rm -rf "$dir"' EXIT; \
+        asset="posthog-cli-${arch}-unknown-linux-gnu"; \
+        version=0.18.10; \
+        curl --proto '=https' --tlsv1.2 -LsSf \
+            "https://github.com/PostHog/posthog/releases/download/posthog-cli/v${version}/${asset}.tar.gz" \
+            -o "$dir/$asset.tar.gz" || exit 1; \
+        printf '%s  %s\n' "$checksum" "$dir/$asset.tar.gz" | sha256sum --check || exit 1; \
+        tar -xzf "$dir/$asset.tar.gz" -C "$dir" "$asset/posthog-cli" || exit 1; \
+        POSTHOG_CLI_API_KEY="$(cat /run/secrets/POSTHOG_CLI_API_KEY)" || exit 1; \
+        POSTHOG_CLI_PROJECT_ID="$(cat /run/secrets/POSTHOG_CLI_PROJECT_ID)" || exit 1; \
+        export POSTHOG_CLI_API_KEY POSTHOG_CLI_PROJECT_ID POSTHOG_CLI_HOST; \
+        "$dir/$asset/posthog-cli" sourcemap inject --directory .next && \
+        "$dir/$asset/posthog-cli" sourcemap upload --directory .next --release-name riffado --delete-after \
+    ); \
+    upload_sourcemaps || echo "[docker-build] posthog-cli source-map step failed; continuing without it"; \
+    find .next -name '*.js.map' -delete
 
 # Bundle idempotent migration script with all dependencies
 RUN bun build src/db/migrate-idempotent.ts --target=bun --outfile=migrate-idempotent.js
