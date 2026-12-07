@@ -34,9 +34,18 @@ Pre-existing encryption (unchanged):
 
 Out of scope for this layer:
 
-- **Audio files in storage** (local FS / S3). Object-level encryption is a
-  separate, heavier change. For S3, prefer server-side encryption at the
-  bucket level today; revisit per-object app-layer encryption later.
+- **Readable names.** `recordings.storage_path` and `recordings.storage_filename`
+  can contain names derived from recording titles. Folder exports use folder
+  names, recording titles and mail subjects in directory names. The database
+  keeps those names in plaintext in `folder_export_directories.directory_name`
+  and `.logical_path`, `folder_export_placements.directory_name` and
+  `.logical_path`, and in the `logical_path` fields of
+  `folder_export_materializations`, `filesystem_export_nodes`, and
+  `drive_export_nodes`.
+- **Stored audio, transcript and summary files, and folder exports.** Chatterbox
+  writes these without application-layer encryption. Someone with read access to
+  the storage or export target can read the names and the files there, including
+  exported mail. Raw mail in primary storage is encrypted and uses an ID-based key.
 - **Search.** No full-text search on transcripts is implemented today, so
   encrypting `text` causes no regression. If search lands later, it will
   need a tokenized HMAC index — not this PR.
@@ -46,8 +55,9 @@ Out of scope for this layer:
 - Stolen DB backups or snapshots
 - Read-replica access without app-server access
 - A SQL-injection that reads but does not execute application code
-- Operators with DB-only access (e.g. via an admin console) cannot read
-  content without also having the app-server key
+- Operators with DB-only access need the app-server key to read encrypted fields.
+  They can still infer folder names, recording titles and mail subjects from the readable
+  names above.
 
 ## What this does not protect against
 
