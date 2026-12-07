@@ -46,7 +46,7 @@ function topLevelParts(value: string, separators: string): string[] {
         current += char;
     }
     parts.push(current);
-    return parts.map((part) => part.trim()).filter(Boolean);
+    return parts.map((part) => part.trim());
 }
 
 function withoutComments(value: string): string {
@@ -95,6 +95,14 @@ function mailboxOf(part: string): ParsedMailbox | null {
     }
     const address = cleaned.toLowerCase();
     return ADDR_SPEC.test(address) ? { address, name: "" } : null;
+}
+
+/** A single From mailbox, without recovering an address from a list or group. */
+export function parseFromMailbox(value: string): ParsedMailbox | null {
+    const parts = topLevelParts(value.replace(/\r?\n[ \t]+/g, " "), ",;");
+    const [part] = parts;
+    if (parts.length !== 1 || !part || /^[^"<>()]*:/.test(part)) return null;
+    return mailboxOf(part);
 }
 
 /** The mailboxes in an address header's value; groups are flattened. */

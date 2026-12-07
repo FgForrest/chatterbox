@@ -1,12 +1,19 @@
 import { promises as dnsPromises } from "node:dns";
 import { type DNSResolver, dkimVerify } from "mailauth";
-import { parseAddressList } from "@/lib/mail/address-list";
+import parseDkimHeaders from "mailauth/lib/parse-dkim-headers";
+import {
+    headerValues,
+    type ParsedMailbox,
+    parseAddressList,
+    parseFromMailbox,
+} from "@/lib/mail/address-list";
 import {
     dkimTags,
     headerValuesOf,
     readRawHeaders,
     withDkimSignatures,
 } from "@/lib/mail/headers";
+import { parseMessageAuthor } from "@/lib/mail/parse";
 import type {
     DkimSignature,
     MessageFacts,
@@ -27,6 +34,7 @@ export interface MailAuth {
     dkim: { domain: string; result: string }[];
     /** The receiver's SPF result: shown, never used to authorize. */
     spf: string | null;
+    /** Verification applies to the From address. */
     senderVerified: boolean;
 }
 
@@ -34,9 +42,11 @@ export interface MailAuth {
 interface VerifierResult {
     signingDomain?: string;
     selector?: string;
+    signature?: string;
     status?: { result?: string; comment?: string };
     signTime?: string | Date;
     signingHeaders?: { headers?: string[] };
+    canonBodyLengthLimited?: boolean;
 }
 
 const dkimRefusalReasons = new Set<RefusalReason>([
@@ -94,6 +104,67 @@ function signedRecipients(lines: readonly string[]): string[] {
     return addresses;
 }
 
+function coversFromAndBody(
+    result: VerifierResult,
+    signatures: readonly ReturnType<typeof parseDkimHeaders>["parsed"][],
+    from: string,
+): boolean {
+    if (result.canonBodyLengthLimited !== false || !result.signature) {
+        return false;
+    }
+    const matches = signatures.filter(
+        (tags) =>
+            tags.b?.value === result.signature &&
+            tags.s?.value === result.selector &&
+            tags.d?.value.toLowerCase() === result.signingDomain?.toLowerCase(),
+    );
+    if (
+        matches.length === 0 ||
+        matches.some(
+            (tags) =>
+                tags.l !== undefined ||
+                !tags.h?.value.toLowerCase().split(":").includes("from"),
+        )
+    ) {
+        return false;
+    }
+    const signedFrom = headerValues(
+        result.signingHeaders?.headers ?? [],
+        "from",
+    );
+    return (
+        signedFrom.length === 1 &&
+        parseFromMailbox(signedFrom[0] ?? "")?.address === from
+    );
+}
+
+/** Sender verification applies only to the sole mailbox used as the author. */
+export function bindDkimToAuthor(
+    facts: MessageFacts,
+    author: readonly ParsedMailbox[],
+): MessageFacts {
+    if (
+        facts.fromHeaders === 1 &&
+        facts.fromAddresses.length === 1 &&
+        author.length === 1 &&
+        author[0]?.address === facts.fromAddresses[0]
+    ) {
+        return facts;
+    }
+    return {
+        ...facts,
+        dkim: facts.dkim.map((signature) =>
+            signature.result === "pass"
+                ? {
+                      ...signature,
+                      result: "neutral",
+                      comment: "stored author differs from DKIM From",
+                  }
+                : signature,
+        ),
+    };
+}
+
 /**
  * Verifies a raw message's DKIM signatures (at most `MAX_DKIM_SIGNATURES`,
  * those of the From domain first) and reads its From header, as the policy
@@ -114,16 +185,13 @@ export async function authenticateMessage(
     const fromDomain =
         fromAddresses.length === 1 ? domainOf(fromAddresses[0] ?? "") : null;
 
-    const signatures = headers.filter(
-        (header) => header.name.toLowerCase() === "dkim-signature",
-    );
+    const signatures = headerValuesOf(headers, "dkim-signature");
     const ranked = signatures
-        .map((header, index) => ({
+        .map((value, index) => ({
             index,
             aligned:
                 fromDomain !== null &&
-                (dkimTags(header.value).get("d") ?? "").toLowerCase() ===
-                    fromDomain,
+                dkimTags(value).get("d")?.toLowerCase() === fromDomain,
         }))
         .sort(
             (a, b) =>
@@ -131,37 +199,57 @@ export async function authenticateMessage(
         )
         .slice(0, MAX_DKIM_SIGNATURES);
     const keep = new Set(ranked.map((entry) => entry.index));
-    const verified =
+    const verification =
         signatures.length === 0
-            ? []
-            : (
-                  await dkimVerify(
-                      withDkimSignatures(raw, (_header, index) =>
-                          keep.has(index),
-                      ),
-                      {
-                          resolver: options.resolver ?? resolveDkimDns,
-                          curTime: options.now,
-                          minBitLength: 1024,
-                      },
-                  )
-              ).results;
-
-    const dkim: DkimSignature[] = (verified as VerifierResult[])
+            ? null
+            : await dkimVerify(
+                  withDkimSignatures(raw, (_header, index) => keep.has(index)),
+                  {
+                      resolver: options.resolver ?? resolveDkimDns,
+                      curTime: options.now,
+                      minBitLength: 1024,
+                  },
+              );
+    const from =
+        fromValues.length === 1
+            ? parseFromMailbox(fromValues[0] ?? "")?.address
+            : undefined;
+    const verifierAgrees =
+        from &&
+        verification?.headerFrom.length === 1 &&
+        verification.headerFrom[0]?.trim().toLowerCase() === from &&
+        verification.headers?.parsed.filter(({ key }) => key === "from")
+            .length === 1;
+    const verified: VerifierResult[] = verification?.results ?? [];
+    // mailauth falls back to default signed headers when h= is missing.
+    const retainedTags =
+        verification?.headers?.parsed
+            .filter(({ key }) => key === "dkim-signature")
+            .map(({ line }) => parseDkimHeaders(line).parsed) ?? [];
+    const dkim: DkimSignature[] = verified
         .filter((result) => result.signingDomain)
         .map((result) => {
             const signTime = result.signTime ? new Date(result.signTime) : null;
+            const domain = (result.signingDomain ?? "").toLowerCase();
+            const status = result.status?.result ?? "none";
+            const insufficientCoverage =
+                status === "pass" &&
+                domain === fromDomain &&
+                (!verifierAgrees ||
+                    !coversFromAndBody(result, retainedTags, from));
             return {
-                domain: (result.signingDomain ?? "").toLowerCase(),
+                domain,
                 selector: (result.selector ?? "").slice(
                     0,
                     MAX_DKIM_SELECTOR_LENGTH,
                 ),
-                result: result.status?.result ?? "none",
-                comment: (result.status?.comment ?? "").slice(
-                    0,
-                    MAX_DKIM_COMMENT_LENGTH,
-                ),
+                result: insufficientCoverage ? "neutral" : status,
+                comment: insufficientCoverage
+                    ? "DKIM does not cover the sole From and full body"
+                    : (result.status?.comment ?? "").slice(
+                          0,
+                          MAX_DKIM_COMMENT_LENGTH,
+                      ),
                 signedRecipients: signedRecipients(
                     result.signingHeaders?.headers ?? [],
                 ),
@@ -171,12 +259,17 @@ export async function authenticateMessage(
                         : null,
             };
         });
-    return {
+    const facts = {
         fromHeaders: fromValues.length,
         fromAddresses,
         dkim,
         receivedAt: options.now,
     };
+    return dkim.some(
+        ({ result, domain }) => result === "pass" && domain === fromDomain,
+    )
+        ? bindDkimToAuthor(facts, await parseMessageAuthor(raw))
+        : facts;
 }
 
 /** What is kept of an authentication: no addresses, only domains and results. */

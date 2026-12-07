@@ -17,11 +17,20 @@ export interface RawHeader {
  * the rest starts with the blank line. -1 when there is no blank line.
  */
 function headerEnd(raw: Buffer): number {
-    const crlf = raw.indexOf("\r\n\r\n");
-    const lf = raw.indexOf("\n\n");
-    if (crlf < 0 && lf < 0) return -1;
-    if (crlf >= 0 && (lf < 0 || crlf < lf)) return crlf + 2;
-    return lf + 1;
+    let start = 0;
+    for (let end = raw.indexOf(10); end >= 0; end = raw.indexOf(10, start)) {
+        if (end === start || (end === start + 1 && raw[start] === 13)) {
+            return start;
+        }
+        start = end + 1;
+    }
+    return -1;
+}
+
+/** The original header block, including its terminating blank line. */
+export function rawHeaderBlock(raw: Buffer): Buffer | null {
+    const end = headerEnd(raw);
+    return end < 0 ? null : raw.subarray(0, raw.indexOf(10, end) + 1);
 }
 
 /** The headers of a raw message, in order. */

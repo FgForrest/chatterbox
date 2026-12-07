@@ -3,9 +3,8 @@
  * ingest endpoint gathers the facts (headers, its own DKIM verification,
  * the address and the people behind it) and applies this per recipient.
  *
- * Sender identity rests on a passing DKIM signature whose `d=` equals the
- * From domain, never on SPF (DMARC passes on an SPF alignment alone) and
- * never on the From header by itself.
+ * Sender identity rests on a passing DKIM signature that covers the sole
+ * From mailbox and the entire body, and whose `d=` equals the From domain.
  */
 
 /** One DKIM signature as the verifier judged it. */
@@ -14,6 +13,7 @@ export interface DkimSignature {
     domain: string;
     /** The key selector (`s=`). */
     selector: string;
+    /** A pass aligned with From has passed the coverage and author checks. */
     result: string;
     /** The verifier's diagnostic, or an empty string. */
     comment: string;
