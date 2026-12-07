@@ -82,7 +82,6 @@ function output(overrides: Partial<LearnOutput> = {}): LearnOutput {
         speakers: [],
         corrections: [],
         facts: [],
-        relationPhrases: [],
         ...overrides,
     };
 }

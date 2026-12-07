@@ -64,7 +64,6 @@ function output(extra: Partial<LearnOutput> = {}): LearnOutput {
         speakers: [],
         corrections: [],
         facts: [],
-        relationPhrases: [],
         ...extra,
     };
 }

@@ -35,7 +35,6 @@ const empty: LearnOutput = {
     speakers: [],
     corrections: [],
     facts: [],
-    relationPhrases: [],
 };
 
 describe("every speaker in Learn", () => {

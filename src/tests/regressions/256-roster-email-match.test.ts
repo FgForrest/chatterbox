@@ -221,7 +221,6 @@ describe("roster email matching", () => {
                 newRecords: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
                 speakers: [
                     {
                         label: "speaker_0",

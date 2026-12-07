@@ -30,16 +30,6 @@ export interface MailFactPayload {
     provenance: MailProvenance;
 }
 
-export interface MailPhrasePayload {
-    phrase: string;
-    subject: LearnSubject;
-    object?: { personId: string } | { entityId: string } | { newRef: string };
-    objectKind: "entity" | "literal";
-    count: number;
-    text: MailTextAnchor;
-    provenance: MailProvenance;
-}
-
 export type MailNewRecordPayload = Omit<NewRecordPayload, "evidenceMs"> & {
     /** Where the mail names them; none when only its headers do. */
     evidence: MailTextAnchor[];
@@ -61,13 +51,6 @@ export type MailReviewCandidate =
           preTicked: boolean;
           dependsOnLabel?: string;
           payload: MailFactPayload;
-      }
-    | {
-          kind: "relation_phrase";
-          fingerprint: string;
-          preTicked: false;
-          dependsOnLabel?: string;
-          payload: MailPhrasePayload;
       };
 
 function anchorOf(part: MailPart): MailTextAnchor {
@@ -144,25 +127,6 @@ export function mailCandidates(
                     ? { dependsOnLabel: item.dependsOnLabel }
                     : {}),
                 payload: { ...rest, text: anchorOf(part), provenance },
-            });
-            continue;
-        }
-        if (item.kind === "relation_phrase") {
-            const { startMs, endMs, ...rest } = item.payload;
-            const part = mailRangeAt(parts, startMs, endMs);
-            if (!part) continue;
-            candidates.push({
-                kind: "relation_phrase",
-                fingerprint: item.fingerprint,
-                preTicked: false,
-                ...(item.dependsOnLabel
-                    ? { dependsOnLabel: item.dependsOnLabel }
-                    : {}),
-                payload: {
-                    ...rest,
-                    text: anchorOf(part),
-                    provenance: provenanceOf(part, participants),
-                },
             });
         }
     }

@@ -263,7 +263,6 @@ const turns = [0, 1].map((n) => ({
         speakers: [],
         corrections: [],
         facts: [],
-        relationPhrases: [],
     };
     const frame = (): LearnRunFrame => ({
         revision: 0,

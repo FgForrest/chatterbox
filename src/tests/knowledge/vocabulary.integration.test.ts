@@ -84,9 +84,7 @@ import { readScopeGenerations } from "@/lib/knowledge/scope-generation";
 import {
     adoptPhrase,
     adoptTypesForShareInTx,
-    bumpVocabularyVersionInTx,
     createOrgType,
-    createOwnTypeInTx,
     createPrivateType,
     deleteOwnType,
     keepAdoptedType,
@@ -1346,64 +1344,6 @@ describeWithDatabase("the knowledge vocabulary (PostgreSQL)", () => {
             null,
             expect.objectContaining({ statusCode: 400 }),
         ]);
-    }, 30_000);
-
-    it("creates two types in one finish while the curator renames the one the second relates, deadlocking nothing", async () => {
-        const venue = await createOrgType(orgUserId, {
-            kind: "entity",
-            label: "venue",
-        });
-        let resume = () => {};
-        const resumed = new Promise<void>((resolve) => {
-            resume = resolve;
-        });
-        // As a finished review does: types one after another, the scope
-        // and the vocabulary's version bumped once, last.
-        const finish = db().transaction(async (tx) => {
-            await createOwnTypeInTx(
-                tx,
-                { ownerUserId: ALICE, actorUserId: ALICE },
-                false,
-                {
-                    kind: "entity",
-                    label: "stage",
-                },
-            );
-            await resumed;
-            await createOwnTypeInTx(
-                tx,
-                { ownerUserId: ALICE, actorUserId: ALICE },
-                false,
-                {
-                    kind: "relation",
-                    label: "plays at",
-                    subjectTypes: ["person"],
-                    objectTypes: [venue],
-                    objectKind: "entity",
-                    cardinality: "many",
-                },
-            );
-            await bumpVocabularyVersionInTx(tx);
-        });
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        const rename = renameOwnType(orgUserId, "entity", venue, "hall");
-        // The rename either finishes or waits for the finish.
-        await Promise.race([
-            rename.catch(() => {}),
-            new Promise((resolve) => setTimeout(resolve, 500)),
-        ]);
-        resume();
-        const outcomes = await Promise.allSettled([finish, rename]);
-        expect(
-            outcomes.map((outcome) =>
-                outcome.status === "rejected"
-                    ? String(
-                          (outcome.reason as { cause?: unknown }).cause ??
-                              outcome.reason,
-                      )
-                    : "done",
-            ),
-        ).toEqual(["done", "done"]);
     }, 30_000);
 
     it("stops counting a suggestion when its account goes, and drops it with the last", async () => {

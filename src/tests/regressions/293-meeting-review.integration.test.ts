@@ -1369,7 +1369,6 @@ suite("meeting planning server (PostgreSQL)", () => {
                     newRecords: [],
                     corrections: [],
                     facts: [],
-                    relationPhrases: [],
                 }),
             );
         await learnJobHandler.run({

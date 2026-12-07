@@ -524,7 +524,6 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
                     speakers: [],
                     corrections: [],
                     facts: [],
-                    relationPhrases: [],
                 }),
             );
         await learnJobHandler.run({

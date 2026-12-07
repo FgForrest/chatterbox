@@ -12,9 +12,7 @@
  *   the turn its start names to the end of the turn its end names, and
  *   must quote something;
  * - heard text must stand exactly at its anchor; ids must be in the run's
- *   scopes; relation keys must be visible, and fit as a person's
- *   confirmation checks them (an unknown relation becomes a phrase to
- *   review);
+ *   scopes; facts use the run's allowed relation keys and must fit their domains;
  * - anything the model marks sensitive goes, whatever the language, and
  *   so does anything whose words name a denied topic (`deniedTopicOf`, a
  *   floor under the model's judgement);
@@ -30,8 +28,7 @@
  *   alone, exactly as heard: a thing misheard once is misheard alike
  *   wherever it is said (never a person's, who may be a namesake);
  * - a fact whose speaker a person already answered otherwise
- *   goes; at most `MAX_NEW_FACTS` new facts, and bounded corrections and
- *   phrases;
+ *   goes; at most `MAX_NEW_FACTS` new facts, and bounded corrections;
  * - what a person dismissed before goes, on a run they asked for too
  *   (Re-learn brings back only what is new);
  * - people and things the answer proposes to add are kept as
@@ -92,7 +89,6 @@ export const MAX_NEW_FACTS = 10;
 export const MAX_CORRECTION_ITEMS = 50;
 /** Places one correction of a thing takes, the ones the model gave first. */
 export const MAX_CORRECTION_ANCHORS = 50;
-export const MAX_PHRASE_ITEMS = 20;
 
 export interface VisibleRelation {
     subjectTypes: readonly string[];
@@ -128,7 +124,7 @@ export interface LearnRunFrame {
     >;
     /** The types a new thing may take in the run's scope. */
     entityTypes?: ReadonlySet<string>;
-    /** The relations visible to the run's scope, active. */
+    /** The active relations Learn may propose in this run's scope. */
     relations: ReadonlyMap<string, VisibleRelation>;
     /** Labels a person already answered: the person named, or null for unknown. */
     answeredLabels: ReadonlyMap<string, string | null>;
@@ -181,6 +177,7 @@ export type DropReason =
     | "unchanged"
     | "overlapping"
     | "sensitive"
+    | "unknownRelation"
     | "doesNotFit"
     | "speakerDecided"
     | "badTime"
@@ -255,22 +252,6 @@ export type ReviewCandidate =
                */
               replaces?: { factId: string; object: LearnObject };
           };
-      }
-    | {
-          kind: "relation_phrase";
-          fingerprint: string;
-          preTicked: false;
-          dependsOnLabel?: string;
-          payload: {
-              phrase: string;
-              subject: LearnSubject;
-              /** The thing it relates to; absent where that was text. */
-              object?: TargetOrNew;
-              objectKind: "entity" | "literal";
-              startMs: number;
-              endMs: number;
-              count: number;
-          };
       };
 
 export interface ValidationResult {
@@ -309,10 +290,6 @@ export function factKey(
     object: string,
 ): string {
     return JSON.stringify([subject, relationKey, object]);
-}
-
-function normalizePhrase(text: string): string {
-    return text.replaceAll("_", " ").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 function normalizeText(text: string): string {
@@ -803,57 +780,6 @@ export function validateLearnOutput(
     const literalOf = (object: LearnObject) =>
         "literal" in object ? object.literal : undefined;
 
-    // Relation phrases, proposed or from facts of an unknown relation: only
-    // the phrase and what it relates, never text it relates to.
-    const phrases = new Map<
-        string,
-        Extract<ReviewCandidate, { kind: "relation_phrase" }>
-    >();
-    const addPhrase = (
-        text: string,
-        subject: LearnSubject,
-        object: LearnObject,
-        startMs: number,
-        endMs: number,
-    ) => {
-        const phrase = normalizePhrase(text);
-        if (!phrase) return;
-        if (denied(phrase, literalOf(object))) {
-            drop("sensitive");
-            return;
-        }
-        const held = phrases.get(phrase);
-        if (held) {
-            held.payload.count++;
-            return;
-        }
-        const fingerprint = JSON.stringify(["phrase", phrase]);
-        if (dismissed(fingerprint)) return;
-        if (phrases.size >= MAX_PHRASE_ITEMS) {
-            drop("budget");
-            return;
-        }
-        const dependsOnLabel =
-            "speakerLabel" in subject ? subject.speakerLabel : undefined;
-        const item: Extract<ReviewCandidate, { kind: "relation_phrase" }> = {
-            kind: "relation_phrase",
-            fingerprint,
-            preTicked: false,
-            ...(dependsOnLabel ? { dependsOnLabel } : {}),
-            payload: {
-                phrase,
-                subject,
-                ...("literal" in object ? {} : { object }),
-                objectKind: "literal" in object ? "literal" : "entity",
-                startMs,
-                endMs,
-                count: 1,
-            },
-        };
-        phrases.set(phrase, item);
-        items.push(item);
-    };
-
     const known = new Set<string>();
     let newFacts = 0;
     for (const proposed of output.facts) {
@@ -864,7 +790,11 @@ export function validateLearnOutput(
             continue;
         }
         const relation = frame.relations.get(fact.relationKey);
-        if (denied(literalOf(fact.object), relation?.label)) {
+        if (!relation) {
+            drop("unknownRelation");
+            continue;
+        }
+        if (denied(literalOf(fact.object), relation.label)) {
             drop("sensitive");
             continue;
         }
@@ -896,17 +826,11 @@ export function validateLearnOutput(
         }
         const times = span(fact.start, fact.end);
         if (!times) continue;
-        if (!relation) {
-            addPhrase(
-                fact.relationKey,
-                subject,
-                fact.object,
-                times.startMs,
-                times.endMs,
-            );
-            continue;
-        }
         if (
+            (subjectSide.type !== "person" &&
+                object.type !== null &&
+                object.type !== "person" &&
+                fact.relationKey !== "means") ||
             !relationFits(
                 relation,
                 subjectSide.type,
@@ -993,28 +917,6 @@ export function validateLearnOutput(
             ...(pendingLabel ? { dependsOnLabel: pendingLabel } : {}),
             payload: replaces ? { ...payload, replaces } : payload,
         });
-    }
-
-    for (const phrase of output.relationPhrases) {
-        const proposed = withRefs(phrase);
-        if (!proposed) continue;
-        if (proposed.sensitivity !== "none") {
-            drop("sensitive");
-            continue;
-        }
-        const subject = resolveSubject(proposed.subject);
-        if (!subject) continue;
-        if (!subjectOf(subject)) continue;
-        if (!objectOf(proposed.object)) continue;
-        const times = span(proposed.start, proposed.end);
-        if (!times) continue;
-        addPhrase(
-            proposed.phrase,
-            subject,
-            proposed.object,
-            times.startMs,
-            times.endMs,
-        );
     }
 
     return { superseded: false, items, dropped };

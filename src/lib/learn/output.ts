@@ -15,7 +15,6 @@ export const LEARN_LIMITS = {
     speakers: 32,
     corrections: 200,
     facts: 50,
-    relationPhrases: 20,
     /** New people and things one answer may name (a window's, in path 2). */
     newRecords: 40,
     /** Characters of any free text: a name, a replacement, a phrase. */
@@ -135,15 +134,6 @@ const fact = z.strictObject({
     sensitivity: z.enum(SENSITIVITY_CATEGORIES),
 });
 
-const relationPhrase = z.strictObject({
-    phrase: text,
-    subject,
-    object,
-    start: clock,
-    end: clock,
-    sensitivity: z.enum(SENSITIVITY_CATEGORIES),
-});
-
 const transcriptLanguage = z.strictObject({
     code: z
         .string()
@@ -160,7 +150,6 @@ export const learnOutputSchema = z.strictObject({
     speakers: z.array(speakerSuggestion).max(LEARN_LIMITS.speakers),
     corrections: z.array(correction).max(LEARN_LIMITS.corrections),
     facts: z.array(fact).max(LEARN_LIMITS.facts),
-    relationPhrases: z.array(relationPhrase).max(LEARN_LIMITS.relationPhrases),
 });
 
 export type LearnOutput = Omit<
@@ -184,7 +173,6 @@ export interface SpeakerProposalContext {
 
 export type LearnCorrection = LearnOutput["corrections"][number];
 export type LearnFact = LearnOutput["facts"][number];
-export type LearnRelationPhrase = LearnOutput["relationPhrases"][number];
 export type LearnSubject = z.infer<typeof subject>;
 export type LearnObject = z.infer<typeof object>;
 
