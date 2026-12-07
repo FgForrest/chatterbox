@@ -787,6 +787,36 @@ export async function mergePeople(
                 loserId,
                 prepared,
             );
+        } else if (loser.ownerRole === "org" && loser.primaryEmail) {
+            const email = decryptText(loser.primaryEmail);
+            if (!isInternalMailAddress(email)) {
+                const primaryEmailHash = lookupHash(email);
+                const [updated] = await tx
+                    .update(people)
+                    .set({
+                        primaryEmail: loser.primaryEmail,
+                        primaryEmailHash,
+                        updatedAt: new Date(),
+                    })
+                    .where(
+                        and(
+                            eq(people.id, winnerId),
+                            eq(people.userId, loser.userId),
+                            isNull(people.primaryEmail),
+                        ),
+                    )
+                    .returning({ id: people.id });
+                if (updated)
+                    await tx
+                        .delete(personEmails)
+                        .where(
+                            and(
+                                eq(personEmails.userId, loser.userId),
+                                eq(personEmails.personId, winnerId),
+                                eq(personEmails.emailHash, primaryEmailHash),
+                            ),
+                        );
+            }
         }
         if (loser.ownerRole !== "org" && keep.ownerRole === "org") {
             await moveNotesToOverlay(tx, loser, winnerId);
