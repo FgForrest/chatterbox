@@ -233,7 +233,7 @@ describeWithDatabase("profile settings routes", () => {
             context(owner.body.profile.id),
         );
         expect(await detail.json()).toMatchObject({
-            builtinPromptsVersion: "2026-12-05.2",
+            builtinPromptsVersion: "2026-12-07.1",
             builtins: {
                 agenda: {
                     en: expect.stringContaining("You prepare the agenda"),
