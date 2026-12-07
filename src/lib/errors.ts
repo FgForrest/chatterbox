@@ -112,6 +112,8 @@ export enum ErrorCode {
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE",
     RATE_LIMITED = "RATE_LIMITED",
     UPSTREAM_BAD_RESPONSE = "UPSTREAM_BAD_RESPONSE",
+    /** Too many password sign-ins for one address from this client (429). */
+    SIGN_IN_TEMPORARILY_LOCKED = "SIGN_IN_TEMPORARILY_LOCKED",
 }
 
 export interface AppErrorJSON {
