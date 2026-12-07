@@ -5,16 +5,10 @@
 # there is one Node version to track across the stack.
 FROM node:22.20.0-bookworm-slim
 
-# PIN THESE BEFORE DEPLOYING. `latest` is the wrong default for a
-# container that holds OAuth credentials for two paid subscriptions -- it
-# is the "first adopter" position the Dependabot `cooldown` block in
-# `.github/dependabot.yml` and pnpm's `minimumReleaseAge` both exist to
-# avoid. They default to `latest` only because a pinned version would be
-# stale the week this lands; set them in `.env` and rebuild.
-#
-#   docker compose build --build-arg CLAUDE_CODE_VERSION=x.y.z agent-bridge
-ARG CLAUDE_CODE_VERSION=latest
-ARG CODEX_VERSION=latest
+ARG DEFAULT_CLAUDE_CODE_VERSION=2.1.337
+ARG DEFAULT_CODEX_VERSION=0.174.0
+ARG CLAUDE_CODE_VERSION
+ARG CODEX_VERSION
 
 # git: both CLIs shell out to it for repo context and warn loudly without
 # it. ca-certificates: TLS to the vendor APIs. bubblewrap: Codex uses it
@@ -29,7 +23,10 @@ RUN apt-get update \
 # platform binary in its postinstall. That is the trade this image makes
 # explicit: the two CLIs are its entire trusted surface, which is also
 # why `server.mjs` has no npm dependencies of its own.
-RUN npm install -g \
+# Released Compose files pass `latest` when no version is set.
+RUN case "$CLAUDE_CODE_VERSION" in ""|latest) CLAUDE_CODE_VERSION="$DEFAULT_CLAUDE_CODE_VERSION" ;; esac \
+    && case "$CODEX_VERSION" in ""|latest) CODEX_VERSION="$DEFAULT_CODEX_VERSION" ;; esac \
+    && npm install -g \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@openai/codex@${CODEX_VERSION}" \
     && npm cache clean --force

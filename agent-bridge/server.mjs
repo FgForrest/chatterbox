@@ -77,6 +77,17 @@ const LEARN_MCP_URL = (process.env.BRIDGE_LEARN_MCP_URL || "").trim();
 const CLAUDE_EXTRA_ARGS = splitArgs(process.env.CLAUDE_EXTRA_ARGS);
 const CODEX_EXTRA_ARGS = splitArgs(process.env.CODEX_EXTRA_ARGS);
 
+const CLI_ENV_KEYS = [
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR",
+    "TMP", "TEMP", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+    "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
+    "https_proxy", "http_proxy", "all_proxy", "no_proxy",
+    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+    "CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+];
+
 if (!BRIDGE_TOKEN) {
     console.error(
         "agent-bridge: BRIDGE_TOKEN is required. Without it anything on " +
@@ -198,7 +209,12 @@ function execCli(
         // spending the subscription. Killing the group stops both.
         const child = spawn(bin, args, {
             cwd: WORKDIR,
-            env: { ...process.env, ...extraEnv },
+            env: {
+                ...Object.fromEntries(
+                    CLI_ENV_KEYS.map((key) => [key, process.env[key]]),
+                ),
+                ...extraEnv,
+            },
             stdio: ["pipe", "pipe", "pipe"],
             detached: true,
         });
