@@ -43,7 +43,7 @@ jobs:
       CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -63,7 +63,45 @@ jobs:
           git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           git rev-parse --verify "refs/remotes/origin/${BASE_REF}"
 
+      - name: Collect prior review history
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          repo="repos/${GITHUB_REPOSITORY}"
+          trusted_history() {
+            gh api --method GET --paginate --slurp "$1?per_page=100" |
+              jq --compact-output '[(add // [])[] | select(
+                .user.login == "claude[bot]" or
+                (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))
+              )]'
+          }
+          trusted_history "${repo}/pulls/${PR_NUMBER}/reviews" > "$RUNNER_TEMP/pr-reviews.json"
+          trusted_history "${repo}/pulls/${PR_NUMBER}/comments" > "$RUNNER_TEMP/pr-inline-comments.json"
+          trusted_history "${repo}/issues/${PR_NUMBER}/comments" > "$RUNNER_TEMP/pr-issue-comments.json"
+          jq -n \
+            --slurpfile reviews "$RUNNER_TEMP/pr-reviews.json" \
+            --slurpfile inline "$RUNNER_TEMP/pr-inline-comments.json" \
+            --slurpfile issue "$RUNNER_TEMP/pr-issue-comments.json" '
+              {
+                reviews: [$reviews[0][] |
+                  {id, author: .user.login, state, submitted_at, body}],
+                inline_comments: [$inline[0][] |
+                  {id, author: .user.login, pull_request_review_id, in_reply_to_id,
+                   path, line, original_line, created_at, body}],
+                issue_comments: [$issue[0][] |
+                  {id, author: .user.login, created_at, body}]
+              }
+            ' > "$RUNNER_TEMP/pr-review-history.json"
+
+      - name: Prepare inline review reply command
+        run: |
+          install -m 755 .github/scripts/reply-to-review-comment.sh "$RUNNER_TEMP/reply-to-review-comment"
+
       - uses: anthropics/claude-code-action@756cc22e19660d20e8cc9496b4f242475a7f7790 # v1.0.235
+        env:
+          REVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
         with:
           claude_code_oauth_token: ${{ secrets.ANTHROPIC_API_KEY }}
           show_full_output: true
@@ -76,6 +114,8 @@ jobs:
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
             BASE: origin/${{ github.event.pull_request.base.ref }}
+            REVIEW HISTORY: ${{ runner.temp }}/pr-review-history.json
+            INLINE REPLY COMMAND: ${{ runner.temp }}/reply-to-review-comment
 
             You are reviewing a pull request for Chatterbox, a self-hosted
             Next.js + TypeScript + Postgres app for voice recordings,
@@ -112,17 +152,22 @@ jobs:
             persona describes, and do not re-raise what was already addressed.
 
             Use inline comments for file-specific findings. Your final action
-            must be one summary comment posted with `gh pr comment`; if you found
-            nothing worth raising, say so in it. Silence is not a valid outcome.
+            must be one summary comment posted with
+            `gh pr comment ${{ github.event.pull_request.number }} --body "<summary>"`.
+            If you found nothing worth raising, say so in it.
           # One value per line on purpose: the action tokenizes claude_args with
           # shell-quote and an accumulating flag consumes every following
-          # non-flag value. Everything is read-only except the two comment tools.
+          # non-flag value.
           claude_args: |
             --allowedTools "Read,Glob,Grep"
               "mcp__github_inline_comment__create_inline_comment"
-              "Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh api:*)"
-              "Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
-              "Bash(git blame:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git merge-base:*)"
+              "Bash(gh pr comment ${{ github.event.pull_request.number }} --body *)"
+              "Bash(gh pr diff ${{ github.event.pull_request.number }} --name-only)"
+              "Bash(gh pr view ${{ github.event.pull_request.number }} --json title --json body --json baseRefName --json headRefName --json files --json additions --json deletions --json commits)"
+              "Bash(${{ runner.temp }}/reply-to-review-comment *)"
+              "Bash(git diff origin/${{ github.event.pull_request.base.ref }}...HEAD -- *)"
+              "Bash(git log:*),Bash(git show:*)"
+              "Bash(git blame:*),Bash(git branch --show-current),Bash(git rev-parse:*),Bash(git merge-base:*)"
 
       # The action succeeds when the session ends, whether or not it posted a
       # review. This makes "no review" red instead of green. Not `always()`:
