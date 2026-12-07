@@ -12,6 +12,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
+import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
 import {
     receivedItemCondition,
     receivedThroughFolderCondition,
@@ -37,6 +38,7 @@ import {
     users,
 } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
+import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 
 export { meetingFolders } from "@/db/queries/meeting-folders";
@@ -197,6 +199,8 @@ export async function findMeeting(
 }
 
 interface MeetingListInput {
+    emailHash?: string;
+    includeCounts?: boolean;
     ids?: string[];
     folderId?: string;
     overlapWith?: { start: Date; end: Date };
@@ -261,12 +265,25 @@ export async function listMeetingRows(
             isNull(meetingAgendas.recordingItemId),
             visibleOriginalAbsorbed,
         );
+    const [taskAccount] =
+        input.emailHash !== undefined ||
+        input.includeCounts === false ||
+        input.organizationOnly ||
+        !orgUserId ||
+        userId === orgUserId
+            ? []
+            : await executor
+                  .select({ email: users.email })
+                  .from(users)
+                  .where(eq(users.id, userId));
     const taskViewer = {
         userId,
         orgUserId,
         isOrg: userId === orgUserId,
         isCurator,
-        emailHash: "",
+        emailHash:
+            input.emailHash ??
+            (taskAccount ? lookupHash(taskAccount.email) : ""),
         includeReceived: true,
     };
     const includeCalendarIds = input.includeCalendarIds !== false;
@@ -303,8 +320,14 @@ export async function listMeetingRows(
             item: { title: chatterItems.title },
             authorName: users.name,
             counts: {
-                points: sql<number>`(select count(*)::int from ${agendaPoints} where ${agendaPoints.agendaId} = ${meetingAgendas.id} and ${agendaPoints.userId} = ${meetingAgendas.userId} and ${agendaPoints.parentId} is null)`,
-                tasks: sql<number>`(select count(*)::int from ${agendaTasks}
+                points:
+                    input.includeCounts === false
+                        ? sql<number>`0`
+                        : sql<number>`(select count(*)::int from ${agendaPoints} where ${agendaPoints.agendaId} = ${meetingAgendas.id} and ${agendaPoints.userId} = ${meetingAgendas.userId} and ${agendaPoints.parentId} is null and ${agendaPointTaskSourcesVisible(input.organizationOnly ? { ...taskViewer, isOrg: true, includeReceived: false } : taskViewer)})`,
+                tasks:
+                    input.includeCounts === false
+                        ? sql<number>`0`
+                        : sql<number>`(select count(*)::int from ${agendaTasks}
                     inner join ${recordingTasks} on ${recordingTasks.id} = ${agendaTasks.taskId}
                     left join ${chatterItems} as agenda_task_item on ${taskItem.id} = ${recordingTasks.itemId}
                     where ${agendaTasks.agendaId} = ${meetingAgendas.id} and ${agendaTasks.userId} = ${meetingAgendas.userId}

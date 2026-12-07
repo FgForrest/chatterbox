@@ -70,14 +70,12 @@ export function RoutedProposalsInbox() {
     ) => {
         setBusy(row.id);
         try {
-            const response = await fetch(
-                `/api/recordings/${encodeURIComponent(row.sourceItemId)}/tasks/updates/${encodeURIComponent(row.id)}`,
-                {
-                    method: "PATCH",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify({ decision }),
-                },
-            );
+            const endpoint = `/api/tasks/proposals/${encodeURIComponent(row.id)}`;
+            const response = await fetch(endpoint, {
+                method: "PATCH",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ decision }),
+            });
             if (!response.ok) throw new Error();
             const result = (await response.json()) as RoutedProposalDecision;
             setResults((current) => new Map(current).set(row.id, result));

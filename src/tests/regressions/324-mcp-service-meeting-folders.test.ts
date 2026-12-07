@@ -19,6 +19,9 @@ vi.mock("@/db/queries/agenda-mail-sources", () => ({
     }),
 }));
 vi.mock("@/lib/mcp/scope", () => ({ mayReadMail: () => false }));
+vi.mock("@/lib/knowledge/lookup-hash", () => ({
+    lookupHash: (email: string) => `hash:${email}`,
+}));
 vi.mock("@/lib/meetings/dismiss-suggestions", () => ({
     dismissSuggestions: vi.fn(),
 }));

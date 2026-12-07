@@ -322,7 +322,7 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
         "erase audio",
         "erase mail summary",
         "item deletion",
-    ])("preserves own tasks, notes and follows after %s removes merged evidence", async (cleanup) => {
+    ])("preserves historical own tasks, notes and follows after %s removes merged evidence", async (cleanup) => {
         const mail =
             cleanup === "mail retention" || cleanup === "erase mail summary";
         if (!mail) await audioItem();
@@ -1032,12 +1032,11 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
             status: "open",
             canMerge: true,
         });
-        await expect(
-            updateTask(viewer("author"), own.id, {
-                version: own.version,
-                assigneePersonId: null,
-            }),
-        ).rejects.toMatchObject({ statusCode: 403 });
+        own = await updateTask(viewer("author"), own.id, {
+            version: own.version,
+            assigneePersonId: null,
+        });
+        expect(own).toMatchObject({ source: "personal", assignee: null });
         const linked = await itemTask("private", "Private source");
         await mergeTaskIntoTask(viewer("author"), linked.id, own.id);
         await db().transaction((tx) =>
@@ -1763,7 +1762,6 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
                 merge: own.id,
                 keep_version: 1,
                 merge_version: 1,
-                confirm_private_to_shared: true,
             },
             true,
         );

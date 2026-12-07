@@ -860,7 +860,10 @@ async function runLearnJob({
         const agenda = await loadRecordingAgenda(
             run.actorUserId ?? run.userId,
             run.itemId,
-            { authoredByUserId: run.userId },
+            {
+                authoredByUserId: run.userId,
+                organizationOnly: run.view === "org",
+            },
         );
         const agendaPlan = agenda
             ? agendaPlanBlock({ ...agenda, tasks: [] })

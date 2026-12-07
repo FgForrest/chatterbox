@@ -2987,6 +2987,7 @@ export const summaryRemarks = pgTable(
 // to task, so a task keeps its id and its recording. The rows are the
 // recording's owner's in both views, like its summary; they go when its
 // last summary does.
+// Own and direct tasks have no item, belong to their author and survive item deletion.
 export const recordingTasks = pgTable(
     "recording_tasks",
     {
@@ -2999,7 +3000,7 @@ export const recordingTasks = pgTable(
         folderId: text("folder_id").references(() => recordingFolders.id, {
             onDelete: "set null",
         }),
-        // The recording's owner.
+        // The item's owner or the item-less task's author.
         userId: text("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
@@ -3041,7 +3042,7 @@ export const recordingTasks = pgTable(
             length: 16,
         }).$type<EvidenceProvenance>(),
         source: varchar("source", { length: 16 })
-            .$type<"riffado" | "plaud" | "manual" | "personal">()
+            .$type<"riffado" | "plaud" | "manual" | "personal" | "direct">()
             .notNull(),
         // A proposal's draft: whether accepting the review keeps it.
         ticked: boolean("ticked").notNull().default(true),
@@ -3094,7 +3095,7 @@ export const recordingTasks = pgTable(
             .where(sql`${table.folderId} is not null`),
         personalFolderCheck: check(
             "recording_tasks_personal_folder_check",
-            sql`${table.folderId} is null or ${table.source} = 'personal'`,
+            sql`${table.folderId} is null or ${table.source} in ('personal', 'direct')`,
         ),
         createdByIdx: index("recording_tasks_created_by_user_id_idx").on(
             table.createdByUserId,
@@ -3117,11 +3118,11 @@ export const recordingTasks = pgTable(
         ),
         sourceCheck: check(
             "recording_tasks_source_check",
-            sql`${table.source} in ('riffado', 'plaud', 'manual', 'personal')`,
+            sql`${table.source} in ('riffado', 'plaud', 'manual', 'personal', 'direct')`,
         ),
         personalItemCheck: check(
             "recording_tasks_personal_item_check",
-            sql`(${table.source} = 'personal') = (${table.itemId} is null) and (${table.source} <> 'personal' or (${table.assigneePersonId} is null and ${table.status} <> 'proposed'))`,
+            sql`(${table.source} in ('personal', 'direct')) = (${table.itemId} is null) and (${table.itemId} is not null or ${table.status} <> 'proposed') and (${table.source} <> 'personal' or ${table.assigneePersonId} is null)`,
         ),
         noteUpdatedByIdx: index("recording_tasks_note_updated_by_idx").on(
             table.noteUpdatedByUserId,

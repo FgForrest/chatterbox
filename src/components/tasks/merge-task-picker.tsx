@@ -299,7 +299,9 @@ export function MergeTaskPicker({
     const candidates = [...lexical, ...visibleSimilar];
     const hasMoreSimilar =
         nextOffset === null && visibleSimilar.length < similarOnly.length;
-    const privateConfirmation = preview?.privateToShared || retryPreview;
+    const losses = preview?.losses ?? [];
+    const privateConfirmation =
+        preview?.privateToShared || losses.length > 0 || retryPreview;
     const proposalConfirmation =
         !privateConfirmation &&
         (requiredConfirmation === "confirmProposalDisclosure" ||
@@ -517,7 +519,9 @@ export function MergeTaskPicker({
                                                     i18n("No due date")}{" "}
                                                 ·{" "}
                                                 {candidate.homeItem?.title ??
-                                                    i18n("Own task")}
+                                                    (candidate.direct
+                                                        ? i18n("Direct task")
+                                                        : i18n("Own task"))}
                                             </span>
                                         </button>
                                     ),
@@ -642,13 +646,58 @@ export function MergeTaskPicker({
                                 setConfirmed(event.target.checked)
                             }
                         />
-                        {privateConfirmation
-                            ? i18n(
-                                  "The Organization task will remain. Your private text and note will be visible to everyone who can see it. Confirm to merge.",
-                              )
-                            : i18n(
-                                  "Merging may reveal the proposal’s source or evidence to people who can see the Organization task. Confirm to merge.",
-                              )}
+                        <span className="space-y-1">
+                            {losses.map((loss, index) => (
+                                <span
+                                    className="block"
+                                    key={
+                                        loss.kind === "person"
+                                            ? `${loss.name}-${index}`
+                                            : loss.kind
+                                    }
+                                >
+                                    {loss.kind === "person"
+                                        ? i18n(
+                                              "{name} will lose access to the task.",
+                                              { name: loss.name },
+                                          )
+                                        : loss.kind === "itemShares"
+                                          ? i18n(
+                                                "Some people with whom the item is shared will lose access to the task.",
+                                            )
+                                          : i18n(
+                                                "Some restricted folder members will lose access to the task.",
+                                            )}
+                                </span>
+                            ))}
+                            <span className="block">
+                                {privateConfirmation
+                                    ? preview?.audience?.kind === "person"
+                                        ? i18n(
+                                              "{name} will see the moved text and note. Confirm to merge.",
+                                              { name: preview.audience.name },
+                                          )
+                                        : preview?.audience?.kind === "item"
+                                          ? i18n(
+                                                "People who can see the item will see the moved text and note. Confirm to merge.",
+                                            )
+                                          : preview?.audience?.kind ===
+                                              "organization"
+                                            ? i18n(
+                                                  "The Organization task will remain. Your private text and note will be visible to everyone who can see it. Confirm to merge.",
+                                              )
+                                            : losses.length
+                                              ? i18n(
+                                                    "Confirm who will gain or lose access to the task when you merge.",
+                                                )
+                                              : i18n(
+                                                    "People who can see the remaining task will see the moved text and note. Confirm to merge.",
+                                                )
+                                    : i18n(
+                                          "Merging may reveal the proposal’s source or evidence to people who can see the Organization task. Confirm to merge.",
+                                      )}
+                            </span>
+                        </span>
                     </label>
                 )}
                 <DialogFooter>

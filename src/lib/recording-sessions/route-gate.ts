@@ -35,7 +35,9 @@ export async function gateRecordingSessionRequest(
         : null;
     if (ipLimitResponse) return { response: ipLimitResponse };
 
-    const authn = await authenticateRequest(request);
+    const authn = await authenticateRequest(request, {
+        includeUserEmail: true,
+    });
     if (!authn) {
         throw new AppError(ErrorCode.UNAUTHORIZED, "Unauthorized", 401);
     }

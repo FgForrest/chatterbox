@@ -33,12 +33,15 @@ vi.mock("@/components/tasks/task-row", () => ({
         actions,
         corner,
         extraNotes,
+        hideFolderControl,
     }: {
         actions: ReactNode;
         corner?: ReactNode;
         extraNotes?: ReactNode;
+        hideFolderControl?: boolean;
     }) => (
         <li>
+            {!hideFolderControl && <button type="button">Task folder</button>}
             {extraNotes}
             {actions}
             {corner}
@@ -89,6 +92,15 @@ describe.each([
             />,
         );
     }
+    it("keeps the task's filing control out of the agenda", () => {
+        server = detail({
+            tasks: [task("own", null, { source: "personal", own: true })],
+        });
+        mount();
+        expect(
+            screen.queryByRole("button", { name: "Task folder" }),
+        ).toBeNull();
+    });
     it("polls an opaque cursor and displays completed suggestions through refresh, with no recording polls", async () => {
         vi.useFakeTimers();
         server = detail({

@@ -2,7 +2,9 @@ import {
     type AnyColumn,
     and,
     eq,
+    inArray,
     isNotNull,
+    ne,
     not,
     or,
     type SQL,
@@ -36,13 +38,15 @@ import { sharedItemCondition } from "@/lib/sharing/shared";
  * the Organization, the Organization rules win. The assignee is a user when
  * their person's email is that user's login email.
  *
- * | action                   | own task          | follows                             |
- * |--------------------------|-------------------|-------------------------------------|
- * | see, list, close, note   | author only       | current visibility required         |
- * | edit, drop, merge        | author only       | no additional rights                |
- * | follow                   | author only       | any currently visible accepted task |
+ * | action                | own task | direct task               |
+ * |-----------------------|----------|---------------------------|
+ * | see, list, close, note | author   | author, assignee          |
+ * | edit, drop, restore   | author   | author                    |
+ * | change folder         | author   | author                    |
+ * | follow                | author   | author, assignee          |
+ * | merge away           | author   | author                    |
  *
- * An own task has no item and reaches nobody but its author. A follow
+ * A follow requires current visibility and grants no additional rights. It
  * survives withdrawal but is hidden while the task is no longer visible.
  */
 export interface TaskViewer {
@@ -93,6 +97,38 @@ export function personalTask(viewer: TaskViewer): SQL {
     ) as SQL;
 }
 
+/** SQL: a task without an item belongs to the viewer. */
+export function authoredItemlessTask(viewer: TaskViewer): SQL {
+    if (viewer.isOrg) return sql`false`;
+    return and(
+        inArray(recordingTasks.source, ["personal", "direct"]),
+        eq(recordingTasks.userId, viewer.userId),
+    ) as SQL;
+}
+
+/** SQL: the viewer authored a direct task. */
+export function directTaskAuthor(viewer: TaskViewer): SQL {
+    return and(
+        eq(recordingTasks.source, "direct"),
+        authoredItemlessTask(viewer),
+    ) as SQL;
+}
+
+/** SQL: a direct task's current Organization assignee is the viewer. */
+export function directTaskAssignee(viewer: TaskViewer): SQL {
+    if (viewer.isOrg || !viewer.orgUserId) return sql`false`;
+    return and(
+        eq(recordingTasks.source, "direct"),
+        ne(recordingTasks.userId, viewer.userId),
+        sql`exists (
+            select 1 from ${people}
+            where ${people.id} = ${recordingTasks.assigneePersonId}
+                and ${people.userId} = ${viewer.orgUserId}
+                and ${people.primaryEmailHash} = ${viewer.emailHash}
+        )`,
+    ) as SQL;
+}
+
 /** SQL: the scoped task has a linked mail source, including a source hidden after a merge. */
 export function taskNoteHasMailSource(): SQL {
     return sql`exists (
@@ -104,7 +140,7 @@ export function taskNoteHasMailSource(): SQL {
     )`;
 }
 
-/** SQL: the viewer may see the task on the joined item, optionally including own tasks. */
+/** SQL: visibility on the joined item. True includes own and direct tasks.  */
 export function taskVisible(
     viewer: TaskViewer,
     item: TaskItemColumns = RECORDING_TASK_ITEM,
@@ -116,7 +152,8 @@ export function taskVisible(
         eq(item.userId, viewer.userId),
         shared,
         taskReceived(viewer, item),
-        includePersonal ? personalTask(viewer) : undefined,
+        includePersonal ? authoredItemlessTask(viewer) : undefined,
+        includePersonal ? directTaskAssignee(viewer) : undefined,
     ) as SQL;
 }
 
@@ -124,11 +161,26 @@ export function taskVisible(
 export function assignedToViewer(viewer: TaskViewer): SQL {
     return or(
         personalTask(viewer),
-        sql`exists (
-        select 1 from ${people}
-        where ${people.id} = ${recordingTasks.assigneePersonId}
-            and ${people.primaryEmailHash} = ${viewer.emailHash}
-    )`,
+        directTaskAssignee(viewer),
+        and(
+            ne(recordingTasks.source, "direct"),
+            sql`exists (
+                select 1 from ${people}
+                where ${people.id} = ${recordingTasks.assigneePersonId}
+                    and ${people.primaryEmailHash} = ${viewer.emailHash}
+            )`,
+        ),
+    ) as SQL;
+}
+
+/** SQL: automatic follows for the viewer's direct tasks and their items' other assignments. */
+export function taskAutomaticallyFollowed(
+    viewer: TaskViewer,
+    item: TaskItemColumns = ANY_TASK_ITEM,
+): SQL {
+    return or(
+        directTaskAuthor(viewer),
+        and(eq(item.userId, viewer.userId), not(assignedToViewer(viewer))),
     ) as SQL;
 }
 
@@ -143,10 +195,7 @@ export function taskFollowed(
         sql`not exists (select 1 from ${taskUnfollows} where ${taskUnfollows.taskId} = ${recordingTasks.id} and ${taskUnfollows.userId} = ${viewer.userId})`,
         or(
             sql`exists (select 1 from ${taskFollowers} where ${taskFollowers.taskId} = ${recordingTasks.id} and ${taskFollowers.userId} = ${viewer.userId})`,
-            and(
-                eq(item.userId, viewer.userId),
-                sql`not (${assignedToViewer(viewer)})`,
-            ),
+            taskAutomaticallyFollowed(viewer, item),
         ),
     ) as SQL;
 }

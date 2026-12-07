@@ -28,7 +28,11 @@ import {
 export async function matchRecorderRoom(
     userId: string,
     at: Date,
-    { room, meetCode }: { room?: string; meetCode?: string },
+    {
+        room,
+        meetCode,
+        emailHash,
+    }: { room?: string; meetCode?: string; emailHash?: string },
     scheduleRefresh?: (refresh: () => Promise<void>) => void,
 ) {
     const key = recorderRoomKeyFor(parseRecorderRoom(room, meetCode));
@@ -37,6 +41,7 @@ export async function matchRecorderRoom(
         at,
         room === undefined ? meetCode : { room },
         scheduleRefresh,
+        emailHash,
     );
     if (!key) return { data: calendar, restricted: false, invitations: [] };
     const [viewer, peers] = await Promise.all([
@@ -50,6 +55,7 @@ export async function matchRecorderRoom(
     const rows = binding.ids.length
         ? await listMeetings(userId, {
               ids: binding.ids,
+              emailHash,
               includePast: true,
               excludeAbsorbed: true,
           })

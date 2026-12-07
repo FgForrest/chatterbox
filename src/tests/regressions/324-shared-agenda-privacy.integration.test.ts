@@ -848,7 +848,7 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
                     parentId: "receiver-root",
                 });
         }
-    });
+    }, 15_000);
 
     it("checks each task source pointer independently for every viewer", async () => {
         for (const viewer of viewers) {

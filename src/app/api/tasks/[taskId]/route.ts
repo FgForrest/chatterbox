@@ -16,8 +16,8 @@ type TaskContext = { params: Promise<{ taskId: string }> };
 const STATUSES = new Set(["open", "done", "dropped"]);
 
 /**
- * Change a task: `{version, text?, assigneePersonId?, dueDate?, ticked?,
- * status?}`. 409 when it changed since `version`.
+ * Change a task and optionally reassign or convert an item-less task.
+ * A stale version returns 409.
  */
 export const PATCH = apiHandler<TaskContext>(async (request, context) => {
     const { taskId } = await (context as TaskContext).params;

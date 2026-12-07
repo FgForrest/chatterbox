@@ -279,7 +279,9 @@ export async function generateSummaryForRecording(
 
     const input = await modelInput(transcription);
     const transcriptText = input.text;
-    const agenda = await loadRecordingAgenda(ctx.actorUserId, recordingId);
+    const agenda = await loadRecordingAgenda(ctx.actorUserId, recordingId, {
+        organizationOnly: orgView,
+    });
 
     const profile = opts.presetId
         ? null

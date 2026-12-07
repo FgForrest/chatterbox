@@ -201,14 +201,15 @@ export function setTaskFollow(
     });
 }
 
-export function addOwnTask(
+export function addItemlessTask(
     text: string,
     dueDate: string | null,
     folderId: string | null = null,
+    assigneePersonId?: string,
 ): Promise<TaskListItem> {
     return send("/api/tasks", {
         method: "POST",
-        json: { text, dueDate, folderId },
+        json: { text, dueDate, folderId, assigneePersonId },
     }).then((task) => ({
         ...(task as TaskView),
         recording: null,

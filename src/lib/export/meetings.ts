@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
+import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
 import {
     agendaPoints,
     agendaTasks,
@@ -20,6 +21,7 @@ import {
 import { agendaPointGroupSchema } from "@/lib/meetings/block-draft";
 import { taskGroupOrderInput } from "@/lib/meetings/model";
 import { projectAgendaTaskGroupOrder } from "@/lib/meetings/task-groups";
+import { taskViewerById } from "@/lib/tasks/access";
 import { archivedTaskCondition } from "@/lib/tasks/archive";
 
 const id = z.string().min(1).max(255);
@@ -131,6 +133,17 @@ export async function collectArchivedMeetings(
                 ),
             ),
         );
+    if (rows.length === 0) return [];
+    const viewer =
+        scope.kind === "organization"
+            ? {
+                  userId: ownerId,
+                  orgUserId: scope.orgUserId,
+                  emailHash: "",
+                  isOrg: true,
+                  isCurator: false,
+              }
+            : { ...(await taskViewerById(ownerId)), includeReceived: true };
     const result: ArchivedMeeting[] = [];
     for (const { agenda, anchorOwnerId, anchorIncluded } of rows) {
         const includesRecording =
@@ -156,6 +169,7 @@ export async function collectArchivedMeetings(
                     and(
                         eq(agendaPoints.agendaId, agenda.id),
                         eq(agendaPoints.userId, agenda.userId),
+                        agendaPointTaskSourcesVisible(viewer),
                     ),
                 )
                 .orderBy(asc(agendaPoints.position), asc(agendaPoints.id)),
@@ -252,6 +266,7 @@ export async function collectArchivedMeetings(
             calendarRefreshedAt: _refreshedAt,
             ...archivedAgenda
         } = agenda;
+        const visiblePointIds = new Set(points.map((point) => point.id));
         result.push({
             ...archivedAgenda,
             taskGroupOrder: projectAgendaTaskGroupOrder(
@@ -297,6 +312,10 @@ export async function collectArchivedMeetings(
                 : [],
             points: points.map((point) => ({
                 ...point,
+                parentId:
+                    point.parentId && visiblePointIds.has(point.parentId)
+                        ? point.parentId
+                        : null,
                 summaryOutcome: includesRecording ? point.summaryOutcome : null,
                 text: decryptText(point.text),
                 note: point.note ? decryptText(point.note) : null,

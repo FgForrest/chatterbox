@@ -12,6 +12,12 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
+    AgendaTaskSourcesChanged,
+    agendaTaskLinkReferences,
+    assertTaskSourceAgendasLocked,
+    readTaskSourceAgendas,
+} from "@/db/queries/agenda-source-locks";
+import {
     chatterItems,
     people,
     recordings,
@@ -28,7 +34,10 @@ import {
     exportRecordingSidecarsIfEnabled,
     refreshExistingRecordingSidecars,
 } from "@/lib/export/document-sidecars";
-import { recordingSharedCondition } from "@/lib/knowledge/org-people";
+import {
+    lockOrgPeopleShared,
+    recordingSharedCondition,
+} from "@/lib/knowledge/org-people";
 import { hasAudio } from "@/lib/recordings/audio-availability";
 import { notifyIfShared } from "@/lib/sharing/notify";
 import {
@@ -36,13 +45,16 @@ import {
     type TaskViewer,
     taskClosable,
     taskEditable,
+    taskReceived,
     taskRecordingShared,
     taskViewer,
     taskVisible,
 } from "@/lib/tasks/access";
+import { taskAssigneeAccounts } from "@/lib/tasks/assignee-accounts";
 import { fieldProposalIsLater } from "@/lib/tasks/chronology";
 import { lockItemTaskGraphInTx } from "@/lib/tasks/mentions";
 import { logTaskStatusInTx } from "@/lib/tasks/status-transitions";
+import { findDirectAssigneeInTx } from "@/lib/tasks/tasks";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type ProposalKind = (typeof taskUpdateProposals.$inferSelect)["kind"];
@@ -59,7 +71,7 @@ export type ObsoleteProposalReason =
 export interface RoutedTaskProposalView {
     id: string;
     kind: ProposalKind;
-    sourceItemId: string;
+    sourceItemId: string | null;
     taskId: string;
     taskText: string;
     currentDueDate: string | null;
@@ -122,9 +134,7 @@ interface TargetRow {
 }
 
 function directRecipientCondition(viewer: TaskViewer) {
-    return sql`${taskUpdateProposals.routedTo} @> ${JSON.stringify([
-        viewer.userId,
-    ])}::jsonb`;
+    return sql`${taskUpdateProposals.routedTo} @> ${JSON.stringify([viewer.userId])}::jsonb`;
 }
 
 function routedDirectlyTo(routedTo: unknown, viewer: TaskViewer): boolean {
@@ -132,14 +142,19 @@ function routedDirectlyTo(routedTo: unknown, viewer: TaskViewer): boolean {
 }
 
 function routedProposalCondition(viewer: TaskViewer) {
-    const direct = directRecipientCondition(viewer);
+    const direct = and(
+        directRecipientCondition(viewer),
+        or(
+            sql`${recordingTasks.itemId} is not null`,
+            taskVisible(viewer, ANY_TASK_ITEM, true),
+        ),
+    );
     return viewer.isCurator
         ? or(direct, taskRecordingShared(viewer, ANY_TASK_ITEM))
         : direct;
 }
 
 function mayApply(kind: ProposalKind, target: TargetRow): boolean {
-    if (kind === "assignee" && !target.itemId) return false;
     return kind === "done" ? target.canClose : target.canEdit;
 }
 
@@ -168,50 +183,46 @@ async function targetFor(
         })
         .from(recordingTasks)
         .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
-        .where(eq(recordingTasks.id, taskId))
-        .limit(1);
-    return target ?? null;
-}
-
-async function assigneeUserId(
-    tx: Tx,
-    taskId: string,
-    ownerUserId: string,
-): Promise<string | null> {
-    const [assignee] = await tx
-        .select({ email: people.primaryEmail })
-        .from(recordingTasks)
-        .innerJoin(people, eq(people.id, recordingTasks.assigneePersonId))
         .where(
             and(
                 eq(recordingTasks.id, taskId),
-                eq(recordingTasks.userId, ownerUserId),
+                taskVisible(viewer, ANY_TASK_ITEM, true),
             ),
         )
         .limit(1);
-    if (!assignee?.email) return null;
-    const email = decryptText(assignee.email);
-    const [user] = await tx
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.email, email))
-        .limit(1);
-    return user?.id ?? null;
+    return target ?? null;
 }
 
 async function routingTargets(
     tx: Tx,
     kind: ProposalKind,
     target: TargetRow,
+    viewer: TaskViewer,
 ): Promise<string[]> {
     const ids = new Set([target.ownerUserId]);
     if (kind === "done") {
-        const assignee = await assigneeUserId(
-            tx,
-            target.taskId,
-            target.ownerUserId,
-        );
-        if (assignee) ids.add(assignee);
+        const [row] = await tx
+            .select({
+                assigneePersonId: recordingTasks.assigneePersonId,
+                source: recordingTasks.source,
+            })
+            .from(recordingTasks)
+            .where(
+                and(
+                    eq(recordingTasks.id, target.taskId),
+                    eq(recordingTasks.userId, target.ownerUserId),
+                ),
+            );
+        if (row) {
+            const owners = viewer.orgUserId ? [viewer.orgUserId] : [];
+            if (row.source !== "direct") owners.push(target.ownerUserId);
+            for (const assignee of await taskAssigneeAccounts(
+                tx,
+                row.assigneePersonId,
+                owners,
+            ))
+                ids.add(assignee.id);
+        }
     }
     return [...ids];
 }
@@ -251,10 +262,32 @@ async function applyToTarget(
         | "proposedAssigneeCheck"
     >,
     target: TargetRow,
-    actorUserId: string,
+    viewer: TaskViewer,
     effectiveAt: Date,
-): Promise<void> {
-    if (proposal.kind === "attach_merge") return;
+    sourceVisible = true,
+): Promise<boolean> {
+    if (proposal.kind === "attach_merge") return true;
+    const actorUserId = viewer.userId;
+    let directAssignment: { source: "direct" | "personal" } | undefined;
+    let assigneePersonId = proposal.proposedAssigneePersonId;
+    if (!target.itemId && proposal.kind === "assignee") {
+        if (assigneePersonId) {
+            const person = await findDirectAssigneeInTx(
+                tx,
+                viewer,
+                assigneePersonId,
+            );
+            if (!person) return false;
+            assigneePersonId =
+                person.emailHash === viewer.emailHash ? null : person.id;
+        } else if (
+            proposal.proposedAssigneeHint ||
+            proposal.proposedAssigneeCheck
+        ) {
+            return false;
+        }
+        directAssignment = { source: assigneePersonId ? "direct" : "personal" };
+    }
     const now = new Date();
     const changes =
         proposal.kind === "done" || proposal.kind === "drop"
@@ -272,10 +305,16 @@ async function applyToTarget(
               }
             : proposal.kind === "assignee"
               ? {
-                    assigneePersonId: proposal.proposedAssigneePersonId,
-                    assigneeHint: proposal.proposedAssigneeHint,
-                    assigneeCheck: proposal.proposedAssigneeCheck,
-                    assignedAt: proposal.proposedAssigneePersonId ? now : null,
+                    ...directAssignment,
+                    assigneePersonId,
+                    assigneeHint:
+                        sourceVisible && !directAssignment
+                            ? proposal.proposedAssigneeHint
+                            : null,
+                    assigneeCheck: directAssignment
+                        ? false
+                        : proposal.proposedAssigneeCheck,
+                    assignedAt: assigneePersonId ? now : null,
                     assigneeEffectiveAt: effectiveAt,
                     updatedAt: now,
                     updatedByUserId: actorUserId,
@@ -283,7 +322,7 @@ async function applyToTarget(
                 }
               : {
                     dueDate: proposal.dueDate,
-                    duePhrase: proposal.duePhrase,
+                    duePhrase: sourceVisible ? proposal.duePhrase : null,
                     dueEffectiveAt: effectiveAt,
                     updatedAt: now,
                     updatedByUserId: actorUserId,
@@ -308,6 +347,7 @@ async function applyToTarget(
             now,
         );
     }
+    return true;
 }
 
 /** Settles source-review rows superseded by a field's new effective time. */
@@ -427,7 +467,12 @@ export async function createRoutedMergeProposalsInTx(
                     difference.mention?.evidenceProvenance ?? null,
                 statementAt: difference.statementAt,
                 state: "awaiting_target_review",
-                routedTo: await routingTargets(tx, difference.kind, target),
+                routedTo: await routingTargets(
+                    tx,
+                    difference.kind,
+                    target,
+                    input.viewer,
+                ),
                 decidedByUserId: input.viewer.userId,
                 decidedAt: now,
                 ticked: false,
@@ -524,7 +569,12 @@ export async function movePendingTaskProposalsInTx(
                 version: target.version,
                 routedTo:
                     proposal.state === "awaiting_target_review"
-                        ? await routingTargets(tx, proposal.kind, target)
+                        ? await routingTargets(
+                              tx,
+                              proposal.kind,
+                              target,
+                              input.viewer,
+                          )
                         : undefined,
                 updatedAt: new Date(),
             })
@@ -629,17 +679,32 @@ export async function settleSourceTaskUpdatesInTx(
         if (!mayApply(proposal.kind, target)) {
             await setProposalState(tx, proposal.id, "awaiting_target_review", {
                 actorUserId: input.viewer.userId,
-                routedTo: await routingTargets(tx, proposal.kind, target),
+                routedTo: await routingTargets(
+                    tx,
+                    proposal.kind,
+                    target,
+                    input.viewer,
+                ),
             });
             continue;
         }
-        await applyToTarget(
-            tx,
-            proposal,
-            target,
-            input.viewer.userId,
-            statementAt,
-        );
+        if (
+            !(await applyToTarget(
+                tx,
+                proposal,
+                target,
+                input.viewer,
+                statementAt,
+            ))
+        ) {
+            await setProposalState(tx, proposal.id, "obsolete", {
+                actorUserId: input.viewer.userId,
+                routedTo: null,
+                obsoleteReason: "rights_lost",
+            });
+            skipped += 1;
+            continue;
+        }
         if (proposal.kind !== "attach_merge")
             appliedVersions.set(
                 proposal.taskId,
@@ -721,15 +786,9 @@ export async function routeAwaitingShareTaskProposalsInTx(
             ),
         );
     if (proposals.length === 0) return;
-    const taskIds = [
+    await lockLinkedTargetsInTx(tx, [
         ...new Set(proposals.map((proposal) => proposal.taskId)),
-    ].sort();
-    await tx
-        .select({ id: recordingTasks.id })
-        .from(recordingTasks)
-        .where(inArray(recordingTasks.id, taskIds))
-        .orderBy(asc(recordingTasks.id))
-        .for("update");
+    ]);
     const lockedProposals = await tx
         .select({
             id: taskUpdateProposals.id,
@@ -775,10 +834,56 @@ export async function routeAwaitingShareTaskProposalsInTx(
     }
 }
 
+// Share callers do not retry serialization failures, so restart inside a savepoint.
+async function lockLinkedTargetsInTx(tx: Tx, taskIds: string[]) {
+    const ids = [...taskIds].sort();
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await tx.transaction(async (lockedTx) => {
+                const agendaCondition = agendaTaskLinkReferences(lockedTx, ids);
+                const agendas = await readTaskSourceAgendas(
+                    lockedTx,
+                    agendaCondition,
+                    true,
+                );
+                await lockedTx
+                    .select({ id: recordingTasks.id })
+                    .from(recordingTasks)
+                    .where(inArray(recordingTasks.id, ids))
+                    .orderBy(asc(recordingTasks.id))
+                    .for("update");
+                assertTaskSourceAgendasLocked(
+                    await readTaskSourceAgendas(
+                        lockedTx,
+                        agendaCondition,
+                        false,
+                    ),
+                    agendas,
+                );
+            });
+            return;
+        } catch (error) {
+            if (!(error instanceof AgendaTaskSourcesChanged) || attempt >= 7)
+                throw error;
+        }
+    }
+}
+
 const routedSourceItem = alias(chatterItems, "routed_source_item");
 const routedActor = alias(users, "routed_actor");
 const routedCurrentAssignee = alias(people, "routed_current_assignee");
 const routedProposedAssignee = alias(people, "routed_proposed_assignee");
+
+function routedSourceVisible(viewer: TaskViewer) {
+    return or(
+        eq(routedSourceItem.userId, viewer.userId),
+        recordingSharedCondition(routedSourceItem.id),
+        and(
+            isNull(recordingTasks.itemId),
+            taskVisible({ ...viewer, includeReceived: true }, routedSourceItem),
+        ),
+    );
+}
 
 /** Lists pending target-review changes and attachment notices for this viewer. */
 export async function listRoutedTaskProposals(
@@ -792,7 +897,9 @@ export async function listRoutedTaskProposals(
             taskId: recordingTasks.id,
             taskText: recordingTasks.text,
             currentDueDate: recordingTasks.dueDate,
-            currentDuePhrase: recordingTasks.duePhrase,
+            currentDuePhrase: sql<
+                string | null
+            >`case when ${recordingTasks.itemId} is not null or ${recordingTasks.userId} = ${viewer.userId} then ${recordingTasks.duePhrase} end`,
             dueDate: taskUpdateProposals.dueDate,
             duePhrase: taskUpdateProposals.duePhrase,
             currentAssigneeName: routedCurrentAssignee.displayName,
@@ -807,6 +914,7 @@ export async function listRoutedTaskProposals(
             evidenceCharStart: taskUpdateProposals.evidenceCharStart,
             evidenceCharEnd: taskUpdateProposals.evidenceCharEnd,
             version: taskUpdateProposals.version,
+            sourceVisible: sql<boolean>`coalesce(${routedSourceVisible(viewer)}, false)`,
             sourceItemKind: contentKindColumn(routedSourceItem.kind),
             sourceItemTitle: routedSourceItem.title,
             sourceAudioId: recordings.id,
@@ -846,9 +954,15 @@ export async function listRoutedTaskProposals(
         )
         .leftJoin(
             routedProposedAssignee,
-            eq(
-                routedProposedAssignee.id,
-                taskUpdateProposals.proposedAssigneePersonId,
+            and(
+                eq(
+                    routedProposedAssignee.id,
+                    taskUpdateProposals.proposedAssigneePersonId,
+                ),
+                or(
+                    sql`${recordingTasks.itemId} is not null`,
+                    eq(routedProposedAssignee.userId, viewer.orgUserId ?? ""),
+                ),
             ),
         )
         .innerJoin(
@@ -877,10 +991,7 @@ export async function listRoutedTaskProposals(
                 taskVisible(viewer, ANY_TASK_ITEM, true),
                 isNull(routedSourceItem.deletedAt),
                 inArray(routedSourceItem.kind, ["audio", "mail"]),
-                or(
-                    eq(routedSourceItem.userId, viewer.userId),
-                    recordingSharedCondition(routedSourceItem.id),
-                ),
+                or(isNull(recordingTasks.itemId), routedSourceVisible(viewer)),
             ),
         )
         .orderBy(
@@ -892,33 +1003,42 @@ export async function listRoutedTaskProposals(
         .map((row) => ({
             id: row.id,
             kind: row.kind,
-            sourceItemId: row.sourceItemId,
+            sourceItemId: row.sourceVisible ? row.sourceItemId : null,
             taskId: row.taskId,
             currentDueDate: row.currentDueDate,
             dueDate: row.dueDate,
-            evidenceStartMs: row.evidenceStartMs,
+            evidenceStartMs: row.sourceVisible ? row.evidenceStartMs : null,
             version: row.version,
-            proposedAssigneeCheck: row.proposedAssigneeCheck,
+            proposedAssigneeCheck:
+                row.sourceVisible && row.proposedAssigneeCheck,
             taskText: decryptText(row.taskText),
             currentDuePhrase: row.currentDuePhrase
                 ? decryptText(row.currentDuePhrase)
                 : null,
-            duePhrase: row.duePhrase ? decryptText(row.duePhrase) : null,
+            duePhrase:
+                row.sourceVisible && row.duePhrase
+                    ? decryptText(row.duePhrase)
+                    : null,
             currentAssigneeName: row.currentAssigneeName
                 ? decryptText(row.currentAssigneeName)
                 : null,
             proposedAssignee:
-                row.proposedAssigneePersonId && row.proposedAssigneeName
+                row.sourceVisible &&
+                row.proposedAssigneePersonId &&
+                row.proposedAssigneeName
                     ? {
                           personId: row.proposedAssigneePersonId,
                           name: decryptText(row.proposedAssigneeName),
                       }
                     : null,
-            proposedAssigneeHint: row.proposedAssigneeHint
-                ? decryptText(row.proposedAssigneeHint)
-                : null,
-            quote: row.quote ? decryptText(row.quote) : null,
+            proposedAssigneeHint:
+                row.sourceVisible && row.proposedAssigneeHint
+                    ? decryptText(row.proposedAssigneeHint)
+                    : null,
+            quote:
+                row.sourceVisible && row.quote ? decryptText(row.quote) : null,
             evidenceText:
+                row.sourceVisible &&
                 row.evidenceSegmentIndex !== null &&
                 row.evidenceCharStart !== null &&
                 row.evidenceCharEnd !== null
@@ -929,7 +1049,8 @@ export async function listRoutedTaskProposals(
                       }
                     : null,
             sourceItem:
-                row.kind === "attach_merge" && !row.hasEvidence
+                !row.sourceVisible ||
+                (row.kind === "attach_merge" && !row.hasEvidence)
                     ? null
                     : {
                           id: row.sourceItemId,
@@ -981,10 +1102,7 @@ export async function countRoutedTaskProposals(
                 taskVisible(viewer, ANY_TASK_ITEM, true),
                 isNull(routedSourceItem.deletedAt),
                 inArray(routedSourceItem.kind, ["audio", "mail"]),
-                or(
-                    eq(routedSourceItem.userId, viewer.userId),
-                    recordingSharedCondition(routedSourceItem.id),
-                ),
+                or(isNull(recordingTasks.itemId), routedSourceVisible(viewer)),
             ),
         );
     return row?.count ?? 0;
@@ -1003,7 +1121,7 @@ async function changed(
 /** Applies a routed proposal, or records why its authorization became stale. */
 export async function applyRoutedTaskProposal(
     viewer: TaskViewer,
-    sourceItemId: string,
+    sourceItemId: string | null,
     proposalId: string,
 ): Promise<RoutedProposalDecision> {
     const [authorized] = await db
@@ -1024,7 +1142,9 @@ export async function applyRoutedTaskProposal(
         .where(
             and(
                 eq(taskUpdateProposals.id, proposalId),
-                eq(taskUpdateProposals.itemId, sourceItemId),
+                sourceItemId
+                    ? eq(taskUpdateProposals.itemId, sourceItemId)
+                    : undefined,
                 eq(taskUpdateProposals.state, "awaiting_target_review"),
                 routedProposalCondition(viewer),
             ),
@@ -1044,7 +1164,9 @@ export async function applyRoutedTaskProposal(
                 .where(
                     and(
                         eq(taskUpdateProposals.id, proposalId),
-                        eq(taskUpdateProposals.itemId, sourceItemId),
+                        sourceItemId
+                            ? eq(taskUpdateProposals.itemId, sourceItemId)
+                            : undefined,
                     ),
                 )
                 .limit(1);
@@ -1055,6 +1177,7 @@ export async function applyRoutedTaskProposal(
                     404,
                 );
             }
+            if (viewer.orgUserId) await lockOrgPeopleShared(tx);
             await lockItemTaskGraphInTx(tx, {
                 itemId: source.itemId,
                 ownerUserId: source.ownerUserId,
@@ -1072,16 +1195,13 @@ export async function applyRoutedTaskProposal(
                         taskUpdateProposals.proposedAssigneeHint,
                     proposedAssigneeCheck:
                         taskUpdateProposals.proposedAssigneeCheck,
-                    quote: taskUpdateProposals.quote,
-                    evidenceStartMs: taskUpdateProposals.evidenceStartMs,
                     evidenceSegmentIndex:
                         taskUpdateProposals.evidenceSegmentIndex,
-                    evidenceCharStart: taskUpdateProposals.evidenceCharStart,
-                    evidenceCharEnd: taskUpdateProposals.evidenceCharEnd,
-                    evidenceProvenance: taskUpdateProposals.evidenceProvenance,
                     statementAt: taskUpdateProposals.statementAt,
                     version: taskUpdateProposals.version,
                     routedTo: taskUpdateProposals.routedTo,
+                    sourceReceived: sql<boolean>`${taskReceived({ ...viewer, includeReceived: true }, ANY_TASK_ITEM)}`,
+                    sourceLive: sql<boolean>`${isNull(chatterItems.deletedAt)}`,
                     sourceVisible: sql<boolean>`${and(
                         isNull(chatterItems.deletedAt),
                         or(
@@ -1129,7 +1249,11 @@ export async function applyRoutedTaskProposal(
             const effectiveAt = proposal.statementAt;
             let reason: ObsoleteProposalReason | null = null;
             const attachmentNotice = proposal.kind === "attach_merge";
-            if (!proposal.sourceVisible) reason = "source_withdrawn";
+            if (
+                !proposal.sourceLive ||
+                (!proposal.sourceVisible && target?.itemId)
+            )
+                reason = "source_withdrawn";
             else if (!target?.visible) reason = "task_invisible";
             else if (target.status !== "open") reason = "task_closed";
             else if (!attachmentNotice && target.version !== proposal.version)
@@ -1155,13 +1279,30 @@ export async function applyRoutedTaskProposal(
                     changed: null,
                 };
             }
-            await applyToTarget(
-                tx,
-                proposal,
-                target,
-                viewer.userId,
-                effectiveAt,
-            );
+            if (
+                !(await applyToTarget(
+                    tx,
+                    proposal,
+                    target,
+                    viewer,
+                    effectiveAt,
+                    proposal.sourceVisible ||
+                        (!target.itemId && proposal.sourceReceived),
+                ))
+            ) {
+                await setProposalState(tx, proposal.id, "obsolete", {
+                    actorUserId: viewer.userId,
+                    routedTo: null,
+                    obsoleteReason: "rights_lost",
+                });
+                return {
+                    decision: {
+                        state: "obsolete" as const,
+                        obsoleteReason: "rights_lost" as const,
+                    },
+                    changed: null,
+                };
+            }
             await setProposalState(tx, proposal.id, "applied", {
                 actorUserId: viewer.userId,
                 routedTo: null,
@@ -1199,7 +1340,7 @@ export async function applyRoutedTaskProposal(
 /** Reject a routed change; for `attach_merge`, record dismissal of the notice only. */
 export async function rejectRoutedTaskProposal(
     viewer: TaskViewer,
-    sourceItemId: string,
+    sourceItemId: string | null,
     proposalId: string,
 ): Promise<RoutedProposalDecision> {
     const [authorized] = await db
@@ -1220,7 +1361,9 @@ export async function rejectRoutedTaskProposal(
         .where(
             and(
                 eq(taskUpdateProposals.id, proposalId),
-                eq(taskUpdateProposals.itemId, sourceItemId),
+                sourceItemId
+                    ? eq(taskUpdateProposals.itemId, sourceItemId)
+                    : undefined,
                 eq(taskUpdateProposals.state, "awaiting_target_review"),
                 routedProposalCondition(viewer),
             ),
@@ -1240,7 +1383,9 @@ export async function rejectRoutedTaskProposal(
                 .where(
                     and(
                         eq(taskUpdateProposals.id, proposalId),
-                        eq(taskUpdateProposals.itemId, sourceItemId),
+                        sourceItemId
+                            ? eq(taskUpdateProposals.itemId, sourceItemId)
+                            : undefined,
                     ),
                 )
                 .limit(1);
@@ -1262,6 +1407,7 @@ export async function rejectRoutedTaskProposal(
                     state: taskUpdateProposals.state,
                     obsoleteReason: taskUpdateProposals.obsoleteReason,
                     routedTo: taskUpdateProposals.routedTo,
+                    sourceLive: sql<boolean>`${isNull(chatterItems.deletedAt)}`,
                     sourceVisible: sql<boolean>`${and(
                         isNull(chatterItems.deletedAt),
                         or(
@@ -1321,11 +1467,13 @@ export async function rejectRoutedTaskProposal(
                     );
                 }
             }
-            const obsoleteReason = !proposal.sourceVisible
-                ? "source_withdrawn"
-                : !target?.visible
-                  ? "task_invisible"
-                  : null;
+            const obsoleteReason =
+                !proposal.sourceLive ||
+                (!proposal.sourceVisible && target?.itemId)
+                    ? "source_withdrawn"
+                    : !target?.visible
+                      ? "task_invisible"
+                      : null;
             if (
                 !obsoleteReason &&
                 (!target ||

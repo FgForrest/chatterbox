@@ -4,6 +4,7 @@ import {
 } from "@/lib/integrations/google/calendar-events";
 import { getGoogleConnectionStatus } from "@/lib/integrations/google/connection";
 import { extractMeetCode } from "@/lib/integrations/google/meet-code";
+import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { calendarUnavailableReason } from "@/lib/meetings/calendar";
 import { listMeetings } from "@/lib/meetings/service";
 
@@ -53,7 +54,11 @@ export function selectNextRecorderMeeting(
 }
 
 /** Recorder-only disclosure of the caller's own primary-calendar Meet event. */
-export async function nextRecorderMeeting(userId: string, at = new Date()) {
+export async function nextRecorderMeeting(
+    userId: string,
+    at = new Date(),
+    viewerEmail?: string,
+) {
     const reason = await calendarUnavailableReason(userId);
     if (reason) {
         cache.delete(userId);
@@ -64,13 +69,19 @@ export async function nextRecorderMeeting(userId: string, at = new Date()) {
         cache.delete(userId);
         return { data: null, reason: "not_connected" };
     }
-    const identity = JSON.stringify(connection);
+    const emailHash = viewerEmail ? lookupHash(viewerEmail) : undefined;
+    const identity = JSON.stringify([connection, emailHash]);
     const now = Date.now();
     const cached = cache.get(userId);
     if (cached?.identity === identity && cached.expires > now)
         return cached.result;
     for (const [id, entry] of cache) if (entry.expires <= now) cache.delete(id);
-    const result = loadNextRecorderMeeting(userId, at, connection.email);
+    const result = loadNextRecorderMeeting(
+        userId,
+        at,
+        connection.email,
+        emailHash,
+    );
     cache.set(userId, { identity, expires: now + 60000, result });
     return result;
 }
@@ -79,6 +90,7 @@ async function loadNextRecorderMeeting(
     userId: string,
     at: Date,
     email: string,
+    emailHash?: string,
 ) {
     try {
         const events = await listUpcomingCalendarEvents(
@@ -97,6 +109,7 @@ async function loadNextRecorderMeeting(
             calendarEventId: event.id,
             includePast: true,
             includeAbsorbed: true,
+            emailHash,
         });
         return {
             data: {

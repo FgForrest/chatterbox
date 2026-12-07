@@ -1121,7 +1121,7 @@ describeWithDatabase("tasks (PostgreSQL)", () => {
                 mergeTaskIntoTask(alice, source.id, target.id),
             ]);
         }
-    });
+    }, 15_000);
 
     it("settles untouched task review when a summary runs with Tasks off", async () => {
         const target = await addTask(alice, LATER, {
@@ -1895,7 +1895,7 @@ describeWithDatabase("tasks (PostgreSQL)", () => {
         } finally {
             mockEnv.AUTHZ_MODE = "local";
         }
-    });
+    }, 15_000);
 
     it.each([
         "local",

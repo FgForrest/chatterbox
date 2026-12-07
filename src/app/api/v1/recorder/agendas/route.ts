@@ -1,7 +1,8 @@
 import { AppError, ErrorCode } from "@/lib/errors";
+import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { meetingDate, meetingRoute } from "@/lib/meetings/route";
 import { meetingFolderPaths, reminderMeetings } from "@/lib/meetings/service";
-export const GET = meetingRoute(async ({ userId, url }) => {
+export const GET = meetingRoute(async ({ userId, email, url }) => {
     const from = meetingDate(url.searchParams.get("from"), new Date());
     const to = meetingDate(
         url.searchParams.get("to"),
@@ -14,6 +15,7 @@ export const GET = meetingRoute(async ({ userId, url }) => {
             400,
         );
     const rows = await reminderMeetings(userId, {
+        emailHash: email ? lookupHash(email) : undefined,
         from,
         to,
         includePast: true,

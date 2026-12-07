@@ -13,6 +13,10 @@ export interface SpeakerChoice {
     name: string;
 }
 
+export interface AssigneeChoice extends SpeakerChoice {
+    hasEmail?: boolean;
+}
+
 interface AssigneePickerProps {
     value: { personId: string; name: string } | null;
     /** A name heard with no person of the Almanac matching it. */
@@ -23,7 +27,9 @@ interface AssigneePickerProps {
     /** On a shared recording only the Organization's people are offered. */
     organizationOnly: boolean;
     disabled?: boolean;
-    onChange: (person: { personId: string; name: string } | null) => void;
+    itemless?: boolean;
+    unassigned?: boolean;
+    onChange: (person: AssigneeChoice | null) => void;
 }
 
 let peopleRequest: Promise<PickablePerson[]> | null = null;
@@ -51,6 +57,8 @@ export function AssigneePicker({
     speakers,
     organizationOnly,
     disabled = false,
+    itemless = false,
+    unassigned = false,
     onChange,
 }: AssigneePickerProps) {
     const i18n = useExtracted();
@@ -70,7 +78,11 @@ export function AssigneePicker({
 
     const offered = new Map(
         (people ?? [])
-            .filter((person) => !organizationOnly || person.scope === "org")
+            .filter(
+                (person) =>
+                    (!organizationOnly || person.scope === "org") &&
+                    (!itemless || !person.self),
+            )
             .map((person) => [
                 person.id,
                 {
@@ -93,19 +105,39 @@ export function AssigneePicker({
             });
         }
     }
-    const pick = (person: { personId: string; name: string } | null) => {
-        if (person?.personId !== value?.personId) onChange(person);
+    const pick = (person: AssigneeChoice | null) => {
+        if (person?.personId !== value?.personId || (unassigned && !person))
+            onChange(person);
     };
 
+    const fallback = itemless ? i18n("Me") : i18n("Nobody");
+    const fallbackId = itemless ? "me" : "nobody";
     const label =
-        value?.name ?? (hint ? `${hint}${check ? "" : "?"}` : i18n("Nobody"));
+        value?.name ??
+        (hint
+            ? `${hint}${check ? "" : "?"}`
+            : unassigned
+              ? i18n("Unassigned")
+              : fallback);
+    const fallbackEntry = {
+        id: fallbackId,
+        label: fallback,
+        icon: itemless ? (
+            <UserRound className="size-3.5" aria-hidden />
+        ) : (
+            <UserX className="size-3.5" aria-hidden />
+        ),
+        onSelect: () => pick(null),
+    };
     return (
         <PeopleCombobox
             open={open}
             onOpenChange={setOpen}
             variant="pill"
             disabled={disabled}
-            value={value?.personId ?? (hint ? undefined : "nobody")}
+            value={
+                value?.personId ?? (hint || unassigned ? undefined : fallbackId)
+            }
             valueLabel={
                 <>
                     <UserRound className="size-3 shrink-0" aria-hidden />
@@ -150,16 +182,14 @@ export function AssigneePicker({
                         </span>
                     ),
             }}
-            trailingEntries={[
-                {
-                    id: "nobody",
-                    label: i18n("Nobody"),
-                    icon: <UserX className="size-3.5" aria-hidden />,
-                    onSelect: () => pick(null),
-                },
-            ]}
+            leadingEntries={itemless ? [fallbackEntry] : undefined}
+            trailingEntries={itemless ? undefined : [fallbackEntry]}
             onValueChange={(person) =>
-                pick({ personId: person.id, name: person.name })
+                pick({
+                    personId: person.id,
+                    name: person.name,
+                    ...(itemless ? { hasEmail: Boolean(person.email) } : {}),
+                })
             }
         />
     );

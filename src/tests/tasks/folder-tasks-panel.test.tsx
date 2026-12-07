@@ -416,7 +416,9 @@ describe("folder tasks panel", () => {
         );
         expect(screen.queryByRole("combobox", { name: "Assignee" })).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Followed" }));
-        expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+        expect(
+            screen.getAllByRole("button", { name: "Add task" }).length,
+        ).toBeGreaterThan(0);
         fireEvent.keyDown(screen.getByRole("combobox", { name: "Assignee" }), {
             key: "ArrowDown",
         });
@@ -561,7 +563,7 @@ describe("folder tasks panel", () => {
         expect(add.getAttribute("aria-disabled")).toBe("false");
         expect(screen.getByText("Including subfolders · 4 open")).toBeTruthy();
     });
-    it("preselects no own-task folder for Organization folders", async () => {
+    it("preselects the Organization folder for an own task", async () => {
         panel(
             false,
             { ...folder, scope: "org" },
@@ -571,7 +573,7 @@ describe("folder tasks panel", () => {
         fireEvent.click(screen.getByRole("button", { name: "Add task" }));
         expect(
             screen.getByRole("combobox", { name: "Task folder" }).textContent,
-        ).toContain("No folder");
+        ).toContain(folder.name);
     });
     it("uses the saved row version and refreshes after a follow or Organization event", async () => {
         panel();

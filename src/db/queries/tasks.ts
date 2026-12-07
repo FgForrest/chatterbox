@@ -1,6 +1,12 @@
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { chatterItems, recordingTasks, taskUpdateProposals } from "@/db/schema";
+import type { TaskViewer } from "@/db/queries/task-visibility";
+import {
+    chatterItems,
+    people,
+    recordingTasks,
+    taskUpdateProposals,
+} from "@/db/schema";
 import { recordingSharedCondition } from "@/lib/knowledge/org-people";
 
 /** SQL: an open task target that the named reviewer can currently see. */
@@ -8,10 +14,19 @@ export function reviewableTaskTargetCondition(
     taskId: SQLWrapper | string,
     reviewerUserId: SQLWrapper | string,
     organizationOnly = false,
+    reviewer?: Pick<TaskViewer, "emailHash" | "orgUserId">,
 ): SQL {
+    const assignee = reviewer?.orgUserId
+        ? sql`(target.source = 'direct' and exists (
+        select 1 from ${people} target_assignee
+        where target_assignee.id = target.assignee_person_id
+            and target_assignee.user_id = ${reviewer.orgUserId}
+            and target_assignee.primary_email_hash = ${reviewer.emailHash}
+    ))`
+        : sql`false`;
     return sql`exists (
         select 1 from ${recordingTasks} target
-        inner join ${chatterItems} target_item
+        left join ${chatterItems} target_item
             on target_item.id = target.recording_id
         where target.id = ${taskId}
             and target.status = 'open'
@@ -19,6 +34,7 @@ export function reviewableTaskTargetCondition(
             and (
                 ${organizationOnly ? sql`false` : sql`target_item.user_id = ${reviewerUserId}`}
                 or ${recordingSharedCondition(sql`target_item.id`)}
+                or ${organizationOnly ? sql`false` : sql`(target.recording_id is null and (target.user_id = ${reviewerUserId} or ${assignee}))`}
             )
     )`;
 }

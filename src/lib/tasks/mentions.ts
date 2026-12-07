@@ -11,6 +11,12 @@ import {
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import {
+    AgendaTaskSourcesChanged,
+    agendaTaskLinkReferences,
+    assertTaskSourceAgendasLocked,
+    readTaskSourceAgendas,
+} from "@/db/queries/agenda-source-locks";
 import { taskReceived } from "@/db/queries/task-visibility";
 import {
     chatterItems,
@@ -418,7 +424,7 @@ async function readLockedTasks(
         .for("update");
 }
 
-/** Lock one item's task graph in item-id order, then task-id order. */
+/** Lock one item's graph in item, linked agenda, then task order. */
 export async function lockItemTaskGraphInTx(
     tx: Tx,
     input: { itemId: string; ownerUserId: string },
@@ -454,7 +460,22 @@ export async function lockItemTaskGraphInTx(
                 ) {
                     throw new TaskGraphChangedError(taskIds, refs);
                 }
+                const linkedAgendas = taskIds.length
+                    ? agendaTaskLinkReferences(lockedTx, taskIds)
+                    : undefined;
+                const agendas = linkedAgendas
+                    ? await readTaskSourceAgendas(lockedTx, linkedAgendas, true)
+                    : [];
                 const tasks = await readLockedTasks(lockedTx, taskIds);
+                if (linkedAgendas)
+                    assertTaskSourceAgendasLocked(
+                        await readTaskSourceAgendas(
+                            lockedTx,
+                            linkedAgendas,
+                            false,
+                        ),
+                        agendas,
+                    );
                 const finalTaskIds = await taskIdsOnItem(
                     lockedTx,
                     input.itemId,
@@ -479,6 +500,11 @@ export async function lockItemTaskGraphInTx(
                 ? await tx.transaction(lockAttempt)
                 : await lockAttempt(tx);
         } catch (error) {
+            if (
+                error instanceof AgendaTaskSourcesChanged &&
+                typeof tx.transaction === "function"
+            )
+                continue;
             if (!(error instanceof TaskGraphChangedError)) throw error;
             plannedTaskIds = [
                 ...new Set([...plannedTaskIds, ...error.taskIds]),

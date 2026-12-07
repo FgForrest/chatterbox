@@ -5,9 +5,11 @@ import {
     isNotNull,
     isNull,
     notExists,
+    or,
     sql,
 } from "drizzle-orm";
 import type { db } from "@/db";
+import { queryItemScopeFolderIds } from "@/db/queries/folder-scope";
 import { ANY_TASK_ITEM, taskVisible } from "@/db/queries/task-visibility";
 import {
     aiEnhancements,
@@ -24,6 +26,7 @@ import {
     orgOwnedCondition,
     visibleOwnerCondition,
 } from "@/lib/knowledge/org-people";
+import { isRecordingShared } from "@/lib/sharing/shared";
 import type { TaskViewer } from "@/lib/tasks/access";
 import {
     fieldProposalIsLater,
@@ -302,11 +305,11 @@ export async function writeTaskProposalsInTx(
             ),
         ]),
     ];
-    const livePeople = new Set(
+    const livePeople = new Map(
         assignees.length > 0
             ? (
                   await tx
-                      .select({ id: people.id })
+                      .select({ id: people.id, userId: people.userId })
                       .from(people)
                       .where(
                           and(
@@ -320,20 +323,43 @@ export async function writeTaskProposalsInTx(
                               isNull(people.mergedIntoId),
                           ),
                       )
-              ).map((row) => row.id)
+              ).map((row) => [row.id, row.userId] as const)
             : [],
     );
     const matchSharedTasksOnly = view === "org" || proposals.reviewer.isOrg;
     const candidateScopeViewer = {
         ...proposals.reviewer,
         isOrg: matchSharedTasksOnly,
+        includeReceived:
+            !matchSharedTasksOnly && proposals.reviewer.includeReceived,
     };
+    const itemlessFolderIds =
+        !matchSharedTasksOnly && targets.length
+            ? await queryItemScopeFolderIds(
+                  {
+                      itemId: recordingId,
+                      view:
+                          candidateScopeViewer.orgUserId &&
+                          (await isRecordingShared(
+                              recordingId,
+                              candidateScopeViewer.orgUserId,
+                              tx,
+                          ))
+                              ? "org"
+                              : "private",
+                      ownerUserId,
+                      orgUserId: candidateScopeViewer.orgUserId,
+                  },
+                  tx,
+              )
+            : [];
     const openTasks = new Map(
         targets.length > 0
             ? (
                   await tx
                       .select({
                           id: recordingTasks.id,
+                          itemId: recordingTasks.itemId,
                           version: recordingTasks.version,
                           status: recordingTasks.status,
                           statusEffectiveAt: recordingTasks.statusEffectiveAt,
@@ -342,7 +368,7 @@ export async function writeTaskProposalsInTx(
                               recordingTasks.assigneeEffectiveAt,
                       })
                       .from(recordingTasks)
-                      .innerJoin(
+                      .leftJoin(
                           chatterItems,
                           eq(chatterItems.id, recordingTasks.itemId),
                       )
@@ -354,7 +380,18 @@ export async function writeTaskProposalsInTx(
                                   "dropped",
                               ]),
                               isNull(chatterItems.deletedAt),
-                              taskVisible(candidateScopeViewer, ANY_TASK_ITEM),
+                              taskVisible(
+                                  candidateScopeViewer,
+                                  ANY_TASK_ITEM,
+                                  !matchSharedTasksOnly,
+                              ),
+                              or(
+                                  isNotNull(recordingTasks.itemId),
+                                  inArray(
+                                      recordingTasks.folderId,
+                                      itemlessFolderIds,
+                                  ),
+                              ),
                           ),
                       )
               ).map((row) => [row.id, row] as const)
@@ -508,6 +545,14 @@ export async function writeTaskProposalsInTx(
 
     const updates = proposals.updates.filter((update) => {
         const target = openTasks.get(update.taskId);
+        if (
+            target?.itemId === null &&
+            update.kind === "assignee" &&
+            update.assigneePersonId &&
+            livePeople.get(update.assigneePersonId) !==
+                candidateScopeViewer.orgUserId
+        )
+            return false;
         const statement = statementAt(item.occurredAt, update);
         return (
             (target?.status === "open" ||
@@ -538,6 +583,9 @@ export async function writeTaskProposalsInTx(
                         statement,
                         effectiveAt,
                     );
+                    const assigneeOwner = update.assigneePersonId
+                        ? livePeople.get(update.assigneePersonId)
+                        : undefined;
                     return {
                         taskId: update.taskId,
                         itemId: recordingId,
@@ -547,7 +595,10 @@ export async function writeTaskProposalsInTx(
                         duePhrase: encryptText(update.duePhrase),
                         proposedAssigneePersonId:
                             update.assigneePersonId &&
-                            livePeople.has(update.assigneePersonId)
+                            assigneeOwner &&
+                            (target?.itemId ||
+                                assigneeOwner ===
+                                    candidateScopeViewer.orgUserId)
                                 ? update.assigneePersonId
                                 : null,
                         proposedAssigneeHint: encryptText(update.assigneeHint),

@@ -3,7 +3,9 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { db } from "@/db";
+import { lockAgendaSourceTasksInTx } from "@/db/queries/agenda-source-locks";
 import { lockMeetingEvent } from "@/db/queries/meetings";
+import { ANY_TASK_ITEM, taskVisible } from "@/db/queries/task-visibility";
 import {
     agendaPoints,
     agendaTasks,
@@ -22,6 +24,7 @@ import { archivedMeetingSchema } from "@/lib/export/meetings";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { assertCategorizableFolder, lockOrgTree } from "@/lib/folders/folders";
 import { validatePointTree } from "@/lib/meetings/model";
+import { taskViewerById } from "@/lib/tasks/access";
 
 const id = z.string().min(1).max(255);
 export const restoreMeetingsInput = z.object({
@@ -50,6 +53,7 @@ export async function restoreMeetings(
     }[] = [];
     const originLinks: { id: string; agendaId: string; sourceId: string }[] =
         [];
+    let viewer: Awaited<ReturnType<typeof taskViewerById>> | undefined;
     for (const rawMeeting of input.meetings) {
         const parsed = archivedMeetingSchema.safeParse(rawMeeting);
         if (!parsed.success) {
@@ -94,7 +98,18 @@ export async function restoreMeetings(
             [];
         const pointMap = new Map<string, string>();
         const skippedTasks: { id: string; reason: string }[] = [];
+        const sourceTaskIds = [
+            ...new Set(
+                meeting.points.flatMap((point) => point.sources?.taskIds ?? []),
+            ),
+        ];
         try {
+            if (sourceTaskIds.length && !viewer)
+                viewer = {
+                    ...(await taskViewerById(userId)),
+                    includeReceived: true,
+                };
+            const taskViewer = viewer;
             const restoredMeeting = await db.transaction(async (tx) => {
                 await lockOrgTree(tx);
                 validatePointTree(meeting.points);
@@ -308,6 +323,69 @@ export async function restoreMeetings(
                             : null,
                     });
                 }
+                const candidateIds = sourceTaskIds.map(
+                    (id) => input.taskIdMap[id] ?? id,
+                );
+                const taskSources =
+                    candidateIds.length && taskViewer
+                        ? await tx
+                              .select({ id: recordingTasks.id })
+                              .from(recordingTasks)
+                              .leftJoin(
+                                  chatterItems,
+                                  eq(chatterItems.id, recordingTasks.itemId),
+                              )
+                              .where(
+                                  and(
+                                      inArray(recordingTasks.id, candidateIds),
+                                      taskVisible(
+                                          taskViewer,
+                                          ANY_TASK_ITEM,
+                                          true,
+                                      ),
+                                  ),
+                              )
+                        : [];
+                const taskIds = meeting.tasks
+                    .map((task) => input.taskIdMap[task.taskId])
+                    .filter(Boolean);
+                const allowedTasks = taskIds.length
+                    ? await tx
+                          .select({ id: recordingTasks.id })
+                          .from(recordingTasks)
+                          .innerJoin(
+                              chatterItems,
+                              eq(chatterItems.id, recordingTasks.itemId),
+                          )
+                          .where(
+                              and(
+                                  inArray(recordingTasks.id, taskIds),
+                                  archivedItemCondition(scope),
+                              ),
+                          )
+                    : [];
+                const visibleSources = new Set(taskSources.map(({ id }) => id));
+                const lockedTasks = await lockAgendaSourceTasksInTx(tx, [
+                    ...new Set([
+                        ...candidateIds,
+                        ...allowedTasks.map(({ id }) => id),
+                    ]),
+                ]);
+                const present = new Set(lockedTasks.map(({ id }) => id));
+                if (
+                    sourceTaskIds.some(
+                        (id) =>
+                            input.taskIdMap[id] &&
+                            (!visibleSources.has(input.taskIdMap[id]) ||
+                                !present.has(input.taskIdMap[id])),
+                    ) ||
+                    taskSources.some(({ id }) => !present.has(id))
+                )
+                    throw new AppError(
+                        ErrorCode.CONFLICT,
+                        "Agenda task sources changed during restore",
+                        409,
+                    );
                 const pointIds = new Map(
                     meeting.points.map((point) => [point.id, nanoid()]),
                 );
@@ -328,6 +406,12 @@ export async function restoreMeetings(
                                 ? pointIds.get(point.parentId)
                                 : null,
                             groupKey: point.parentId ? point.groupKey : null,
+                            sources: point.sources && {
+                                itemIds: point.sources.itemIds,
+                                taskIds: point.sources.taskIds.map(
+                                    (id) => input.taskIdMap[id] ?? id,
+                                ),
+                            },
                             text: encryptText(point.text),
                             note: point.note ? encryptText(point.note) : null,
                             authorUserId: userId,
@@ -354,24 +438,6 @@ export async function restoreMeetings(
                         pending.splice(pending.indexOf(point), 1);
                     }
                 }
-                const taskIds = meeting.tasks
-                    .map((task) => input.taskIdMap[task.taskId])
-                    .filter(Boolean);
-                const allowedTasks = taskIds.length
-                    ? await tx
-                          .select({ id: recordingTasks.id })
-                          .from(recordingTasks)
-                          .innerJoin(
-                              chatterItems,
-                              eq(chatterItems.id, recordingTasks.itemId),
-                          )
-                          .where(
-                              and(
-                                  inArray(recordingTasks.id, taskIds),
-                                  archivedItemCondition(scope),
-                              ),
-                          )
-                    : [];
                 const allowed = new Set(allowedTasks.map((task) => task.id));
                 const rootPointIds = new Set(
                     meeting.points
@@ -380,7 +446,11 @@ export async function restoreMeetings(
                 );
                 for (const task of meeting.tasks) {
                     const taskId = input.taskIdMap[task.taskId];
-                    if (!taskId || !allowed.has(taskId)) {
+                    if (
+                        !taskId ||
+                        !allowed.has(taskId) ||
+                        !present.has(taskId)
+                    ) {
                         skippedTasks.push({
                             id: task.taskId,
                             reason: "Agenda task was not restored in this scope",
@@ -451,14 +521,11 @@ export async function restoreMeetings(
         await db
             .update(agendaPoints)
             .set({
-                sources: {
-                    itemIds: link.sources.itemIds.map(
+                sources: sql`jsonb_set(${agendaPoints.sources}, '{itemIds}', ${JSON.stringify(
+                    link.sources.itemIds.map(
                         (id) => restoredItemIds.get(id) ?? id,
                     ),
-                    taskIds: link.sources.taskIds.map(
-                        (id) => input.taskIdMap[id] ?? id,
-                    ),
-                },
+                )}::jsonb)`,
             })
             .where(
                 and(

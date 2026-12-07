@@ -1,12 +1,16 @@
-import { isNull, ne, type SQL, sql } from "drizzle-orm";
+import { and, isNotNull, isNull, ne, type SQL, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { folderParticipantCondition } from "@/db/queries/folder-participants";
 import { receivedItemCondition } from "@/db/queries/item-shares";
-import { placementVisibleCondition } from "@/db/queries/restricted-folders";
+import {
+    placementVisibleCondition,
+    restrictedFolderVisibleCondition,
+} from "@/db/queries/restricted-folders";
 import { activeShareRecipientExistsCondition } from "@/db/queries/share-recipients";
 import {
     ANY_TASK_ITEM,
     assignedToViewer,
+    directTaskAuthor,
     type TaskViewer,
     taskFollowed,
     taskRecordingShared,
@@ -48,10 +52,12 @@ function taskTabScope(
 ): SQL {
     if (tab === "all") return sql`true`;
     if (tab === "mine") return assignedToViewer(viewer);
-    if (organization && viewer.isCurator) {
+    const itemOnly = organization
+        ? isNotNull(recordingTasks.itemId)
+        : undefined;
+    if (organization && viewer.isCurator)
         return taskRecordingShared(viewer, ANY_TASK_ITEM);
-    }
-    return taskFollowed(viewer);
+    return and(taskFollowed(viewer), itemOnly) as SQL;
 }
 
 function taskFolderSource(
@@ -93,6 +99,9 @@ function taskFolderSource(
         select ${columns} from ${chatterItems}
         inner join ${recordingTasks} on ${recordingTasks.itemId} = ${chatterItems.id}
         where ${chatterItems.userId} = ${viewer.userId}
+        union all
+        select ${columns} from ${recordingTasks}
+        where ${directTaskAuthor(viewer)}
     ) ${recordingTasks}`;
     return sql`${recordingTasks}`;
 }
@@ -104,20 +113,24 @@ export async function listTaskFolderIds(
     organization = false,
 ): Promise<string[]> {
     if (tab === "mine" && viewer.isOrg) return [];
+    const organizationFollowed =
+        organization && (tab === "followed" || tab === "tracked");
     const conditions = sql.join(
-        taskTabConditions(viewer, tab, organization),
+        taskTabConditions(viewer, tab, organizationFollowed),
         sql` and `,
     );
     const personal = !viewer.isOrg;
     const includeOwn = personal && (tab === "mine" || tab === "all");
+    const includeDirect = personal && !organizationFollowed;
     const received = personal && isOrgScopeVisible();
     const rows = await db.execute<{ id: string }>(sql`
         with visible_tasks as materialized (
             select distinct ${recordingTasks.itemId} as item_id,
                 ${chatterItems.userId} as item_owner,
                 ${recordingTasks.folderId} as folder_id,
-                ${recordingTasks.source} as source
-            from ${taskFolderSource(viewer, tab, organization)}
+                ${recordingTasks.source} as source,
+                ${recordingTasks.userId} as task_owner
+            from ${taskFolderSource(viewer, tab, organizationFollowed)}
             left join ${chatterItems} on ${chatterItems.id} = ${recordingTasks.itemId}
             where ${conditions}
         )
@@ -154,8 +167,12 @@ export async function listTaskFolderIds(
         union
         select ${recordingFolders.id} as id from visible_tasks task
         inner join ${recordingFolders} on ${recordingFolders.id} = task.folder_id
-            and ${recordingFolders.userId} = ${viewer.userId}
-        where ${includeOwn} and task.source = 'personal'
+        where ((${includeDirect} and ${recordingFolders.userId} = ${viewer.orgUserId}
+            and ${restrictedFolderVisibleCondition(viewer)})
+            or (${recordingFolders.userId} = ${viewer.userId} and task.task_owner = ${viewer.userId} and (
+            (${includeOwn} and task.source = 'personal')
+            or (${includeDirect} and task.source = 'direct')
+        )))
         union
         select ${recordingFolders.id} as id from ${recordingFolders}
         where ${personal} and ${recordingFolders.userId} = ${viewer.userId}
@@ -163,7 +180,13 @@ export async function listTaskFolderIds(
             and exists (
                 select 1 from visible_tasks task
                 left join ${chatterItems} on ${chatterItems.id} = task.item_id
-                where (${includeOwn} and task.source = 'personal')
+                where (task.task_owner = ${viewer.userId} and (
+                    task.folder_id is null or exists (select 1 from ${recordingFolders} filed
+                        where filed.id = task.folder_id and filed.user_id = ${viewer.userId})
+                ) and (
+                    (${includeOwn} and task.source = 'personal')
+                    or (${includeDirect} and task.source = 'direct')
+                ))
                     or task.item_owner = ${viewer.userId}
                     or (${received} and ${receivedItemCondition(viewer.userId, chatterItems.id, viewer.isCurator)})
             )

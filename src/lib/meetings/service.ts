@@ -6,6 +6,7 @@ import {
     eq,
     getTableColumns,
     inArray,
+    isNotNull,
     isNull,
     ne,
     notInArray,
@@ -20,12 +21,14 @@ import {
     bumpAgendaInTx,
     publishAgendaEventInTx,
 } from "@/db/queries/agenda-events";
+import { lockAgendaSourceTasksInTx } from "@/db/queries/agenda-source-locks";
 import {
     agendaSourceItemVisibility,
     hasVisibleAgendaSources,
     loadAgendaSourceVisibility,
 } from "@/db/queries/agenda-source-visibility";
 import { blockTaskEligibility } from "@/db/queries/agenda-suggestions";
+import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
 import { notifyFolderReceiversInTx } from "@/db/queries/item-shares";
 import {
     meetingAudienceWithin,
@@ -232,7 +235,7 @@ function eligibleBlockTasks(
             updatedAt: recordingTasks.updatedAt,
         })
         .from(recordingTasks)
-        .innerJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
         .where(and(filter, blockTaskEligibility(viewer, itemId)))
         .orderBy(asc(recordingTasks.id));
 }
@@ -276,6 +279,13 @@ export async function replaceBlockSuggestionsInTx(
             createdByUserId,
         };
     });
+    const locked = await lockAgendaSourceTasksInTx(tx, [
+        ...new Set(rows.flatMap(({ sources }) => sources.taskIds)),
+    ]);
+    const present = new Set(locked.map(({ id }) => id));
+    const valid = rows.filter(({ sources }) =>
+        sources.taskIds.every((id) => present.has(id)),
+    );
     await tx
         .delete(agendaSuggestions)
         .where(
@@ -285,7 +295,7 @@ export async function replaceBlockSuggestionsInTx(
                 eq(agendaSuggestions.state, "open"),
             ),
         );
-    if (rows.length) await tx.insert(agendaSuggestions).values(rows);
+    if (valid.length) await tx.insert(agendaSuggestions).values(valid);
     await bumpAgendaInTx(tx, agenda);
 }
 
@@ -316,20 +326,22 @@ async function editMeeting<T>(
     serializeSources = false,
 ): Promise<T> {
     const viewer = await meetingViewer(userId);
-    return db.transaction(async (tx) => {
-        if (serializeSources) await lockOrgTree(tx);
-        const access = await requireMeetingAccess(userId, id, mode, {
-            viewer,
-            executor: tx,
-            lock: true,
-        });
-        const result = await run(tx, access);
-        if (result === false) return result;
-        if (participant)
-            await trackAgendaParticipantInTx(tx, access.agenda, userId);
-        await bumpAgenda(tx, access.agenda);
-        return result;
-    });
+    return retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            if (serializeSources) await lockOrgTree(tx);
+            const access = await requireMeetingAccess(userId, id, mode, {
+                viewer,
+                executor: tx,
+                lock: true,
+            });
+            const result = await run(tx, access);
+            if (result === false) return result;
+            if (participant)
+                await trackAgendaParticipantInTx(tx, access.agenda, userId);
+            await bumpAgenda(tx, access.agenda);
+            return result;
+        }),
+    );
 }
 
 async function snapshotTasks(
@@ -400,26 +412,43 @@ async function snapshotTasks(
         .update(meetingAgendas)
         .set({ snapshotSourceItemId: sourceId })
         .where(whereAgenda(agenda));
-    const tasks = await tx
-        .select({ id: recordingTasks.id })
+    const locked = await tx
+        .select({ id: recordingTasks.id, position: recordingTasks.position })
         .from(recordingTasks)
         .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
         .where(
             and(
                 inArray(recordingTasks.status, ["open", "done"]),
                 taskVisible(viewer, ANY_TASK_ITEM, true),
+                isNull(chatterItems.deletedAt),
                 agendaInputItemCondition(
                     agenda.meetingItemId ?? agenda.recordingItemId ?? "",
                 ),
                 or(
+                    !agenda.noTaskSource && folderIds.length
+                        ? and(
+                              inArray(recordingTasks.folderId, [...folderIds]),
+                              blockTaskEligibility(
+                                  viewer,
+                                  agenda.meetingItemId ??
+                                      agenda.recordingItemId ??
+                                      "",
+                              ),
+                          )
+                        : undefined,
                     sourceId ? eq(recordingTasks.itemId, sourceId) : sql`false`,
                     sourceId
-                        ? sql`exists (select 1 from ${taskMentions} where ${taskMentions.taskId} = ${recordingTasks.id} and ${taskMentions.itemId} = ${sourceId} and ${taskMentions.matchDecision} in ('home', 'accepted', 'kept_new'))`
+                        ? and(
+                              isNotNull(recordingTasks.itemId),
+                              sql`exists (select 1 from ${taskMentions} where ${taskMentions.taskId} = ${recordingTasks.id} and ${taskMentions.itemId} = ${sourceId} and ${taskMentions.matchDecision} in ('home', 'accepted', 'kept_new'))`,
+                          )
                         : sql`false`,
                 ),
             ),
         )
-        .orderBy(asc(recordingTasks.position), asc(recordingTasks.id));
+        .orderBy(asc(recordingTasks.id))
+        .for("key share", { of: recordingTasks });
+    const tasks = locked.sort((a, b) => a.position - b.position);
     await tx.delete(agendaTasks).where(
         and(
             eq(agendaTasks.agendaId, agenda.id),
@@ -568,12 +597,7 @@ async function carryOverInFolders(
     const referencedTasks = [
         ...new Set(points.flatMap((point) => point.sources?.taskIds ?? [])),
     ];
-    const taskSources = referencedTasks.length
-        ? await tx
-              .select({ id: recordingTasks.id, itemId: recordingTasks.itemId })
-              .from(recordingTasks)
-              .where(inArray(recordingTasks.id, referencedTasks))
-        : [];
+    const taskSources = await lockAgendaSourceTasksInTx(tx, referencedTasks);
     const sourceIds = [
         ...new Set([
             ...referencedItems,
@@ -725,6 +749,7 @@ export async function prepareMeeting(
                     calendarEventId: event.id,
                     includePast: true,
                     includeAbsorbed: true,
+                    includeCounts: false,
                     isCurator: viewer.curator,
                 },
                 tx,
@@ -1103,12 +1128,12 @@ export async function getMeeting(
         agenda = refreshed;
         await publishAgendaEventInTx(db, agenda.id, String(agenda.version));
     }
+    const viewer = await viewerPromise;
     const [
         points,
         links,
         suggestions,
         folders,
-        viewer,
         event,
         navigation,
         receipts,
@@ -1119,7 +1144,9 @@ export async function getMeeting(
         db
             .select()
             .from(agendaPoints)
-            .where(pointWhere(agenda))
+            .where(
+                and(pointWhere(agenda), agendaPointTaskSourcesVisible(viewer)),
+            )
             .orderBy(asc(agendaPoints.position), asc(agendaPoints.id)),
         db
             .select({
@@ -1167,7 +1194,6 @@ export async function getMeeting(
                           }),
               )
             : [],
-        viewerPromise,
         readMeetingCalendarSnapshot(agenda),
         meetingFolderNavigation(userId, access.viewer.orgUserId),
         serviceAccount
@@ -1261,12 +1287,16 @@ export async function getMeeting(
                       ),
                   )
             : [],
-        getVisibleTasks(viewer, [
-            ...new Set([
-                ...links.map((link) => link.taskId),
-                ...suggestionTaskIds,
-            ]),
-        ]),
+        getVisibleTasks(
+            viewer,
+            [
+                ...new Set([
+                    ...links.map((link) => link.taskId),
+                    ...suggestionTaskIds,
+                ]),
+            ],
+            true,
+        ),
         blockTaskIds.length
             ? eligibleBlockTasks(
                   db,
@@ -1328,6 +1358,12 @@ export async function getMeeting(
     const tree = points
         .map((point) => ({
             ...readPoint(point),
+            ...(point.sources?.taskIds.some((id) => {
+                const task = visibleTasks.get(id);
+                return task?.source === "personal" || task?.source === "direct";
+            })
+                ? { hasItemlessTaskSource: true as const }
+                : {}),
             originPointId:
                 serviceAccount &&
                 (!point.sources ||
@@ -1617,6 +1653,7 @@ async function agendaOrderContext(
         getVisibleTasks(
             viewer,
             links.filter((link) => !link.removedAt).map((link) => link.taskId),
+            true,
         ),
         event ? meetingInvitees(userId, event.attendees) : [],
     ]);
@@ -1839,6 +1876,7 @@ export async function patchMeeting(
                         calendarEventId: event.id,
                         includePast: true,
                         includeAbsorbed: true,
+                        includeCounts: false,
                         isCurator: access.viewer.curator,
                     },
                     tx,
@@ -2120,6 +2158,7 @@ export async function changePoint(
     const input = patchPointInput.parse(raw);
     if (input.siblingIndex !== undefined && input.position !== undefined)
         invalid("Use either a sibling index or a position");
+    const viewer = { ...(await taskViewerById(userId)), includeReceived: true };
     return editMeeting(
         userId,
         id,
@@ -2127,16 +2166,20 @@ export async function changePoint(
         async (tx, access) => {
             const { agenda } = access;
             const points = await tx
-                .select()
+                .select({
+                    ...getTableColumns(agendaPoints),
+                    visible: sql<boolean>`${agendaPointTaskSourcesVisible(viewer)}`,
+                })
                 .from(agendaPoints)
                 .where(pointWhere(agenda));
-            const point = points.find((entry) => entry.id === pointId);
-            if (!point)
+            const selected = points.find((entry) => entry.id === pointId);
+            if (!selected?.visible)
                 throw new AppError(
                     ErrorCode.NOT_FOUND,
                     "Agenda point not found",
                     404,
                 );
+            const { visible: _visible, ...point } = selected;
             if (point.version !== input.version) {
                 const { groupKey: _groupKey, ...current } = readPoint(point);
                 throw new AppError(
@@ -2370,29 +2413,31 @@ export async function addAgendaTasks(
         const folders = agenda.meetingItemId
             ? await meetingFolders(tx, agenda.meetingItemId, agenda.userId)
             : [];
-        const candidates = folders.length
-            ? await tx
-                  .select({ id: recordingTasks.id })
-                  .from(recordingTasks)
-                  .leftJoin(
-                      chatterItems,
-                      eq(chatterItems.id, recordingTasks.itemId),
-                  )
-                  .where(
-                      and(
-                          inArray(recordingTasks.id, taskIds),
-                          agendaInputItemCondition(
-                              agenda.meetingItemId ??
-                                  agenda.recordingItemId ??
-                                  "",
-                          ),
-                          olderTaskCondition(
-                              viewer,
-                              folders.map((folder) => folder.id),
-                          ),
-                      ),
-                  )
-            : [];
+        const candidates = await tx
+            .select({ id: recordingTasks.id })
+            .from(recordingTasks)
+            .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+            .where(
+                and(
+                    inArray(recordingTasks.id, taskIds),
+                    agendaInputItemCondition(
+                        agenda.meetingItemId ?? agenda.recordingItemId ?? "",
+                    ),
+                    or(
+                        olderTaskCondition(
+                            viewer,
+                            folders.map((folder) => folder.id),
+                        ),
+                        and(
+                            isNull(recordingTasks.itemId),
+                            eq(recordingTasks.status, "open"),
+                            taskVisible(viewer, ANY_TASK_ITEM, true),
+                        ),
+                    ),
+                ),
+            )
+            .orderBy(asc(recordingTasks.id))
+            .for("key share", { of: recordingTasks });
         const links = await tx
             .select()
             .from(agendaTasks)
@@ -2628,13 +2673,6 @@ async function requireSuggestionSourcesInTx(
     viewer: TaskViewer,
     sources: Suggestion["sources"],
 ) {
-    const visible = await loadAgendaSourceVisibility(
-        viewer,
-        [sources],
-        item.id,
-        tx,
-    );
-    if (!visible(sources)) staleSuggestion();
     const taskSources = sources.taskIds.length
         ? await tx
               .select({ itemId: recordingTasks.itemId })
@@ -2649,7 +2687,16 @@ async function requireSuggestionSourcesInTx(
                       taskVisible(viewer, ANY_TASK_ITEM, true),
                   ),
               )
+              .orderBy(asc(recordingTasks.id))
+              .for("key share", { of: recordingTasks })
         : [];
+    const visible = await loadAgendaSourceVisibility(
+        viewer,
+        [sources],
+        item.id,
+        tx,
+    );
+    if (!visible(sources)) staleSuggestion();
     const sourceIds = [
         ...new Set([
             ...sources.itemIds,
@@ -3037,13 +3084,13 @@ export async function decideSuggestion(
 function olderTaskCondition(viewer: TaskViewer, folderIds: string[]) {
     return and(
         eq(recordingTasks.status, "open"),
-        ne(recordingTasks.source, "personal"),
         isNull(chatterItems.deletedAt),
         or(
             isNull(chatterItems.id),
             inArray(chatterItems.kind, ["audio", "mail"]),
         ),
         or(
+            inArray(recordingTasks.folderId, folderIds),
             sql`exists (select 1 from ${recordingFolderAssignments} where ${recordingFolderAssignments.itemId} = ${recordingTasks.itemId} and ${inArray(recordingFolderAssignments.folderId, folderIds)})`,
             sql`exists (select 1 from ${taskMentions} inner join ${recordingFolderAssignments} on ${recordingFolderAssignments.itemId} = ${taskMentions.itemId} where ${taskMentions.taskId} = ${recordingTasks.id} and ${taskMentions.matchDecision} in ('home', 'accepted', 'kept_new') and ${inArray(recordingFolderAssignments.folderId, folderIds)})`,
         ),
@@ -3073,6 +3120,13 @@ export async function olderTasks(
             and(
                 olderTaskCondition(viewer, folderIds),
                 agendaInputItemCondition(detail.meetingItemId ?? detail.id),
+                or(
+                    isNotNull(recordingTasks.itemId),
+                    blockTaskEligibility(
+                        viewer,
+                        detail.meetingItemId ?? detail.id,
+                    ),
+                ),
             ),
         )
         .limit(500);
@@ -3087,6 +3141,7 @@ export async function olderTasks(
         [...new Set(rows.map((row) => row.id))].filter(
             (taskId) => !current.has(taskId),
         ),
+        true,
     );
     return tasks.filter(
         (task) =>
@@ -3126,6 +3181,7 @@ export async function reminderMeetings(
             ...input,
             isCurator: input?.isCurator ?? viewer.curator,
             includeCalendarSnapshot: true,
+            includeCounts: false,
         }),
         getGoogleConnectionStatus(userId),
     ]);

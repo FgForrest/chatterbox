@@ -299,7 +299,11 @@ async function runPass({
                     ? learnRun.inputs.calendarEventId
                     : undefined,
         });
-        const agenda = await loadRecordingAgenda(actorUserId, pass.recordingId);
+        const agenda = await loadRecordingAgenda(
+            actorUserId,
+            pass.recordingId,
+            { organizationOnly: shared },
+        );
         const result = await runCorrectionPass({
             path,
             bridge,

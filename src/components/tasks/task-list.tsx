@@ -62,7 +62,10 @@ export function TaskList({
     useEffect(() => {
         setAddOpen(Boolean(addRequest));
     }, [addRequest]);
-    const allOrganization = canCurate && params.get("organization") === "true";
+    const allOrganization =
+        canCurate &&
+        tab === "followed" &&
+        params.get("organization") === "true";
     const state = params.get("state") ?? "open";
     const folder = params.get("folder") ?? ALL;
     const assignee = tab !== "mine" ? params.get("assignee") || ALL : ALL;
@@ -71,6 +74,8 @@ export function TaskList({
 
     const setParam = (key: string, value: string | null) => {
         const next = new URLSearchParams(params.toString());
+        if (key === "tab" && (value ?? "mine") !== tab)
+            next.delete("organization");
         if (
             value === null ||
             (value === ALL && key !== "state" && key !== "tab")
@@ -92,7 +97,7 @@ export function TaskList({
         onReconciled,
         folders,
         filterFolders,
-        selectedPrivate,
+        selectedFilingFolder,
         visibleAssignees,
         selectedAssigneeLabel,
     } = useTaskListData({
@@ -132,7 +137,7 @@ export function TaskList({
                                       "Assigned to you, including your own private tasks.",
                                   )
                                 : i18n(
-                                      "Tasks you follow, and tasks from your items assigned to others.",
+                                      "Tasks you follow and tasks you assigned to others.",
                                   )}
                     </p>
                 </div>
@@ -267,7 +272,7 @@ export function TaskList({
                         ? i18n("By due date")
                         : i18n("Newest first")}
                 </button>
-                {!organization && tab !== "followed" && (
+                {!organization && !allOrganization && (
                     <AddTaskTrigger
                         open={addOpen}
                         saving={addSaving}
@@ -281,18 +286,23 @@ export function TaskList({
             </div>
 
             <ul className="divide-y rounded-lg border">
-                {!organization && tab !== "followed" && (
+                {!organization && !allOrganization && (
                     <OwnTaskForm
                         open={addOpen}
                         focusRequest={`${addRequest ?? ""}:${addClicks}`}
                         triggerRef={addTrigger}
                         onSavingChange={setAddSaving}
+                        tab={tab}
+                        onOpenMine={() => router.push(pathname)}
+                        onOpenFollowed={() =>
+                            router.push(`${pathname}?tab=followed`)
+                        }
                         folders={folders}
                         defaultFolderId={
-                            selectedPrivate?.kind === "private" ||
-                            selectedPrivate?.receivedFolder
+                            selectedFilingFolder?.kind === "private" ||
+                            selectedFilingFolder?.receivedFolder
                                 ? null
-                                : (selectedPrivate?.id ?? null)
+                                : (selectedFilingFolder?.id ?? null)
                         }
                         onOpenChange={(open) => {
                             setAddOpen(open);
