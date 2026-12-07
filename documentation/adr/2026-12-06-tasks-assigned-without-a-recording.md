@@ -5,7 +5,7 @@ updated: 2026-12-07 10:40
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [501]
 areas: [src/lib/tasks, src/db/queries/task-visibility.ts, src/db/queries/task-list.ts, src/db/queries/tasks.ts, src/lib/mcp/tools/tasks.ts, src/lib/mcp/resolve.ts, src/components/tasks, src/lib/meetings, src/lib/folders, src/lib/knowledge/people.ts, src/db/schema.ts]
 supersedes: [2026-10-22-assignee-task-list, 2026-10-07-tasks-from-summaries]
 superseded-by: []

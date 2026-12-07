@@ -40,7 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-06 | [A task can be assigned to a colleague without a recording; tasks without an item are filed, recognized, merged and put on agendas like item tasks but stay visible only to their author and assignee](2026-12-06-tasks-assigned-without-a-recording.md) | feature | accepted |  |
+| 2026-12-06 | [A task can be assigned to a colleague without a recording; tasks without an item are filed, recognized, merged and put on agendas like item tasks but stay visible only to their author and assignee](2026-12-06-tasks-assigned-without-a-recording.md) | feature | accepted | [PR #501](https://github.com/FgForrest/chatterbox/pull/501) |
 | 2026-12-05 | [Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window](2026-12-05-agenda-drafts-as-topic-blocks.md) | feature | partially-implemented | [PR #498](https://github.com/FgForrest/chatterbox/pull/498) |
 | 2026-12-05 | [Task proposals from recordings describe commitments](2026-12-05-task-proposals-are-commitments.md) | feature | accepted |  |
 | 2026-12-04 | [The recorder asks before stopping a recording linked to an untouched agenda](2026-12-04-recorder-agenda-choice-at-stop.md) | fix | superseded by [2026-12-04-recorder-folder-choice-at-completion](2026-12-04-recorder-folder-choice-at-completion.md) |  |
