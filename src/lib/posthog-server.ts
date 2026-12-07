@@ -1,4 +1,5 @@
 import { PostHog } from "posthog-node";
+import { sanitizeDatabaseError } from "@/lib/database-error";
 import { env } from "@/lib/env";
 
 /** Riffado only ever uses PostHog EU -- no second region to make configurable. */
@@ -92,19 +93,27 @@ export function captureServerException(
     error: unknown,
     context: CaptureServerExceptionContext,
 ): void {
+    void captureServerExceptionImmediate(error, context);
+}
+
+/** Capture one sanitized exception, allowing fatal paths to wait for delivery. */
+export async function captureServerExceptionImmediate(
+    error: unknown,
+    context: CaptureServerExceptionContext,
+): Promise<void> {
     const client = getPostHogClient();
     if (!client) return;
     const { distinctId, ...properties } = context;
-    client
-        .captureExceptionImmediate(
-            error,
+    try {
+        await client.captureExceptionImmediate(
+            sanitizeDatabaseError(error),
             distinctId ?? SERVER_DISTINCT_ID,
             properties,
-        )
-        .catch((captureError) => {
-            console.error(
-                "[posthog] failed to capture exception:",
-                captureError,
-            );
-        });
+        );
+    } catch (captureError) {
+        console.error(
+            "[posthog] failed to capture exception:",
+            sanitizeDatabaseError(captureError),
+        );
+    }
 }

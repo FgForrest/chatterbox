@@ -1,4 +1,9 @@
+import type { sanitizeDatabaseLogArgument } from "./lib/database-error";
 import { usesDefaultPostgresPassword } from "./lib/postgres-password";
+import type {
+    captureServerException,
+    captureServerExceptionImmediate,
+} from "./lib/posthog-server";
 
 type WebhookWorkerModule = {
     startWebhookWorker: () => void;
@@ -77,21 +82,31 @@ type McpConfigModule = { mcpConfigWarnings: () => string[] };
 type AutoLearnModule = { startAutoLearnSweeper: () => void };
 type PipelineModule = { startPipelineSweeper: () => void };
 type PosthogServerModule = {
-    captureServerException: (
-        error: unknown,
-        context: { source: string; [key: string]: unknown },
-    ) => void;
-    getPostHogClient: () => {
-        captureExceptionImmediate: (
-            error: unknown,
-            distinctId: string,
-            properties?: Record<string, unknown>,
-        ) => Promise<unknown>;
-    } | null;
+    captureServerException: typeof captureServerException;
+    captureServerExceptionImmediate: typeof captureServerExceptionImmediate;
 };
+
+let databaseLogRedactionInstalled = false;
+
+function installDatabaseLogRedaction(
+    redact: typeof sanitizeDatabaseLogArgument,
+) {
+    if (databaseLogRedactionInstalled) return;
+    databaseLogRedactionInstalled = true;
+    for (const level of ["error", "warn"] as const) {
+        const log = console[level].bind(console);
+        console[level] = (...args: unknown[]) => log(...args.map(redact));
+    }
+}
 
 export async function register() {
     if (process.env.NEXT_RUNTIME !== "nodejs") return;
+
+    const databaseErrors = require("./lib/database-error") as {
+        sanitizeDatabaseLogArgument: typeof sanitizeDatabaseLogArgument;
+    };
+    // Next logs request errors before calling onRequestError.
+    installDatabaseLogRedaction(databaseErrors.sanitizeDatabaseLogArgument);
 
     // Deferred require (matches the worker import below): a top-level
     // `import { env }` would run full env validation at module load in every
@@ -208,7 +223,7 @@ export async function register() {
     // any other unexpected process-level throw) instead of only ever
     // hitting the container log. Both no-op on self-host (no PostHog
     // client configured).
-    const { captureServerException, getPostHogClient } =
+    const { captureServerException, captureServerExceptionImmediate } =
         require("./lib/posthog-server") as PosthogServerModule;
 
     // `uncaughtException` means the process is in an unknown state --
@@ -222,14 +237,9 @@ export async function register() {
     // guarantee that here.
     process.on("uncaughtException", (error) => {
         console.error("[process] uncaughtException:", error);
-        const client = getPostHogClient();
-        const flush = client
-            ? client
-                  .captureExceptionImmediate(error, "server", {
-                      source: "process:uncaughtException",
-                  })
-                  .catch(() => undefined)
-            : Promise.resolve();
+        const flush = captureServerExceptionImmediate(error, {
+            source: "process:uncaughtException",
+        });
         Promise.race([flush, new Promise((r) => setTimeout(r, 3000))]).finally(
             () => process.exit(1),
         );
