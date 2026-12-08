@@ -1860,6 +1860,60 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             expect(await db().select().from(learnSeenNames)).toEqual([]);
         }, 20_000);
 
+        it("rejects a withdrawn Organization witness while the private sighting survives", async () => {
+            const earlier = "org-owned-mail";
+            const now = new Date("2026-09-02T10:00:00Z");
+            const name = {
+                kind: "entity",
+                typeKey: "product",
+                name: "Talvex",
+            } as const;
+            const sighting = {
+                firstSeenAt: now.toISOString(),
+                lastSeenAt: now.toISOString(),
+            };
+            await db()
+                .insert(chatterItems)
+                .values({
+                    id: earlier,
+                    kind: "mail",
+                    userId: orgUserId,
+                    occurredAt: now,
+                    title: encryptText("Early mail"),
+                });
+            await db().transaction((tx) =>
+                upsertLearnSeenNamesInTx(tx, orgUserId, [
+                    {
+                        ...name,
+                        itemSources: {
+                            [earlier]: { org: sighting, private: sighting },
+                        },
+                    },
+                ]),
+            );
+            const witness = { ...name, itemId: earlier };
+            await expect(
+                listLearnNameSightings(orgUserId, REC, "org", [name]),
+            ).resolves.toEqual([witness]);
+            await db().transaction((tx) =>
+                removeLearnSeenSourcesInTx(tx, orgUserId, [earlier], "org"),
+            );
+
+            await db().transaction(async (tx) => {
+                await expect(
+                    lockLearnNameSightingsInTx(tx, orgUserId, "private", [
+                        witness,
+                    ]),
+                ).resolves.toBe(true);
+                await expect(
+                    lockLearnNameSightingsInTx(tx, orgUserId, "org", [witness]),
+                ).resolves.toBe(false);
+            });
+            await expect(
+                listLearnNameSightings(orgUserId, REC, "org", [name]),
+            ).resolves.toEqual([]);
+        });
+
         it("locks a recurrence witness against erasure and retries when the witness has already gone", async () => {
             const earlier = "earlier-mail";
             const name = {
@@ -1979,7 +2033,10 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             ];
             await db()
                 .update(transcriptions)
-                .set({ turns: encryptJsonField(turnsFor(first.name)) })
+                .set({
+                    detectedLanguage: "cs",
+                    turns: encryptJsonField(turnsFor(first.name)),
+                })
                 .where(eq(transcriptions.id, transcriptId));
             const [later] = await db()
                 .insert(transcriptions)
@@ -1988,6 +2045,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     userId: OWNER,
                     text: encryptText(`Mluvíme o ${second.name}.`),
                     turns: encryptJsonField(turnsFor(second.name)),
+                    detectedLanguage: "cs",
                     provider: "openai",
                     model: "gpt-4o-transcribe-diarize",
                     source: "riffado",
@@ -2033,7 +2091,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                             ref: "n1",
                             speakerLabel: null,
                             evidence: ["00:00"],
-                            reason: "Named in the recording",
+                            reason: "Název zazněl v nahrávce",
                         },
                     ],
                     speakers: [],

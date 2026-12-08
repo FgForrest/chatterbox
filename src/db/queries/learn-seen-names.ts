@@ -88,6 +88,7 @@ export async function listLearnNameSightings(
             FROM jsonb_object_keys(memory.item_sources) AS sources(item_id)
             JOIN ${chatterItems} ON ${chatterItems.id} = sources.item_id
             WHERE sources.item_id <> ${itemId} AND ${visible}
+              AND (memory.item_sources -> sources.item_id) ? ${view}
             LIMIT 1
         ) AS source
         WHERE memory.user_id = ${scopeUserId}
@@ -166,7 +167,7 @@ export async function lockLearnNameSightingsInTx(
                     row.hash === hash &&
                     row.kind === kind &&
                     row.typeKey === typeKey &&
-                    Object.hasOwn(row.sources, itemId),
+                    Object.hasOwn(row.sources[itemId] ?? {}, view),
             ),
     );
 }
@@ -278,6 +279,7 @@ export async function upsertLearnSeenNamesInTx(
             first_item_id text, first_view varchar, first_seen_at timestamp,
             last_item_id text, last_view varchar, last_seen_at timestamp
         )
+        -- Match the witness and cleanup order so concurrent transactions take row locks in the same order.
         ORDER BY batch.name_hash COLLATE "C", batch.kind COLLATE "C", batch.type_key COLLATE "C"
         ON CONFLICT (user_id, name_hash, kind, type_key) DO UPDATE SET
             (item_sources, seen_count, first_item_id, first_view, first_seen_at,

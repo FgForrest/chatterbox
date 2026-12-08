@@ -58,6 +58,7 @@ import {
     labelsFromTurns,
     speakerKey,
 } from "@/lib/knowledge/speaker-label-rules";
+import { stemmingLanguage } from "@/lib/knowledge/stemming";
 import { deniedTopicOf } from "@/lib/knowledge/vocabulary-core";
 import type { LanguageReviewCandidate } from "@/lib/learn/language";
 import {
@@ -893,6 +894,7 @@ function chooseCorrections(
     },
 ): CorrectionCandidate[] {
     const { inScope, keyOf, personOf, nameOf } = recordReferences(frame, refs);
+    const language = stemmingLanguage(frame.language);
     const taken: AnchorPosition[] = [...(frame.corrected ?? [])];
     const groups = new Map<string, CorrectionCandidate>();
     for (const proposed of proposals) {
@@ -997,7 +999,7 @@ function chooseCorrections(
             name !== undefined &&
             (person
                 ? heardIsTheName(correction.heard, name)
-                : sameInflectedThingName(correction.heard, name))
+                : sameInflectedThingName(correction.heard, name, language))
         ) {
             drop("unchanged");
             return null;
