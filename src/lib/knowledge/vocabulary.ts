@@ -1487,8 +1487,15 @@ export async function listVocabularyProposals(
     actorUserId: string,
 ): Promise<VocabularyProposal[]> {
     await organizationOwner(actorUserId);
+    return readVocabularyProposalInbox(db);
+}
+
+/** Load anonymous proposal counts for an authorized Organization view. */
+export async function readVocabularyProposalInbox(
+    executor: Pick<typeof db, "select">,
+): Promise<VocabularyProposal[]> {
     const count = sql<number>`count(${knowledgeVocabularyProposalVotes.userId})::int`;
-    const rows = await db
+    const rows = await executor
         .select({
             id: knowledgeVocabularyProposals.id,
             phrase: knowledgeVocabularyProposals.phrase,

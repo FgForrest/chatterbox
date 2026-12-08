@@ -1,7 +1,10 @@
-import { and, asc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
+import {
+    agendaPointItemSourcesPublished,
+    agendaPointTaskSourcesVisible,
+} from "@/db/queries/agenda-task-sources";
 import {
     agendaPoints,
     agendaTasks,
@@ -16,6 +19,9 @@ import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
 import {
     type ArchiveScope,
     archivedItemCondition,
+    archiveIdsCondition,
+    isPublishedArchive,
+    publishedArchivePlacementCondition,
     scopeUserId,
 } from "@/lib/export/archive-scope";
 import { agendaPointGroupSchema } from "@/lib/meetings/block-draft";
@@ -78,7 +84,7 @@ export const archivedMeetingSchema = z.object({
             z.object({
                 folderId: id,
                 withheld: z.boolean(),
-                releasedAt: date.nullable(),
+                releasedAt: date.nullable().default(null),
             }),
         )
         .default([]),
@@ -102,14 +108,31 @@ export const archivedMeetingSchema = z.object({
         )
         .max(5000),
 });
-export type ArchivedMeeting = z.infer<typeof archivedMeetingSchema>;
+type RestorableMeeting = z.infer<typeof archivedMeetingSchema>;
+type ArchivedPoint = Omit<RestorableMeeting["points"][number], "sources"> & {
+    sources?: RestorableMeeting["points"][number]["sources"];
+};
+
+export type ArchivedMeeting = Omit<
+    RestorableMeeting,
+    "points" | "folderPlacements"
+> & {
+    points: ArchivedPoint[];
+    folderPlacements: {
+        folderId: string;
+        withheld: boolean;
+        releasedAt?: string | null;
+    }[];
+};
 
 /** Archive meetings in the item's scope, including read-only absorbed agendas with recordings. */
 export async function collectArchivedMeetings(
     scope: ArchiveScope,
+    executor: Pick<typeof db, "select"> = db,
 ): Promise<ArchivedMeeting[]> {
     const ownerId = scopeUserId(scope);
-    const rows = await db
+    const publishedOnly = isPublishedArchive(scope);
+    const rows = await executor
         .select({
             agenda: meetingAgendas,
             anchorOwnerId: chatterItems.userId,
@@ -126,11 +149,13 @@ export async function collectArchivedMeetings(
         .where(
             or(
                 archivedItemCondition(scope),
-                and(
-                    eq(meetingAgendas.userId, ownerId),
-                    isNotNull(meetingAgendas.recordingItemId),
-                    ne(chatterItems.userId, ownerId),
-                ),
+                publishedOnly
+                    ? undefined
+                    : and(
+                          eq(meetingAgendas.userId, ownerId),
+                          isNotNull(meetingAgendas.recordingItemId),
+                          ne(chatterItems.userId, ownerId),
+                      ),
             ),
         );
     if (rows.length === 0) return [];
@@ -152,28 +177,37 @@ export async function collectArchivedMeetings(
             anchorIncluded;
         const [[item], points, tasks, folders, sources] = await Promise.all([
             agenda.meetingItemId
-                ? db
+                ? executor
                       .select({ title: chatterItems.title })
                       .from(chatterItems)
                       .where(
                           and(
                               eq(chatterItems.id, agenda.meetingItemId),
                               eq(chatterItems.userId, agenda.userId),
+                              publishedOnly
+                                  ? archivedItemCondition(scope)
+                                  : undefined,
                           ),
                       )
                 : [],
-            db
+            executor
                 .select()
                 .from(agendaPoints)
                 .where(
                     and(
                         eq(agendaPoints.agendaId, agenda.id),
                         eq(agendaPoints.userId, agenda.userId),
-                        agendaPointTaskSourcesVisible(viewer),
+                        agendaPointTaskSourcesVisible(
+                            viewer,
+                            publishedOnly ? ownerId : undefined,
+                        ),
+                        publishedOnly
+                            ? agendaPointItemSourcesPublished(ownerId)
+                            : undefined,
                     ),
                 )
                 .orderBy(asc(agendaPoints.position), asc(agendaPoints.id)),
-            db
+            executor
                 .select({
                     task: agendaTasks,
                     assigneeName: people.displayName,
@@ -205,7 +239,7 @@ export async function collectArchivedMeetings(
                 )
                 .orderBy(asc(agendaTasks.position)),
             agenda.meetingItemId
-                ? db
+                ? executor
                       .select({
                           id: recordingFolderAssignments.folderId,
                           withheld: recordingFolderAssignments.withheld,
@@ -229,13 +263,15 @@ export async function collectArchivedMeetings(
                                   recordingFolderAssignments.userId,
                                   agenda.userId,
                               ),
-                              scope.kind === "organization" &&
-                                  agenda.userId !== scope.orgUserId
-                                  ? eq(
-                                        recordingFolderAssignments.withheld,
-                                        false,
-                                    )
-                                  : undefined,
+                              publishedOnly
+                                  ? publishedArchivePlacementCondition(ownerId)
+                                  : scope.kind === "organization" &&
+                                      agenda.userId !== scope.orgUserId
+                                    ? eq(
+                                          recordingFolderAssignments.withheld,
+                                          false,
+                                      )
+                                    : undefined,
                               eq(
                                   recordingFolders.userId,
                                   scope.kind === "personal"
@@ -245,17 +281,18 @@ export async function collectArchivedMeetings(
                           ),
                       )
                 : [],
-            db
+            executor
                 .select({ id: chatterItems.id })
                 .from(chatterItems)
                 .where(
                     and(
-                        inArray(
+                        archiveIdsCondition(
                             chatterItems.id,
                             [
                                 agenda.taskSourceItemId,
                                 agenda.snapshotSourceItemId,
                             ].filter((id): id is string => id !== null),
+                            publishedOnly,
                         ),
                         archivedItemCondition(scope),
                     ),
@@ -267,6 +304,11 @@ export async function collectArchivedMeetings(
             ...archivedAgenda
         } = agenda;
         const visiblePointIds = new Set(points.map((point) => point.id));
+        const visibleBlockIds = new Set(
+            points
+                .filter((point) => point.parentId === null)
+                .map((point) => point.id),
+        );
         result.push({
             ...archivedAgenda,
             taskGroupOrder: projectAgendaTaskGroupOrder(
@@ -277,6 +319,7 @@ export async function collectArchivedMeetings(
                         (assigneeHint ? decryptText(assigneeHint) : null),
                 })),
             ),
+            meetingItemId: publishedOnly && !item ? null : agenda.meetingItemId,
             recordingItemId: includesRecording ? agenda.recordingItemId : null,
             outcomeSummaryId: includesRecording
                 ? agenda.outcomeSummaryId
@@ -296,7 +339,9 @@ export async function collectArchivedMeetings(
             folderPlacements: folders.map((folder) => ({
                 folderId: folder.id,
                 withheld: folder.withheld,
-                releasedAt: folder.releasedAt?.toISOString() ?? null,
+                ...(!publishedOnly
+                    ? { releasedAt: folder.releasedAt?.toISOString() ?? null }
+                    : {}),
             })),
             plannedStart: agenda.plannedStart?.toISOString() ?? null,
             plannedEnd: agenda.plannedEnd?.toISOString() ?? null,
@@ -310,8 +355,9 @@ export async function collectArchivedMeetings(
             outcomeUnplanned: includesRecording
                 ? (decryptJsonField<string[]>(agenda.outcomeUnplanned) ?? [])
                 : [],
-            points: points.map((point) => ({
+            points: points.map(({ sources, ...point }) => ({
                 ...point,
+                ...(!publishedOnly ? { sources } : {}),
                 parentId:
                     point.parentId && visiblePointIds.has(point.parentId)
                         ? point.parentId
@@ -324,12 +370,31 @@ export async function collectArchivedMeetings(
                 createdAt: point.createdAt.toISOString(),
                 updatedAt: point.updatedAt.toISOString(),
             })),
-            tasks: tasks.map(({ task }) => ({
-                ...task,
-                note: task.note ? decryptText(task.note) : null,
-                removedAt: task.removedAt?.toISOString() ?? null,
-            })),
+            tasks: tasks.map(({ task }) => {
+                const blockIncluded =
+                    !publishedOnly ||
+                    (task.blockPointId !== null &&
+                        visibleBlockIds.has(task.blockPointId));
+                return {
+                    ...task,
+                    blockPointId: blockIncluded ? task.blockPointId : null,
+                    blockPosition: blockIncluded
+                        ? (task.blockPosition ?? 0)
+                        : 0,
+                    note: task.note ? decryptText(task.note) : null,
+                    removedAt: task.removedAt?.toISOString() ?? null,
+                };
+            }),
         });
+    }
+    if (publishedOnly) {
+        const points = result.flatMap((meeting) => meeting.points);
+        const included = new Set(points.map((point) => point.id));
+        for (const point of points) {
+            if (point.originPointId && !included.has(point.originPointId)) {
+                point.originPointId = null;
+            }
+        }
     }
     return result;
 }

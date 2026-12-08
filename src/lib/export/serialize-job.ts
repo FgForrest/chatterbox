@@ -1,4 +1,5 @@
 import type { ExportJobRow } from "@/db/queries/export-jobs";
+import { isPublishedBackupResult } from "@/lib/export/job-policy";
 
 export type ClientExportJobStatus =
     | "pending"
@@ -16,6 +17,7 @@ export interface SerializedExportJob {
     recordingCount: number | null;
     fileSize: number | null;
     errorMessage: string | null;
+    publishedOnly: boolean;
 }
 
 /**
@@ -32,18 +34,28 @@ export function deriveClientStatus(job: ExportJobRow): ClientExportJobStatus {
         job.status === "completed" &&
         job.expiresAt !== null &&
         job.expiresAt.getTime() <= Date.now();
-    return isExpired ? "expired" : job.status;
+    if (isExpired) return "expired";
+    if (
+        job.status === "completed" &&
+        job.requestedByUserId != null &&
+        !isPublishedBackupResult(job)
+    )
+        return "failed";
+    return job.status;
 }
 
 export function serializeExportJob(job: ExportJobRow): SerializedExportJob {
+    const publishedOnly = job.requestedByUserId != null;
+    const hasSafeMetadata = !publishedOnly || isPublishedBackupResult(job);
     return {
         id: job.id,
         status: deriveClientStatus(job),
         createdAt: job.createdAt.toISOString(),
         completedAt: job.completedAt?.toISOString() ?? null,
         expiresAt: job.expiresAt?.toISOString() ?? null,
-        recordingCount: job.recordingCount,
-        fileSize: job.fileSize,
-        errorMessage: job.errorMessage,
+        recordingCount: hasSafeMetadata ? job.recordingCount : null,
+        fileSize: hasSafeMetadata ? job.fileSize : null,
+        errorMessage: publishedOnly ? null : job.errorMessage,
+        publishedOnly,
     };
 }

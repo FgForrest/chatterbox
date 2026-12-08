@@ -277,6 +277,7 @@ export function Workstation({
     const {
         settingsOpen,
         setSettingsOpen,
+        setOrganizationBackupView,
         onboardingOpen,
         paletteOpen,
         setPaletteOpen,
@@ -945,6 +946,13 @@ export function Workstation({
         [folderOrganization, selectedFolder],
     );
     const locationIsOrg = selectedFolder?.scope === "org" || isOrgAccount;
+    const organizationBackupView =
+        canCurate && !isOrgAccount && (locationIsOrg || currentIsOrgView);
+    useEffect(() => {
+        if (!organizationBackupView) return;
+        setOrganizationBackupView(true);
+        return () => setOrganizationBackupView(false);
+    }, [organizationBackupView, setOrganizationBackupView]);
     const sharedIds = useMemo(
         () => sharedRecordingIds(folderOrganization),
         [folderOrganization],

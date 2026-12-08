@@ -15,6 +15,7 @@ import {
 } from "@/db/queries/export-jobs";
 import { users } from "@/db/schema";
 import { env } from "@/lib/env";
+import { mayUseDelegatedBackup } from "@/lib/export/delegated-access";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { normalizeLocale } from "@/lib/i18n/config";
 import { sendExportReadyEmail } from "@/lib/notifications/email";
@@ -114,6 +115,7 @@ async function processJob(job: {
     id: string;
     userId: string;
     claimToken: string;
+    requestedByUserId: string | null;
 }): Promise<void> {
     // Recordings are read from the instance's normal storage; the
     // archive is written wherever backups go. The same object unless
@@ -128,12 +130,26 @@ async function processJob(job: {
     // partial from a failed build or a finished one nobody ended up
     // using because the row moved on without it.
     const storageKey = `exports/${job.userId}/${job.id}-${job.claimToken}.zip`;
+    const requester = job.requestedByUserId;
 
     try {
         // Decided when the archive is built, from the account: the
         // organization account's carries the Organization, anyone else's
         // their own content.
-        const scope = await resolveArchiveScope(job.userId);
+        const ownerScope = await resolveArchiveScope(job.userId);
+        if (
+            requester &&
+            (ownerScope.kind !== "organization" ||
+                !(await mayUseDelegatedBackup(requester)))
+        ) {
+            throw new Error(
+                "The backup requester no longer curates the Organization",
+            );
+        }
+        const scope =
+            requester && ownerScope.kind === "organization"
+                ? { ...ownerScope, publishedOnly: true as const }
+                : ownerScope;
         const result = await runWithStallGuard(
             (signal, onProgress) =>
                 buildAndUploadExportArchive({
@@ -168,14 +184,22 @@ async function processJob(job: {
             return;
         }
 
-        await notifyExportReady(job.userId, job.id).catch((error) => {
+        await notifyExportReady(
+            requester ?? job.userId,
+            job.id,
+            Boolean(requester),
+        ).catch((error) => {
             console.error(
                 `[export-worker] notify failed for job ${job.id}:`,
                 error,
             );
         });
     } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = requester
+            ? "Organization backup failed"
+            : error instanceof Error
+              ? error.message
+              : String(error);
         const outcome = await recordExportJobFailure(
             job.id,
             job.claimToken,
@@ -193,9 +217,9 @@ async function processJob(job: {
         } else if (outcome.status === "failed") {
             console.error(
                 `[export-worker] job ${job.id} failed permanently after ${outcome.attempts} attempt(s):`,
-                error,
+                requester ? message : error,
             );
-            captureServerException(error, {
+            captureServerException(requester ? new Error(message) : error, {
                 source: "worker:export",
                 distinctId: job.userId,
                 attempts: outcome.attempts,
@@ -214,7 +238,11 @@ async function processJob(job: {
     }
 }
 
-async function notifyExportReady(userId: string, jobId: string): Promise<void> {
+async function notifyExportReady(
+    userId: string,
+    jobId: string,
+    publishedOnly: boolean,
+): Promise<void> {
     const base = env.APP_URL?.replace(/\/$/, "");
     if (!base) return;
     const [row] = await db
@@ -227,7 +255,10 @@ async function notifyExportReady(userId: string, jobId: string): Promise<void> {
         userId,
         email: row.email,
         jobId,
-        downloadUrl: `${base}/settings?export=${jobId}#export`,
+        downloadUrl: publishedOnly
+            ? `${base}/settings?section=export&view=org&export=${encodeURIComponent(jobId)}`
+            : `${base}/settings?export=${jobId}#export`,
+        ...(publishedOnly ? { publishedOnly } : {}),
         locale: normalizeLocale(row.uiLocale),
     });
 }

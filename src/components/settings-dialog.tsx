@@ -32,6 +32,7 @@ interface SettingsDialogProps {
     initialProviders?: Provider[];
     isHosted?: boolean;
     isOrgAccount?: boolean;
+    organizationBackupView?: boolean;
     /** The instance receives mail and the viewer may have addresses. */
     mailEnabled?: boolean;
     /** The viewer manages access at the identity provider. */
@@ -49,6 +50,7 @@ export function SettingsDialog({
     initialProviders = EMPTY_PROVIDERS,
     isHosted = false,
     isOrgAccount = false,
+    organizationBackupView = false,
     mailEnabled = false,
     accessManagement = false,
     onPlaudReconnected,
@@ -140,6 +142,9 @@ export function SettingsDialog({
                                     initialProviders={initialProviders}
                                     isHosted={isHosted}
                                     isOrgAccount={isOrgAccount}
+                                    organizationBackupView={
+                                        organizationBackupView
+                                    }
                                     mailEnabled={mailEnabled}
                                     accessManagement={accessManagement}
                                     onPlaudReconnected={onPlaudReconnected}

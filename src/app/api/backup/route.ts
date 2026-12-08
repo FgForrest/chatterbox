@@ -2,19 +2,39 @@ import { NextResponse } from "next/server";
 import {
     createExportJob,
     EXPORT_COOLDOWN_MS,
+    type ExportJobRow,
     getActiveExportJobForUser,
     getRecentCompletedExportJobForUser,
     listExportJobsForUser,
 } from "@/db/queries/export-jobs";
-import { requireApiSession } from "@/lib/auth-server";
 import { env } from "@/lib/env";
-import { apiHandler } from "@/lib/errors";
+import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { resolveBackupAccess } from "@/lib/export/backup-access";
 import {
     archiveScopeKind,
     resolveArchiveScope,
 } from "@/lib/export/resolve-archive-scope";
 import { serializeExportJob as serializeJob } from "@/lib/export/serialize-job";
 import { captureServerEvent } from "@/lib/posthog-server";
+
+function responseForJob(
+    job: ExportJobRow,
+    publishedOnly: boolean,
+    status: number,
+) {
+    const existingPublishedOnly = job.requestedByUserId != null;
+    if (publishedOnly !== existingPublishedOnly) {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            existingPublishedOnly
+                ? "A curator-requested Organization backup is already active or was completed recently"
+                : "A full Organization backup is already active or was completed recently",
+            409,
+            { backupScopeConflict: true },
+        );
+    }
+    return NextResponse.json({ job: serializeJob(job) }, { status });
+}
 
 /**
  * Create a full-data export archive job (audio + transcripts + summaries,
@@ -30,41 +50,40 @@ import { captureServerEvent } from "@/lib/posthog-server";
  * self-hosted instance pays for its own disk, so there a new backup is
  * always built: the last one may be exactly the archive to replace.
  *
- * Whose content the archive carries follows from the account (see
- * `resolveArchiveScope`); a scope it cannot have is refused here, before
- * anything is queued.
+ * A curator acting in the Organization view uses the Organization account's
+ * queue and receives an archive of published content.
  */
 export const POST = apiHandler(async (request: Request) => {
-    const session = await requireApiSession(request);
-    const userId = session.user.id;
-    await resolveArchiveScope(userId);
+    const { ownerId, requestedByUserId } = await resolveBackupAccess(request);
+    const publishedOnly = requestedByUserId !== null;
+    await resolveArchiveScope(ownerId);
 
-    const active = await getActiveExportJobForUser(userId);
+    const active = await getActiveExportJobForUser(ownerId);
     if (active) {
-        return NextResponse.json(
-            { job: serializeJob(active) },
-            { status: 202 },
-        );
+        return responseForJob(active, publishedOnly, 202);
     }
 
     const recent = env.IS_HOSTED
-        ? await getRecentCompletedExportJobForUser(userId)
+        ? await getRecentCompletedExportJobForUser(ownerId)
         : null;
     if (recent) {
         const sinceCompletion = recent.completedAt
             ? Date.now() - recent.completedAt.getTime()
             : Number.POSITIVE_INFINITY;
         if (sinceCompletion < EXPORT_COOLDOWN_MS) {
-            return NextResponse.json(
-                { job: serializeJob(recent) },
-                { status: 200 },
-            );
+            return responseForJob(recent, publishedOnly, 200);
         }
     }
 
-    const job = await createExportJob(userId);
-    await captureServerEvent({ distinctId: userId, event: "backup_created" });
-    return NextResponse.json({ job: serializeJob(job) }, { status: 202 });
+    const job = requestedByUserId
+        ? await createExportJob(ownerId, { requestedByUserId })
+        : await createExportJob(ownerId);
+    const response = responseForJob(job, publishedOnly, 202);
+    await captureServerEvent({
+        distinctId: requestedByUserId ?? ownerId,
+        event: "backup_created",
+    });
+    return response;
 });
 
 /**
@@ -72,10 +91,17 @@ export const POST = apiHandler(async (request: Request) => {
  * whose content their backups carry.
  */
 export const GET = apiHandler(async (request: Request) => {
-    const session = await requireApiSession(request);
+    const { ownerId, requestedByUserId } = await resolveBackupAccess(request);
+    const publishedOnly = requestedByUserId !== null;
     const [jobs, scope] = await Promise.all([
-        listExportJobsForUser(session.user.id),
-        archiveScopeKind(session.user.id),
+        publishedOnly
+            ? listExportJobsForUser(ownerId, 10, true)
+            : listExportJobsForUser(ownerId),
+        publishedOnly ? "organization" : archiveScopeKind(ownerId),
     ]);
-    return NextResponse.json({ jobs: jobs.map(serializeJob), scope });
+    return NextResponse.json({
+        jobs: jobs.map(serializeJob),
+        scope,
+        publishedOnly,
+    });
 });

@@ -1,14 +1,14 @@
 ---
 title: Backups and exports carry one scope, chosen by the account, personal or Organization, never both
 date: 2026-10-07
-updated: 2026-11-10 13:20
+updated: 2026-12-07 21:06
 status: superseded
 kind: feature
 issues: []
 prs: [89]
 areas: [src/lib/export/archive-scope.ts, src/lib/export/resolve-archive-scope.ts, src/lib/export/build-archive.ts, src/lib/export/document-sidecars.ts, src/app/api/backup]
 supersedes: []
-superseded-by: [2026-10-28-curator-organization-folder-exports, 2026-11-08-ai-trim-proposal-before-learn, 2026-11-10-restricted-organization-folders]
+superseded-by: [2026-10-28-curator-organization-folder-exports, 2026-11-08-ai-trim-proposal-before-learn, 2026-11-10-restricted-organization-folders, 2026-12-07-curator-organization-backups]
 relates: [2026-10-27-shared-folders-are-two-way, 2026-10-22-person-to-person-sharing, 2026-09-23-shared-organization-scope, 2026-10-07-tasks-from-summaries, 2026-10-27-meeting-agendas]
 ---
 
@@ -20,6 +20,11 @@ request parameter or picker selects a scope. A recording its owner shared appear
 archives: the owner's without colleagues' contributions, the Organization's with the full
 Organization overlay. The same "only what the owner made" rule applies to every owner-scoped
 egress. Shipped in PR #89.
+
+**Superseded in part** by [curator Organization backups](2026-12-07-curator-organization-backups.md).
+Current curators can request and download a backup of published Organization content from the
+Organization view. Personal scope and full Organization account backups keep their owner-only
+download rules.
 
 **Superseded in part** by [curator Organization folder exports](2026-10-28-curator-organization-folder-exports.md):
 a current curator may export an Organization folder subtree through their own connection using
