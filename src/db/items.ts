@@ -13,8 +13,12 @@ type Executor = typeof db | Tx;
 /** Join condition from a recording to its item (same id, same owner). */
 export const recordingItemJoin = eq(chatterItems.id, recordings.id);
 
-const { trimProposal: _trimProposal, ...recordingOwnColumns } =
-    getTableColumns(recordings);
+const {
+    trimProposal: _trimProposal,
+    meetRosterGeneration: _meetRosterGeneration,
+    meetRosterEvent: _meetRosterEvent,
+    ...recordingOwnColumns
+} = getTableColumns(recordings);
 
 /**
  * A recording's own columns with what its item holds, for a select over

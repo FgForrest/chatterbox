@@ -1,5 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { db } from "@/db";
+import {
+    purgeMeetSourceInTx,
+    withdrawMeetSourcesInTx,
+} from "@/db/queries/meet-roster-lifecycle";
 import { learnSeenNames, users } from "@/db/schema";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -47,6 +51,7 @@ export async function removeLearnSeenSourcesInTx(
     view?: View,
 ): Promise<void> {
     if (!itemIds.length) return;
+    if (view === "org") await withdrawMeetSourcesInTx(tx, scopeUserId, itemIds);
     const rows = await tx
         .select({
             kind: learnSeenNames.kind,
@@ -103,6 +108,7 @@ export async function purgeItemLearnSeenSourcesInTx(
     ownerUserId: string,
     itemId: string,
 ): Promise<void> {
+    await purgeMeetSourceInTx(tx, ownerUserId, itemId);
     const orgUserId = await learnSeenOrganizationScopeInTx(tx);
     const scopes = new Set([ownerUserId, orgUserId ?? ownerUserId]);
     for (const scope of [...scopes].sort()) {

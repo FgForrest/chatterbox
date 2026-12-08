@@ -1,6 +1,6 @@
 import { findPersonByEmail } from "@/lib/knowledge/people";
 import type { MeetingAttendee } from "./meeting-roster";
-import { attendeeNameKey } from "./meeting-roster-names";
+import { attendeeNameKey, safeRosterName } from "./meeting-roster-names";
 
 /** Run-local Google data; addresses must be stripped before leaving the matcher. */
 export interface RosterAttendeeInput {
@@ -10,6 +10,8 @@ export interface RosterAttendeeInput {
     accepted?: true;
     allowNameOnlyCandidate?: boolean;
     emails?: readonly string[];
+    linkedPersonId?: string;
+    accountKey?: string;
 }
 
 /** Email resolution for one roster lookup within a fixed knowledge scope. */
@@ -35,6 +37,16 @@ export async function matchRosterPeople(input: {
     const dropped: Partial<Record<"ambiguousName" | "conflicting", number>> =
         {};
     const personIds = [...input.people.keys()];
+    const peopleByName = new Map<string, Set<string>>();
+    for (const [personId, person] of input.people) {
+        for (const name of [person.name, ...(person.aliases ?? [])]) {
+            const key = attendeeNameKey(name);
+            if (!key) continue;
+            const matches = peopleByName.get(key) ?? new Set<string>();
+            matches.add(personId);
+            peopleByName.set(key, matches);
+        }
+    }
     const emailLookups: RosterEmailLookups = input.emailLookups ?? new Map();
     for (const attendee of input.attendees) {
         const safe: MeetingAttendee = {
@@ -71,16 +83,31 @@ export async function matchRosterPeople(input: {
             if (lookup.personId && input.people.has(lookup.personId))
                 matches.add(lookup.personId);
         }
-        const nameMatches = [...input.people].filter(([, person]) =>
-            [person.name, ...(person.aliases ?? [])].some(
-                (name) =>
-                    attendeeNameKey(name) === attendeeNameKey(attendee.name),
-            ),
-        );
+        const nameMatches = [
+            ...(peopleByName.get(attendeeNameKey(attendee.name)) ?? []),
+        ];
         const personId = [...matches][0];
-        if (ambiguous || matches.size > 1) {
+        const linked =
+            attendee.linkedPersonId &&
+            input.people.get(attendee.linkedPersonId);
+        const identityConflict =
+            !!linked &&
+            (ambiguous ||
+                matches.size > 1 ||
+                (personId !== undefined &&
+                    personId !== attendee.linkedPersonId) ||
+                (nameMatches.length === 1 &&
+                    nameMatches[0] !== attendee.linkedPersonId));
+        if (identityConflict) {
+            dropped.conflicting = (dropped.conflicting ?? 0) + 1;
+        } else if (linked) {
+            safe.name = linked.name;
+            safe.personId = attendee.linkedPersonId;
+            if (personId === attendee.linkedPersonId)
+                safe.matchedByEmail = true;
+        } else if (ambiguous || matches.size > 1) {
             dropped.ambiguousName = (dropped.ambiguousName ?? 0) + 1;
-        } else if (personId && nameMatches.some(([id]) => id !== personId)) {
+        } else if (personId && nameMatches.some((id) => id !== personId)) {
             dropped.conflicting = (dropped.conflicting ?? 0) + 1;
         } else if (personId) {
             const person = input.people.get(personId);
@@ -90,16 +117,11 @@ export async function matchRosterPeople(input: {
                 safe.matchedByEmail = true;
             }
         }
-        if (
-            !safe.matchedByEmail &&
-            attendee.emails?.some((email) =>
-                safe.name.toLowerCase().includes(email.trim().toLowerCase()),
-            )
-        )
-            safe.name = "";
-        if (safe.name) attendees.push(safe);
+        if (safe.name && safeRosterName(safe.name, attendee.emails))
+            attendees.push(safe);
         if (
             (attendee.accepted || attendee.source === "meet") &&
+            !identityConflict &&
             !ambiguous &&
             matches.size <= 1
         ) {
@@ -108,7 +130,7 @@ export async function matchRosterPeople(input: {
                 (!personId &&
                 attendee.allowNameOnlyCandidate !== false &&
                 nameMatches.length === 1
-                    ? nameMatches[0]?.[0]
+                    ? nameMatches[0]
                     : undefined);
             if (id) likelyPersonIds.add(id);
         }

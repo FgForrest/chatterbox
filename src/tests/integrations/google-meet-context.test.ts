@@ -54,6 +54,11 @@ describe("getMeetParticipantContext", () => {
         ).resolves.toEqual({
             status: "available",
             conferenceRecord: record.name,
+            capture: {
+                conferenceName: record.name,
+                conferenceEnd: new Date(record.endTime),
+                googleUserIds: ["users/123"],
+            },
             participants: [
                 {
                     displayName: "Alice Smith",
@@ -138,13 +143,126 @@ describe("getMeetParticipantContext", () => {
             .mockResolvedValueOnce(
                 response({
                     participants: [{ anonymousUser: { displayName: "B" } }],
-                    nextPageToken: "3",
+                    nextPageToken: "2",
                 }),
             );
         await expect(
             getMeetParticipantContext(input(fetchImpl)),
         ).resolves.toEqual({ status: "unavailable", reason: "incomplete" });
         expect(fetchImpl).toHaveBeenCalledTimes(3);
+    });
+
+    it("reads every page and stores signed-in accounts without a display name", async () => {
+        const fetchImpl = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(response({ conferenceRecords: [record] }))
+            .mockResolvedValueOnce(
+                response({
+                    participants: [{ anonymousUser: {} }],
+                    nextPageToken: "2",
+                }),
+            )
+            .mockResolvedValueOnce(
+                response({
+                    participants: [{ phoneUser: {} }],
+                    nextPageToken: "3",
+                }),
+            )
+            .mockResolvedValueOnce(
+                response({
+                    participants: [{ signedinUser: { user: "users/Cedar" } }],
+                }),
+            );
+        await expect(
+            getMeetParticipantContext(input(fetchImpl)),
+        ).resolves.toMatchObject({
+            participants: [],
+            capture: { googleUserIds: ["users/Cedar"] },
+        });
+        expect(fetchImpl).toHaveBeenCalledTimes(4);
+    });
+
+    it("bounds participant pagination even when every token is fresh", async () => {
+        let pages = 0;
+        const fetchImpl = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(response({ conferenceRecords: [record] }))
+            .mockImplementation(async () =>
+                response({
+                    participants: [{ anonymousUser: { displayName: "Pat" } }],
+                    nextPageToken: String(++pages),
+                }),
+            );
+        await expect(
+            getMeetParticipantContext(input(fetchImpl)),
+        ).resolves.toEqual({
+            status: "unavailable",
+            reason: "incomplete",
+        });
+        expect(pages).toBe(8);
+    });
+
+    it("keeps candidate names for a conference that only matches within the time margin", async () => {
+        const fetchImpl = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(
+                response({
+                    conferenceRecords: [
+                        { ...record, endTime: "2026-10-08T09:59:00.000Z" },
+                    ],
+                }),
+            )
+            .mockResolvedValueOnce(
+                response({
+                    participants: [
+                        {
+                            signedinUser: {
+                                user: "users/Cedar",
+                                displayName: "Pat",
+                            },
+                        },
+                    ],
+                }),
+            );
+        await expect(
+            getMeetParticipantContext(input(fetchImpl)),
+        ).resolves.toEqual({
+            status: "available",
+            conferenceRecord: record.name,
+            participants: [
+                {
+                    displayName: "Pat",
+                    source: "signed_in",
+                    googleUserId: "users/Cedar",
+                },
+            ],
+        });
+    });
+
+    it.each([
+        { signedinUser: { user: "malformed", displayName: "Jitka Dvořáková" } },
+        { unexpectedUser: {} },
+        { signedinUser: { user: "users/Cedar" }, phoneUser: {} },
+    ])("preserves names but abstains from storing an invalid participant type", async (participant) => {
+        const fetchImpl = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(response({ conferenceRecords: [record] }))
+            .mockResolvedValueOnce(
+                response({
+                    participants: [
+                        participant,
+                        { anonymousUser: { displayName: "Pat Olše" } },
+                    ],
+                }),
+            );
+        const context = await getMeetParticipantContext(input(fetchImpl));
+        expect(context).toMatchObject({
+            status: "available",
+            participants: expect.arrayContaining([
+                expect.objectContaining({ displayName: "Pat Olše" }),
+            ]),
+        });
+        expect(context).not.toHaveProperty("capture");
     });
 
     it("fails closed on a revoked grant", async () => {

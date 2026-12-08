@@ -31,6 +31,7 @@ import { JobDeferredError } from "@/lib/jobs/retryable";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
 import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { isUntimed } from "@/lib/knowledge/correction-anchors";
+import { selectMeetEventInTx } from "@/lib/knowledge/meet-identities";
 import { vocabularyVersion } from "@/lib/knowledge/vocabulary";
 import { learnRunDead, learnRunOpen } from "@/lib/learn/learn-open";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
@@ -266,6 +267,16 @@ export async function startLearnRun(input: {
             .orderBy(desc(learnRuns.createdAt))
             .limit(1);
         if (open) return { open };
+        if (input.calendarEventId !== undefined) {
+            await selectMeetEventInTx(
+                tx,
+                {
+                    ownerId: access.ownerUserId,
+                    recordingId: access.recordingId,
+                },
+                input.calendarEventId,
+            );
+        }
         await lockProfileRevisionInTx(
             tx,
             profile.profile.ownerUserId,

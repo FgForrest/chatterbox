@@ -66,9 +66,23 @@ export function appendSpeakerGuesses(
             checks.drop("answered");
             continue;
         }
-        const attendee = frame.speakerCandidates?.find(
-            (one) => one.name === speaker.rosterName,
+        const attendees =
+            frame.speakerCandidates?.filter(
+                (one) => one.name === speaker.rosterName,
+            ) ?? [];
+        const linkedIds = new Set(
+            attendees.flatMap(({ personId }) => (personId ? [personId] : [])),
         );
+        if (!speaker.personId && linkedIds.size > 1) {
+            checks.drop("ambiguousName");
+            continue;
+        }
+        const attendee =
+            attendees.find(
+                (one) => one.personId && one.personId === speaker.personId,
+            ) ??
+            attendees.find((one) => one.personId) ??
+            attendees[0];
         const person = speaker.personId
             ? frame.people.get(speaker.personId)
             : undefined;

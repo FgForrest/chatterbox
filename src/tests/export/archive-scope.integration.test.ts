@@ -146,6 +146,7 @@ import {
     deleteTranscriptsForRecording,
     reapAudioForRecording,
 } from "@/db/queries/retention";
+import { encryptBuffer } from "@/lib/encryption";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import type { ArchiveScope } from "@/lib/export/archive-scope";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
@@ -160,6 +161,12 @@ import {
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { addRecordingToFolder } from "@/lib/folders/folders";
 import { acceptCorrection } from "@/lib/knowledge/corrections";
+import {
+    insertMeetSnapshot,
+    lockMeetSource,
+    publishMeetRosterInTx,
+} from "@/lib/knowledge/meet-identities";
+import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { proposePhrase } from "@/lib/knowledge/vocabulary";
 import { confirmedOverlays } from "@/lib/learn/llm-input";
 import { participantProposals } from "@/lib/learn/mail-candidates";
@@ -414,6 +421,141 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         const json = (path: string) => JSON.parse(files.get(path) ?? "{}");
         return { text: [...files.values()].join("\n"), json, files };
     }
+
+    it("starts curator metadata upload inside its publication snapshot", async () => {
+        const storage = new ArchiveStorage();
+        const transaction = db().transaction.bind(db());
+        let snapshotOpen = false;
+        const observed: boolean[] = [];
+        const spy = vi
+            .spyOn(db(), "transaction")
+            .mockImplementation(async (collect, config) => {
+                return transaction(async (tx) => {
+                    snapshotOpen = config?.isolationLevel === "repeatable read";
+                    try {
+                        return await collect(tx);
+                    } finally {
+                        snapshotOpen = false;
+                    }
+                }, config);
+            });
+        const upload = storage.uploadStream.bind(storage);
+        storage.uploadStream = (...args) => {
+            observed.push(snapshotOpen);
+            return upload(...args);
+        };
+        try {
+            const result = await archive(
+                { kind: "organization", orgUserId, publishedOnly: true },
+                storage,
+            );
+            expect(result.files.has("knowledge/meet-identities.json")).toBe(
+                false,
+            );
+            expect(observed).toEqual([true]);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it("releases the database snapshot before full-backup audio, mail or upload", async () => {
+        const storage = new ArchiveStorage();
+        const activeSnapshots: { stage: string; count: number }[] = [];
+        const id = "raw-mail-transaction-check";
+        await db()
+            .insert(chatterItems)
+            .values({
+                id,
+                userId: ALICE,
+                kind: "mail",
+                title: encryptText("Fixture"),
+                occurredAt: new Date(),
+            });
+        await db()
+            .insert(mailMessages)
+            .values({
+                id,
+                userId: ALICE,
+                rawHash: "c".repeat(64),
+                receivedAt: new Date(),
+                sizeBytes: 4,
+                rawStoragePath: "test/raw.eml",
+                auth: encryptJsonField({}),
+                senderVerified: true,
+            });
+        async function sample(stage: string) {
+            if (!database) throw new Error("Missing test database");
+            const rows =
+                await database.sql`select backend_xmin from pg_stat_activity
+                where datname = current_database() and state = 'idle in transaction'
+                  and backend_xmin is not null`;
+            activeSnapshots.push({ stage, count: rows.length });
+        }
+        storage.exists = async () => true;
+        storage.downloadStream = async () =>
+            Readable.from(
+                (async function* () {
+                    await sample("audio");
+                    yield Buffer.from("audio");
+                })(),
+            );
+        storage.downloadFile = async () => {
+            await sample("mail");
+            return encryptBuffer(Buffer.from("mail"));
+        };
+        const upload = storage.uploadStream.bind(storage);
+        storage.uploadStream = async (...args) => {
+            await sample("upload");
+            return upload(...args);
+        };
+        const result = await archive(
+            { kind: "personal", userId: ALICE },
+            storage,
+        );
+        expect(new Set(activeSnapshots.map(({ stage }) => stage))).toEqual(
+            new Set(["audio", "mail", "upload"]),
+        );
+        expect(activeSnapshots.filter(({ count }) => count > 0)).toEqual([]);
+        expect(result.files.has("knowledge/meet-identities.json")).toBe(false);
+    });
+
+    it("keeps portable Meet account resources inside the full account sidecar", async () => {
+        const account = "users/InventedAccount";
+        await db().transaction(async (tx) => {
+            await lockOrgPeople(tx);
+            const key = { ownerId: ALICE, recordingId: SHARED };
+            const version = await lockMeetSource(tx, key);
+            if (!version) throw new Error("Missing archive recording");
+            await insertMeetSnapshot(tx, key, ALICE, version, {
+                conferenceName: "conferenceRecords/invented-archive-meeting",
+                conferenceEnd: version.end,
+                googleUserIds: [account],
+            });
+            await publishMeetRosterInTx(tx, { ...key, orgId: orgUserId });
+        });
+        const path = "knowledge/meet-identities.json";
+        for (const scope of [
+            { kind: "personal", userId: ALICE },
+            { kind: "organization", orgUserId },
+        ] satisfies ArchiveScope[]) {
+            const full = await archive(scope);
+            expect(full.json(path)).toMatchObject({
+                version: 1,
+                scope: scope.kind,
+                sources: [{ recordingId: SHARED, googleUserIds: [account] }],
+            });
+            for (const [name, content] of full.files) {
+                if (name !== path) expect(content).not.toContain(account);
+            }
+        }
+        const curator = await archive({
+            kind: "organization",
+            orgUserId,
+            publishedOnly: true,
+        });
+        expect(curator.files.has(path)).toBe(false);
+        expect(curator.text).not.toContain(account);
+    });
 
     function profileRevisionReferences(archive: {
         files: Map<string, string>;

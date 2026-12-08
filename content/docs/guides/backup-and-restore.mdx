@@ -259,6 +259,39 @@ self-host instances, for instance — file an issue with the use case.
 It's a deliberate gap, not an oversight, and the right shape depends
 on the use case.
 
+### Restore Meet account links
+
+Full personal and Organization archives may contain `knowledge/meet-identities.json`.
+This file contains Google Meet account resources, the confirmations associated with
+each recording, and any unlinks in the archive's scope. Curator archives omit this file.
+
+On a self-hosted instance, sign in to the matching account scope. Restore the recordings
+with their original audio and start and end times. Use each recording's `transcripts.json`
+to restore the transcript source, text, turns and audio checksum. Use
+`knowledge/people.json` to recreate the people and confirm the same speaker labels on the
+destination transcripts. Restore open Organization placements before importing Organization
+evidence.
+
+Send a JSON request to `POST /api/knowledge/meet-identities/restore`. Put the sidecar
+in `archive`. Map old IDs to destination IDs in `recordingIds`, `transcriptionIds`
+and `personIds`. The response counts processed and skipped sources,
+answers and unlinks. Restore skips sources with a local roster, event choice, opt-out or
+newer roster generation. Restoring an older archive again re-applies the unlinks it carries.
+An unlink suppresses a suggested link, and you can undo it again.
+The destination recomputes links from the restored evidence and original conference dates.
+
+Erasure applies to roster copies that exist at the time. A recording withdrawn from the
+Organization before erasure can bring back its roster as well as its transcript when
+published again. The erased person and their confirmations are gone, so publishing it
+supplies no link to them.
+
+A person and account must share at least three eligible conferences in the past 180 days.
+Those conferences must cover at least 80% of the person's eligible confirmations and at least
+80% of the account's eligible conferences with a confirmed non-recorder speaker. Each link
+also needs a lead of two conferences over any other account for the person or person for the account.
+For large archives, submit complete sources in batches of at most 500 and 16 MiB per
+request. Include the unlinks in the first batch and send only the mappings each batch uses.
+
 ## What's encrypted vs. what's plaintext
 
 A reminder, because this trips people up:

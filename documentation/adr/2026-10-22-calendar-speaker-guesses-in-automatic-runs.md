@@ -1,14 +1,14 @@
 ---
 title: Every Learn run uses the Calendar and Meet roster to guess speakers for the user to confirm
 date: 2026-10-22
-updated: 2026-10-27 09:57
-status: accepted
+updated: 2026-12-08 09:39
+status: superseded
 kind: feature
 issues: [256]
 prs: [250]
 areas: [src/lib/integrations/google, src/lib/learn/auto-learn.ts, src/lib/learn/learn-job.ts, src/lib/learn/validate-speaker-guesses.ts, src/lib/learn/run-fallback.ts, src/lib/learn/run-bridge.ts, src/lib/learn/correction-pass.ts, src/lib/transcription/transcribe-recording.ts]
 supersedes: [2026-10-12-calendar-meet-speaker-candidates]
-superseded-by: []
+superseded-by: [2026-12-08-meet-identities-from-speaker-confirmations]
 relates: [2026-09-14-speaker-identity-without-biometrics, 2026-10-27-meeting-agendas]
 ---
 
@@ -21,6 +21,11 @@ guess is shown with a question mark and its source (invited, or was in the call)
 user to confirm it. Roster names also go to the transcription provider's spelling hints and to the
 correction pass. Attendees are matched to Almanac people by primary or extra e-mail hashes in the run’s
 scope, falling back to names on ambiguity or conflict (issue #256). Calendar and Meet never apply to mail items.
+
+**Superseded in part** by [Meet identities from speaker confirmations](2026-12-08-meet-identities-from-speaker-confirmations.md).
+The Almanac may retain scoped Meet account membership and retractable speaker evidence. The
+transient treatment of attendee names and email addresses, other roster handling, and human
+confirmation still apply.
 
 This supersedes [2026-10-12-calendar-meet-speaker-candidates](2026-10-12-calendar-meet-speaker-candidates.md) and reverses three of its rules: that only
 runs started by hand get a roster, that the model may not infer identity from attendance or

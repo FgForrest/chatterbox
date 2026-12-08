@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { meetRosterSnapshots } from "@/db/schema";
 
 const {
     dbMock,
@@ -167,6 +168,9 @@ describe("recording artifact erasure", () => {
                     }),
                 }),
             }),
+            delete: vi.fn(() => ({
+                where: vi.fn().mockResolvedValue(undefined),
+            })),
             update: vi.fn().mockReturnValue({
                 set: vi.fn().mockReturnValue({
                     where: vi.fn().mockResolvedValue(undefined),
@@ -191,6 +195,7 @@ describe("recording artifact erasure", () => {
         await eraseLocalArtifact("u", "recording", "audio");
 
         expect(dbMock.transaction).toHaveBeenCalledTimes(2);
+        expect(tx.delete).toHaveBeenCalledWith(meetRosterSnapshots);
         expect(deleteRecordingAgendaInTx).toHaveBeenCalledWith(tx, {
             id: "recording",
             userId: "u",

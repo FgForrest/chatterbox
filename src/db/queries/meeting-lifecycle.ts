@@ -1,5 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { publishAgendaEventInTx } from "@/db/queries/agenda-events";
+import { purgeMeetSourceInTx } from "@/db/queries/meet-roster-lifecycle";
 import { meetingFolders } from "@/db/queries/meeting-folders";
 import type { MeetingExecutor } from "@/db/queries/meetings";
 import {
@@ -27,6 +28,26 @@ export async function restoreStandaloneAgendaInTx(
         .filter((folder) => folder.userId !== recordingOwnerId)
         .map((folder) => folder.id);
     if (agenda.recordingItemId) {
+        if (agenda.calendarEventId) {
+            const [source] = await executor
+                .select({ id: recordings.id })
+                .from(recordings)
+                .where(
+                    and(
+                        eq(recordings.id, agenda.recordingItemId),
+                        eq(recordings.userId, recordingOwnerId),
+                        eq(recordings.calendarEventId, agenda.calendarEventId),
+                        isNull(recordings.meetRosterEvent),
+                    ),
+                )
+                .for("update");
+            if (source)
+                await purgeMeetSourceInTx(
+                    executor,
+                    recordingOwnerId,
+                    source.id,
+                );
+        }
         await executor
             .update(recordings)
             .set({

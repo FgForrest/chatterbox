@@ -57,6 +57,7 @@ import {
 } from "@/db/schema";
 import { decryptBuffer } from "@/lib/encryption";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
+import { env } from "@/lib/env";
 import {
     type ArchiveScope,
     archivedItemCondition,
@@ -70,6 +71,7 @@ import {
 import { collectArchivedFolderShares } from "@/lib/export/folder-shares";
 import { collectArchivedItemShares } from "@/lib/export/item-shares";
 import { collectSeenNameArchive } from "@/lib/export/learn-seen-names";
+import { collectMeetIdentityArchive } from "@/lib/export/meet-identities";
 import {
     type ArchivedMeeting,
     collectArchivedMeetings,
@@ -848,6 +850,16 @@ async function collectArchiveEntries(
         ? new Map<string, ArchivedTaskUpdate[]>()
         : await taskUpdatesForArchive(scope, mailIds, archivedTaskIds);
 
+    const meet =
+        !publishedOnly && !env.IS_HOSTED
+            ? await collectMeetIdentityArchive(
+                  undefined,
+                  scope,
+                  recordingIds,
+                  userTranscriptions,
+              )
+            : null;
+
     writer.startUpload();
     const maskArchive = publishedOnly
         ? createSharedArchiveMasker(executor, signal)
@@ -1524,6 +1536,20 @@ async function collectArchiveEntries(
         const path = "knowledge/learn-seen-names.json";
         await appendJson(path, seenNames);
         manifest.learnSeenNames = { count: seenNames.names.length, path };
+    }
+
+    if (meet) {
+        const people = new Set(knowledge.people.map(({ id }) => id));
+        for (const source of meet.sources) {
+            source.answers = source.answers.filter(({ personId }) =>
+                people.has(personId),
+            );
+        }
+        meet.unlinks = meet.unlinks.filter(({ personId }) =>
+            people.has(personId),
+        );
+        if (meet.sources.length || meet.unlinks.length)
+            await appendJson("knowledge/meet-identities.json", meet);
     }
 
     const care = publishedOnly ? null : await collectCareArchive(scope);

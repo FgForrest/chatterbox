@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
     type FactEditing,
     KnownFacts,
@@ -41,6 +42,11 @@ export interface PersonAppearance {
     view?: "private" | "org";
 }
 
+type MeetAccountStatus = {
+    linked: boolean;
+    undos: { id: string; at: string }[];
+};
+
 export interface PersonDetailProps {
     person: {
         id: string;
@@ -52,6 +58,7 @@ export interface PersonDetailProps {
     appearances: PersonAppearance[];
     /** Whether the viewer may rename, merge or erase this person. */
     canManage?: boolean;
+    meetAccount?: MeetAccountStatus | null;
     /** What is known about them that the viewer may read (`factsForPage`). */
     facts?: PageRelation[];
     /** Their other names the viewer may see. */
@@ -69,6 +76,7 @@ export function PersonDetail({
     person,
     appearances,
     canManage = true,
+    meetAccount,
     facts,
     otherNames = [],
     editing,
@@ -253,6 +261,13 @@ export function PersonDetail({
                 </div>
             )}
 
+            {canManage && meetAccount && (
+                <MeetAccountControl
+                    personId={person.id}
+                    initial={meetAccount}
+                />
+            )}
+
             <OtherNames
                 names={otherNames}
                 editing={
@@ -350,6 +365,79 @@ export function PersonDetail({
                     </CardContent>
                 )}
             </Card>
+        </div>
+    );
+}
+
+function MeetAccountControl({
+    personId,
+    initial,
+}: {
+    personId: string;
+    initial: MeetAccountStatus;
+}) {
+    const i18n = useExtracted();
+    const formatDateTime = useDateTimeFormatter();
+    const locale = useLocale();
+    const [pending, setPending] = useState(false);
+    const [status, setStatus] = useState(initial);
+    useEffect(() => setStatus(initial), [initial]);
+
+    async function change(
+        action: { action: "unlink" } | { action: "undo"; id: string },
+    ) {
+        setPending(true);
+        try {
+            const response = await fetch(
+                `/api/people/${encodeURIComponent(personId)}/meet-account`,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(action),
+                },
+            );
+            if (!response.ok) throw new Error();
+            setStatus(await response.json());
+        } catch {
+            toast.error(i18n("Could not update the Google Meet account link."));
+        } finally {
+            setPending(false);
+        }
+    }
+
+    if (!status.linked && !status.undos.length) return null;
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span aria-live="polite">
+                {status.linked
+                    ? i18n("Google Meet account linked")
+                    : i18n("Google Meet account unlinked")}
+            </span>
+            {status.linked && (
+                <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => void change({ action: "unlink" })}
+                >
+                    {i18n("Unlink")}
+                </Button>
+            )}
+            {status.undos.map(({ id, at }) => (
+                <Button
+                    key={id}
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => void change({ action: "undo", id })}
+                >
+                    {status.undos.length === 1
+                        ? i18n("Undo Meet unlink")
+                        : i18n("Undo Meet unlink from {date}", {
+                              date: formatDateTime(at, "absolute", locale),
+                          })}
+                </Button>
+            ))}
         </div>
     );
 }

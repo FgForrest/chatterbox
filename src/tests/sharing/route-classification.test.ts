@@ -229,6 +229,7 @@ const CLASSIFIED: Record<string, Record<string, Rule>> = {
         POST: "people",
         DELETE: "people",
     },
+    "people/[id]/meet-account/route.ts": { POST: "people" },
     "people/[id]/usage/route.ts": { GET: "people" },
 };
 

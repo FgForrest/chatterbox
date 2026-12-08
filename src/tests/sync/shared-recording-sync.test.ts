@@ -83,6 +83,7 @@ vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
 import { db } from "@/db";
 import {
     aiEnhancements,
+    meetRosterSnapshots,
     plaudConnections,
     recordings,
     transcriptions,
@@ -437,10 +438,20 @@ describe("sync of a shared recording", () => {
         expect(await sync()).toHaveBeenCalledWith("plaud-0", false);
     });
 
-    it("updates its audio under the lock when shared during the download", async () => {
+    it.each([
+        "audio",
+        "time",
+    ] as const)("updates its %s under the lock and purges the Meet roster when shared during the download", async (changed) => {
         sharing.shared = false;
         const updated = fixture(0);
-        updated.rec = plaudRecording(0, { version_ms: 2000 });
+        const previous = updated.rec;
+        updated.rec = {
+            ...previous,
+            version_ms: 2000,
+            ...(changed === "audio"
+                ? { file_md5: "updated-md5" }
+                : { end_time: "2024-01-01T10:01:01Z" }),
+        };
         const { downloadRecording } = mockPlaudPages([[updated.rec]]);
         downloadRecording.mockImplementation(async () => {
             sharing.shared = true;
@@ -452,14 +463,29 @@ describe("sync of a shared recording", () => {
             innerJoin: () => lock,
             where: () => lock,
             for: () => lock,
-            limit: async () => [{ deletedAt: null, titleEditedAt: null }],
+            limit: async () => [
+                {
+                    deletedAt: null,
+                    titleEditedAt: null,
+                    fileMd5: previous.file_md5,
+                    occurredAt: new Date(previous.start_time),
+                    endTime: new Date(previous.end_time),
+                },
+            ],
         };
         const txUpdate = vi.fn(() => ({
             set: () => ({ where: async () => undefined }),
         }));
+        const txDelete = vi.fn(() => ({
+            where: vi.fn().mockResolvedValue(undefined),
+        }));
         (db.transaction as Mock).mockImplementation(
             async (run: (tx: unknown) => Promise<unknown>) =>
-                run({ select: () => lock, update: txUpdate }),
+                run({
+                    select: () => lock,
+                    update: txUpdate,
+                    delete: txDelete,
+                }),
         );
         mockSelects({ importPlaudContent: false, fixtures: [updated] });
 
@@ -468,6 +494,7 @@ describe("sync of a shared recording", () => {
         expect(downloadRecording).toHaveBeenCalled();
         expect(storage.uploadFile).toHaveBeenCalled();
         expect(txUpdate).toHaveBeenCalled();
+        expect(txDelete).toHaveBeenCalledWith(meetRosterSnapshots);
         expect(result.updatedRecordings).toBe(1);
     });
 });
