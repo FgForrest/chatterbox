@@ -21,6 +21,7 @@ import {
 } from "@/db/queries/async-jobs";
 import { retryLostPipelineStepsInTx } from "@/db/queries/pipeline-jobs";
 import { reconcilePipelineSteps } from "@/db/queries/pipeline-reconciler";
+import * as trimState from "@/db/queries/trim-state";
 import * as schema from "@/db/schema";
 import {
     apiCredentials,
@@ -1405,7 +1406,7 @@ const url = getTestDatabaseUrl();
             }
         });
 
-        it("Round 2: a valid correction survives an old outdated binding written before upgrade", async () => {
+        async function claimCorrectionWithOutdatedBinding() {
             const old = await readyLearn("plaud");
             await finishExisting(old, "plaud");
             await readyLearn("riffado");
@@ -1430,6 +1431,11 @@ const url = getTestDatabaseUrl();
                 },
             });
             const [claim] = await claimDueJobs(LEARN_CORRECT_JOB_KIND, 1);
+            return claim;
+        }
+
+        it("Round 2: a valid correction survives an old outdated binding written before upgrade", async () => {
+            const claim = await claimCorrectionWithOutdatedBinding();
             const admitted = await prepareClaimedPipelineJob(
                 claim.id,
                 claim.claimToken,
@@ -1438,12 +1444,84 @@ const url = getTestDatabaseUrl();
             const [after] = await db
                 .select()
                 .from(asyncJobs)
-                .where(eq(asyncJobs.id, job.id));
+                .where(eq(asyncJobs.id, claim.id));
             expect({ admitted, pass: pass.status, job: after.status }).toEqual({
                 admitted: true,
                 pass: "queued",
                 job: "processing",
             });
+        });
+
+        it.each([
+            "cancelled",
+            "superseded",
+        ] as const)("settles a stale correction claim when the pass becomes %s before the recording lock", async (status) => {
+            const job = await claimCorrectionWithOutdatedBinding();
+            const payload = correctionPassJobHandler.parsePayload(job.payload);
+            const lockRecording = trimState.lockTrimRecording;
+            const interleave = vi
+                .spyOn(trimState, "lockTrimRecording")
+                .mockImplementationOnce(async (...args) => {
+                    await db.transaction(async (other) => {
+                        await lockRecording(other, OWNER, ITEM);
+                        await other
+                            .update(transcriptCorrectionPasses)
+                            .set({ status })
+                            .where(
+                                eq(
+                                    transcriptCorrectionPasses.id,
+                                    payload.passId,
+                                ),
+                            );
+                    });
+                    return lockRecording(...args);
+                });
+            const provider = vi
+                .spyOn(correction, "runCorrectionPass")
+                .mockResolvedValue({
+                    fixes: [],
+                    calls: 1,
+                    repairs: 0,
+                    windows: 1,
+                    failedWindows: 0,
+                });
+            try {
+                const admitted = await prepareClaimedPipelineJob(
+                    job.id,
+                    job.claimToken,
+                );
+                if (admitted)
+                    await correctionPassJobHandler.run({
+                        jobId: job.id,
+                        claimToken: job.claimToken,
+                        userId: job.userId,
+                        attempt: job.attempts,
+                        maxAttempts: job.maxAttempts,
+                        payload,
+                        signal: new AbortController().signal,
+                        reportProgress: vi.fn(),
+                    });
+                expect(interleave).toHaveBeenCalledOnce();
+                expect(provider).not.toHaveBeenCalled();
+                expect(admitted).toBe(false);
+                const [settled] = await db
+                    .select()
+                    .from(asyncJobs)
+                    .where(eq(asyncJobs.id, job.id));
+                expect(settled).toMatchObject({
+                    status: "failed",
+                    errorCode: "superseded",
+                    claimToken: null,
+                });
+                const [pass] = await db
+                    .select()
+                    .from(transcriptCorrectionPasses)
+                    .where(eq(transcriptCorrectionPasses.id, payload.passId));
+                expect(pass.status).toBe(status);
+            } finally {
+                interleave.mockRestore();
+                provider.mockRestore();
+            }
         });
         it.each([
             "withdrawal",

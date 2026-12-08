@@ -41,6 +41,8 @@ import {
     encryptJsonField,
     encryptText,
 } from "@/lib/encryption/fields";
+import { env } from "@/lib/env";
+import { JobDeferredError } from "@/lib/jobs/retryable";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import * as holdModule from "@/lib/learn/hold";
 import { localActor } from "@/tests/helpers/session-actor";
@@ -146,6 +148,7 @@ import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import type { PhaseRecord } from "@/lib/pipeline/types";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
+import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import { requireRecordingView } from "@/lib/sharing/access";
 import { queueAutoSummary } from "@/lib/summary/auto-summary";
 import { generateSummaryForRecording } from "@/lib/summary/generate-summary";
@@ -1419,7 +1422,12 @@ async function mutate(
                             signal: new AbortController().signal,
                             reportProgress: vi.fn(),
                         });
-                        expect(result?.outcome).toBeDefined();
+                        expect(result).toMatchObject({
+                            outcome: {
+                                kind: "skipped",
+                                reason: "reading_changed",
+                            },
+                        });
                         expect(
                             await completeJob({
                                 jobId: summaryJob.id,
@@ -1432,17 +1440,31 @@ async function mutate(
                     }
                     await advance();
                     await advance();
-                    const [saved] = await db().select().from(aiEnhancements);
                     const current = await llmRendering(CONTENT);
-                    const facts = await gatherFacts(ITEM, "private", OWNER);
-                    const remaining = (await summaryJobs()).filter((j) =>
-                        ["pending", "processing"].includes(j.status),
-                    );
+                    expect(current?.fingerprint).toEqual(expect.any(String));
+                    const [retry] = await claimDueJobs("summary", 1);
+                    expect(retry).toBeDefined();
                     expect(
-                        saved?.inputFingerprint === current?.fingerprint ||
-                            remaining.length > 0,
+                        await prepareClaimedPipelineJob(
+                            retry.id,
+                            retry.claimToken,
+                        ),
                     ).toBe(true);
-                    if (saved) expect(facts.summary.stale).toBe(false);
+                    const fresh = await runRealSummary(retry);
+                    expect(fresh).toMatchObject({ outcome: { kind: "done" } });
+                    expect(
+                        await completeJob({
+                            jobId: retry.id,
+                            claimToken: retry.claimToken,
+                            result: fresh ?? undefined,
+                        }),
+                    ).toBe(true);
+                    const [saved] = await db().select().from(aiEnhancements);
+                    expect(saved.inputFingerprint).toBe(current?.fingerprint);
+                    expect(
+                        (await gatherFacts(ITEM, "private", OWNER)).summary
+                            .stale,
+                    ).toBe(false);
                 },
             );
 
@@ -1670,7 +1692,7 @@ async function mutate(
             );
 
             it.runIf(kind === "audio")(
-                "Round 3: a scope-deferred rate-limited summary spends no slot before model I/O",
+                "a sharing scope change defers a scheduled summary before admission",
                 async () => {
                     await db().delete(aiEnhancements);
                     await db().delete(apiRateLimitBuckets);
@@ -1723,6 +1745,97 @@ async function mutate(
                     expect(
                         await db().select().from(apiRateLimitBuckets),
                     ).toMatchObject([{ count: 1 }]);
+                },
+            );
+
+            it.runIf(kind === "audio")(
+                "parks a scheduled summary at the hourly cap without charging a slot or an attempt",
+                async () => {
+                    await db().delete(aiEnhancements);
+                    await db().delete(apiRateLimitBuckets);
+                    const limit = env.AUTO_SUMMARY_RATE_LIMIT_PER_HOUR;
+                    const { resetAt } = await consumeRateLimitBucket(
+                        `auto-summary:user:${OWNER}`,
+                        { limit, windowMs: 60 * 60 * 1000 },
+                    );
+                    const [bucket] = await db()
+                        .update(apiRateLimitBuckets)
+                        .set({ count: limit })
+                        .returning();
+                    await enqueueSummaryJob({
+                        userId: OWNER,
+                        recordingId: ITEM,
+                        trigger: "auto",
+                        rateLimited: true,
+                    });
+                    const [job] = await claimDueJobs("summary", 1);
+                    expect(
+                        await prepareClaimedPipelineJob(job.id, job.claimToken),
+                    ).toBe(true);
+                    const deferred = await runRealSummary(job).catch(
+                        (error: unknown) => error,
+                    );
+                    expect(deferred).toBeInstanceOf(JobDeferredError);
+                    if (!(deferred instanceof JobDeferredError))
+                        throw new Error("Expected an hourly cap deferral");
+                    expect(deferred.message).toMatch(/hourly cap/i);
+                    expect(
+                        await deferJob({
+                            jobId: job.id,
+                            claimToken: job.claimToken,
+                            delayMs: deferred.delayMs,
+                        }),
+                    ).toBe(true);
+                    const [parked] = await db()
+                        .select()
+                        .from(asyncJobs)
+                        .where(eq(asyncJobs.id, job.id));
+                    expect(parked).toMatchObject({
+                        status: "pending",
+                        claimToken: null,
+                        attempts: 0,
+                    });
+                    expect(
+                        parked.nextAttemptAt.getTime(),
+                    ).toBeGreaterThanOrEqual(resetAt.getTime() - 1000);
+                    expect(await claimDueJobs("summary", 1)).toHaveLength(0);
+                    expect(modelHooks.beforeReply).not.toHaveBeenCalled();
+                    expect(
+                        await db().select().from(apiRateLimitBuckets),
+                    ).toMatchObject([{ count: limit, resetAt }]);
+
+                    const expiredAt = new Date(Date.now() - 1000);
+                    await db().transaction(async (tx) => {
+                        await tx
+                            .update(apiRateLimitBuckets)
+                            .set({ resetAt: expiredAt })
+                            .where(eq(apiRateLimitBuckets.key, bucket.key));
+                        await tx
+                            .update(asyncJobs)
+                            .set({ nextAttemptAt: expiredAt })
+                            .where(eq(asyncJobs.id, job.id));
+                    });
+                    const [retry] = await claimDueJobs("summary", 1);
+                    expect(retry).toMatchObject({ id: job.id, attempts: 1 });
+                    expect(
+                        await prepareClaimedPipelineJob(
+                            retry.id,
+                            retry.claimToken,
+                        ),
+                    ).toBe(true);
+                    const fresh = await runRealSummary(retry);
+                    expect(fresh).toMatchObject({ outcome: { kind: "done" } });
+                    expect(
+                        await completeJob({
+                            jobId: retry.id,
+                            claimToken: retry.claimToken,
+                            result: fresh ?? undefined,
+                        }),
+                    ).toBe(true);
+                    expect(modelHooks.beforeReply).toHaveBeenCalledOnce();
+                    expect(
+                        await db().select().from(apiRateLimitBuckets),
+                    ).toMatchObject([{ key: bucket.key, count: 1 }]);
                 },
             );
 

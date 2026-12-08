@@ -736,9 +736,6 @@ export async function prepareClaimedPipelineJob(
             .limit(1);
         if (!job) return false;
         let pipeline: PipelineJobTarget | undefined;
-        let correctionPass:
-            | typeof transcriptCorrectionPasses.$inferSelect
-            | undefined;
         if (job.kind === "learn.run" && typeof job.payload.runId === "string") {
             const [run] = await tx
                 .select()
@@ -761,17 +758,7 @@ export async function prepareClaimedPipelineJob(
             job.kind === "learn.correct" &&
             typeof job.payload.passId === "string"
         ) {
-            const [pass] = await tx
-                .select()
-                .from(transcriptCorrectionPasses)
-                .where(
-                    and(
-                        eq(transcriptCorrectionPasses.id, job.payload.passId),
-                        eq(transcriptCorrectionPasses.actorUserId, job.userId),
-                    ),
-                )
-                .limit(1);
-            correctionPass = pass;
+            const [pass] = await readCorrectionJobPass(tx, job);
             if (pass)
                 pipeline = {
                     itemId: pass.recordingId,
@@ -828,13 +815,10 @@ export async function prepareClaimedPipelineJob(
             bindings.length > 0 &&
             (await currentPipelineJobBindingsInTx(tx, current)).length === 0
         ) {
+            const pass = await lockCorrectionJobPass(tx, current);
             if (
-                !correctionPass ||
-                !(await correctionInputStillCurrent(
-                    tx,
-                    correctionPass,
-                    orgUserId,
-                ))
+                !pass ||
+                !(await correctionInputStillCurrent(tx, pass, orgUserId))
             ) {
                 await settleSupersededJobInTx(tx, jobId, current.userId);
                 return false;
@@ -1042,6 +1026,26 @@ function readCorrectionJobPass(
             ),
         )
         .limit(1);
+}
+
+async function lockCorrectionJobPass(
+    tx: EnqueueExecutor,
+    job: Pick<AsyncJobRow, "kind" | "userId" | "payload">,
+) {
+    if (job.kind !== "learn.correct" || typeof job.payload.passId !== "string")
+        return undefined;
+    const [pass] = await tx
+        .select()
+        .from(transcriptCorrectionPasses)
+        .where(
+            and(
+                eq(transcriptCorrectionPasses.id, job.payload.passId),
+                eq(transcriptCorrectionPasses.actorUserId, job.userId),
+            ),
+        )
+        .for("update")
+        .limit(1);
+    return pass;
 }
 
 async function lockPipelineJobInTx(

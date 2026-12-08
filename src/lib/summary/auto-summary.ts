@@ -23,6 +23,7 @@ export async function admitRateLimitedAutoSummary(
         {
             limit: env.AUTO_SUMMARY_RATE_LIMIT_PER_HOUR,
             windowMs: 60 * 60 * 1000,
+            countDenied: false,
         },
     );
     if (!rateLimit.allowed) {
@@ -54,6 +55,7 @@ export async function queueAutoSummary(
     const window = {
         limit: env.AUTO_SUMMARY_RATE_LIMIT_PER_HOUR,
         windowMs: 60 * 60 * 1000,
+        countDenied: false,
     };
     // Queued rather than run inline. This is the unattended path -- a sync
     // can trigger a dozen of these with nobody watching -- and inline it
