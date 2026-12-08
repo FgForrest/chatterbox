@@ -144,7 +144,6 @@ const EMPTY = {
     speakers: [],
     corrections: [],
     facts: [],
-    relationPhrases: [],
 };
 const RANGE = { from: "2026-09-01", to: "2026-09-30" };
 const OWNER = "recording-owner";

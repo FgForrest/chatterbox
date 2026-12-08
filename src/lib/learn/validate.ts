@@ -12,9 +12,7 @@
  *   the turn its start names to the end of the turn its end names, and
  *   must quote something;
  * - heard text must stand exactly at its anchor; ids must be in the run's
- *   scopes; relation keys must be visible, and fit as a person's
- *   confirmation checks them (an unknown relation becomes a phrase to
- *   review);
+ *   scopes; facts use the run's allowed relation keys and must fit their domains;
  * - anything the model marks sensitive goes, whatever the language, and
  *   so does anything whose words name a denied topic (`deniedTopicOf`, a
  *   floor under the model's judgement);
@@ -30,8 +28,7 @@
  *   alone, exactly as heard: a thing misheard once is misheard alike
  *   wherever it is said (never a person's, who may be a namesake);
  * - a fact whose speaker a person already answered otherwise
- *   goes; at most `MAX_NEW_FACTS` new facts, and bounded corrections and
- *   phrases;
+ *   goes; at most `MAX_NEW_FACTS` new facts, and bounded corrections;
  * - what a person dismissed before goes, on a run they asked for too
  *   (Re-learn brings back only what is new);
  * - people and things the answer proposes to add are kept as
@@ -61,6 +58,7 @@ import {
     labelsFromTurns,
     speakerKey,
 } from "@/lib/knowledge/speaker-label-rules";
+import { stemmingLanguage } from "@/lib/knowledge/stemming";
 import { deniedTopicOf } from "@/lib/knowledge/vocabulary-core";
 import type { LanguageReviewCandidate } from "@/lib/learn/language";
 import {
@@ -82,17 +80,22 @@ import type {
 import {
     type NewRecordCandidate,
     type NewRecordDrop,
+    type NewRecordReferences,
+    type NewRecords,
+    type NewRecordsFrame,
+    nameSaidIn,
+    sameInflectedThingName,
     validateNewRecords,
 } from "@/lib/learn/validate-new-records";
 import { appendSpeakerGuesses } from "@/lib/learn/validate-speaker-guesses";
 import { parseClock } from "@/lib/topics/timeline";
+import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
 export const MAX_NEW_FACTS = 10;
 export const MAX_CORRECTION_ITEMS = 50;
 /** Places one correction of a thing takes, the ones the model gave first. */
 export const MAX_CORRECTION_ANCHORS = 50;
-export const MAX_PHRASE_ITEMS = 20;
 
 export interface VisibleRelation {
     subjectTypes: readonly string[];
@@ -128,7 +131,8 @@ export interface LearnRunFrame {
     >;
     /** The types a new thing may take in the run's scope. */
     entityTypes?: ReadonlySet<string>;
-    /** The relations visible to the run's scope, active. */
+    newRecordMemory?: NewRecordsFrame["newRecordMemory"];
+    /** The active relations Learn may propose in this run's scope. */
     relations: ReadonlyMap<string, VisibleRelation>;
     /** Labels a person already answered: the person named, or null for unknown. */
     answeredLabels: ReadonlyMap<string, string | null>;
@@ -181,6 +185,7 @@ export type DropReason =
     | "unchanged"
     | "overlapping"
     | "sensitive"
+    | "unknownRelation"
     | "doesNotFit"
     | "speakerDecided"
     | "badTime"
@@ -255,28 +260,14 @@ export type ReviewCandidate =
                */
               replaces?: { factId: string; object: LearnObject };
           };
-      }
-    | {
-          kind: "relation_phrase";
-          fingerprint: string;
-          preTicked: false;
-          dependsOnLabel?: string;
-          payload: {
-              phrase: string;
-              subject: LearnSubject;
-              /** The thing it relates to; absent where that was text. */
-              object?: TargetOrNew;
-              objectKind: "entity" | "literal";
-              startMs: number;
-              endMs: number;
-              count: number;
-          };
       };
 
 export interface ValidationResult {
     superseded: boolean;
     items: ReviewCandidate[];
     dropped: Partial<Record<DropReason, number>>;
+    seenNewRecords: NewRecords["seenNewRecords"];
+    recurrenceSightings: NewRecords["recurrenceSightings"];
 }
 
 /** How `currentFacts` is keyed: a subject's relation. */
@@ -297,7 +288,7 @@ export function heardAsKey(
     return JSON.stringify([
         "personId" in target ? target.personId : target.entityId,
         normalizeText(heard),
-        language ?? "",
+        transcriptionLanguageKey(language),
         provider ?? "",
     ]);
 }
@@ -309,10 +300,6 @@ export function factKey(
     object: string,
 ): string {
     return JSON.stringify([subject, relationKey, object]);
-}
-
-function normalizePhrase(text: string): string {
-    return text.replaceAll("_", " ").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 function normalizeText(text: string): string {
@@ -352,7 +339,13 @@ export function validateLearnOutput(
         dropped[reason] = (dropped[reason] ?? 0) + 1;
     };
     if (frame.revision !== frame.currentRevision) {
-        return { superseded: true, items: [], dropped };
+        return {
+            superseded: true,
+            items: [],
+            dropped,
+            seenNewRecords: [],
+            recurrenceSightings: [],
+        };
     }
     const items: ReviewCandidate[] = [];
     const time = timeline(frame.turns);
@@ -363,8 +356,10 @@ export function validateLearnOutput(
         ((literal: string) => `l:${normalizeText(literal)}`);
     const stored =
         frame.fingerprintKey ?? ((fingerprint: string) => fingerprint);
+    const isDismissed = (fingerprint: string) =>
+        frame.dismissed.has(stored(fingerprint));
     const dismissed = (fingerprint: string) => {
-        if (!frame.dismissed.has(stored(fingerprint))) return false;
+        if (!isDismissed(fingerprint)) return false;
         drop("dismissed");
         return true;
     };
@@ -373,26 +368,66 @@ export function validateLearnOutput(
 
     // New people and things first: what refers to them is checked against
     // what they became (a known record, one of them, or nothing).
+    let corrections: CorrectionCandidate[] = [];
+    let correctionDrops: DropReason[] = [];
     const news = validateNewRecords(
         output.newRecords,
         output.corrections,
         frame,
-        { startOf: time.start, dismissed, drop },
+        {
+            startOf: time.start,
+            dismissed,
+            drop,
+            settleCorrections: (refs) => {
+                correctionDrops = [];
+                corrections = chooseCorrections(
+                    output.corrections,
+                    frame,
+                    refs,
+                    {
+                        dismissed: (fingerprint) => {
+                            if (!isDismissed(fingerprint)) return false;
+                            correctionDrops.push("dismissed");
+                            return true;
+                        },
+                        drop: (reason) => correctionDrops.push(reason),
+                    },
+                );
+                const correctedRefs = new Set<string>();
+                const claimedRefs = new Set<string>();
+                for (const { payload } of corrections) {
+                    if (!("newRef" in payload.target)) continue;
+                    claimedRefs.add(payload.target.newRef);
+                    if (
+                        frame.kind === "mail" ||
+                        payload.kind !== "correct" ||
+                        !payload.replacement
+                    )
+                        continue;
+                    const record = refs.record(payload.target.newRef);
+                    if (
+                        record &&
+                        nameSaidIn(
+                            record.name,
+                            [payload.replacement],
+                            record.kind,
+                        )
+                    ) {
+                        correctedRefs.add(payload.target.newRef);
+                    }
+                }
+                return { correctedRefs, claimedRefs };
+            },
+        },
     );
+    for (const reason of correctionDrops) drop(reason);
     items.push(...news.items);
     const withRefs = <T>(value: T): T | null => {
         const resolved = replaceRefs(value, news.resolve);
         if (resolved === null) drop("unknownRef");
         return resolved;
     };
-    const inScope = (node: TargetOrNew) =>
-        "newRef" in node
-            ? news.record(node.newRef) !== undefined
-            : "personId" in node
-              ? frame.people.has(node.personId)
-              : frame.entities.has(node.entityId);
-    const keyOf = (node: TargetOrNew) =>
-        "newRef" in node ? news.keyOf(node.newRef) : nodeKey(node);
+    const { inScope, keyOf, personOf } = recordReferences(frame, news);
     const typeOf = (node: TargetOrNew): string => {
         if ("personId" in node) return "person";
         if ("entityId" in node) {
@@ -401,20 +436,6 @@ export function validateLearnOutput(
         const record = news.record(node.newRef);
         return record?.kind === "entity" ? (record.typeKey ?? "") : "person";
     };
-    /** A person, known or new, as a name is matched against them. */
-    const personOf = (node: TargetOrNew) => {
-        if ("personId" in node) return frame.people.get(node.personId);
-        if (!("newRef" in node)) return undefined;
-        const record = news.record(node.newRef);
-        return record?.kind === "person" ? { name: record.name } : undefined;
-    };
-    const nameOf = (node: TargetOrNew) =>
-        "entityId" in node
-            ? frame.entities.get(node.entityId)?.name
-            : "newRef" in node
-              ? news.record(node.newRef)?.name
-              : frame.people.get(node.personId)?.name;
-
     // Speakers: one per label a person has not answered, the label's
     // suggestions (a run makes one per window) joined.
     const perLabel = new Map<
@@ -601,151 +622,33 @@ export function validateLearnOutput(
         }
     }
 
-    // Corrections: exact anchors, in scope, grouped per target and words.
-    const taken: AnchorPosition[] = [...(frame.corrected ?? [])];
-    const groups = new Map<
-        string,
-        Extract<ReviewCandidate, { kind: "correction" }>
-    >();
-    for (const proposed of output.corrections) {
-        const correction = withRefs(proposed);
-        if (!correction) continue;
-        const replacement =
-            correction.kind === "link" ? null : (correction.replacement ?? "");
-        const group = JSON.stringify([
-            "correction",
-            correction.kind,
-            keyOf(correction.target),
-            normalizeText(correction.heard),
-            replacement === null ? null : normalizeText(replacement),
-        ]);
-        const held = groups.get(group);
-        // Dismissed words stay free for another correction.
-        if (!held && dismissed(group)) continue;
-        const kept = validCorrection(correction);
-        if (!kept) continue;
-        if (held) {
-            held.payload.anchors.push(kept);
-            continue;
-        }
-        if (groups.size >= MAX_CORRECTION_ITEMS) {
-            drop("budget");
-            continue;
-        }
-        const target = correction.target;
-        const entity =
-            "entityId" in target
-                ? frame.entities.get(target.entityId)
-                : undefined;
-        const item: Extract<ReviewCandidate, { kind: "correction" }> = {
-            kind: "correction",
-            fingerprint: group,
-            // Confirmed before, and writing exactly the entity's name:
-            // nothing else a model says may be applied by default.
-            preTicked:
-                correction.kind === "correct" &&
-                entity !== undefined &&
-                "entityId" in target &&
-                replacement !== null &&
-                normalizeText(replacement) === normalizeText(entity.name) &&
-                frame.confirmedHeardAs.has(
-                    heardAsKey(
-                        target,
-                        correction.heard,
-                        frame.language,
-                        frame.provider,
-                    ),
-                ),
-            payload: {
-                kind: correction.kind,
-                heard: correction.heard,
-                target: correction.target,
-                replacement,
-                anchors: [kept],
-            },
-        };
-        groups.set(group, item);
-        items.push(item);
-    }
-
-    // A thing's words, wherever else they stand alone exactly as heard.
-    for (const item of groups.values()) {
-        if (personOf(item.payload.target)) continue;
-        const anchors = item.payload.anchors;
-        for (const position of occurrences(item.payload.heard, frame.turns)) {
-            if (anchors.length >= MAX_CORRECTION_ANCHORS) break;
-            if (taken.some((other) => anchorsOverlap(other, position))) {
-                continue;
+    const correctionAnchors = [
+        ...(frame.corrected ?? []),
+        ...corrections.flatMap(({ payload }) => payload.anchors),
+    ];
+    for (const item of corrections) {
+        if (!personOf(item.payload.target)) {
+            const anchors = item.payload.anchors;
+            for (const position of occurrences(
+                item.payload.heard,
+                frame.turns,
+            )) {
+                if (anchors.length >= MAX_CORRECTION_ANCHORS) break;
+                if (
+                    correctionAnchors.some((other) =>
+                        anchorsOverlap(other, position),
+                    )
+                )
+                    continue;
+                correctionAnchors.push(position);
+                anchors.push(position);
             }
-            taken.push(position);
-            anchors.push(position);
+            anchors.sort(
+                (a, b) =>
+                    a.turnIndex - b.turnIndex || a.charStart - b.charStart,
+            );
         }
-        anchors.sort(
-            (a, b) => a.turnIndex - b.turnIndex || a.charStart - b.charStart,
-        );
-    }
-
-    function validCorrection(
-        correction: LearnCorrection,
-    ): AnchorPosition | null {
-        const anchor = {
-            turnIndex: correction.turnIndex,
-            charStart: correction.charStart,
-            charEnd: correction.charEnd,
-            heard: correction.heard,
-        };
-        if (!anchorMatches(anchor, frame.turns)) {
-            drop("notAtAnchor");
-            return null;
-        }
-        if (!inScope(correction.target)) {
-            drop("outOfScope");
-            return null;
-        }
-        const person = personOf(correction.target);
-        // A person named by their first name alone is a guess among
-        // everyone of that name (the meeting may hold someone nobody
-        // knows): not proposed, as a link or as a rewrite.
-        if (person && heardIsFirstNameOnly(correction.heard, person)) {
-            drop("firstNameOnly");
-            return null;
-        }
-        // Linking the name itself, as said, tells nobody anything.
-        const name = nameOf(correction.target);
-        if (
-            correction.kind === "link" &&
-            name !== undefined &&
-            heardIsTheName(correction.heard, name)
-        ) {
-            drop("unchanged");
-            return null;
-        }
-        if (
-            correction.kind === "correct" &&
-            (!correction.replacement ||
-                correction.replacement.trim() === correction.heard.trim())
-        ) {
-            drop("unchanged");
-            return null;
-        }
-        if (
-            correction.kind === "correct" &&
-            denied(correction.replacement ?? "")
-        ) {
-            drop("sensitive");
-            return null;
-        }
-        const position = {
-            turnIndex: anchor.turnIndex,
-            charStart: anchor.charStart,
-            charEnd: anchor.charEnd,
-        };
-        if (taken.some((other) => anchorsOverlap(other, position))) {
-            drop("overlapping");
-            return null;
-        }
-        taken.push(position);
-        return position;
+        items.push(item);
     }
 
     // What a speaker label stands for, where a person answered it.
@@ -803,57 +706,6 @@ export function validateLearnOutput(
     const literalOf = (object: LearnObject) =>
         "literal" in object ? object.literal : undefined;
 
-    // Relation phrases, proposed or from facts of an unknown relation: only
-    // the phrase and what it relates, never text it relates to.
-    const phrases = new Map<
-        string,
-        Extract<ReviewCandidate, { kind: "relation_phrase" }>
-    >();
-    const addPhrase = (
-        text: string,
-        subject: LearnSubject,
-        object: LearnObject,
-        startMs: number,
-        endMs: number,
-    ) => {
-        const phrase = normalizePhrase(text);
-        if (!phrase) return;
-        if (denied(phrase, literalOf(object))) {
-            drop("sensitive");
-            return;
-        }
-        const held = phrases.get(phrase);
-        if (held) {
-            held.payload.count++;
-            return;
-        }
-        const fingerprint = JSON.stringify(["phrase", phrase]);
-        if (dismissed(fingerprint)) return;
-        if (phrases.size >= MAX_PHRASE_ITEMS) {
-            drop("budget");
-            return;
-        }
-        const dependsOnLabel =
-            "speakerLabel" in subject ? subject.speakerLabel : undefined;
-        const item: Extract<ReviewCandidate, { kind: "relation_phrase" }> = {
-            kind: "relation_phrase",
-            fingerprint,
-            preTicked: false,
-            ...(dependsOnLabel ? { dependsOnLabel } : {}),
-            payload: {
-                phrase,
-                subject,
-                ...("literal" in object ? {} : { object }),
-                objectKind: "literal" in object ? "literal" : "entity",
-                startMs,
-                endMs,
-                count: 1,
-            },
-        };
-        phrases.set(phrase, item);
-        items.push(item);
-    };
-
     const known = new Set<string>();
     let newFacts = 0;
     for (const proposed of output.facts) {
@@ -864,7 +716,11 @@ export function validateLearnOutput(
             continue;
         }
         const relation = frame.relations.get(fact.relationKey);
-        if (denied(literalOf(fact.object), relation?.label)) {
+        if (!relation) {
+            drop("unknownRelation");
+            continue;
+        }
+        if (denied(literalOf(fact.object), relation.label)) {
             drop("sensitive");
             continue;
         }
@@ -896,17 +752,11 @@ export function validateLearnOutput(
         }
         const times = span(fact.start, fact.end);
         if (!times) continue;
-        if (!relation) {
-            addPhrase(
-                fact.relationKey,
-                subject,
-                fact.object,
-                times.startMs,
-                times.endMs,
-            );
-            continue;
-        }
         if (
+            (subjectSide.type !== "person" &&
+                object.type !== null &&
+                object.type !== "person" &&
+                fact.relationKey !== "means") ||
             !relationFits(
                 relation,
                 subjectSide.type,
@@ -995,29 +845,192 @@ export function validateLearnOutput(
         });
     }
 
-    for (const phrase of output.relationPhrases) {
-        const proposed = withRefs(phrase);
-        if (!proposed) continue;
-        if (proposed.sensitivity !== "none") {
-            drop("sensitive");
+    return {
+        superseded: false,
+        items,
+        dropped,
+        seenNewRecords: news.seenNewRecords,
+        recurrenceSightings: news.recurrenceSightings,
+    };
+}
+
+type CorrectionCandidate = Extract<ReviewCandidate, { kind: "correction" }>;
+
+function recordReferences(frame: LearnRunFrame, refs: NewRecordReferences) {
+    const inScope = (node: TargetOrNew) =>
+        "newRef" in node
+            ? refs.record(node.newRef) !== undefined
+            : "personId" in node
+              ? frame.people.has(node.personId)
+              : frame.entities.has(node.entityId);
+    const keyOf = (node: TargetOrNew) =>
+        "newRef" in node ? refs.keyOf(node.newRef) : nodeKey(node);
+    /** A person, known or new, as a name is matched against them. */
+    const personOf = (node: TargetOrNew) => {
+        if ("personId" in node) return frame.people.get(node.personId);
+        if (!("newRef" in node)) return undefined;
+        const record = refs.record(node.newRef);
+        return record?.kind === "person" ? { name: record.name } : undefined;
+    };
+    const nameOf = (node: TargetOrNew) =>
+        "entityId" in node
+            ? frame.entities.get(node.entityId)?.name
+            : "newRef" in node
+              ? refs.record(node.newRef)?.name
+              : frame.people.get(node.personId)?.name;
+
+    return { inScope, keyOf, personOf, nameOf };
+}
+
+function chooseCorrections(
+    proposals: readonly LearnCorrection[],
+    frame: LearnRunFrame,
+    refs: NewRecordReferences,
+    {
+        dismissed,
+        drop,
+    }: {
+        dismissed: (fingerprint: string) => boolean;
+        drop: (reason: DropReason) => void;
+    },
+): CorrectionCandidate[] {
+    const { inScope, keyOf, personOf, nameOf } = recordReferences(frame, refs);
+    const language = stemmingLanguage(frame.language);
+    const taken: AnchorPosition[] = [...(frame.corrected ?? [])];
+    const groups = new Map<string, CorrectionCandidate>();
+    for (const proposed of proposals) {
+        const correction = replaceRefs(proposed, refs.resolve);
+        if (!correction) {
+            drop("unknownRef");
             continue;
         }
-        const subject = resolveSubject(proposed.subject);
-        if (!subject) continue;
-        if (!subjectOf(subject)) continue;
-        if (!objectOf(proposed.object)) continue;
-        const times = span(proposed.start, proposed.end);
-        if (!times) continue;
-        addPhrase(
-            proposed.phrase,
-            subject,
-            proposed.object,
-            times.startMs,
-            times.endMs,
-        );
+        const replacement =
+            correction.kind === "link" ? null : (correction.replacement ?? "");
+        const fingerprint = JSON.stringify([
+            "correction",
+            correction.kind,
+            keyOf(correction.target),
+            normalizeText(correction.heard),
+            replacement === null ? null : normalizeText(replacement),
+        ]);
+        const group =
+            "newRef" in correction.target
+                ? JSON.stringify([fingerprint, correction.target.newRef])
+                : fingerprint;
+        const held = groups.get(group);
+        // Dismissed words stay free for another correction.
+        if (!held && dismissed(fingerprint)) continue;
+        const kept = validCorrection(correction);
+        if (!kept) continue;
+        if (!held && groups.size >= MAX_CORRECTION_ITEMS) {
+            drop("budget");
+            continue;
+        }
+        taken.push(kept);
+        if (held) {
+            held.payload.anchors.push(kept);
+            continue;
+        }
+        const target = correction.target;
+        const entity =
+            "entityId" in target
+                ? frame.entities.get(target.entityId)
+                : undefined;
+        const item: CorrectionCandidate = {
+            kind: "correction",
+            fingerprint,
+            // Confirmed before, and writing exactly the entity's name:
+            // nothing else a model says may be applied by default.
+            preTicked:
+                correction.kind === "correct" &&
+                entity !== undefined &&
+                "entityId" in target &&
+                replacement !== null &&
+                normalizeText(replacement) === normalizeText(entity.name) &&
+                frame.confirmedHeardAs.has(
+                    heardAsKey(
+                        target,
+                        correction.heard,
+                        frame.language,
+                        frame.provider,
+                    ),
+                ),
+            payload: {
+                kind: correction.kind,
+                heard: correction.heard,
+                target: correction.target,
+                replacement,
+                anchors: [kept],
+            },
+        };
+        groups.set(group, item);
     }
 
-    return { superseded: false, items, dropped };
+    return [...groups.values()];
+
+    function validCorrection(
+        correction: LearnCorrection,
+    ): AnchorPosition | null {
+        const anchor = {
+            turnIndex: correction.turnIndex,
+            charStart: correction.charStart,
+            charEnd: correction.charEnd,
+            heard: correction.heard,
+        };
+        if (!anchorMatches(anchor, frame.turns)) {
+            drop("notAtAnchor");
+            return null;
+        }
+        if (!inScope(correction.target)) {
+            drop("outOfScope");
+            return null;
+        }
+        const person = personOf(correction.target);
+        // A person named by their first name alone is a guess among
+        // everyone of that name (the meeting may hold someone nobody
+        // knows): not proposed, as a link or as a rewrite.
+        if (person && heardIsFirstNameOnly(correction.heard, person)) {
+            drop("firstNameOnly");
+            return null;
+        }
+        // Linking the name itself, as said, tells nobody anything.
+        const name = nameOf(correction.target);
+        if (
+            correction.kind === "link" &&
+            name !== undefined &&
+            (person
+                ? heardIsTheName(correction.heard, name)
+                : sameInflectedThingName(correction.heard, name, language))
+        ) {
+            drop("unchanged");
+            return null;
+        }
+        if (
+            correction.kind === "correct" &&
+            (!correction.replacement ||
+                correction.replacement.trim() === correction.heard.trim())
+        ) {
+            drop("unchanged");
+            return null;
+        }
+        if (
+            correction.kind === "correct" &&
+            deniedTopicOf(correction.replacement ?? "")
+        ) {
+            drop("sensitive");
+            return null;
+        }
+        const position = {
+            turnIndex: anchor.turnIndex,
+            charStart: anchor.charStart,
+            charEnd: anchor.charEnd,
+        };
+        if (taken.some((other) => anchorsOverlap(other, position))) {
+            drop("overlapping");
+            return null;
+        }
+        return position;
+    }
 }
 
 /** Whether another person known here has this person's first name. */

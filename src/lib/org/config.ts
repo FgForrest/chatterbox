@@ -143,6 +143,9 @@ export async function assertNotOrgAccount(
  * organization account's own is the Organization's, read-only when the
  * scope is switched off.
  */
-export async function assertOwnScopeWritable(userId: string): Promise<void> {
-    if (await isOrgAccount(userId)) assertOrgScopeWritable();
+export async function assertOwnScopeWritable(
+    userId: string,
+    executor: Pick<typeof db, "select"> = db,
+): Promise<void> {
+    if (await isOrgAccount(userId, executor)) assertOrgScopeWritable();
 }

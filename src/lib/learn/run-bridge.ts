@@ -27,6 +27,7 @@ import { repairLearnReviewProse } from "@/lib/learn/review-prose";
 import {
     anchorCorrections,
     DATA_RULE,
+    FACT_RELATION_RULE,
     type FallbackResult,
     type LearnEntityTypeChoice,
     type LearnRecorder,
@@ -97,8 +98,8 @@ const BRIDGE_SYSTEM = [
     RECORDER_RULE,
     NEW_RECORDS_RULE,
     "corrections: only for a known record or a new one. Kind `correct` where the transcript misheard or misspelled its name: the turn index, the heard words exactly as written, their 0-based character offsets in that turn's text, the target id and the replacement, which is the same word spelled right in the same grammatical form (keep the case ending the sentence needs). Kind `link` with replacement null only where the words are a nickname, short name or slang for a known person or thing (such as Kráťa or Excelík): never rewrite those. Where the words already are the name, inflected or not, propose nothing, and never link or rewrite a first name alone: it may be anyone of that name. A misheard person's replacement is their full name in the form the sentence needs.",
-    'facts: lasting work facts the transcript states about known or new people and things: who works on, leads or works for what, which client uses which product, what a term means. Not a current task, a to-do of this meeting, a version or release number. Use only the listed relation keys and shapes; start and end are times copied from the transcript lines where it is said; speakerLabel is the label whose speaker the fact is about or depends on, else null. What a speaker says about themselves takes the subject {"speakerLabel":label}, never a person you guess for that label. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
-    "relationPhrases: a relation between known or new people or things that none of the listed keys expresses, as a short phrase in the transcript's language.",
+    FACT_RELATION_RULE,
+    'facts: lasting work facts the transcript states about known or new people and things: who works on, leads or works for what, what a term means. Not a current task, a to-do of this meeting, a version or release number. The start and end are times copied from the transcript lines where it is said; speakerLabel is the label whose speaker the fact is about or depends on, else null. What a speaker says about themselves takes the subject {"speakerLabel":label}, never a person you guess for that label. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
     "Answer in the JSON Schema you were given.",
 ].join(" ");
 
@@ -134,7 +135,6 @@ export async function runBridgePass(
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         },
         calls: 1,
         lookups: 0,

@@ -11,6 +11,7 @@ import {
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import {
     organizationGovernsRetention,
     organizationRetentionCondition,
@@ -398,6 +399,7 @@ export async function deleteMailContent(
                 ),
             );
         await tx.delete(learnRuns).where(eq(learnRuns.itemId, itemId));
+        await purgeItemLearnSeenSourcesInTx(tx, ownerUserId, itemId);
         // Its signatures and disclaimers were read here: read them again
         // in the next mail that has them.
         await tx

@@ -1,7 +1,7 @@
 ---
 title: Curators share backups of published Organization content
 date: 2026-12-07
-updated: 2026-12-08 00:49
+updated: 2026-12-08 06:56
 status: proposed
 kind: fix
 issues: [509]
@@ -53,7 +53,7 @@ their owner-only access, including those created by the scheduler.
 
 ## Key technical details
 
-- Migration 0166 adds nullable requester attribution. The historical ID must
+- Migration 0167 adds nullable requester attribution. The historical ID must
   survive requester deletion because it also selects the delegated build policy.
 - All manual requests use the account's existing active-job guard and hosted
   cooldown. A request that collides with a job of the other scope returns 409.
@@ -64,7 +64,7 @@ their owner-only access, including those created by the scheduler.
 - The archive includes accepted shared tasks and non-deleted Organization profiles
   with current and referenced revisions. It omits in-progress restrictions,
   raw mail, attachment files, private Almanac notes, task proposals and review
-  history, Learn review history, the account AI usage ledger, and provider
+  history, Learn review history and remembered names, the account AI usage ledger, and provider
   rates. Full Organization account backups include complete profile revision
   history. Learned facts require support from an archived item. A separate
   open placement still publishes an otherwise withheld item.

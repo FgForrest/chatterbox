@@ -691,7 +691,11 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
             .select({ id: recordingFolders.id })
             .from(recordingFolders)
             .where(eq(recordingFolders.userId, orgUserId));
-        await put(ALICE, { label: "speaker_0", displayName: "Petr" });
+        await put(ALICE, {
+            label: "speaker_0",
+            displayName: "Petr",
+            confirmedPerson: true,
+        });
         await put(ALICE, { label: "speaker_1", unknown: true });
         await addRecordingToFolder({
             userId: ALICE,

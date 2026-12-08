@@ -37,7 +37,6 @@ const emptyLearn = JSON.stringify({
     speakers: [],
     corrections: [],
     facts: [],
-    relationPhrases: [],
 });
 
 describe("agenda outcome contract", () => {

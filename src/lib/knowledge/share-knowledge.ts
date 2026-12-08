@@ -45,6 +45,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { db } from "@/db";
+import { removeLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import {
     knowledgeAliases,
     knowledgeFactEvidence,
@@ -591,6 +592,7 @@ export async function withdrawKnowledgeInTx(
             ),
         );
 
+    await removeLearnSeenSourcesInTx(tx, orgUserId, [recordingId], "org");
     const transcriptIds = await transcriptIdsOf(tx, recordingId);
     const removed = await tx
         .delete(knowledgeFactEvidence)

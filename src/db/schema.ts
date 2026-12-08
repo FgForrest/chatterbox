@@ -2863,6 +2863,75 @@ export const learnDismissals = pgTable(
     }),
 );
 
+export const learnSeenNames = pgTable(
+    "learn_seen_names",
+    {
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        nameHash: varchar("name_hash", { length: 64 }).notNull(),
+        wordFormHashes: varchar("word_form_hashes", { length: 64 })
+            .array()
+            .notNull(),
+        name: text("name").notNull(),
+        kind: varchar("kind", { length: 16 })
+            .$type<"person" | "entity">()
+            .notNull(),
+        typeKey: varchar("type_key", { length: 64 }).notNull(),
+        firstItemId: text("first_item_id").notNull(),
+        firstView: varchar("first_view", { length: 8 })
+            .$type<"private" | "org">()
+            .notNull(),
+        firstSeenAt: timestamp("first_seen_at").notNull(),
+        lastItemId: text("last_item_id").notNull(),
+        lastView: varchar("last_view", { length: 8 })
+            .$type<"private" | "org">()
+            .notNull(),
+        lastSeenAt: timestamp("last_seen_at").notNull(),
+        seenCount: integer("seen_count").notNull(),
+        itemSources: jsonb("item_sources")
+            .$type<
+                Record<
+                    string,
+                    Partial<
+                        Record<
+                            "private" | "org",
+                            { firstSeenAt: string; lastSeenAt: string }
+                        >
+                    >
+                >
+            >()
+            .notNull(),
+    },
+    (table) => ({
+        pk: primaryKey({
+            columns: [table.userId, table.nameHash, table.kind, table.typeKey],
+        }),
+        kindTypeCheck: check(
+            "learn_seen_names_kind_type_check",
+            sql`(${table.kind} = 'person' and ${table.typeKey} = '') or (${table.kind} = 'entity' and ${table.typeKey} <> '')`,
+        ),
+        sourceCheck: check(
+            "learn_seen_names_source_check",
+            sql`jsonb_typeof(${table.itemSources}) = 'object'
+                and ${table.firstView} in ('private', 'org')
+                and ${table.lastView} in ('private', 'org')
+                and coalesce((${table.itemSources} -> ${table.firstItemId}) ? ${table.firstView}, false)
+                and coalesce((${table.itemSources} -> ${table.lastItemId}) ? ${table.lastView}, false)
+                and ${table.firstSeenAt} <= ${table.lastSeenAt}
+                and ${table.seenCount} > 0`,
+        ),
+        wordFormsIdx: index("learn_seen_names_word_forms_idx").using(
+            "gin",
+            table.wordFormHashes,
+        ),
+        sourceIdx: index("learn_seen_names_item_sources_idx").using(
+            "gin",
+            table.itemSources,
+        ),
+    }),
+);
+
 // AI Enhancements
 export const aiEnhancements = pgTable(
     "ai_enhancements",

@@ -94,13 +94,7 @@ import {
 } from "@/lib/knowledge/speaker-label-rules";
 import { stemmingLanguage, stemVariants } from "@/lib/knowledge/stemming";
 import { lockTranscriptForChange } from "@/lib/knowledge/transcript-lock";
-import {
-    bumpVocabularyVersionInTx,
-    createOwnTypeInTx,
-    type NewTypeSpec,
-    proposePhraseInTx,
-    vocabularyVisibleTo,
-} from "@/lib/knowledge/vocabulary";
+import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
 import { queueCorrectionPassInTx } from "@/lib/learn/correction-pass-queue";
 import { clearAutoLearnHoldInTx } from "@/lib/learn/hold";
@@ -167,9 +161,7 @@ export type ReviewChoice =
     | { displayName: string }
     /** A new record under another name, or of another type. */
     | { name: string; typeKey: string | null }
-    | { unknown: true }
-    | { action: "create"; spec: Extract<NewTypeSpec, { kind: "relation" }> }
-    | { action: "suggest" };
+    | { unknown: true };
 
 export interface ReviewItemView {
     id: string;
@@ -213,8 +205,6 @@ export interface ReviewView {
     known?: { people: number; things: number };
     /** Names of the people and entities the items refer to, by id. */
     names: Record<string, string>;
-    /** Their types (`person` for people), for "create as my relation". */
-    types: Record<string, string>;
     /** Labels of the relations the items use, by key. */
     relations: Record<string, string>;
     /** The types a new thing may take, for a new record's type. */
@@ -450,7 +440,7 @@ export async function loadReview(
     await settleDeadLearnRuns(access.recordingId);
     const run = await latestRun(access, source);
     if (!run) {
-        return { run: null, items: [], names: {}, types: {}, relations: {} };
+        return { run: null, items: [], names: {}, relations: {} };
     }
     const preferred =
         run.status === "failed" &&
@@ -488,30 +478,40 @@ export async function loadReview(
             : {}),
     };
     if (run.status !== "ready" && run.status !== "finished") {
-        return { run: summary, items: [], names: {}, types: {}, relations: {} };
+        return { run: summary, items: [], names: {}, relations: {} };
     }
     const rows = await db
         .select()
         .from(learnReviewItems)
-        .where(eq(learnReviewItems.runId, run.id))
+        .where(
+            and(
+                eq(learnReviewItems.runId, run.id),
+                eq(learnReviewItems.userId, run.scopeUserId),
+            ),
+        )
         .orderBy(learnReviewItems.createdAt, learnReviewItems.id);
     const items: ReviewItemView[] = rows
-        .filter((row) => row.kind !== "known_fact")
-        .map((row) => ({
-            id: row.id,
-            kind: row.kind,
-            preTicked: row.preTicked,
-            decision: row.decision ?? null,
-            choice: row.choice
-                ? decryptJsonField<ReviewChoice>(row.choice)
-                : null,
-            version: row.version,
-            dependsOnLabel: row.dependsOnLabel,
-            outcome: (row.outcome as ItemOutcome | null) ?? null,
-            payload: decryptJsonField<ReviewCandidate["payload"]>(
-                row.payload,
-            ) as ReviewCandidate["payload"],
-        }))
+        .flatMap((row) => {
+            if (row.kind === "known_fact" || row.kind === "relation_phrase")
+                return [];
+            return [
+                {
+                    id: row.id,
+                    kind: row.kind,
+                    preTicked: row.preTicked,
+                    decision: row.decision ?? null,
+                    choice: row.choice
+                        ? decryptJsonField<ReviewChoice>(row.choice)
+                        : null,
+                    version: row.version,
+                    dependsOnLabel: row.dependsOnLabel,
+                    outcome: (row.outcome as ItemOutcome | null) ?? null,
+                    payload: decryptJsonField<ReviewCandidate["payload"]>(
+                        row.payload,
+                    ) as ReviewCandidate["payload"],
+                },
+            ];
+        })
         .filter(
             (item) =>
                 !(
@@ -525,7 +525,6 @@ export async function loadReview(
             run: summary,
             items,
             names: {},
-            types: {},
             relations: {},
             known: await knownCounts(run),
         };
@@ -538,11 +537,9 @@ export async function loadReview(
     const referenced = new Set<string>();
     for (const item of items) idsIn([item.payload, item.choice], referenced);
     const names: Record<string, string> = {};
-    const types: Record<string, string> = {};
     for (const item of view.items) {
         if (!referenced.has(item.id)) continue;
         names[item.id] = item.name;
-        types[item.id] = item.kind === "person" ? "person" : item.typeKey;
     }
     const vocabulary = await vocabularyVisibleTo(run.scopeUserId, {
         sharedOnly: run.view === "org",
@@ -554,7 +551,7 @@ export async function loadReview(
     const entityTypes = vocabulary.entityTypes
         .filter((type) => type.key !== "person" && !type.adoptedAsKey)
         .map((type) => ({ key: type.key, label: type.label }));
-    return { run: summary, items, names, types, relations, entityTypes };
+    return { run: summary, items, names, relations, entityTypes };
 }
 
 /**
@@ -621,7 +618,6 @@ export async function forgetDismissals(
 
 const MAX_ID_LENGTH = 64;
 const MAX_NAME_LENGTH = 200;
-const MAX_TYPES = 20;
 
 function recordMissing(): AppError {
     return new AppError(
@@ -785,37 +781,6 @@ function validChoice(
         }
         return invalidChoice();
     }
-    if (kind === "relation_phrase") {
-        if (value.action === "suggest") return { action: "suggest" };
-        const spec = value.spec as Record<string, unknown> | undefined;
-        const types = (list: unknown): list is string[] =>
-            Array.isArray(list) &&
-            list.length <= MAX_TYPES &&
-            list.every((type) => short(type, MAX_ID_LENGTH));
-        if (
-            value.action === "create" &&
-            spec &&
-            typeof spec.label === "string" &&
-            short(spec.label.trim(), MAX_NAME_LENGTH) &&
-            types(spec.subjectTypes) &&
-            types(spec.objectTypes) &&
-            (spec.objectKind === "entity" || spec.objectKind === "literal") &&
-            (spec.cardinality === "one" || spec.cardinality === "many")
-        ) {
-            return {
-                action: "create",
-                spec: {
-                    kind: "relation",
-                    label: spec.label.trim(),
-                    subjectTypes: spec.subjectTypes,
-                    objectTypes: spec.objectTypes,
-                    objectKind: spec.objectKind,
-                    cardinality: spec.cardinality,
-                },
-            };
-        }
-        return invalidChoice();
-    }
     return invalidChoice();
 }
 
@@ -855,13 +820,14 @@ export async function decideReviewItem(
             .where(eq(learnRuns.id, latest.id))
             .for("update");
         if (run?.status !== "ready") throw reviewNotFound();
-        return keepDraft(tx, latest.id, itemId, input);
+        return keepDraft(tx, latest.id, latest.scopeUserId, itemId, input);
     });
 }
 
 async function keepDraft(
     tx: Tx,
     runId: string,
+    scopeUserId: string,
     itemId: string,
     input: {
         decision: "accepted" | "rejected" | null;
@@ -880,9 +846,10 @@ async function keepDraft(
             and(
                 eq(learnReviewItems.id, itemId),
                 eq(learnReviewItems.runId, runId),
+                eq(learnReviewItems.userId, scopeUserId),
             ),
         );
-    if (!item) throw reviewNotFound();
+    if (!item || item.kind === "relation_phrase") throw reviewNotFound();
     const choice = validChoice(
         item.kind,
         input.choice,
@@ -901,6 +868,7 @@ async function keepDraft(
         .where(
             and(
                 eq(learnReviewItems.id, itemId),
+                eq(learnReviewItems.userId, scopeUserId),
                 eq(learnReviewItems.version, input.version),
             ),
         )
@@ -930,7 +898,6 @@ export type SkipCode =
     | "answered_since"
     | "speaker_not_named"
     | "known_elsewhere"
-    | "nothing_chosen"
     | "already_exists"
     | "changed"
     | "no_longer_fits"
@@ -1359,7 +1326,7 @@ function finishInTx(
     quick = false,
     quickPolicy?: { automaticSummary: boolean; skipTasks: boolean },
 ): Promise<FinishedReview> {
-    const { actorUserId, orgUserId } = writer;
+    const { actorUserId } = writer;
     return db.transaction(async (tx) => {
         await lockOrgPeopleShared(tx);
         const [languageItem] = isRecordingRun(latest)
@@ -1434,14 +1401,20 @@ function finishInTx(
         const rows = await tx
             .select()
             .from(learnReviewItems)
-            .where(eq(learnReviewItems.runId, run.id))
+            .where(
+                and(
+                    eq(learnReviewItems.runId, run.id),
+                    eq(learnReviewItems.userId, run.scopeUserId),
+                ),
+            )
             .for("update");
         // Every item as the person saw it, and nothing else: a default
         // applied to an item they never loaded is no decision of theirs.
         const shown = Object.keys(versions);
+        const activeRows = rows.filter((row) => row.kind !== "relation_phrase");
         if (
             shown.some((id) => !rows.some((row) => row.id === id)) ||
-            rows.some(
+            activeRows.some(
                 (row) =>
                     row.kind !== "known_fact" &&
                     versions[row.id] !== row.version,
@@ -1453,7 +1426,7 @@ function finishInTx(
                 409,
             );
         }
-        const items = rows.map((row) => ({
+        const items = activeRows.map((row) => ({
             id: row.id,
             kind: row.kind,
             fingerprintHmac: row.fingerprintHmac,
@@ -2184,81 +2157,6 @@ function finishInTx(
             );
         }
 
-        const organization = orgUserId !== null && scopeUserId === orgUserId;
-        const phrases = items.flatMap((item) => {
-            if (item.kind !== "relation_phrase" || !item.accepted) return [];
-            const proposed = item.payload as Extract<
-                ReviewCandidate,
-                { kind: "relation_phrase" }
-            >["payload"];
-            // The relation needs none of its sides; only its first fact
-            // does, and is left out when a side was not added.
-            const payload = onRecords(proposed) ?? proposed;
-            return [{ item, payload, choice: item.choice }];
-        });
-        // Suggestions first, then new types: every finish takes the
-        // proposal rows before the vocabulary's version row, so two never
-        // wait on each other the wrong way round.
-        for (const { item, payload, choice } of phrases) {
-            if (
-                !(choice && "action" in choice && choice.action === "suggest")
-            ) {
-                continue;
-            }
-            await attempt(item.id, (sp) =>
-                proposePhraseInTx(sp, actorUserId, payload.phrase),
-            );
-        }
-        let typesCreated = false;
-        for (const { item, payload, choice } of phrases) {
-            if (choice && "action" in choice && choice.action === "suggest") {
-                continue;
-            }
-            if (!(choice && "action" in choice && choice.action === "create")) {
-                skipped.push({
-                    itemId: item.id,
-                    code: "nothing_chosen",
-                    reason: "Nothing chosen",
-                });
-                continue;
-            }
-            const subject = await resolveSubject(payload.subject);
-            const speakerLabel =
-                "speakerLabel" in payload.subject
-                    ? payload.subject.speakerLabel
-                    : null;
-            await attempt(item.id, async (sp) => {
-                const key = await createOwnTypeInTx(
-                    sp,
-                    { ownerUserId: scopeUserId, actorUserId },
-                    organization,
-                    choice.spec,
-                );
-                typesCreated = true;
-                // The relation works at once: the words that named it are
-                // its first fact, where it takes them (never text, which a
-                // review item does not keep). In a savepoint of its own, so
-                // the type stays when the fact does not fit it.
-                const object = payload.object;
-                if (subject && object) {
-                    await sp
-                        .transaction((inner) =>
-                            confirm(
-                                inner as Tx,
-                                key,
-                                subject,
-                                object,
-                                { ...payload, speakerLabel },
-                                null,
-                            ),
-                        )
-                        .catch((error: unknown) => {
-                            if (!(error instanceof AppError)) throw error;
-                        });
-                }
-            });
-        }
-
         const deferredSpeakers = new Set(
             items
                 .filter(
@@ -2374,8 +2272,6 @@ function finishInTx(
             .where(
                 and(eq(learnRuns.id, run.id), eq(learnRuns.userId, run.userId)),
             );
-        // Once, after every type the finish made (`createOwnTypeInTx`).
-        if (typesCreated) await bumpVocabularyVersionInTx(tx);
         await bumpScopeInTx(tx, scopes);
         const correcting =
             isRecordingRun(latest) && !quick

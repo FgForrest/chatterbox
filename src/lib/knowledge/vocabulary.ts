@@ -78,6 +78,7 @@ export interface RelationType {
     label: string;
     layer: TypeLayer;
     adoptedAsKey: string | null;
+    adoptedFromShare: boolean;
     subjectTypes: string[];
     objectTypes: string[];
     objectKind: "entity" | "literal";
@@ -259,6 +260,7 @@ export async function vocabularyVisibleTo(
             label: knowledgeRelationTypes.label,
             userId: knowledgeRelationTypes.userId,
             adoptedAsKey: knowledgeRelationTypes.adoptedAsKey,
+            adoptedFromShare: knowledgeRelationTypes.adoptedFromShare,
             subjectTypes: knowledgeRelationTypes.subjectTypes,
             objectTypes: knowledgeRelationTypes.objectTypes,
             objectKind: knowledgeRelationTypes.objectKind,
@@ -287,6 +289,7 @@ export async function vocabularyVisibleTo(
             label: decryptText(row.label),
             layer: layerOf(row.userId, row.orgOwned),
             adoptedAsKey: row.adoptedAsKey,
+            adoptedFromShare: row.adoptedFromShare,
             subjectTypes: row.subjectTypes,
             objectTypes: row.objectTypes,
             objectKind: row.objectKind,
@@ -423,7 +426,6 @@ async function insertTypeInTx(
     actorUserId: string,
     keyPrefix: "u" | "o",
     spec: NewTypeSpec,
-    { bumpVersion = true }: { bumpVersion?: boolean } = {},
 ): Promise<string> {
     const label = cleanLabel(spec.label);
     const labelHmac = domainLookupHash(LABEL_DOMAIN[spec.kind], label);
@@ -473,7 +475,7 @@ async function insertTypeInTx(
             createdByUserId: actorUserId,
         });
     }
-    if (bumpVersion) await bumpVocabularyVersionInTx(tx);
+    await bumpVocabularyVersionInTx(tx);
     return key;
 }
 
@@ -530,33 +532,6 @@ export async function createPrivateType(
         await bumpScopeInTx(tx, [userId]);
         return key;
     });
-}
-
-/**
- * A new type in a scope, inside a caller's transaction, which checked who
- * the actor is and bumps the vocabulary's version and the scope once,
- * last (a finished review): a private type for a member, an Organization
- * type in the Organization's scope (written by the organization account or
- * a curator, who is kept as its author). Returns its key.
- *
- * The version is the caller's to bump: held from the first type on, it
- * would be taken before the type rows the next one relates, which a rename
- * takes the other way round.
- */
-export async function createOwnTypeInTx(
-    tx: Tx,
-    { ownerUserId, actorUserId }: { ownerUserId: string; actorUserId: string },
-    organization: boolean,
-    spec: NewTypeSpec,
-): Promise<string> {
-    return insertTypeInTx(
-        tx,
-        ownerUserId,
-        actorUserId,
-        organization ? "o" : "u",
-        spec,
-        { bumpVersion: false },
-    );
 }
 
 /** Create an Organization type as its curator, keeping the actor as its author. */
@@ -740,6 +715,7 @@ export async function keepAdoptedType(
             .update(table)
             .set({ adoptedFromShare: false, updatedAt: new Date() })
             .where(eq(table.id, id));
+        if (kind === "relation") await bumpVocabularyVersionInTx(tx);
     });
 }
 
