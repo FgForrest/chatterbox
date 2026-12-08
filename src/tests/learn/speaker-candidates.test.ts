@@ -469,6 +469,7 @@ describe("speaker candidates on validated rows", () => {
         return validateLearnOutput(
             { speakers, facts: [], corrections: [], newRecords: [] },
             frame,
+            { rankSpeakers: true },
         );
     }
     it("uses the same label for padded proposals, turns and existing human answers", () => {
@@ -599,6 +600,7 @@ describe("speaker candidates on validated rows", () => {
                     JSON.stringify(["speaker", "", " speaker_1 ", "jitka"]),
                 ]),
             },
+            { rankSpeakers: true },
         );
         expect(result.dropped).toEqual({ dismissed: 1 });
         expect(result.items).toMatchObject([

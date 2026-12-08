@@ -425,7 +425,7 @@ export function prepareSpeakerCandidateAttachment(frame: LearnRunFrame) {
 export function validateLearnOutput(
     output: LearnOutput,
     frame: LearnRunFrame,
-    { rankSpeakers = true } = {},
+    { rankSpeakers = false } = {},
 ): ValidationResult {
     const dropped: Partial<Record<DropReason, number>> = {};
     const drop = (reason: DropReason) => {

@@ -169,7 +169,7 @@ export function SpeakerPicker({
             )
             .map(({ personId, reasons }) => [personId, reasons[0]]),
     );
-    const reasonLabel = (reason: SpeakerCandidateReason) => {
+    const reasonLabel = (reason: SpeakerCandidateReason): string => {
         switch (reason) {
             case "recorder":
                 return i18n("Recorded this");
