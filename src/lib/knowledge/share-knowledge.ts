@@ -83,7 +83,10 @@ import {
     dropUnusedAdoptionsInTx,
 } from "@/lib/knowledge/vocabulary";
 import { publishFinishedPrivateLearnInTx } from "@/lib/learn/share-finished";
-import { cancelPrivateLearnAtShareInTx } from "@/lib/learn/sharing";
+import {
+    cancelPrivateCorrectionsAtShareInTx,
+    cancelPrivateLearnAtShareInTx,
+} from "@/lib/learn/sharing";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -196,6 +199,8 @@ export async function publishKnowledgeInTx(
         recordingId,
         ownerUserId,
     );
+    if (cancelled)
+        await cancelPrivateCorrectionsAtShareInTx(tx, recordingId, ownerUserId);
     const result: PublishedKnowledge = {
         corrections: 0,
         facts: 0,

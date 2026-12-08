@@ -1,16 +1,13 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { cancelActiveJobsInTx } from "@/db/queries/async-jobs";
 import {
-    cancelActiveJobsInTx,
-    settleTerminalJobInTx,
-} from "@/db/queries/async-jobs";
-import {
-    asyncJobs,
     chatterItems,
     itemProcessing,
     learnRuns,
     transcriptCorrectionPasses,
 } from "@/db/schema";
+import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 
@@ -70,14 +67,22 @@ export async function cancelPrivateCorrectionsAtShareInTx(
     itemId: string,
     ownerUserId: string,
 ): Promise<void> {
+    await cancelRecordingCorrectionsInTx(
+        tx,
+        itemId,
+        ownerUserId,
+        "scope_changed",
+        "Private correction pass cancelled because its review was shared",
+        "private",
+    );
     const now = new Date();
-    const passes = await tx
+    await tx
         .update(transcriptCorrectionPasses)
         .set({ status: "cancelled", finishedAt: now, updatedAt: now })
         .where(
             and(
-                eq(transcriptCorrectionPasses.recordingId, itemId),
                 eq(transcriptCorrectionPasses.userId, ownerUserId),
+                eq(transcriptCorrectionPasses.recordingId, itemId),
                 eq(transcriptCorrectionPasses.scopeUserId, ownerUserId),
                 eq(transcriptCorrectionPasses.view, "private"),
                 inArray(transcriptCorrectionPasses.status, [
@@ -85,35 +90,7 @@ export async function cancelPrivateCorrectionsAtShareInTx(
                     "running",
                 ]),
             ),
-        )
-        .returning({ id: transcriptCorrectionPasses.id });
-    if (passes.length === 0) return;
-    const jobs = await tx
-        .select({ id: asyncJobs.id })
-        .from(asyncJobs)
-        .where(
-            and(
-                eq(asyncJobs.userId, ownerUserId),
-                eq(asyncJobs.subjectId, itemId),
-                eq(asyncJobs.kind, "learn.correct"),
-                inArray(asyncJobs.status, ["pending", "processing"]),
-                inArray(
-                    sql<string>`${asyncJobs.payload} ->> 'passId'`,
-                    passes.map((pass) => pass.id),
-                ),
-            ),
         );
-    for (const job of jobs) {
-        await settleTerminalJobInTx(tx, {
-            jobId: job.id,
-            cancelForUserId: ownerUserId,
-            status: "failed",
-            code: "scope_changed",
-            message:
-                "Private correction pass cancelled because its review was shared",
-            result: { outcome: { kind: "skipped", reason: "scope_changed" } },
-        });
-    }
 }
 
 /** Keep a hold while the durable pipeline is replacing a cancelled private run. */

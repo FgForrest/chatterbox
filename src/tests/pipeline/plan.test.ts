@@ -648,6 +648,7 @@ describe("planAdvance audio", () => {
 
         const released = applyMarks(held, waiting.actions);
         released.summaryDueAt = null;
+        released.learnCorrectionInFlight = false;
         released.generation = 5;
         released.phases.learn = releasedLearn(7, 5);
         expect(actionTypes(planAdvance(released).actions)).toEqual([

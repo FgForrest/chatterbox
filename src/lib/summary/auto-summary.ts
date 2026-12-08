@@ -69,41 +69,42 @@ export async function queueAutoSummary(
     try {
         if (!(await mayAutomaticallyReplaceSummary(userId, recordingId)))
             return;
-        // A backlog the cap put off means the cap is full. Held work waits
-        // behind it, in turn: fresh work taking each new window first could
-        // keep that backlog waiting for ever. Its jobs pass the cap when
-        // they start, oldest first.
-        const backlog = await countRateLimitedJobs(userId, SUMMARY_JOB_KIND);
-        let full: Date | null = backlog > 0 ? new Date() : null;
-        if (!full) {
-            const rateLimit = await consumeRateLimitBucket(
-                `auto-summary:user:${userId}`,
-                window,
-            );
-            if (!rateLimit.allowed) full = rateLimit.resetAt;
-        }
-        // What was held for Learn is queued for when the window opens
-        // again, not dropped; anything else is dropped, as the cap says.
-        if (full && !strict) {
-            dropped = true;
-        } else {
-            await enqueueSummaryJob({
-                userId,
-                recordingId,
-                presetId: presetId ?? undefined,
-                trigger: "auto",
-                ...(full
-                    ? {
-                          rateLimited: true,
-                          delayMs: delayBehindBacklog({
-                              ...window,
-                              resetAt: full,
-                              backlog,
-                          }),
-                      }
-                    : {}),
-            });
-        }
+        await enqueueSummaryJob({
+            userId,
+            recordingId,
+            presetId: presetId ?? undefined,
+            trigger: "auto",
+            ...(strict ? { deferForCorrection: true } : {}),
+            schedule: async (tx) => {
+                const backlog = await countRateLimitedJobs(
+                    userId,
+                    SUMMARY_JOB_KIND,
+                    tx,
+                );
+                let full: Date | null = backlog > 0 ? new Date() : null;
+                if (!full) {
+                    const rateLimit = await consumeRateLimitBucket(
+                        `auto-summary:user:${userId}`,
+                        window,
+                        tx,
+                    );
+                    if (!rateLimit.allowed) full = rateLimit.resetAt;
+                }
+                if (!full) return {};
+                if (!strict) {
+                    dropped = true;
+                    return null;
+                }
+                return {
+                    rateLimited: true,
+                    delayMs: delayBehindBacklog({
+                        ...window,
+                        resetAt: full,
+                        backlog,
+                    }),
+                };
+            },
+        });
     } catch (error) {
         if (strict) throw error;
         // Only a failure to QUEUE reaches here, which means the database

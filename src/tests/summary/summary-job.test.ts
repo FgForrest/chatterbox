@@ -16,6 +16,9 @@ vi.mock("@/db", () => ({
 vi.mock("@/db/queries/trim-state", () => ({
     lockTrimRecording: vi.fn().mockResolvedValue({ id: "recording" }),
 }));
+vi.mock("@/lib/learn/correction-liveness", () => ({
+    readSummaryCorrectionBlocker: vi.fn().mockResolvedValue(false),
+}));
 vi.mock("@/lib/summary/replacement", () => ({
     mayAutomaticallyReplaceSummary: vi.fn().mockResolvedValue(true),
 }));
@@ -206,6 +209,23 @@ describe("enqueueSummaryJob", () => {
         expect(
             "presetId" in (enqueueJob as Mock).mock.calls[0][0].payload,
         ).toBe(false);
+    });
+
+    it("stores the rate limit returned by the enqueue transaction", async () => {
+        await enqueueSummaryJob({
+            userId: "u",
+            recordingId: "rec-1",
+            trigger: "auto",
+            schedule: async () => ({ delayMs: 60_000, rateLimited: true }),
+        });
+
+        const [request, tx] = vi.mocked(enqueueJob).mock.calls[0];
+        if (!request.scheduleNew || !tx)
+            throw new Error("Missing summary job scheduler");
+        await expect(request.scheduleNew(tx)).resolves.toEqual({
+            delayMs: 60_000,
+            payload: { rateLimited: true },
+        });
     });
 
     it("wakes the local worker for a job it actually created", async () => {

@@ -11,6 +11,7 @@ import {
 import {
     aiEnhancements,
     apiCredentials,
+    apiRateLimitBuckets,
     asyncJobs,
     chatterItems,
     folderDefaultProfiles,
@@ -23,6 +24,7 @@ import {
     people,
     processingProfileRevisions,
     processingProfiles,
+    recordingFolderAssignments,
     recordingFolders,
     recordingTasks,
     restrictedFolderMembers,
@@ -40,6 +42,7 @@ import {
     encryptText,
 } from "@/lib/encryption/fields";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
+import * as holdModule from "@/lib/learn/hold";
 import { localActor } from "@/tests/helpers/session-actor";
 import { insertRecordings } from "@/tests/integration/items";
 import {
@@ -115,11 +118,21 @@ import {
 } from "@/app/api/recordings/[id]/folders/route";
 import { POST as processAgain } from "@/app/api/recordings/[id]/process-again/route";
 import { GET as getSummary } from "@/app/api/recordings/[id]/summary/route";
-import { enqueueJob } from "@/db/queries/async-jobs";
+import {
+    claimDueJobs,
+    completeJob,
+    deferJob,
+    enqueueJob,
+    prepareClaimedPipelineJob,
+} from "@/db/queries/async-jobs";
 import { acceptCorrection } from "@/lib/knowledge/corrections";
+import {
+    LEARN_CORRECT_JOB_KIND,
+    LEARN_CORRECT_TIMEOUT_MS,
+} from "@/lib/learn/correction-liveness";
 import { correctionPassJobHandler } from "@/lib/learn/correction-pass-job";
 import { llmRendering } from "@/lib/learn/llm-input";
-import { finishReview } from "@/lib/learn/review";
+import { decideReviewItem, finishReview } from "@/lib/learn/review";
 import { summaryRefreshDue } from "@/lib/learn/summary-refresh";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
@@ -140,6 +153,7 @@ import {
     authorizeSummaryReplacementInTx,
     mayAutomaticallyReplaceSummary,
 } from "@/lib/summary/replacement";
+import { enqueueSummaryJob } from "@/lib/summary/summary-job";
 import { summaryJobHandler } from "@/lib/summary/summary-job-handler";
 import {
     applyPlaudActionItemProposals,
@@ -1219,8 +1233,8 @@ async function mutate(
                     );
             }
 
-            async function runAutomaticSummary() {
-                await advance();
+            async function runAutomaticSummary(advanceFirst = true) {
+                if (advanceFirst) await advance();
                 const jobs = await summaryJobs();
                 expect(jobs).toHaveLength(1);
                 const job = jobs[0];
@@ -1303,6 +1317,466 @@ async function mutate(
                     generation: 99,
                 });
             });
+
+            it.runIf(kind === "audio")(
+                "Round 2: correction between reading capture and generation refreshes first summary",
+                async () => {
+                    await pendingRendering();
+                    await db()
+                        .update(learnRuns)
+                        .set({ actorUserId: OWNER })
+                        .where(eq(learnRuns.id, "private-review"));
+                    await db()
+                        .delete(learnReviewItems)
+                        .where(eq(learnReviewItems.runId, "private-review"));
+
+                    await db().delete(aiEnhancements);
+                    expect(await finishPendingReview(false)).toMatchObject({
+                        status: "finished",
+                        correcting: true,
+                    });
+                    await db()
+                        .update(asyncJobs)
+                        .set({
+                            createdAt: new Date(
+                                Date.now() - LEARN_CORRECT_TIMEOUT_MS - 1_000,
+                            ),
+                        })
+                        .where(eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND));
+                    expect(
+                        (await gatherFacts(ITEM, "private", OWNER))
+                            .learnCorrectionInFlight,
+                    ).toBe(false);
+
+                    await queueAutoSummary(OWNER, ITEM, null, { strict: true });
+                    const hook = vi
+                        .spyOn(holdModule, "isHeldForLearn")
+                        .mockImplementationOnce(async () => {
+                            const [job] = await claimDueJobs(
+                                LEARN_CORRECT_JOB_KIND,
+                                1,
+                            );
+                            expect(
+                                await prepareClaimedPipelineJob(
+                                    job.id,
+                                    job.claimToken,
+                                ),
+                            ).toBe(true);
+                            modelHooks.reply.mockReturnValueOnce({
+                                fixes: [
+                                    {
+                                        turn: 0,
+                                        heard: "release",
+                                        replacement: "milestone",
+                                        context: "",
+                                        target: null,
+                                    },
+                                ],
+                            });
+                            const correction =
+                                await correctionPassJobHandler.run({
+                                    jobId: job.id,
+                                    claimToken: job.claimToken,
+                                    userId: job.userId,
+                                    attempt: job.attempts,
+                                    maxAttempts: job.maxAttempts,
+                                    payload:
+                                        correctionPassJobHandler.parsePayload(
+                                            job.payload,
+                                        ),
+                                    signal: new AbortController().signal,
+                                    reportProgress: vi.fn(),
+                                });
+                            expect(correction).toMatchObject({ written: 1 });
+                            await completeJob({
+                                jobId: job.id,
+                                claimToken: job.claimToken,
+                                result: correction ?? undefined,
+                            });
+                            expect(
+                                await db().select().from(transcriptCorrections),
+                            ).toHaveLength(1);
+
+                            return false;
+                        });
+                    try {
+                        const [summaryJob] = await claimDueJobs("summary", 1);
+                        expect(
+                            await prepareClaimedPipelineJob(
+                                summaryJob.id,
+                                summaryJob.claimToken,
+                            ),
+                        ).toBe(true);
+                        const result = await summaryJobHandler.run({
+                            jobId: summaryJob.id,
+                            claimToken: summaryJob.claimToken,
+                            userId: OWNER,
+                            attempt: summaryJob.attempts,
+                            maxAttempts: summaryJob.maxAttempts,
+                            payload: summaryJobHandler.parsePayload(
+                                summaryJob.payload,
+                            ),
+                            signal: new AbortController().signal,
+                            reportProgress: vi.fn(),
+                        });
+                        expect(result?.outcome).toBeDefined();
+                        expect(
+                            await completeJob({
+                                jobId: summaryJob.id,
+                                claimToken: summaryJob.claimToken,
+                                result: result ?? undefined,
+                            }),
+                        ).toBe(true);
+                    } finally {
+                        hook.mockRestore();
+                    }
+                    await advance();
+                    await advance();
+                    const [saved] = await db().select().from(aiEnhancements);
+                    const current = await llmRendering(CONTENT);
+                    const facts = await gatherFacts(ITEM, "private", OWNER);
+                    const remaining = (await summaryJobs()).filter((j) =>
+                        ["pending", "processing"].includes(j.status),
+                    );
+                    expect(
+                        saved?.inputFingerprint === current?.fingerprint ||
+                            remaining.length > 0,
+                    ).toBe(true);
+                    if (saved) expect(facts.summary.stale).toBe(false);
+                },
+            );
+
+            it.runIf(kind === "audio")(
+                "Round 2: correcting only Plaud does not replace a current Riffado summary",
+                async () => {
+                    await pendingRendering();
+                    await db().delete(learnReviewItems);
+                    await db()
+                        .update(learnRuns)
+                        .set({ status: "finished", actorUserId: OWNER });
+                    const [tr] = await db()
+                        .select()
+                        .from(transcriptions)
+                        .where(eq(transcriptions.id, CONTENT));
+                    const [orig] = await db()
+                        .select()
+                        .from(learnRuns)
+                        .where(eq(learnRuns.id, "private-review"));
+                    await db()
+                        .insert(transcriptions)
+                        .values({
+                            ...tr,
+                            id: "other-transcript",
+                            source: "plaud",
+                        });
+                    await db()
+                        .insert(learnRuns)
+                        .values({
+                            ...orig,
+                            id: "other-review",
+                            transcriptionId: "other-transcript",
+                            status: "ready",
+                        });
+                    const before = await llmRendering(CONTENT);
+                    await db()
+                        .update(aiEnhancements)
+                        .set({ inputFingerprint: before?.fingerprint })
+                        .where(eq(aiEnhancements.id, "saved-summary"));
+                    expect(
+                        await finishReview(
+                            await requireRecordingView(OWNER, ITEM, "private"),
+                            OWNER,
+                            {
+                                source: "plaud",
+                                runId: "other-review",
+                                versions: {},
+                                quick: true,
+                            },
+                        ),
+                    ).toMatchObject({ correcting: true });
+                    await db()
+                        .update(asyncJobs)
+                        .set({
+                            createdAt: new Date(
+                                Date.now() - LEARN_CORRECT_TIMEOUT_MS - 1000,
+                            ),
+                        })
+                        .where(eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND));
+                    const [job] = await claimDueJobs(LEARN_CORRECT_JOB_KIND, 1);
+                    expect(
+                        await prepareClaimedPipelineJob(job.id, job.claimToken),
+                    ).toBe(true);
+                    modelHooks.reply.mockReturnValueOnce({
+                        fixes: [
+                            {
+                                turn: 0,
+                                heard: "release",
+                                replacement: "milestone",
+                                context: "",
+                                target: null,
+                            },
+                        ],
+                    });
+                    const correction = await correctionPassJobHandler.run({
+                        jobId: job.id,
+                        claimToken: job.claimToken,
+                        userId: job.userId,
+                        attempt: job.attempts,
+                        maxAttempts: job.maxAttempts,
+                        payload: correctionPassJobHandler.parsePayload(
+                            job.payload,
+                        ),
+                        signal: new AbortController().signal,
+                        reportProgress: vi.fn(),
+                    });
+                    expect(correction).toMatchObject({ written: 1 });
+                    await completeJob({
+                        jobId: job.id,
+                        claimToken: job.claimToken,
+                        result: correction ?? undefined,
+                    });
+                    expect(
+                        await db().select().from(transcriptCorrections),
+                    ).toHaveLength(1);
+
+                    const after = await gatherFacts(ITEM, "private", OWNER);
+                    await advance();
+                    await advance();
+                    expect({
+                        same:
+                            (await llmRendering(CONTENT))?.fingerprint ===
+                            before?.fingerprint,
+                        stale: after.summary.stale,
+                        requested: after.summary.refreshRequested,
+                        jobs: (await summaryJobs()).length,
+                    }).toEqual({
+                        same: true,
+                        stale: false,
+                        requested: false,
+                        jobs: 0,
+                    });
+                },
+            );
+
+            async function runRealSummary(
+                job: Awaited<ReturnType<typeof claimDueJobs>>[number],
+            ) {
+                return summaryJobHandler.run({
+                    jobId: job.id,
+                    claimToken: job.claimToken,
+                    userId: OWNER,
+                    attempt: job.attempts,
+                    maxAttempts: job.maxAttempts,
+                    payload: summaryJobHandler.parsePayload(job.payload),
+                    signal: new AbortController().signal,
+                    reportProgress: vi.fn(),
+                });
+            }
+            it.runIf(kind === "audio").each([false, true])(
+                "Round 3: first summary after manual review changes captured reading (quick %s)",
+                async (quick) => {
+                    const before = await pendingRendering();
+                    await db()
+                        .update(learnRuns)
+                        .set({
+                            actorUserId: OWNER,
+                            trigger: "manual",
+                            profileRevisionId: "profile-revision",
+                        })
+                        .where(eq(learnRuns.id, "private-review"));
+                    const [revision] = await db()
+                        .select()
+                        .from(processingProfileRevisions)
+                        .where(
+                            eq(
+                                processingProfileRevisions.id,
+                                "profile-revision",
+                            ),
+                        );
+                    const settings = JSON.parse(decryptText(revision.settings));
+                    settings.steps.learn.correctAfterLearn = false;
+                    await db()
+                        .update(processingProfileRevisions)
+                        .set({
+                            settings: encryptText(JSON.stringify(settings)),
+                        })
+                        .where(
+                            eq(
+                                processingProfileRevisions.id,
+                                "profile-revision",
+                            ),
+                        );
+                    await db().delete(aiEnhancements);
+                    await queueAutoSummary(OWNER, ITEM, null, { strict: true });
+                    const [job] = await claimDueJobs("summary", 1);
+                    expect(
+                        await prepareClaimedPipelineJob(job.id, job.claimToken),
+                    ).toBe(true);
+                    modelHooks.beforeReply.mockImplementationOnce(async () => {
+                        const [draft] = await db()
+                            .select()
+                            .from(learnReviewItems)
+                            .where(
+                                eq(learnReviewItems.runId, "private-review"),
+                            );
+                        await decideReviewItem(
+                            await requireRecordingView(OWNER, ITEM, "private"),
+                            draft.id,
+                            { decision: "rejected", version: draft.version },
+                        );
+                        expect(await finishPendingReview(quick)).toMatchObject({
+                            status: "finished",
+                            applied: 0,
+                            correcting: false,
+                        });
+                    });
+                    const result = await runRealSummary(job);
+                    expect(result).toMatchObject({
+                        outcome: { kind: "skipped", reason: "reading_changed" },
+                    });
+                    expect(
+                        await completeJob({
+                            jobId: job.id,
+                            claimToken: job.claimToken,
+                            result: result ?? undefined,
+                        }),
+                    ).toBe(true);
+                    await advance();
+                    await advance();
+                    const current = await llmRendering(CONTENT);
+                    expect(current?.fingerprint).not.toBe(before?.fingerprint);
+                    expect(
+                        await db().select().from(aiEnhancements),
+                    ).toHaveLength(0);
+                    const [retry] = await claimDueJobs("summary", 1);
+                    expect(
+                        await prepareClaimedPipelineJob(
+                            retry.id,
+                            retry.claimToken,
+                        ),
+                    ).toBe(true);
+                    const fresh = await runRealSummary(retry);
+                    expect(fresh).toMatchObject({ outcome: { kind: "done" } });
+                    await completeJob({
+                        jobId: retry.id,
+                        claimToken: retry.claimToken,
+                        result: fresh ?? undefined,
+                    });
+                    expect(
+                        (await db().select().from(aiEnhancements))[0]
+                            .inputFingerprint,
+                    ).toBe(current?.fingerprint);
+                },
+            );
+
+            it.runIf(kind === "audio")(
+                "Round 3: a scope-deferred rate-limited summary spends no slot before model I/O",
+                async () => {
+                    await db().delete(aiEnhancements);
+                    await db().delete(apiRateLimitBuckets);
+                    await enqueueSummaryJob({
+                        userId: OWNER,
+                        recordingId: ITEM,
+                        trigger: "auto",
+                        rateLimited: true,
+                    });
+                    const [job] = await claimDueJobs("summary", 1);
+                    const hold = vi
+                        .spyOn(holdModule, "isHeldForLearn")
+                        .mockImplementationOnce(async () => {
+                            await db()
+                                .insert(recordingFolderAssignments)
+                                .values({
+                                    itemId: ITEM,
+                                    userId: OWNER,
+                                    folderId: "org-a",
+                                });
+                            return false;
+                        });
+                    try {
+                        await expect(runRealSummary(job)).rejects.toMatchObject(
+                            { name: "JobDeferredError" },
+                        );
+                        expect(modelHooks.beforeReply).not.toHaveBeenCalled();
+                        expect(
+                            await db().select().from(apiRateLimitBuckets),
+                        ).toHaveLength(0);
+                    } finally {
+                        hold.mockRestore();
+                    }
+                    expect(
+                        await deferJob({
+                            jobId: job.id,
+                            claimToken: job.claimToken,
+                            delayMs: 0,
+                        }),
+                    ).toBe(true);
+                    const [retry] = await claimDueJobs("summary", 1);
+                    expect(retry).toMatchObject({
+                        id: job.id,
+                        attempts: job.attempts,
+                    });
+                    expect(await runRealSummary(retry)).toMatchObject({
+                        outcome: { kind: "done" },
+                    });
+                    expect(modelHooks.beforeReply).toHaveBeenCalledOnce();
+                    expect(
+                        await db().select().from(apiRateLimitBuckets),
+                    ).toMatchObject([{ count: 1 }]);
+                },
+            );
+
+            it.runIf(kind === "audio").each([false, true])(
+                "Round 2: rejects a private reading when the recording is shared (provider already started: %s)",
+                async (providerStarted) => {
+                    await db().delete(aiEnhancements);
+                    await queueAutoSummary(OWNER, ITEM, null, { strict: true });
+                    const [job] = await claimDueJobs("summary", 1);
+                    async function publish() {
+                        await db().insert(recordingFolderAssignments).values({
+                            itemId: ITEM,
+                            userId: OWNER,
+                            folderId: "org-a",
+                        });
+                        return false;
+                    }
+                    const hold = vi.spyOn(holdModule, "isHeldForLearn");
+                    if (providerStarted)
+                        modelHooks.beforeReply.mockImplementationOnce(publish);
+                    else hold.mockImplementationOnce(publish);
+                    try {
+                        const run = summaryJobHandler.run({
+                            jobId: job.id,
+                            claimToken: job.claimToken,
+                            userId: OWNER,
+                            attempt: job.attempts,
+                            maxAttempts: job.maxAttempts,
+                            payload: summaryJobHandler.parsePayload(
+                                job.payload,
+                            ),
+                            signal: new AbortController().signal,
+                            reportProgress: vi.fn(),
+                        });
+                        if (providerStarted) {
+                            expect(await run).toMatchObject({
+                                outcome: { kind: "skipped" },
+                            });
+                        } else {
+                            await expect(run).rejects.toMatchObject({
+                                name: "JobDeferredError",
+                            });
+                            expect(
+                                modelHooks.beforeReply,
+                            ).not.toHaveBeenCalled();
+                        }
+                        expect(
+                            await db().select().from(aiEnhancements),
+                        ).toHaveLength(0);
+                    } finally {
+                        hold.mockRestore();
+                    }
+                },
+            );
 
             it.runIf(kind === "audio").each([false, true])(
                 "generates the first custom summary and task proposals for an imported Plaud arrival (Learn released: %s)",
@@ -1571,9 +2045,9 @@ async function mutate(
                 },
             );
 
-            it.runIf(kind === "audio")(
-                "automatically refreshes an existing summary after a real correction-pass write",
-                async () => {
+            it.runIf(kind === "audio").each([false, true])(
+                "applies a late correction and refreshes the summary only if unedited (edited: %s)",
+                async (edited) => {
                     await pendingRendering();
                     await db()
                         .update(learnRuns)
@@ -1585,15 +2059,31 @@ async function mutate(
                     const before = await llmRendering(CONTENT);
                     await db()
                         .update(aiEnhancements)
-                        .set({ inputFingerprint: before?.fingerprint })
+                        .set({
+                            inputFingerprint: before?.fingerprint,
+                            editedAt: edited ? new Date() : null,
+                        })
                         .where(eq(aiEnhancements.id, "saved-summary"));
                     expect(await finishPendingReview(false)).toMatchObject({
                         status: "finished",
                         correcting: true,
                     });
-                    const [pass] = await db()
-                        .select()
-                        .from(transcriptCorrectionPasses);
+                    await db()
+                        .update(asyncJobs)
+                        .set({
+                            createdAt: new Date(
+                                Date.now() - LEARN_CORRECT_TIMEOUT_MS - 1_000,
+                            ),
+                        })
+                        .where(eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND));
+                    expect(
+                        (await gatherFacts(ITEM, "private", OWNER))
+                            .learnCorrectionInFlight,
+                    ).toBe(false);
+                    const [job] = await claimDueJobs(LEARN_CORRECT_JOB_KIND, 1);
+                    expect(
+                        await prepareClaimedPipelineJob(job.id, job.claimToken),
+                    ).toBe(true);
                     modelHooks.reply.mockReturnValueOnce({
                         fixes: [
                             {
@@ -1605,24 +2095,39 @@ async function mutate(
                             },
                         ],
                     });
-                    await expect(
-                        correctionPassJobHandler.run({
-                            jobId: "correction-test",
-                            userId: OWNER,
-                            attempt: 1,
-                            maxAttempts: 3,
-                            payload: { passId: pass.id },
-                            signal: new AbortController().signal,
-                            reportProgress: vi.fn(),
-                        }),
-                    ).resolves.toMatchObject({ written: 1 });
+                    const correction = await correctionPassJobHandler.run({
+                        jobId: job.id,
+                        claimToken: job.claimToken,
+                        userId: job.userId,
+                        attempt: job.attempts,
+                        maxAttempts: job.maxAttempts,
+                        payload: correctionPassJobHandler.parsePayload(
+                            job.payload,
+                        ),
+                        signal: new AbortController().signal,
+                        reportProgress: vi.fn(),
+                    });
+                    expect(correction).toMatchObject({ written: 1 });
+                    await completeJob({
+                        jobId: job.id,
+                        claimToken: job.claimToken,
+                        result: correction ?? undefined,
+                    });
                     expect(
                         await db().select().from(transcriptCorrections),
                     ).toHaveLength(1);
                     expect((await llmRendering(CONTENT))?.fingerprint).not.toBe(
                         before?.fingerprint,
                     );
-                    await runAutomaticSummary();
+                    if (edited) {
+                        await advance();
+                        expect(await summaryJobs()).toHaveLength(0);
+                        expect(
+                            (await gatherFacts(ITEM, "private", OWNER)).summary,
+                        ).toMatchObject({ stale: true, edited: true });
+                        return;
+                    }
+                    await runAutomaticSummary(false);
                     const [summary] = await db()
                         .select()
                         .from(aiEnhancements)

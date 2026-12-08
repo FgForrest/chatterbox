@@ -482,7 +482,13 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
             },
         });
         const unavailable = await gatherFacts("summary", "private", "member");
-        for (const reason of ["profile_off", "erased", "shared", "held"]) {
+        for (const [reason, summaryDueAt, queueSummary] of [
+            ["profile_off", null, false],
+            ["erased", null, false],
+            ["shared", null, false],
+            ["held", new Date(Date.now() + 60_000).toISOString(), false],
+            ["held", null, true],
+        ] as const) {
             const steps = Object.fromEntries(
                 Object.entries(skipped.phases.summary?.steps ?? {}).map(
                     ([name, step]) => [name, { ...step, reason }],
@@ -490,6 +496,7 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
             );
             const plan = planAdvance({
                 ...unavailable,
+                summaryDueAt,
                 hasEnhancementCredential: true,
                 stepAvailability: {
                     summary: "available",
@@ -513,7 +520,11 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
                         action.type === "queueSummary" ||
                         action.type === "queueTopics",
                 ),
-            ).toEqual([]);
+            ).toEqual(
+                queueSummary
+                    ? [expect.objectContaining({ type: "queueSummary" })]
+                    : [],
+            );
         }
         await clearDrivers();
         await credential();

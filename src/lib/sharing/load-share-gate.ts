@@ -24,6 +24,7 @@ import { recordingSharedCondition } from "@/lib/knowledge/org-people";
 import { transcriptSpeakerLabels } from "@/lib/knowledge/speaker-labels";
 import { effectiveManualOnly } from "@/lib/pipeline/effective-profile";
 import { isProviderBlockedReason, stepRequested } from "@/lib/pipeline/plan";
+import { learnHoldReleased } from "@/lib/pipeline/transcript-policy";
 import type {
     ContentRevisionInput,
     PhaseRecord,
@@ -309,8 +310,7 @@ async function unfinishedSummary(
         const categorize = processing?.phases.categorize;
         const learn = processing?.phases.learn;
         const released =
-            learn?.state === "done" &&
-            learn.reason === "released" &&
+            learnHoldReleased(learn) &&
             learn.inputs?.contentId === content.contentId &&
             learn.inputs.contentSourceId === content.contentSourceId &&
             learn.inputs.contentRevision === content.contentRevision;

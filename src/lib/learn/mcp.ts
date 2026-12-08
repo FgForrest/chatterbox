@@ -34,6 +34,7 @@ export interface McpRun {
     id: string;
     /** A Learn run's, or a correction pass's: where its lookups count. */
     kind?: "learn" | "correction";
+    attemptStartedAt?: Date;
     userId: string;
     actorUserId?: string | null;
     itemId: string;
@@ -129,7 +130,7 @@ export function readMcpBody(
 
 /** Spend one lookup of the run's, atomically; false when none is left. */
 async function spendLookup(run: McpRun): Promise<boolean> {
-    if (run.kind === "correction") return spendPassLookup(run.id);
+    if (run.kind === "correction") return spendPassLookup(run);
     const runId = run.id;
     const spent = await db
         .update(learnRuns)
@@ -148,8 +149,8 @@ async function spendLookup(run: McpRun): Promise<boolean> {
     return spent.length > 0;
 }
 
-/** `spendLookup` for a correction pass, on its own row. */
-async function spendPassLookup(passId: string): Promise<boolean> {
+async function spendPassLookup(run: McpRun): Promise<boolean> {
+    if (!run.attemptStartedAt) return false;
     const passes = transcriptCorrectionPasses;
     const spent = await db
         .update(passes)
@@ -159,7 +160,9 @@ async function spendPassLookup(passId: string): Promise<boolean> {
         })
         .where(
             and(
-                eq(passes.id, passId),
+                eq(passes.id, run.id),
+                eq(passes.userId, run.userId),
+                eq(passes.startedAt, run.attemptStartedAt),
                 eq(passes.status, "running"),
                 sql`coalesce((${passes.stats}->>'tool_calls')::int, 0) < ${MCP_TOOL_BUDGET}`,
             ),

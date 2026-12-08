@@ -47,6 +47,7 @@ import { env } from "@/lib/env";
 import { unshareRecordingWithOutcome } from "@/lib/folders/folders";
 import type { JobHandler } from "@/lib/jobs/types";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
+import { correctionPassJobHandler } from "@/lib/learn/correction-pass-job";
 import { startLearnRun } from "@/lib/learn/learn-job";
 import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import { finishReview } from "@/lib/learn/review";
@@ -1375,7 +1376,16 @@ describe.skipIf(!databaseUrl)(
                         ),
                     },
                 ),
-            ).toMatchObject({ status: "finished" });
+            ).toMatchObject({ status: "finished", correcting: true });
+            await runAdvance(id, "step-settled");
+            await expectNoSummaryJob();
+
+            createCompletion
+                .mockReset()
+                .mockResolvedValue(chatResponse({ fixes: [] }));
+            expect(
+                (await runJob(correctionPassJobHandler)).result,
+            ).toMatchObject({ outcome: { kind: "done" } });
             await runAdvance(id, "step-settled");
             createCompletion.mockReset().mockResolvedValue(
                 chatResponse({

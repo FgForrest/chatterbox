@@ -39,6 +39,7 @@ import {
     pruneUnsupportedFactsInTx,
 } from "@/lib/knowledge/fact-evidence";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
+import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { getOrgUserId } from "@/lib/org/config";
 import { notifyOrgChange } from "@/lib/org/events";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
@@ -555,6 +556,13 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // A concurrent DELETE already tombstoned and committed; nothing
             // for us to do. Return false so we don't emit a duplicate event.
             if (!locked || locked.deletedAt) return false;
+            await cancelRecordingCorrectionsInTx(
+                tx,
+                id,
+                userId,
+                ErrorCode.RECORDING_NOT_FOUND,
+                "Cancelled because the recording was deleted",
+            );
 
             // Nothing queued for either view may run against a deleted
             // recording; it would only fail after spending a provider call.
@@ -582,7 +590,6 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
                             "learn.run",
                             "title.generate",
                             "learn.release",
-                            "learn.correct",
                             "pipeline.advance",
                         ]),
                         inArray(asyncJobs.status, ["pending", "processing"]),

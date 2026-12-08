@@ -75,6 +75,7 @@ export interface PhaseRecord {
     steps?: Partial<Record<SummaryStepName, PhaseStepRecord>>;
     profileRevisionId?: string;
     proposalId?: string;
+    reviewTimeouts?: Record<string, ContentRevisionInput>;
     staleFingerprint?: string;
     arrivalGeneration?: number;
     summaryRefresh?: {
@@ -172,6 +173,7 @@ export interface PipelineFacts {
     learnRunInFlight?: boolean;
     learnRunReadyForReview?: boolean;
     learnCorrectionInFlight?: boolean;
+    preferredLearnFinished?: boolean;
     plaudTasks?: {
         fingerprint: string;
         sourceRevision: string;

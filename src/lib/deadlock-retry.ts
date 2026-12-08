@@ -34,7 +34,8 @@ export function isSerializationFailure(error: unknown): boolean {
     return hasSqlState(error, "40001");
 }
 
-function hasSqlState(error: unknown, code: string): boolean {
+/** Match a PostgreSQL SQLSTATE on an error or its wrapped cause. */
+export function hasSqlState(error: unknown, code: string): boolean {
     for (
         let current: unknown = error;
         current && typeof current === "object";

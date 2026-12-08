@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
     type AsyncJobRow,
@@ -16,6 +16,10 @@ import {
 import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
 import { asyncJobs, itemProcessing } from "@/db/schema";
 import { JOB_STALE_MS } from "@/lib/jobs/timing";
+import {
+    LEARN_CORRECT_JOB_KIND,
+    LEARN_CORRECT_TIMEOUT_MS,
+} from "@/lib/learn/correction-liveness";
 import type { StepOutcome } from "@/lib/pipeline/outcome";
 import type {
     PhaseName,
@@ -49,6 +53,76 @@ function leaves(phases: PipelinePhases): {
     });
 }
 
+async function wakeElapsedCorrectionWaits(
+    now: Date,
+    limit: number,
+    perUserLimit: number,
+): Promise<number> {
+    const cutoff = new Date(now.getTime() - LEARN_CORRECT_TIMEOUT_MS);
+    const waiting = and(
+        eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND),
+        inArray(asyncJobs.status, ["pending", "processing"]),
+        lte(asyncJobs.createdAt, cutoff),
+        sql`${asyncJobs.payload} ->> 'summaryWaitElapsed' is distinct from 'true'`,
+    );
+    return pipelineJobTransaction(async (tx) => {
+        const jobs = await tx.execute<{
+            id: string;
+            actor: string;
+            itemId: string;
+            userId: string;
+        }>(sql`
+            with candidates as (
+                select j.id, j.user_id as actor, p.recording_id, p.user_id, j.created_at,
+                    row_number() over (partition by p.user_id order by j.created_at, j.id) as owner_rank
+                from async_jobs j
+                inner join transcript_correction_passes p on p.id = j.payload ->> 'passId' and p.actor_user_id = j.user_id
+                where j.kind = ${LEARN_CORRECT_JOB_KIND}
+                    and j.status in ('pending', 'processing')
+                    and j.created_at <= ${cutoff.toISOString()}::timestamp
+                    and j.payload ->> 'summaryWaitElapsed' is distinct from 'true'
+                    and p.status in ('queued', 'running')
+            ), lockable as materialized (
+                select c.id, c.actor, c.recording_id, c.user_id, c.created_at
+                from candidates c
+                inner join item_processing p on p.item_id = c.recording_id and p.user_id = c.user_id and p.view = 'private'
+                where c.owner_rank <= ${perUserLimit + limit}
+                order by c.owner_rank, c.created_at, c.id
+                limit ${limit * 2}
+                for update of p skip locked
+            ), ranked as (
+                select *, row_number() over (partition by user_id order by created_at, id) as owner_rank
+                from lockable
+            )
+            select id, actor, recording_id as "itemId", user_id as "userId"
+            from ranked
+            where owner_rank <= ${perUserLimit}
+            order by owner_rank, created_at, id
+            limit ${limit}
+        `);
+        let woken = 0;
+        for (const job of jobs) {
+            const [marked] = await tx
+                .update(asyncJobs)
+                .set({
+                    payload: sql`${asyncJobs.payload} || '{"summaryWaitElapsed":true}'::jsonb`,
+                })
+                .where(
+                    and(
+                        eq(asyncJobs.id, job.id),
+                        eq(asyncJobs.userId, job.actor),
+                        waiting,
+                    ),
+                )
+                .returning({ id: asyncJobs.id });
+            if (!marked) continue;
+            await wakePipelineInTx(tx, job.itemId, job.userId, true);
+            woken++;
+        }
+        return woken;
+    });
+}
+
 /** Repair the unfinished-step invariant in fair, locked owner batches. */
 export async function reconcilePipelineSteps(
     limit = PIPELINE_RECONCILE_LIMIT,
@@ -77,7 +151,9 @@ export async function reconcilePipelineSteps(
                     ) leaf
                     left join async_jobs j on j.id = leaf.record ->> 'jobId'
                         and (j.user_id = p.user_id or coalesce(j.payload -> 'pipelineSteps', '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('itemId', p.item_id, 'userId', p.user_id)))
-                    where coalesce(leaf.record ->> 'state', 'pending') in ('pending', 'running', 'waiting')
+                    where (coalesce(leaf.record ->> 'state', 'pending') in ('pending', 'running', 'waiting')
+                        or (phase.key = 'learn' and leaf.record ->> 'state' = 'outdated' and leaf.record ->> 'jobId' is not null
+                            and (j.id is null or (j.kind = 'learn.correct' and j.status in ('completed', 'failed')))))
                       and case when leaf.record ->> 'jobId' is not null then
                         j.id is null or j.status in ('completed', 'failed') or
                         (j.status = 'processing' and coalesce(j.heartbeat_at, j.started_at, j.updated_at) < now() - make_interval(secs => ${JOB_STALE_MS / 1000}::double precision))
@@ -102,7 +178,7 @@ export async function reconcilePipelineSteps(
             order by c.owner_rank, c.updated_at, c.user_id, c.item_id
             limit ${limit}
         `);
-    let count = 0;
+    let count = await wakeElapsedCorrectionWaits(now, limit, perUserLimit);
     for (const candidate of rows) {
         const result = await pipelineJobTransaction(async (tx) => {
             if (candidate.phases.trim)
@@ -162,7 +238,13 @@ export async function reconcilePipelineSteps(
                     ? row.phases[phase]?.steps?.[step]
                     : row.phases[phase];
                 if (!record) continue;
+                const outdatedLearn =
+                    phase === "learn" &&
+                    !step &&
+                    record.state === "outdated" &&
+                    Boolean(record.jobId);
                 if (
+                    !outdatedLearn &&
                     !["pending", "running", "waiting"].includes(
                         record.state ?? "pending",
                     )
@@ -295,6 +377,8 @@ export async function reconcilePipelineSteps(
                                 binding,
                                 record.jobId,
                                 outcome,
+                                outdatedLearn &&
+                                    (!job || job.kind === "learn.correct"),
                             )
                         )
                             repaired++;

@@ -37,15 +37,14 @@ export interface UpsertRateLimitBucketRow {
  * postgres-js receives a string parameter and Postgres handles the
  * timestamp conversion.
  */
-export async function upsertRateLimitBucket({
-    key,
-    now,
-    resetAt,
-}: UpsertRateLimitBucketInput): Promise<UpsertRateLimitBucketRow | undefined> {
+export async function upsertRateLimitBucket(
+    { key, now, resetAt }: UpsertRateLimitBucketInput,
+    executor: Pick<typeof db, "insert"> = db,
+): Promise<UpsertRateLimitBucketRow | undefined> {
     const nowIso = now.toISOString();
     const resetAtIso = resetAt.toISOString();
 
-    const [bucket] = await db
+    const [bucket] = await executor
         .insert(apiRateLimitBuckets)
         .values({
             key,

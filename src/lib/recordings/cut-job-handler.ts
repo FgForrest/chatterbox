@@ -49,6 +49,7 @@ import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { speakerVersionOf } from "@/lib/knowledge/speaker-label-rules";
 import { storedSpeakerVersion } from "@/lib/knowledge/speaker-labels";
 import { transcriptRewrittenInTx } from "@/lib/knowledge/transcript-rewrite";
+import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { notifyOrgChange } from "@/lib/org/events";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import {
@@ -245,6 +246,13 @@ export async function commitRecordingCut(
             ),
         );
     await cancelAgendaSuggestionsForRecordingInTx(tx, userId, recording.id);
+    await cancelRecordingCorrectionsInTx(
+        tx,
+        recording.id,
+        userId,
+        ErrorCode.CONFLICT,
+        "Cancelled because the recording was cut",
+    );
     const now = new Date();
     const md5 = audio?.md5 ?? recording.fileMd5;
     await tx
@@ -581,7 +589,6 @@ export async function commitRecordingCut(
                     "title.generate",
                     "learn.run",
                     "learn.release",
-                    "learn.correct",
                     "trim.propose",
                     "pipeline.action",
                 ]),

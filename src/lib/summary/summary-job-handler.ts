@@ -17,17 +17,37 @@
  * an OpenAI client and the webhook emitter into the API route.
  */
 
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { lockTrimRecording } from "@/db/queries/trim-state";
+import { itemProcessing } from "@/db/schema";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { JobDeferredError } from "@/lib/jobs/retryable";
 import type { JobHandler } from "@/lib/jobs/types";
+import {
+    CORRECTION_RECHECK_MS,
+    readSummaryCorrectionBlocker,
+} from "@/lib/learn/correction-liveness";
 import { isHeldForLearn } from "@/lib/learn/hold";
-import { summaryRefreshDue } from "@/lib/learn/summary-refresh";
+import { modelInput } from "@/lib/learn/llm-input";
+import {
+    chargeSummaryRefresh,
+    summaryRefreshDue,
+} from "@/lib/learn/summary-refresh";
+import { getOrgUserId } from "@/lib/org/config";
 import type { PipelineJobResult } from "@/lib/pipeline/outcome";
 import { allowManualArtifactGeneration } from "@/lib/recordings/erase";
 import { updateTitleAfterSummary } from "@/lib/recordings/title-after-summary";
+import { resolveRecordingAccess } from "@/lib/sharing/access";
+import { isRecordingShared } from "@/lib/sharing/shared";
 import { admitRateLimitedAutoSummary } from "@/lib/summary/auto-summary";
 import { mayAutomaticallyReplaceSummary } from "@/lib/summary/replacement";
+import { readPreferredTranscript } from "@/lib/transcription/read-source";
 import { emitEvent } from "@/lib/webhooks/emit";
-import { generateSummaryForRecording } from "./generate-summary";
+import {
+    generateSummaryForRecording,
+    type SummaryTranscriptReading,
+} from "./generate-summary";
 import {
     parseSummaryJobPayload,
     SUMMARY_JOB_KIND,
@@ -35,6 +55,75 @@ import {
     SUMMARY_TIMEOUT_MS,
     type SummaryJobPayload,
 } from "./summary-job";
+
+async function automaticReading(
+    payload: SummaryJobPayload,
+    userId: string,
+): Promise<SummaryTranscriptReading | null | undefined> {
+    if (payload.trigger === "manual") return undefined;
+    const ownerUserId =
+        payload.view === "org"
+            ? (await resolveRecordingAccess(userId, payload.recordingId))
+                  ?.ownerUserId
+            : userId;
+    if (!ownerUserId) return null;
+    const orgUserId = await getOrgUserId();
+    return db.transaction(async (tx) => {
+        const recording = await lockTrimRecording(
+            tx,
+            ownerUserId,
+            payload.recordingId,
+        );
+        if (!recording) return null;
+        const transcript = await readPreferredTranscript(
+            payload.recordingId,
+            ownerUserId,
+            tx,
+        );
+        if (!transcript) return null;
+        if (
+            await readSummaryCorrectionBlocker(
+                tx,
+                payload.recordingId,
+                ownerUserId,
+                orgUserId,
+                {
+                    contentId: transcript.id,
+                    contentSourceId: transcript.source,
+                    contentRevision: transcript.revision,
+                },
+            )
+        )
+            throw new JobDeferredError(
+                CORRECTION_RECHECK_MS,
+                "Waiting for transcript correction",
+                "correction-settlement",
+            );
+        const [processing] = await tx
+            .select({ phases: itemProcessing.phases })
+            .from(itemProcessing)
+            .where(
+                and(
+                    eq(itemProcessing.itemId, payload.recordingId),
+                    eq(itemProcessing.userId, ownerUserId),
+                    eq(itemProcessing.view, "private"),
+                ),
+            )
+            .limit(1);
+        const correctionScopeUserId =
+            orgUserId &&
+            (await isRecordingShared(payload.recordingId, orgUserId, tx))
+                ? orgUserId
+                : ownerUserId;
+        return {
+            transcript,
+            input: await modelInput(transcript, tx, orgUserId),
+            correctionScopeUserId,
+            summaryRefreshGeneration:
+                processing?.phases.categorize?.summaryRefresh?.generation ?? 0,
+        };
+    });
+}
 
 export const summaryJobHandler: JobHandler<SummaryJobPayload> = {
     kind: SUMMARY_JOB_KIND,
@@ -78,20 +167,6 @@ export const summaryJobHandler: JobHandler<SummaryJobPayload> = {
                 skipped: "outdated",
                 outcome: { kind: "skipped", reason: "outdated" },
             };
-        // An automatic summary queued before automatic Learn held the
-        // recording again: the hold's release makes it, from the reviewed
-        // transcript.
-        if (
-            payload.trigger !== "manual" &&
-            !orgView &&
-            (await isHeldForLearn(payload.recordingId))
-        ) {
-            return {
-                skipped: "held",
-                outcome: { kind: "skipped", reason: "held" },
-            };
-        }
-        if (payload.rateLimited) await admitRateLimitedAutoSummary(userId);
         try {
             // The owner's erase marker governs only the owner's rows; the
             // Organization view is re-authorized inside the run instead.
@@ -110,11 +185,27 @@ export const summaryJobHandler: JobHandler<SummaryJobPayload> = {
                     410,
                 );
             }
+            const reading = await automaticReading(payload, userId);
+            if (
+                payload.trigger === "auto" &&
+                !orgView &&
+                (await isHeldForLearn(payload.recordingId))
+            )
+                return {
+                    skipped: "held",
+                    outcome: { kind: "skipped", reason: "held" },
+                };
             let expectedSummaryId = payload.expectedSummaryId;
             let expectedSummaryRevision = payload.expectedSummaryRevision;
-            const generate = (presetId: string | undefined) =>
+            const generate = (
+                presetId: string | undefined,
+                reading?: SummaryTranscriptReading | null,
+                admit?: () => Promise<void>,
+            ) =>
                 generateSummaryForRecording(userId, payload.recordingId, {
                     presetId,
+                    ...(reading === undefined ? {} : { reading }),
+                    ...(admit ? { admit } : {}),
                     profileRevisionId: payload.profileRevisionId,
                     trigger: payload.trigger,
                     reviseWithRemarks: payload.reviseWithRemarks,
@@ -125,11 +216,22 @@ export const summaryJobHandler: JobHandler<SummaryJobPayload> = {
                     view: payload.view,
                     jobId,
                 });
-            let result = await generate(payload.presetId);
+            let result = await generate(
+                payload.presetId,
+                reading,
+                payload.rateLimited
+                    ? () => admitRateLimitedAutoSummary(userId)
+                    : undefined,
+            );
             if (result.committed === false)
                 return {
                     skipped: "outdated",
-                    outcome: { kind: "skipped", reason: "outdated" },
+                    outcome: {
+                        kind: "skipped",
+                        reason: result.readingChanged
+                            ? "reading_changed"
+                            : "outdated",
+                    },
                 };
             // Corrections that changed while it ran (a review finished
             // meanwhile) found no summary to refresh, and the hold's release
@@ -144,20 +246,42 @@ export const summaryJobHandler: JobHandler<SummaryJobPayload> = {
                     ownerUserId: result.ownerUserId,
                     recordingId: payload.recordingId,
                     view: "private",
+                    ...(payload.trigger === "auto" ? { charge: false } : {}),
                 });
                 if (due && result.summaryVersion) {
-                    expectedSummaryId = result.summaryVersion.id;
-                    expectedSummaryRevision = result.summaryVersion.revision;
-                    result = await generate(
-                        payload.profileRevisionId
-                            ? undefined
-                            : (payload.presetId ?? due.presetId),
-                    );
+                    const retryReading = await automaticReading(
+                        payload,
+                        userId,
+                    ).catch((error: unknown) => {
+                        if (error instanceof JobDeferredError)
+                            return false as const;
+                        throw error;
+                    });
+                    if (
+                        retryReading !== false &&
+                        (payload.trigger === "manual" ||
+                            (await chargeSummaryRefresh(result.ownerUserId)))
+                    ) {
+                        expectedSummaryId = result.summaryVersion.id;
+                        expectedSummaryRevision =
+                            result.summaryVersion.revision;
+                        result = await generate(
+                            payload.profileRevisionId
+                                ? undefined
+                                : (payload.presetId ?? due.presetId),
+                            retryReading,
+                        );
+                    }
                 }
                 if (result.committed === false)
                     return {
                         skipped: "outdated",
-                        outcome: { kind: "skipped", reason: "outdated" },
+                        outcome: {
+                            kind: "skipped",
+                            reason: result.readingChanged
+                                ? "reading_changed"
+                                : "outdated",
+                        },
                     };
             }
 

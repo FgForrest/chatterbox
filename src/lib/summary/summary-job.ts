@@ -19,11 +19,18 @@ import { type EnqueueJobResult, enqueueJob } from "@/db/queries/async-jobs";
 import { withProfileRevisionGuard } from "@/db/queries/profile-revision-guard";
 import { lockTrimRecording } from "@/db/queries/trim-state";
 import { chatterItems } from "@/db/schema";
+import { JobDeferredError } from "@/lib/jobs/deferred";
 import { nudge } from "@/lib/jobs/nudge";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
+import {
+    CORRECTION_RECHECK_MS,
+    readSummaryCorrectionBlocker,
+} from "@/lib/learn/correction-liveness";
 import { getOrgUserId } from "@/lib/org/config";
+import type { ContentRevisionInput } from "@/lib/pipeline/types";
 import { type RecordingView, recordingJobSubject } from "@/lib/sharing/view";
 import { mayAutomaticallyReplaceSummary } from "@/lib/summary/replacement";
+import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 
 export const SUMMARY_JOB_KIND = "summary";
 
@@ -179,7 +186,16 @@ export interface EnqueueSummaryInput {
     delayMs?: number;
     /** Put off by the hourly cap; it passes the cap when it starts. */
     rateLimited?: boolean;
+    /** A pipeline action can't mark the step queued if a correction won admission. */
+    deferForCorrection?: boolean;
+    expectedInput?: Pick<ContentRevisionInput, "contentId" | "contentRevision">;
+    /** Reserve capacity after correction admission, within the enqueue transaction. */
+    schedule?: (
+        tx: NonNullable<Parameters<typeof enqueueJob>[1]>,
+    ) => Promise<{ delayMs?: number; rateLimited?: boolean } | null>;
 }
+
+class SummaryScheduleDeclined extends Error {}
 
 /**
  * Queue a summary, or return the job already queued for this recording.
@@ -197,6 +213,10 @@ export function enqueueSummaryJob(
 export async function enqueueSummaryJob(
     input: EnqueueSummaryInput,
 ): Promise<EnqueueJobResult | null> {
+    const orgUserId =
+        input.profileRevisionId || input.trigger === "auto"
+            ? await getOrgUserId()
+            : null;
     const queue = async (executor?: Parameters<typeof enqueueJob>[1]) => {
         if (input.trigger === "auto" && executor) {
             const owner = input.ownerUserId ?? input.userId;
@@ -216,6 +236,35 @@ export async function enqueueSummaryJob(
                         ),
                     )
                     .for("update");
+            if (input.expectedInput) {
+                const preferred = await readPreferredTranscriptInput(
+                    input.recordingId,
+                    owner,
+                    executor,
+                );
+                if (
+                    preferred?.contentId !== input.expectedInput.contentId ||
+                    preferred.contentRevision !==
+                        input.expectedInput.contentRevision
+                )
+                    return null;
+            }
+            if (
+                recording &&
+                (await readSummaryCorrectionBlocker(
+                    executor,
+                    input.recordingId,
+                    owner,
+                    orgUserId,
+                ))
+            ) {
+                if (input.deferForCorrection)
+                    throw new JobDeferredError(
+                        CORRECTION_RECHECK_MS,
+                        "Waiting for transcript correction",
+                    );
+                return null;
+            }
             if (
                 !(await mayAutomaticallyReplaceSummary(
                     owner,
@@ -227,6 +276,22 @@ export async function enqueueSummaryJob(
         }
         const request = {
             ...(input.delayMs ? { delayMs: input.delayMs } : {}),
+            ...(input.schedule
+                ? {
+                      scheduleNew: async (
+                          tx: NonNullable<Parameters<typeof enqueueJob>[1]>,
+                      ) => {
+                          const schedule = await input.schedule?.(tx);
+                          if (!schedule) throw new SummaryScheduleDeclined();
+                          return {
+                              delayMs: schedule.delayMs,
+                              ...(schedule.rateLimited
+                                  ? { payload: { rateLimited: true } }
+                                  : {}),
+                          };
+                      },
+                  }
+                : {}),
             // A click starts what a rate limit put off, not wait for it.
             ...(input.trigger === "manual" ? { takeOverDelayed: {} } : {}),
             userId: input.userId,
@@ -273,12 +338,12 @@ export async function enqueueSummaryJob(
         return executor ? enqueueJob(request, executor) : enqueueJob(request);
     };
 
-    const enqueued = input.profileRevisionId
-        ? await withProfileRevisionGuard(
+    const enqueued = await (input.profileRevisionId
+        ? withProfileRevisionGuard(
               {
                   revisionId: input.profileRevisionId,
                   actorUserId: input.userId,
-                  organizationUserId: await getOrgUserId(),
+                  organizationUserId: orgUserId,
                   pipelineTarget: {
                       itemId: input.recordingId,
                       userId: input.ownerUserId ?? input.userId,
@@ -287,8 +352,12 @@ export async function enqueueSummaryJob(
               queue,
           )
         : input.trigger === "auto"
-          ? await db.transaction(queue)
-          : await queue();
+          ? db.transaction(queue)
+          : queue()
+    ).catch((error: unknown) => {
+        if (error instanceof SummaryScheduleDeclined) return null;
+        throw error;
+    });
     // Start it now rather than at the next sweep, when this process is the
     // one that will run it. Costs nothing when it is not.
     if (enqueued?.created) nudge();

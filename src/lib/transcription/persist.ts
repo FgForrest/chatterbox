@@ -66,6 +66,7 @@ export interface ProcessingRunInputs extends Record<string, unknown> {
     contentRevision: number | string;
     itemProfileRevisionId?: string | null;
     summaryRefreshGeneration?: number;
+    correctionScopeUserId?: string;
 }
 
 export interface UpsertTranscriptionArgs {
@@ -166,6 +167,11 @@ export interface UpsertEnhancementArgs {
      * summary nobody can tell stale, as an import. Written on every upsert.
      */
     inputFingerprint?: string | null;
+    /** Recheck a captured rendering before the first summary write under the item lock. */
+    readCurrentInputFingerprint?: (
+        tx: Tx,
+        orgUserId: string | null,
+    ) => Promise<string | null>;
     /** Permit an explicit user action to replace a deliberately erased summary. */
     allowReaped?: boolean;
     /** Who makes the change; defaults to `userId`. See `UpsertTranscriptionArgs`. */
@@ -208,6 +214,7 @@ export interface UpsertEnhancementArgs {
 export interface UpsertResult {
     committed: boolean;
     reason?: WriterRefusal | "cancelled" | "outdated";
+    readingChanged?: boolean;
     summaryVersion?: { id: string; revision: number };
 }
 
@@ -684,7 +691,27 @@ export async function upsertEnhancement(
 
             if (args.inputs?.contentSourceId) {
                 const current = await currentFenceInput(tx, args);
-                if (!fenceMatches(args.inputs, current)) {
+                const inputsMatch = fenceMatches(args.inputs, current);
+                let readingChanged =
+                    args.inputs.correctionScopeUserId !== undefined &&
+                    (args.inputs.correctionScopeUserId !== scopeUserId ||
+                        args.inputs.summaryRefreshGeneration !==
+                            (current?.phases?.categorize?.summaryRefresh
+                                ?.generation ?? 0));
+                if (
+                    inputsMatch &&
+                    !readingChanged &&
+                    !existing &&
+                    args.readCurrentInputFingerprint &&
+                    args.inputFingerprint != null
+                ) {
+                    readingChanged =
+                        (await args.readCurrentInputFingerprint(
+                            tx,
+                            orgUserId,
+                        )) !== args.inputFingerprint;
+                }
+                if (readingChanged || !inputsMatch) {
                     const advance =
                         args.pipeline === "legacy"
                             ? null
@@ -722,7 +749,7 @@ export async function upsertEnhancement(
                             },
                         );
                     }
-                    return { advance, outdated: true };
+                    return { advance, outdated: true, readingChanged };
                 }
             }
 
@@ -889,7 +916,12 @@ export async function upsertEnhancement(
         });
         summaryVersion = outcome.summaryVersion;
         if (outcome.advance) nudge();
-        if (outcome.outdated) return { committed: false, reason: "outdated" };
+        if (outcome.outdated)
+            return {
+                committed: false,
+                reason: "outdated",
+                ...(outcome.readingChanged ? { readingChanged: true } : {}),
+            };
     } catch (txError) {
         if (txError === RECORDING_WRITE_BLOCKED) {
             return { committed: false };
