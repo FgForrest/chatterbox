@@ -571,6 +571,7 @@ export async function insertSuggestionsInTx(
                 visibleOwnerCondition(people.userId, userId),
             ),
         )
+        .orderBy(people.id)
         .for("key share");
     const existingIds = new Set(existing.map((row) => row.id));
     const suggestions = allowed.filter((row) => existingIds.has(row.personId));
