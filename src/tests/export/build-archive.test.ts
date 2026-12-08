@@ -51,6 +51,9 @@ vi.mock("@/lib/export/learn-seen-names", () => ({
 vi.mock("@/lib/mail/archive", () => ({
     collectArchivedMail: vi.fn().mockResolvedValue([]),
 }));
+vi.mock("@/lib/org/config", () => ({
+    getOrgUserId: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/encryption", () => ({
     decryptBuffer: (value: Buffer) => value,
 }));

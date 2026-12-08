@@ -147,6 +147,19 @@ describe("validateLearnOutput", () => {
                         personId: "p-jan",
                         evidenceMs: [18_000],
                         reason: "introduces himself as Jan",
+                        candidates: [
+                            {
+                                personId: "p-jan",
+                                reasons: ["mentioned"],
+                                score: 1,
+                            },
+                            {
+                                personId: "p-alice",
+                                reasons: ["mentioned"],
+                                score: 1,
+                                alreadyAnswered: true,
+                            },
+                        ],
                         // "Jan" alone, near the evidence: no surname.
                         onlyFirstName: true,
                     },
@@ -292,7 +305,7 @@ describe("validateLearnOutput", () => {
             expect(items).toEqual([
                 expect.objectContaining({
                     kind: "speaker",
-                    preTicked: false,
+                    preTicked: true,
                     payload: expect.objectContaining({
                         label: "speaker_1",
                         personId: "p-jan",

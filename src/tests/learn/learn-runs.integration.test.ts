@@ -32,6 +32,8 @@ import {
     upsertLearnSeenNamesInTx,
 } from "@/db/queries/learn-seen-names";
 import { removeLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
+import * as speakerHistory from "@/db/queries/learn-speaker-history";
+import { recentLearnSpeakers } from "@/db/queries/learn-speaker-history";
 import {
     apiCredentials,
     asyncJobs,
@@ -240,8 +242,14 @@ import {
 import { changeFolderRestriction } from "@/lib/folders/restricted-folders";
 import { acceptCorrection } from "@/lib/knowledge/corrections";
 import { createEntity, deleteEntity } from "@/lib/knowledge/entities";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
-import { createPerson } from "@/lib/knowledge/people";
+import * as orgPeople from "@/lib/knowledge/org-people";
+import {
+    createPerson,
+    deletePerson,
+    mergePeople,
+} from "@/lib/knowledge/people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import {
     bumpVocabularyVersionInTx,
@@ -260,7 +268,7 @@ import {
     recordingsNeedingReview,
     reviewQueue,
 } from "@/lib/learn/pending";
-import { finishReview } from "@/lib/learn/review";
+import { decideReviewItem, finishReview, loadReview } from "@/lib/learn/review";
 import { newRecordFingerprint } from "@/lib/learn/validate-new-records";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
@@ -1629,6 +1637,1331 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 personId: me.id,
                 recorder: true,
             });
+        });
+
+        it.each([
+            {
+                view: "private",
+                finish: "default",
+                decision: null,
+                outcome: "applied",
+                named: true,
+            },
+            {
+                view: "private",
+                finish: "untick",
+                decision: "rejected",
+                outcome: "rejected",
+                named: false,
+            },
+            {
+                view: "private",
+                finish: "quick",
+                decision: null,
+                outcome: "applied",
+                named: true,
+            },
+            {
+                view: "org",
+                finish: "confirm",
+                decision: "accepted",
+                outcome: "applied",
+                named: true,
+            },
+        ] as const)("backs up the recorder pre-tick and $finish decision in the $view view", async ({
+            view,
+            finish,
+            decision,
+            outcome,
+            named,
+        }) => {
+            const scopeUserId = view === "org" ? orgUserId : OWNER;
+            const recorder = await createPerson({
+                userId: scopeUserId,
+                displayName: "Jitka Dvořáková",
+                primaryEmail: "o@example.test",
+            });
+            const previousSpeaker = await createPerson({
+                userId: scopeUserId,
+                displayName: "Petr Novák",
+            });
+            const previous = "previous-recording";
+            const endTime = new Date(Date.now() - 86_400_000);
+            await insertRecordings(db(), {
+                id: previous,
+                userId: OWNER,
+                filename: encryptText("Previous meeting"),
+                duration: 5000,
+                startTime: new Date(endTime.getTime() - 5_000),
+                endTime,
+                deviceSn: "SN-1",
+                plaudFileId: "previous",
+                filesize: 11,
+                fileMd5: "0".repeat(32),
+                storageType: "local",
+                storagePath: `${OWNER}/previous.mp3`,
+                plaudVersion: "1",
+            });
+            const [pastTranscript] = await db()
+                .insert(transcriptions)
+                .values({
+                    userId: OWNER,
+                    recordingId: previous,
+                    text: encryptText("Dobrý den."),
+                    provider: "openai",
+                    model: "fixture",
+                    source: "riffado",
+                })
+                .returning();
+            if (!pastTranscript) throw new Error("Missing previous transcript");
+            await db()
+                .insert(transcriptSpeakers)
+                .values(
+                    ["speaker_0", "speaker_1"].map((label) => ({
+                        label,
+                        userId: OWNER,
+                        transcriptionId: pastTranscript.id,
+                        personId: previousSpeaker.id,
+                        status: "confirmed" as const,
+                        source: "user" as const,
+                        updatedAt: endTime,
+                    })),
+                );
+            expect(await recentLearnSpeakers(OWNER, REC, new Date())).toEqual(
+                new Map([[previousSpeaker.id, 1]]),
+            );
+            let historyPersonId = previousSpeaker.id;
+            if (view === "org") {
+                await share();
+                await provider(orgUserId);
+                const [root] = await db()
+                    .select()
+                    .from(recordingFolders)
+                    .where(eq(recordingFolders.userId, orgUserId));
+                if (!root) throw new Error("Missing Organization folder");
+                const [restricted] = await db()
+                    .insert(recordingFolders)
+                    .values({
+                        userId: orgUserId,
+                        name: "Restricted",
+                        nameHash: "restricted-history",
+                        parentId: root.id,
+                        restrictedAt: new Date(),
+                    })
+                    .returning();
+                if (!restricted) throw new Error("Missing restricted folder");
+                for (const kind of [
+                    "published",
+                    "withheld",
+                    "restricted",
+                ] as const) {
+                    const itemId = `history-${kind}`;
+                    const person = await createPerson({
+                        userId: orgUserId,
+                        displayName: `Alex ${kind}`,
+                    });
+                    await insertRecordings(db(), {
+                        id: itemId,
+                        userId: OWNER,
+                        filename: encryptText("Previous meeting"),
+                        duration: 5000,
+                        startTime: new Date(endTime.getTime() - 5000),
+                        endTime,
+                        deviceSn: "SN-1",
+                        plaudFileId: itemId,
+                        filesize: 11,
+                        fileMd5: "0".repeat(32),
+                        storageType: "local",
+                        storagePath: `${OWNER}/${itemId}.mp3`,
+                        plaudVersion: "1",
+                    });
+                    const [prior] = await db()
+                        .insert(transcriptions)
+                        .values({
+                            userId: OWNER,
+                            recordingId: itemId,
+                            text: encryptText("Dobrý den."),
+                            provider: "openai",
+                            model: "fixture",
+                            source: "riffado",
+                        })
+                        .returning();
+                    if (!prior) throw new Error("Missing previous transcript");
+                    await db().insert(transcriptSpeakers).values({
+                        label: "speaker_0",
+                        userId: OWNER,
+                        transcriptionId: prior.id,
+                        personId: person.id,
+                        status: "confirmed",
+                        source: "user",
+                        updatedAt: endTime,
+                    });
+                    await db()
+                        .insert(recordingFolderAssignments)
+                        .values({
+                            userId: orgUserId,
+                            itemId,
+                            folderId:
+                                kind === "restricted" ? restricted.id : root.id,
+                            withheld: kind === "withheld",
+                        });
+                    if (kind === "published") historyPersonId = person.id;
+                }
+            }
+            await db()
+                .update(transcriptions)
+                .set({
+                    detectedLanguage: "cs",
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: "speaker_1",
+                            startMs: 5000,
+                            endMs: 9000,
+                            text: "Tak začneme.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+
+            const runId = await run(view, "queued");
+            reply({ mentions: [] });
+            reply({
+                speakers: [
+                    {
+                        label: "speaker_1",
+                        personId: recorder.id,
+                        evidence: ["00:05"],
+                        reason: "Opens the meeting.",
+                    },
+                ],
+                corrections: [],
+                facts: [],
+            });
+            await expect(runJob(runId)).resolves.toMatchObject({
+                status: "ready",
+            });
+            const [item] = await db()
+                .select()
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, runId));
+            expect(item).toMatchObject({
+                kind: "speaker",
+                preTicked: true,
+                decision: null,
+            });
+            expect(decryptJsonField(item?.payload)).toMatchObject({
+                recorder: true,
+                candidates: [
+                    { personId: recorder.id, reasons: ["recorder"], score: 8 },
+                    {
+                        personId: historyPersonId,
+                        reasons: ["history"],
+                        score: 2,
+                    },
+                ],
+            });
+            if (!item) throw new Error("Missing recorder item");
+
+            const actor = scopeUserId;
+            const query = view === "org" ? "?view=org" : "";
+            const otherSpeaker =
+                finish === "quick"
+                    ? (
+                          await db()
+                              .insert(learnReviewItems)
+                              .values({
+                                  runId,
+                                  userId: scopeUserId,
+                                  kind: "speaker",
+                                  fingerprintHmac: "other-speaker",
+                                  preTicked: true,
+                                  payload: encryptJsonField({
+                                      label: "speaker_2",
+                                      personId: previousSpeaker.id,
+                                      reason: "",
+                                      evidenceMs: [],
+                                  }),
+                              })
+                              .returning()
+                      )[0]
+                    : undefined;
+            let version = item.version;
+            if (decision) {
+                const patched = await patchItemRoute(
+                    new Request(
+                        `http://localhost/api/recordings/${REC}/review/items/${item.id}${query}`,
+                        {
+                            method: "PATCH",
+                            headers: {
+                                "content-type": "application/json",
+                                "x-test-user": actor,
+                            },
+                            body: JSON.stringify({
+                                decision,
+                                version,
+                                choice: null,
+                            }),
+                        },
+                    ),
+                    { params: Promise.resolve({ id: REC, itemId: item.id }) },
+                );
+                expect(patched.status, await patched.clone().text()).toBe(200);
+                version++;
+            }
+            if (view === "org")
+                await finishReview(
+                    await requireRecordingView(actor, REC, view),
+                    actor,
+                    { versions: { [item.id]: version } },
+                );
+            else
+                await finishReview(
+                    await requireRecordingView(actor, REC, view),
+                    actor,
+                    {
+                        versions: {
+                            [item.id]: version,
+                            ...(otherSpeaker
+                                ? { [otherSpeaker.id]: otherSpeaker.version }
+                                : {}),
+                        },
+                        quick: finish === "quick",
+                    },
+                );
+            const [speaker] = await db()
+                .select()
+                .from(transcriptSpeakers)
+                .where(
+                    and(
+                        eq(transcriptSpeakers.transcriptionId, transcriptId),
+                        eq(transcriptSpeakers.label, "speaker_1"),
+                    ),
+                );
+            expect(speaker?.personId ?? null).toBe(named ? recorder.id : null);
+            if (otherSpeaker) {
+                const [saved] = await db()
+                    .select({ outcome: learnReviewItems.outcome })
+                    .from(learnReviewItems)
+                    .where(eq(learnReviewItems.id, otherSpeaker.id));
+                expect(saved?.outcome).toBe("not_now");
+            }
+
+            const storage = new ArchiveStorage();
+            await buildAndUploadExportArchive({
+                scope:
+                    view === "org"
+                        ? { kind: "organization", orgUserId }
+                        : { kind: "personal", userId: OWNER },
+                sourceStorage: storage,
+                destinationStorage: storage,
+                storageKey: "exports/speaker.zip",
+            });
+            const directory = await unzipper.Open.buffer(storage.uploaded);
+            const file = directory.files.find(
+                (entry) => entry.path === "knowledge/learn.json",
+            );
+            const archived = JSON.parse(
+                (await file?.buffer())?.toString("utf-8") ?? "{}",
+            );
+            expect(archived.items).toContainEqual(
+                expect.objectContaining({
+                    runId,
+                    kind: "speaker",
+                    preTicked: true,
+                    decision,
+                    outcome,
+                    payload: expect.objectContaining({
+                        recorder: true,
+                        personId: recorder.id,
+                    }),
+                }),
+            );
+        });
+
+        it.each([
+            { merged: false, quick: false },
+            { merged: true, quick: false },
+            { merged: false, quick: true },
+            { merged: true, quick: true },
+        ])("skips a pre-ticked recorder when validation races with an answer (merged: $merged, quick: $quick)", async ({
+            merged,
+            quick,
+        }) => {
+            const recorder = await createPerson({
+                userId: OWNER,
+                displayName: "Jitka Dvořáková",
+                primaryEmail: "o@example.test",
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: "speaker_1",
+                            startMs: 5000,
+                            endMs: 9000,
+                            text: "Tak začneme.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const runId = await run("private", "queued");
+            let reads = 0;
+            const afterFrame = async () => {
+                if (++reads < 3) {
+                    await db().transaction((tx) => bumpScopeInTx(tx, [OWNER]));
+                    afterSightings.current = afterFrame;
+                } else {
+                    await db()
+                        .update(transcriptSpeakers)
+                        .set({ markedUnknown: false, personId: recorder.id })
+                        .where(
+                            eq(
+                                transcriptSpeakers.transcriptionId,
+                                transcriptId,
+                            ),
+                        );
+                }
+            };
+            reply({ mentions: [] });
+            reply({
+                speakers: [
+                    {
+                        label: "speaker_1",
+                        personId: recorder.id,
+                        evidence: ["00:05"],
+                        reason: "Opens the meeting.",
+                    },
+                ],
+                corrections: [],
+                facts: [],
+            });
+            afterSightings.current = afterFrame;
+            try {
+                await expect(runJob(runId)).resolves.toMatchObject({
+                    status: "ready",
+                });
+            } finally {
+                afterSightings.current = null;
+            }
+            let answeredPersonId = recorder.id;
+            if (merged) {
+                const remaining = await createPerson({
+                    userId: OWNER,
+                    displayName: "Jitka Malíková",
+                });
+                await mergePeople(OWNER, remaining.id, recorder.id);
+                answeredPersonId = remaining.id;
+            }
+            const [item] = await db()
+                .select()
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, runId));
+            expect(reads).toBe(3);
+            expect(item?.preTicked).toBe(true);
+            if (!item) throw new Error("Missing recorder item");
+            const result = await finishReview(
+                await requireRecordingView(OWNER, REC, "private"),
+                OWNER,
+                { versions: { [item.id]: item.version }, quick },
+            );
+            expect(result).toMatchObject({
+                applied: 0,
+                skipped: [{ itemId: item.id, code: "answered_since" }],
+            });
+            const speakers = await db()
+                .select()
+                .from(transcriptSpeakers)
+                .where(eq(transcriptSpeakers.transcriptionId, transcriptId));
+            expect(
+                speakers.map(({ label, personId }) => ({ label, personId })),
+            ).toEqual([{ label: "speaker_0", personId: answeredPersonId }]);
+        });
+
+        it.each([
+            true,
+            false,
+        ])("finishes a stored padded label canonically (already answered: %s)", async (answered) => {
+            const person = await createPerson({
+                userId: OWNER,
+                displayName: "Petr Novák",
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: " A ",
+                            startMs: 5000,
+                            endMs: 9000,
+                            text: "Tak začneme.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            if (answered)
+                await db().insert(transcriptSpeakers).values({
+                    userId: OWNER,
+                    transcriptionId: transcriptId,
+                    label: "A",
+                    source: "user",
+                    status: "confirmed",
+                    markedUnknown: true,
+                });
+            const runId = await run("private", "ready");
+            const [item] = await db()
+                .insert(learnReviewItems)
+                .values({
+                    runId,
+                    userId: OWNER,
+                    kind: "speaker",
+                    fingerprintHmac: "speaker",
+                    payload: encryptJsonField({
+                        label: " A ",
+                        personId: person.id,
+                        evidenceMs: [],
+                        reason: "",
+                    }),
+                    decision: "accepted",
+                })
+                .returning();
+            if (!item) throw new Error("Missing review item");
+            const result = await finishReview(
+                await requireRecordingView(OWNER, REC, "private"),
+                OWNER,
+                { versions: { [item.id]: item.version } },
+            );
+            expect(result.applied).toBe(answered ? 0 : 1);
+            const speakers = await db()
+                .select()
+                .from(transcriptSpeakers)
+                .where(eq(transcriptSpeakers.transcriptionId, transcriptId));
+            expect(
+                speakers
+                    .filter(({ label }) => label.trim() === "A")
+                    .map(({ label, personId }) => ({ label, personId })),
+            ).toEqual([{ label: "A", personId: answered ? null : person.id }]);
+        });
+
+        it.each([
+            "private",
+            "org",
+        ] as const)("filters stale and out-of-scope shortlist candidates from the %s review and archive", async (view) => {
+            if (view === "org") await share();
+            const scopeUserId = view === "org" ? orgUserId : OWNER;
+            const removed = await createPerson({
+                userId: scopeUserId,
+                displayName: "Petr Novák",
+            });
+            const merged = await createPerson({
+                userId: scopeUserId,
+                displayName: "Marek Dvořák",
+            });
+            const otherScope = await createPerson({
+                userId: view === "org" ? OWNER : BOB,
+                displayName: "Anna Veselá",
+            });
+            const current = await createPerson({
+                userId: orgUserId,
+                displayName: "Jana Horáková",
+            });
+            const runId = await run(view, "ready");
+            const candidate = (personId: string) => ({
+                personId,
+                reasons: ["history"],
+                score: 2,
+            });
+            await db()
+                .insert(learnReviewItems)
+                .values({
+                    runId,
+                    userId: scopeUserId,
+                    kind: "speaker",
+                    fingerprintHmac: "speaker",
+                    payload: encryptJsonField({
+                        label: "speaker_0",
+                        personId: null,
+                        evidenceMs: [],
+                        reason: "",
+                        candidates: [removed, merged, otherScope, current].map(
+                            ({ id }) => candidate(id),
+                        ),
+                    }),
+                });
+            await deletePerson(scopeUserId, removed.id);
+            await mergePeople(scopeUserId, current.id, merged.id);
+            const access = await requireRecordingView(scopeUserId, REC, view);
+            expect((await loadReview(access)).items[0]?.payload).toMatchObject({
+                candidates: [candidate(current.id)],
+            });
+            const storage = new ArchiveStorage();
+            await buildAndUploadExportArchive({
+                scope:
+                    view === "org"
+                        ? { kind: "organization", orgUserId }
+                        : { kind: "personal", userId: OWNER },
+                sourceStorage: storage,
+                destinationStorage: storage,
+                storageKey: "exports/speaker.zip",
+            });
+            const directory = await unzipper.Open.buffer(storage.uploaded);
+            const file = directory.files.find(
+                (entry) => entry.path === "knowledge/learn.json",
+            );
+            expect(
+                JSON.parse((await file?.buffer())?.toString("utf-8") ?? "{}"),
+            ).toMatchObject({
+                items: [
+                    { runId, payload: { candidates: [candidate(current.id)] } },
+                ],
+            });
+        });
+
+        async function runWithChangeOnFinalStorePass(
+            runId: string,
+            scopeUserId: string,
+            change: () => Promise<unknown>,
+        ) {
+            let passes = 0;
+            const lock = orgPeople.lockOrgPeopleShared;
+            const storeLock = vi
+                .spyOn(orgPeople, "lockOrgPeopleShared")
+                .mockImplementation(async (tx) => {
+                    if (++passes < 3)
+                        await db().transaction((other) =>
+                            bumpScopeInTx(other, [scopeUserId]),
+                        );
+                    else if (passes === 3) await change();
+                    await lock(tx);
+                });
+            try {
+                const result = await runJob(runId);
+                expect(passes).toBe(3);
+                expect(await statusAndStats(runId)).toMatchObject({
+                    stats: { fence_retries: 2 },
+                });
+                return result;
+            } finally {
+                storeLock.mockRestore();
+            }
+        }
+
+        it.each([
+            "quick",
+            "explicit",
+        ])("keeps a recorder deleted on the final store pass unticked (%s Finish)", async (finish) => {
+            await share();
+            await provider(orgUserId);
+            const recorder = await createPerson({
+                userId: orgUserId,
+                displayName: "Jitka Dvořáková",
+                primaryEmail: "o@example.test",
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    detectedLanguage: "cs",
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: "speaker_1",
+                            startMs: 5_000,
+                            endMs: 9_000,
+                            text: "Tak začneme.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const runId = await run("org", "queued");
+            const reason = "Opens the meeting.";
+            reply({ mentions: [] });
+            reply({
+                speakers: [
+                    {
+                        label: "speaker_1",
+                        personId: recorder.id,
+                        evidence: ["00:05"],
+                        reason,
+                    },
+                ],
+                corrections: [],
+                facts: [],
+            });
+
+            const result = await runWithChangeOnFinalStorePass(
+                runId,
+                orgUserId,
+                () => deletePerson(orgUserId, recorder.id),
+            );
+            expect(result).toMatchObject({ status: "ready", items: 1 });
+            const stats = (await statusAndStats(runId))?.stats;
+            expect(stats?.dropped_outOfScope).toBeUndefined();
+
+            const access = await requireRecordingView(orgUserId, REC, "org");
+            const { items, names } = await loadReview(access);
+            expect(items).toHaveLength(1);
+            const [item] = items;
+            if (!item) throw new Error("Missing recorder review item");
+            expect(item).toMatchObject({
+                kind: "speaker",
+                preTicked: false,
+                payload: {
+                    label: "speaker_1",
+                    personId: recorder.id,
+                    evidenceMs: [5_000],
+                    reason,
+                    recorder: true,
+                },
+            });
+            expect(item.payload).not.toHaveProperty("unmentioned");
+            expect(item.payload).not.toHaveProperty("candidates");
+            expect(names[recorder.id]).toBeUndefined();
+
+            const quick = finish === "quick";
+            const { version } = quick
+                ? item
+                : await decideReviewItem(access, item.id, {
+                      decision: "accepted",
+                      version: item.version,
+                  });
+            const done = await finishReview(access, orgUserId, {
+                quick,
+                versions: { [item.id]: version },
+            });
+            const outcome = quick ? "not_now" : "no_longer_fits";
+            expect(done).toMatchObject({
+                status: "finished",
+                applied: 0,
+                skipped: [{ itemId: item.id, code: outcome }],
+            });
+            const [saved] = await db()
+                .select({ outcome: learnReviewItems.outcome })
+                .from(learnReviewItems)
+                .where(
+                    and(
+                        eq(learnReviewItems.id, item.id),
+                        eq(learnReviewItems.userId, orgUserId),
+                    ),
+                );
+            expect(saved?.outcome).toBe(outcome);
+            const confirmed = await db()
+                .select()
+                .from(transcriptSpeakers)
+                .where(
+                    and(
+                        eq(transcriptSpeakers.transcriptionId, transcriptId),
+                        eq(transcriptSpeakers.userId, OWNER),
+                        eq(transcriptSpeakers.label, "speaker_1"),
+                        eq(transcriptSpeakers.status, "confirmed"),
+                    ),
+                );
+            expect(confirmed).toEqual([]);
+        });
+
+        it("keeps a legacy recorder answer in the first validation pass", async () => {
+            await share();
+            await provider(orgUserId);
+            const recorder = await createPerson({
+                userId: orgUserId,
+                displayName: "Robin Vale",
+                primaryEmail: "o@example.test",
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    detectedLanguage: "en",
+                    turns: encryptJsonField([
+                        { ...TURNS[0], speaker: " A ", text: "Welcome." },
+                        {
+                            speaker: "B",
+                            startMs: 5_000,
+                            endMs: 8_000,
+                            text: "Let's begin.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const answer = {
+                userId: OWNER,
+                transcriptionId: transcriptId,
+                source: "user",
+                status: "confirmed",
+                confirmedByUserId: OWNER,
+            } as const;
+            await db()
+                .insert(transcriptSpeakers)
+                .values([
+                    { ...answer, label: " A ", personId: recorder.id },
+                    { ...answer, label: "A", markedUnknown: true },
+                ]);
+            const runId = await run("org", "queued");
+            reply({ mentions: [] });
+            reply({
+                speakers: [
+                    {
+                        label: "B",
+                        personId: recorder.id,
+                        evidence: ["00:05"],
+                        reason: "Opens the meeting.",
+                    },
+                ],
+                facts: [],
+                corrections: [],
+            });
+
+            await expect(runJob(runId)).resolves.toMatchObject({
+                status: "finished",
+                items: 0,
+            });
+            const { items } = await loadReview(
+                await requireRecordingView(orgUserId, REC, "org"),
+            );
+            expect(items).toEqual([]);
+            const stats = (await statusAndStats(runId))?.stats;
+            expect(stats).toMatchObject({ dropped_conflicting: 1 });
+            expect(stats?.fence_retries).toBeUndefined();
+        });
+
+        it("applies an accepted replacement after a final-pass person merge preserves the current fact ID", async () => {
+            const makePerson = (displayName: string) =>
+                createPerson({ userId: OWNER, displayName });
+            const employee = await makePerson("Leslie Stone");
+            const manager = await makePerson("Jules Fox");
+            const mergedManager = await makePerson("Jules Park");
+            const proposedManager = await makePerson("Riley Vale");
+            const subject = { personId: employee.id };
+            const relationKey = "reports_to";
+            const factId = await confirmManualFact(OWNER, {
+                subject,
+                relationKey,
+                object: { personId: manager.id },
+                expectedCurrentFactId: null,
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    detectedLanguage: "en",
+                    turns: encryptJsonField([
+                        {
+                            ...TURNS[0],
+                            text: "Leslie Stone now reports to Riley Vale.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const runId = await run("private", "queued");
+            reply({ mentions: [] });
+            reply({
+                speakers: [],
+                corrections: [],
+                facts: [
+                    {
+                        subject,
+                        relationKey,
+                        object: { personId: proposedManager.id },
+                        start: "00:00",
+                        end: "00:05",
+                        speakerLabel: null,
+                        sensitivity: "none",
+                    },
+                ],
+            });
+
+            await expect(
+                runWithChangeOnFinalStorePass(runId, OWNER, () =>
+                    mergePeople(OWNER, mergedManager.id, manager.id),
+                ),
+            ).resolves.toMatchObject({ status: "ready", items: 1 });
+            const currentFact = async () =>
+                (
+                    await db()
+                        .select()
+                        .from(knowledgeFacts)
+                        .where(
+                            and(
+                                eq(knowledgeFacts.userId, OWNER),
+                                eq(knowledgeFacts.subjectPersonId, employee.id),
+                            ),
+                        )
+                ).find((fact) => fact.replacedByFactId === null);
+            expect(await currentFact()).toMatchObject({
+                id: factId,
+                objectPersonId: mergedManager.id,
+            });
+
+            const access = await requireRecordingView(OWNER, REC, "private");
+            const { items } = await loadReview(access);
+            expect(items).toHaveLength(1);
+            const [item] = items;
+            if (!item) throw new Error("Missing fact review item");
+            expect(item.kind).toBe("fact");
+            const { version } = await decideReviewItem(access, item.id, {
+                decision: "accepted",
+                version: item.version,
+            });
+            await expect(
+                finishReview(access, OWNER, {
+                    versions: { [item.id]: version },
+                }),
+            ).resolves.toMatchObject({
+                status: "finished",
+                applied: 1,
+                skipped: [],
+            });
+            expect(item.payload).toHaveProperty("replaces.factId", factId);
+            expect(await currentFact()).toMatchObject({
+                objectPersonId: proposedManager.id,
+            });
+        });
+
+        it.each([
+            { view: "org", change: "delete" },
+            { view: "org", change: "merge" },
+            { view: "private", change: "delete" },
+            { view: "private", change: "merge" },
+        ] as const)("excludes a $change on the final $view store pass before scoring", async ({
+            view,
+            change,
+        }) => {
+            const scopeUserId = view === "org" ? orgUserId : OWNER;
+            if (view === "org") {
+                await share();
+                await provider(orgUserId);
+            }
+            const recorder = await createPerson({
+                userId: scopeUserId,
+                displayName: "Jitka Dvořáková",
+                primaryEmail: "o@example.test",
+            });
+            const stale = await createPerson({
+                userId: scopeUserId,
+                displayName: "Marek Novák",
+            });
+            const current = await createPerson({
+                userId: scopeUserId,
+                displayName: "Petr Veselý",
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    detectedLanguage: "cs",
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: "speaker_1",
+                            startMs: 5_000,
+                            endMs: 9_000,
+                            text: "Marek Novák to říkal.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const runId = await run(view, "queued");
+            reply({ mentions: [] });
+            reply({
+                speakers: [
+                    {
+                        label: "speaker_1",
+                        personId: recorder.id,
+                        evidence: ["00:05"],
+                        reason: "Opens the meeting.",
+                    },
+                ],
+                corrections: [],
+                facts: [],
+            });
+            let passes = 0;
+            const changePeople = async () => {
+                if (++passes < 3) {
+                    await db().transaction((tx) =>
+                        bumpScopeInTx(tx, [scopeUserId]),
+                    );
+                    afterSightings.current = changePeople;
+                } else if (change === "delete") {
+                    await deletePerson(scopeUserId, stale.id);
+                } else {
+                    await mergePeople(scopeUserId, current.id, stale.id);
+                }
+            };
+            const history = vi
+                .spyOn(speakerHistory, "recentLearnSpeakers")
+                .mockResolvedValue(
+                    new Map([
+                        [stale.id, 9],
+                        [current.id, 1],
+                    ]),
+                );
+            afterSightings.current = changePeople;
+            try {
+                await expect(runJob(runId)).resolves.toMatchObject({
+                    status: "ready",
+                });
+            } finally {
+                history.mockRestore();
+                afterSightings.current = null;
+            }
+            expect(passes).toBe(3);
+            const [item] = await db()
+                .select()
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, runId));
+            expect(decryptJsonField(item?.payload)).toMatchObject({
+                candidates: [
+                    { personId: recorder.id, reasons: ["recorder"], score: 8 },
+                    { personId: current.id, reasons: ["history"], score: 2 },
+                ],
+            });
+        });
+
+        it.each([
+            { change: "publish", attempts: 2, initialWithheld: true },
+            { change: "withdraw", attempts: 3, initialWithheld: false },
+        ] as const)("uses Organization history after a $change during validation ($attempts attempts)", async ({
+            change,
+            attempts,
+            initialWithheld,
+        }) => {
+            await share();
+            await provider(orgUserId);
+            const recorder = await createPerson({
+                userId: orgUserId,
+                displayName: "Jitka Dvořáková",
+                primaryEmail: "o@example.test",
+            });
+            const previousSpeaker = await createPerson({
+                userId: orgUserId,
+                displayName: "Petr Novák",
+            });
+            const previous = "history-source";
+            const endTime = new Date(Date.now() - 86_400_000);
+            await insertRecordings(db(), {
+                id: previous,
+                userId: OWNER,
+                filename: encryptText("Previous meeting"),
+                duration: 5000,
+                startTime: new Date(endTime.getTime() - 5000),
+                endTime,
+                deviceSn: "SN-1",
+                plaudFileId: "history",
+                filesize: 11,
+                fileMd5: "0".repeat(32),
+                storageType: "local",
+                storagePath: `${OWNER}/history.mp3`,
+                plaudVersion: "1",
+            });
+            const [pastTranscript] = await db()
+                .insert(transcriptions)
+                .values({
+                    userId: OWNER,
+                    recordingId: previous,
+                    text: encryptText("Dobrý den."),
+                    provider: "openai",
+                    model: "fixture",
+                    source: "riffado",
+                })
+                .returning();
+            if (!pastTranscript) throw new Error("Missing history transcript");
+            await db().insert(transcriptSpeakers).values({
+                label: "speaker_0",
+                userId: OWNER,
+                transcriptionId: pastTranscript.id,
+                personId: previousSpeaker.id,
+                status: "confirmed",
+                source: "user",
+                updatedAt: endTime,
+            });
+            const [folder] = await db()
+                .select()
+                .from(recordingFolders)
+                .where(eq(recordingFolders.userId, orgUserId));
+            if (!folder) throw new Error("Missing Organization folder");
+            await db().insert(recordingFolderAssignments).values({
+                userId: orgUserId,
+                itemId: previous,
+                folderId: folder.id,
+                withheld: initialWithheld,
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: "speaker_1",
+                            startMs: 5000,
+                            endMs: 9000,
+                            text: "Tak začneme.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+
+            const runId = await run("org", "queued");
+            reply({ mentions: [] });
+            reply({
+                speakers: [
+                    {
+                        label: "speaker_1",
+                        personId: recorder.id,
+                        evidence: ["00:05"],
+                        reason: "Opens the meeting.",
+                    },
+                ],
+                corrections: [],
+                facts: [],
+            });
+            let validations = 0;
+            const updatePublication = async () => {
+                validations++;
+                if (change === "publish" && validations > 1) return;
+                await db().transaction(async (tx) => {
+                    const assignment = and(
+                        eq(recordingFolderAssignments.itemId, previous),
+                        eq(recordingFolderAssignments.userId, orgUserId),
+                    );
+                    if (change === "publish") {
+                        await tx
+                            .update(recordingFolderAssignments)
+                            .set({ withheld: false })
+                            .where(assignment);
+                    } else if (validations === attempts) {
+                        await tx
+                            .delete(recordingFolderAssignments)
+                            .where(assignment);
+                    }
+                    await bumpScopeInTx(tx, [orgUserId]);
+                });
+                if (validations < attempts)
+                    afterSightings.current = updatePublication;
+            };
+            afterSightings.current = updatePublication;
+            try {
+                await expect(runJob(runId)).resolves.toMatchObject({
+                    status: "ready",
+                });
+            } finally {
+                afterSightings.current = null;
+            }
+            expect(validations).toBe(attempts);
+            const [item] = await db()
+                .select()
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, runId));
+            expect(decryptJsonField(item?.payload)).toMatchObject({
+                candidates:
+                    change === "publish"
+                        ? [
+                              {
+                                  personId: recorder.id,
+                                  reasons: ["recorder"],
+                                  score: 8,
+                              },
+                              {
+                                  personId: previousSpeaker.id,
+                                  reasons: ["history"],
+                                  score: 2,
+                              },
+                          ]
+                        : [
+                              {
+                                  personId: recorder.id,
+                                  reasons: ["recorder"],
+                                  score: 4,
+                              },
+                          ],
+            });
+        });
+
+        it.each([
+            { recorderFirst: true, explicitRecorder: false, quick: false },
+            { recorderFirst: false, explicitRecorder: false, quick: false },
+            { recorderFirst: true, explicitRecorder: true, quick: false },
+            { recorderFirst: false, explicitRecorder: true, quick: false },
+            { recorderFirst: true, explicitRecorder: false, quick: true },
+            { recorderFirst: false, explicitRecorder: false, quick: true },
+        ])("finishes explicit speakers before defaults (recorder first: $recorderFirst, recorder accepted: $explicitRecorder, quick: $quick)", async ({
+            recorderFirst,
+            explicitRecorder,
+            quick,
+        }) => {
+            const person = await createPerson({
+                userId: OWNER,
+                displayName: "Jitka Dvořáková",
+                primaryEmail: "o@example.test",
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: "speaker_1",
+                            startMs: 5000,
+                            endMs: 9000,
+                            text: "Tak začneme.",
+                        },
+                        {
+                            speaker: "speaker_2",
+                            startMs: 9000,
+                            endMs: 10000,
+                            text: "Dobré ráno.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const runId = await run("private", "ready");
+            const recorderRow = {
+                runId,
+                userId: OWNER,
+                kind: "speaker" as const,
+                fingerprintHmac: "recorder",
+                preTicked: true,
+                decision: explicitRecorder ? ("accepted" as const) : null,
+                payload: encryptJsonField({
+                    label: "speaker_1",
+                    personId: person.id,
+                    recorder: true,
+                    evidenceMs: [],
+                    reason: "",
+                }),
+            };
+            const chosenRow = {
+                runId,
+                userId: OWNER,
+                kind: "speaker" as const,
+                fingerprintHmac: "chosen",
+                decision: "accepted" as const,
+                choice: encryptJsonField({ personId: person.id }),
+                payload: encryptJsonField({
+                    label: "speaker_2",
+                    personId: null,
+                    evidenceMs: [],
+                    reason: "",
+                }),
+            };
+            const rows = await db()
+                .insert(learnReviewItems)
+                .values(
+                    recorderFirst
+                        ? [recorderRow, chosenRow]
+                        : [chosenRow, recorderRow],
+                )
+                .returning();
+            const access = await requireRecordingView(OWNER, REC, "private");
+            const result = await finishReview(access, OWNER, {
+                quick,
+                versions: Object.fromEntries(
+                    rows.map(({ id, version }) => [id, version]),
+                ),
+            });
+            expect(result.applied).toBe(explicitRecorder ? 2 : 1);
+            expect(result.skipped.map(({ code }) => code)).toEqual(
+                explicitRecorder ? [] : ["answered_since"],
+            );
+            const speakers = await db()
+                .select()
+                .from(transcriptSpeakers)
+                .where(
+                    and(
+                        eq(transcriptSpeakers.transcriptionId, transcriptId),
+                        eq(transcriptSpeakers.personId, person.id),
+                        eq(transcriptSpeakers.status, "confirmed"),
+                    ),
+                );
+            expect(speakers.map(({ label }) => label).sort()).toEqual(
+                explicitRecorder ? ["speaker_1", "speaker_2"] : ["speaker_2"],
+            );
+        });
+
+        it.each([
+            false,
+            true,
+        ])("keeps a legacy recorder answer when another spelling is unknown (quick: %s)", async (quick) => {
+            const recorder = await createPerson({
+                userId: OWNER,
+                displayName: "Robin Vale",
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    turns: encryptJsonField([
+                        { ...TURNS[0], speaker: " A " },
+                        {
+                            speaker: "B",
+                            startMs: 5_000,
+                            endMs: 9_000,
+                            text: "Tak začneme.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const confirmed = {
+                userId: OWNER,
+                transcriptionId: transcriptId,
+                source: "user",
+                status: "confirmed",
+                confirmedByUserId: OWNER,
+            } as const;
+            await db()
+                .insert(transcriptSpeakers)
+                .values([
+                    {
+                        ...confirmed,
+                        label: " A ",
+                        personId: recorder.id,
+                        updatedAt: new Date("2026-01-02T00:00:00Z"),
+                    },
+                    {
+                        ...confirmed,
+                        label: "A",
+                        markedUnknown: true,
+                        updatedAt: new Date("2026-01-01T00:00:00Z"),
+                    },
+                ]);
+            const runId = await run("private", "ready");
+            const [item] = await db()
+                .insert(learnReviewItems)
+                .values({
+                    runId,
+                    userId: OWNER,
+                    kind: "speaker",
+                    preTicked: true,
+                    fingerprintHmac: "recorder",
+                    payload: encryptJsonField({
+                        label: "B",
+                        personId: recorder.id,
+                        recorder: true,
+                        evidenceMs: [5_000],
+                        reason: "",
+                    }),
+                })
+                .returning();
+            if (!item) throw new Error("Missing recorder review item");
+            const access = await requireRecordingView(OWNER, REC, "private");
+            const result = await finishReview(access, OWNER, {
+                quick,
+                versions: { [item.id]: item.version },
+            });
+            expect(result).toMatchObject({
+                status: "finished",
+                applied: 0,
+                skipped: [{ itemId: item.id, code: "answered_since" }],
+            });
+            const saved = await db()
+                .select({ label: transcriptSpeakers.label })
+                .from(transcriptSpeakers)
+                .where(
+                    and(
+                        eq(transcriptSpeakers.userId, OWNER),
+                        eq(transcriptSpeakers.transcriptionId, transcriptId),
+                        eq(transcriptSpeakers.personId, recorder.id),
+                        eq(transcriptSpeakers.status, "confirmed"),
+                    ),
+                );
+            expect(saved).toEqual([{ label: " A " }]);
         });
 
         it("proposes a new thing it heard, and not one rejected on another recording", async () => {

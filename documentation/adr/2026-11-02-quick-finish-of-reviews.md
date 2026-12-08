@@ -1,14 +1,14 @@
 ---
 title: Untouched reviews can be skipped without rejection, with task state scoped to the item and view
 date: 2026-11-02
-updated: 2026-12-07 19:49
+updated: 2026-12-08 08:28
 status: superseded
 kind: feature
 issues: []
 prs: []
 areas: [src/lib/tasks, src/lib/learn/review.ts, src/lib/learn/learn-job-handler.ts, src/db/schema.ts, src/components/learn, src/components/tasks, src/components/pipeline/workflow-widget.tsx, src/hooks/use-deferred-review-commit.ts]
 supersedes: [2026-10-22-owner-reviews-tasks-sharing-ungated, 2026-10-20-learn-review-one-column, 2026-09-30-learn, 2026-10-02-almanac-guided-transcript-correction]
-superseded-by: [2026-11-18-owner-review-before-share, 2026-12-07-quick-finish-correction]
+superseded-by: [2026-11-18-owner-review-before-share, 2026-12-07-quick-finish-correction, 2026-12-07-learn-speaker-candidates]
 relates: []
 ---
 
@@ -26,6 +26,10 @@ Only an owner can skip the subsequent task review as part of Learn quick finish.
 Quick finish now queues the enabled correction pass, and the automatic summary waits for it
 unless the review hold for that transcript input timed out. The remaining review, undo, and task
 rules still apply as amended above.
+
+**Superseded in part** by [Learn speaker candidates](2026-12-07-learn-speaker-candidates.md).
+Quick finish also confirms an untouched, preselected recorder when the one-recorder check allows
+it. The remaining quick-finish rules still apply as amended above.
 
 ## Why
 

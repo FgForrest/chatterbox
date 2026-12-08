@@ -7,8 +7,16 @@ export interface RosterAttendeeInput {
     name: string;
     source: "calendar" | "meet";
     invited?: boolean;
+    accepted?: true;
+    allowNameOnlyCandidate?: boolean;
     emails?: readonly string[];
 }
+
+/** Email resolution for one roster lookup within a fixed knowledge scope. */
+export type RosterEmailLookups = Map<
+    string,
+    { personId: string | null; ambiguous: boolean }
+>;
 
 /** Links attendees through the existing hash lookup, returning only names and provenance. */
 export async function matchRosterPeople(input: {
@@ -16,14 +24,18 @@ export async function matchRosterPeople(input: {
     scopeUserId: string;
     people: ReadonlyMap<string, { name: string; aliases?: readonly string[] }>;
     attendees: readonly RosterAttendeeInput[];
+    emailLookups?: RosterEmailLookups;
 }): Promise<{
     attendees: MeetingAttendee[];
+    likelyPersonIds?: string[];
     dropped: Partial<Record<"ambiguousName" | "conflicting", number>>;
 }> {
     const attendees: MeetingAttendee[] = [];
+    const likelyPersonIds = new Set<string>();
     const dropped: Partial<Record<"ambiguousName" | "conflicting", number>> =
         {};
     const personIds = [...input.people.keys()];
+    const emailLookups: RosterEmailLookups = input.emailLookups ?? new Map();
     for (const attendee of input.attendees) {
         const safe: MeetingAttendee = {
             name: attendee.name,
@@ -32,15 +44,32 @@ export async function matchRosterPeople(input: {
         };
         const matches = new Set<string>();
         let ambiguous = false;
-        for (const email of new Set(attendee.emails ?? [])) {
-            const person = await findPersonByEmail(input.ownerUserId, email, {
-                scopeUserId: input.scopeUserId,
-                personIds,
-                onAmbiguous: () => {
-                    ambiguous = true;
-                },
-            });
-            if (person && input.people.has(person.id)) matches.add(person.id);
+        for (const email of attendee.emails ?? []) {
+            const emailKey = email.trim().toLowerCase();
+            if (!emailKey) continue;
+            let lookup = emailLookups.get(emailKey);
+            if (!lookup) {
+                let emailAmbiguous = false;
+                const person = await findPersonByEmail(
+                    input.ownerUserId,
+                    email,
+                    {
+                        scopeUserId: input.scopeUserId,
+                        personIds,
+                        onAmbiguous: () => {
+                            emailAmbiguous = true;
+                        },
+                    },
+                );
+                lookup = {
+                    personId: person?.id ?? null,
+                    ambiguous: emailAmbiguous,
+                };
+                emailLookups.set(emailKey, lookup);
+            }
+            ambiguous ||= lookup.ambiguous;
+            if (lookup.personId && input.people.has(lookup.personId))
+                matches.add(lookup.personId);
         }
         const nameMatches = [...input.people].filter(([, person]) =>
             [person.name, ...(person.aliases ?? [])].some(
@@ -69,6 +98,26 @@ export async function matchRosterPeople(input: {
         )
             safe.name = "";
         if (safe.name) attendees.push(safe);
+        if (
+            (attendee.accepted || attendee.source === "meet") &&
+            !ambiguous &&
+            matches.size <= 1
+        ) {
+            const id =
+                safe.personId ??
+                (!personId &&
+                attendee.allowNameOnlyCandidate !== false &&
+                nameMatches.length === 1
+                    ? nameMatches[0]?.[0]
+                    : undefined);
+            if (id) likelyPersonIds.add(id);
+        }
     }
-    return { attendees, dropped };
+    return {
+        attendees,
+        dropped,
+        ...(likelyPersonIds.size
+            ? { likelyPersonIds: [...likelyPersonIds] }
+            : {}),
+    };
 }

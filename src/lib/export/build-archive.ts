@@ -87,6 +87,7 @@ import {
 import { collectCareArchive } from "@/lib/knowledge/care-archive";
 import { orgOwnedCondition } from "@/lib/knowledge/org-people";
 import { readVocabularyProposalInbox } from "@/lib/knowledge/vocabulary";
+import { filterArchivedSpeakerCandidates } from "@/lib/learn/speaker-candidate-visibility";
 import {
     collectArchivedMail,
     createSharedArchiveMasker,
@@ -2621,11 +2622,15 @@ async function collectLearn(userId: string): Promise<ArchivedLearn> {
             finishedAt: run.finishedAt?.toISOString() ?? null,
             updatedAt: run.updatedAt.toISOString(),
         })),
-        items: items.map((item) => ({
-            ...item,
-            payload: decryptJsonField(item.payload),
-            choice: item.choice ? decryptJsonField(item.choice) : null,
-        })),
+        items: await filterArchivedSpeakerCandidates(
+            userId,
+            runs,
+            items.map((item) => ({
+                ...item,
+                payload: decryptJsonField(item.payload),
+                choice: item.choice ? decryptJsonField(item.choice) : null,
+            })),
+        ),
     };
 }
 

@@ -121,6 +121,7 @@ import {
     isUnmentionedSpeaker,
     needsLearnReview,
 } from "@/lib/learn/review-policy";
+import { filterStoredSpeakerCandidates } from "@/lib/learn/speaker-candidate-visibility";
 import type { ReviewCandidate } from "@/lib/learn/validate";
 import type { NewRecordPayload } from "@/lib/learn/validate-new-records";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
@@ -529,11 +530,20 @@ export async function loadReview(
             known: await knownCounts(run),
         };
     }
-    const view = await knowledgeView({
+    const readContext = {
         kind: "recording",
         ownerUserId: run.userId,
         shared: run.view === "org",
-    });
+    } as const;
+    const [view] = await Promise.all([
+        knowledgeView(readContext),
+        (async () => {
+            const scopes = readContext.shared
+                ? [run.scopeUserId]
+                : readableScopes(readContext, await getOrgUserId());
+            await filterStoredSpeakerCandidates(items, scopes);
+        })(),
+    ]);
     const referenced = new Set<string>();
     for (const item of items) idsIn([item.payload, item.choice], referenced);
     const names: Record<string, string> = {};
@@ -1061,6 +1071,10 @@ interface ReviewSourceInTx {
     language: () => Promise<string | null>;
     /** The person a speaker label (or a participant) stands for now. */
     speakerPerson: (label: string) => Promise<string | null>;
+    speakerAnswers?: {
+        byLabel: Map<string, string | null>;
+        confirmedPeople: Set<string>;
+    };
     confirm: (
         sp: Tx,
         args: {
@@ -1090,28 +1104,42 @@ async function transcriptSourceInTx(
             { userId: latest.userId, transcriptionId: latest.transcriptionId },
             writer,
         );
+    const answered = await tx
+        .select({
+            label: transcriptSpeakers.label,
+            personId: transcriptSpeakers.personId,
+            markedUnknown: transcriptSpeakers.markedUnknown,
+        })
+        .from(transcriptSpeakers)
+        .where(
+            and(
+                eq(transcriptSpeakers.userId, latest.userId),
+                eq(transcriptSpeakers.transcriptionId, latest.transcriptionId),
+                or(
+                    eq(transcriptSpeakers.status, "confirmed"),
+                    eq(transcriptSpeakers.markedUnknown, true),
+                ),
+            ),
+        );
+    const answeredSpeakers = new Map(
+        answered.map(({ label, personId, markedUnknown }) => [
+            speakerKey(label),
+            markedUnknown ? null : personId,
+        ]),
+    );
+    const confirmedPeople = new Set(
+        answered.flatMap(({ personId, markedUnknown }) =>
+            personId && !markedUnknown ? [personId] : [],
+        ),
+    );
     return {
         revision,
         scopeUserId,
         turns,
         language: async () => language,
-        speakerPerson: async (label) => {
-            const [row] = await tx
-                .select({ personId: transcriptSpeakers.personId })
-                .from(transcriptSpeakers)
-                .where(
-                    and(
-                        eq(
-                            transcriptSpeakers.transcriptionId,
-                            latest.transcriptionId,
-                        ),
-                        eq(transcriptSpeakers.label, label),
-                        eq(transcriptSpeakers.status, "confirmed"),
-                    ),
-                )
-                .limit(1);
-            return row?.personId ?? null;
-        },
+        speakerAnswers: { byLabel: answeredSpeakers, confirmedPeople },
+        speakerPerson: async (label) =>
+            answeredSpeakers.get(speakerKey(label)) ?? null,
         confirm: async (sp, args) => {
             await confirmFactFromRecordingInTx(sp, {
                 ...writer,
@@ -1433,34 +1461,38 @@ function finishInTx(
                 409,
             );
         }
-        const items = activeRows.map((row) => ({
-            id: row.id,
-            kind: row.kind,
-            fingerprintHmac: row.fingerprintHmac,
-            /** Rejected by the reviewer, not merely left unticked. */
-            rejectedOutright: row.decision === "rejected",
-            accepted:
-                row.kind === "known_fact" ||
-                (quick
-                    ? row.kind === "speaker"
-                        ? row.decision === "accepted"
-                        : row.kind === "correction"
-                          ? row.preTicked && row.decision !== "rejected"
-                          : row.kind === "language"
-                            ? (row.decision ??
-                                  (row.preTicked ? "accepted" : "rejected")) ===
-                              "accepted"
-                            : false
-                    : (row.decision ??
-                          (row.preTicked ? "accepted" : "rejected")) ===
-                      "accepted"),
-            choice: row.choice
-                ? decryptJsonField<ReviewChoice>(row.choice)
-                : null,
-            payload: decryptJsonField<
+        const items = activeRows.map((row) => {
+            const payload = decryptJsonField<
                 ReviewCandidate["payload"] | MailReviewCandidate["payload"]
-            >(row.payload),
-        }));
+            >(row.payload);
+            const untouchedDefault = row.preTicked && row.decision === null;
+            const explicit = row.decision === "accepted";
+            const defaultAccepted = explicit || untouchedDefault;
+            return {
+                id: row.id,
+                kind: row.kind,
+                fingerprintHmac: row.fingerprintHmac,
+                untouchedDefault,
+                rejectedOutright: row.decision === "rejected",
+                accepted:
+                    row.kind === "known_fact" ||
+                    (!quick
+                        ? defaultAccepted
+                        : row.kind === "speaker"
+                          ? explicit ||
+                            (untouchedDefault &&
+                                payload !== null &&
+                                "recorder" in payload &&
+                                payload.recorder === true)
+                          : row.kind === "correction"
+                            ? row.preTicked && row.decision !== "rejected"
+                            : row.kind === "language" && defaultAccepted),
+                choice: row.choice
+                    ? decryptJsonField<ReviewChoice>(row.choice)
+                    : null,
+                payload,
+            };
+        });
 
         if (quick) {
             const speakerRefs = new Set(
@@ -1919,10 +1951,17 @@ function finishInTx(
                   revision,
               }
             : null;
-        for (const item of items) {
-            if (item.kind !== "speaker" || !item.accepted || !transcript) {
-                continue;
-            }
+        const speakerAnswers = source.speakerAnswers;
+        const speakersToApply = items
+            .filter((item) => item.kind === "speaker" && item.accepted)
+            .sort(
+                (a, b) =>
+                    Number(a.untouchedDefault) - Number(b.untouchedDefault),
+            );
+        for (const item of speakersToApply) {
+            if (!transcript || !speakerAnswers) continue;
+            const { byLabel: answeredSpeakers, confirmedPeople } =
+                speakerAnswers;
             const payload = item.payload as Extract<
                 ReviewCandidate,
                 { kind: "speaker" }
@@ -1954,26 +1993,31 @@ function finishInTx(
                 });
                 continue;
             }
-            // Proposed for a label nobody had answered; an answer given
-            // since is the person's, and stays.
-            const [answered] = await tx
-                .select({ id: transcriptSpeakers.id })
-                .from(transcriptSpeakers)
-                .where(
-                    and(
-                        eq(
-                            transcriptSpeakers.transcriptionId,
-                            transcript.transcriptionId,
-                        ),
-                        eq(transcriptSpeakers.label, payload.label),
-                        or(
-                            eq(transcriptSpeakers.status, "confirmed"),
-                            eq(transcriptSpeakers.markedUnknown, true),
-                        ),
-                    ),
-                )
-                .limit(1);
-            if (answered) {
+            const label = speakerKey(payload.label);
+            const recorderId =
+                item.untouchedDefault &&
+                payload.recorder &&
+                answer.kind === "name" &&
+                "personId" in answer &&
+                answer.personId === payload.personId
+                    ? answer.personId
+                    : null;
+            const labelAnswered = answeredSpeakers.has(label);
+            const recorderTarget =
+                !labelAnswered && recorderId && confirmedPeople.size > 0
+                    ? await resolveTargetInTx(tx, scopeUserId, {
+                          personId: recorderId,
+                      }).catch((error: unknown) => {
+                          if (error instanceof AppError) return null;
+                          throw error;
+                      })
+                    : null;
+            if (
+                labelAnswered ||
+                (recorderTarget &&
+                    "personId" in recorderTarget &&
+                    confirmedPeople.has(recorderTarget.personId))
+            ) {
                 skipped.push({
                     itemId: item.id,
                     code: "answered_since",
@@ -1981,13 +2025,14 @@ function finishInTx(
                 });
                 continue;
             }
-            await attempt(item.id, async (sp) => {
-                await answerSpeakerInTx(
+            let named: string | null = null;
+            const wrote = await attempt(item.id, async (sp) => {
+                named = await answerSpeakerInTx(
                     sp,
                     {
                         ...writer,
                         ...transcript,
-                        label: payload.label,
+                        label,
                         answer,
                         proposalSource:
                             !choice &&
@@ -1999,6 +2044,10 @@ function finishInTx(
                     scopes,
                 );
             });
+            if (wrote) {
+                answeredSpeakers.set(label, named);
+                if (named) confirmedPeople.add(named);
+            }
         }
 
         for (const item of items) {
@@ -2158,7 +2207,13 @@ function finishInTx(
                     payload.relationKey,
                     subject,
                     payload.object,
-                    { ...payload, speakerLabel },
+                    {
+                        ...payload,
+                        speakerLabel:
+                            transcript && speakerLabel !== null
+                                ? speakerKey(speakerLabel)
+                                : speakerLabel,
+                    },
                     expected,
                 ),
             );

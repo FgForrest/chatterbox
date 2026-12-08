@@ -78,6 +78,10 @@ import type {
     SpeakerProposalContext,
 } from "@/lib/learn/output";
 import {
+    prepareSpeakerCandidateRanking,
+    type SpeakerCandidate,
+} from "@/lib/learn/speaker-candidates";
+import {
     type NewRecordCandidate,
     type NewRecordDrop,
     type NewRecordReferences,
@@ -143,6 +147,14 @@ export interface LearnRunFrame {
     recorderPersonId?: string | null;
     /** Untrusted names from this recording owner's selected meeting. */
     speakerCandidates?: readonly MeetingAttendee[];
+    /** Known accepted invitees and attendees, separate from the model's roster. */
+    likelyRosterIds?: readonly string[];
+    /** Distinct recent recordings where each known person was confirmed as a speaker. */
+    recentSpeakers?: ReadonlyMap<string, number>;
+    /** Name ordering in the review picker. */
+    reviewLocale?: string;
+    /** Transcript language inferred from its text when no provider code exists. */
+    inferredLanguage?: string | null;
     /** Label/person pairs explicitly rejected on this transcript. */
     rejectedSpeakers?: readonly { label: string; personId: string }[];
     /** `heardAsKey` of every heard-as form a person confirmed. */
@@ -214,7 +226,7 @@ export type ReviewCandidate =
     | {
           kind: "speaker";
           fingerprint: string;
-          preTicked: false;
+          preTicked: boolean;
           payload: SpeakerProposalContext & {
               label: string;
               personId: string | null;
@@ -227,6 +239,7 @@ export type ReviewCandidate =
               /** The person who made the recording, named on their role. */
               recorder?: true;
               unmentioned?: true;
+              candidates?: SpeakerCandidate[];
           };
       }
     | {
@@ -330,9 +343,89 @@ function timeline(turns: readonly TranscriptTurn[]) {
     };
 }
 
+function speakerLabelAliases(frame: LearnRunFrame) {
+    const aliases = new Map<string, Set<string>>();
+    if (frame.kind === "mail" || frame.dismissed.size === 0) return aliases;
+    for (const { speaker } of frame.turns) {
+        const label = speakerKey(speaker);
+        if (label === speaker) continue;
+        const variants = aliases.get(label) ?? new Set<string>();
+        variants.add(speaker);
+        aliases.set(label, variants);
+    }
+    return aliases;
+}
+
+function storedDismissal(frame: LearnRunFrame, fingerprint: string): boolean {
+    return frame.dismissed.has(
+        frame.fingerprintKey?.(fingerprint) ?? fingerprint,
+    );
+}
+
+function speakerFingerprint(
+    transcriptKey: string,
+    label: string,
+    target: string | null,
+): string {
+    return JSON.stringify(["speaker", transcriptKey, label, target]);
+}
+
+function wasSpeakerDismissed(
+    frame: LearnRunFrame,
+    aliases: ReturnType<typeof speakerLabelAliases>,
+    label: string,
+    target: string | null,
+): boolean {
+    return (
+        frame.dismissed.size > 0 &&
+        [label, ...(aliases.get(label) ?? [])].some((raw) =>
+            storedDismissal(
+                frame,
+                speakerFingerprint(frame.transcriptKey ?? "", raw, target),
+            ),
+        )
+    );
+}
+
+/** Prepare speaker review items for ranking against a later history read. */
+export function prepareSpeakerCandidateAttachment(frame: LearnRunFrame) {
+    const aliases = speakerLabelAliases(frame);
+    const rank = prepareSpeakerCandidateRanking(
+        {
+            turns: frame.turns,
+            people: frame.people,
+            language: frame.language ?? frame.inferredLanguage ?? null,
+            locale: frame.reviewLocale,
+            recorderId: frame.recorderPersonId ?? null,
+            rosterIds: frame.likelyRosterIds ?? [],
+            answered: frame.answeredLabels,
+            dismissed: frame.rejectedSpeakers ?? [],
+        },
+        frame.dismissed.size > 0
+            ? (label, personId) =>
+                  wasSpeakerDismissed(frame, aliases, label, personId)
+            : undefined,
+    );
+    return (
+        items: readonly ReviewCandidate[],
+        recent: ReadonlyMap<string, number> = new Map(),
+        livePeople?: ReadonlySet<string>,
+    ) => {
+        const candidates = rank(recent, livePeople);
+        for (const item of items) {
+            if (item.kind !== "speaker") continue;
+            const { payload } = item;
+            const likely = candidates.get(speakerKey(payload.label));
+            if (likely?.length) payload.candidates = likely;
+            else delete payload.candidates;
+        }
+    };
+}
+
 export function validateLearnOutput(
     output: LearnOutput,
     frame: LearnRunFrame,
+    { rankSpeakers = false } = {},
 ): ValidationResult {
     const dropped: Partial<Record<DropReason, number>> = {};
     const drop = (reason: DropReason) => {
@@ -347,6 +440,55 @@ export function validateLearnOutput(
             recurrenceSightings: [],
         };
     }
+    const originalFrame = frame;
+    const confirmedPeople = new Set(
+        [...originalFrame.answeredLabels.values()].filter((id) => id !== null),
+    );
+    const rawLabels = speakerLabelAliases(frame);
+    if (frame.kind !== "mail") {
+        frame = {
+            ...frame,
+            turns: frame.turns.map((turn) => {
+                const speaker = speakerKey(turn.speaker);
+                return speaker === turn.speaker ? turn : { ...turn, speaker };
+            }),
+            answeredLabels: new Map(
+                [...frame.answeredLabels].map(([label, personId]) => [
+                    speakerKey(label),
+                    personId,
+                ]),
+            ),
+            rejectedSpeakers: frame.rejectedSpeakers?.map((row) => ({
+                ...row,
+                label: speakerKey(row.label),
+            })),
+        };
+        const normalizeLabel = (label: string | null) =>
+            label === null ? null : speakerKey(label);
+        output = {
+            ...output,
+            speakers: output.speakers.map((speaker) => ({
+                ...speaker,
+                label: speakerKey(speaker.label),
+            })),
+            newRecords: output.newRecords.map((record) => ({
+                ...record,
+                speakerLabel: normalizeLabel(record.speakerLabel),
+            })),
+            facts: output.facts.map((fact) => ({
+                ...fact,
+                speakerLabel: normalizeLabel(fact.speakerLabel),
+                subject:
+                    "speakerLabel" in fact.subject
+                        ? {
+                              speakerLabel: speakerKey(
+                                  fact.subject.speakerLabel,
+                              ),
+                          }
+                        : fact.subject,
+            })),
+        };
+    }
     const items: ReviewCandidate[] = [];
     const time = timeline(frame.turns);
     const labels = new Set(frame.turns.map((turn) => turn.speaker));
@@ -354,12 +496,15 @@ export function validateLearnOutput(
     const literalKey =
         frame.literalKey ??
         ((literal: string) => `l:${normalizeText(literal)}`);
-    const stored =
-        frame.fingerprintKey ?? ((fingerprint: string) => fingerprint);
     const isDismissed = (fingerprint: string) =>
-        frame.dismissed.has(stored(fingerprint));
+        storedDismissal(frame, fingerprint);
     const dismissed = (fingerprint: string) => {
         if (!isDismissed(fingerprint)) return false;
+        drop("dismissed");
+        return true;
+    };
+    const speakerDismissed = (label: string, target: string | null) => {
+        if (!wasSpeakerDismissed(frame, rawLabels, label, target)) return false;
         drop("dismissed");
         return true;
     };
@@ -529,13 +674,9 @@ export function validateLearnOutput(
         const reason = [...new Set(kept.map((one) => one.reason))]
             .filter(Boolean)
             .join(" ");
-        const fingerprint = JSON.stringify([
-            "speaker",
-            transcriptKey,
-            label,
-            personId ?? (newRef ? keyOf({ newRef }) : null),
-        ]);
-        if (dismissed(fingerprint)) continue;
+        const target = personId ?? (newRef ? keyOf({ newRef }) : null);
+        const fingerprint = speakerFingerprint(transcriptKey, label, target);
+        if (speakerDismissed(label, target)) continue;
         const person = personId
             ? frame.people.get(personId)
             : newRef
@@ -563,7 +704,7 @@ export function validateLearnOutput(
         items.push({
             kind: "speaker",
             fingerprint,
-            preTicked: false,
+            preTicked: recorder,
             payload: {
                 label,
                 personId,
@@ -579,8 +720,7 @@ export function validateLearnOutput(
     // with a label answered as them already) the role tells nobody which.
     const recorderId = frame.recorderPersonId ?? null;
     const recorderNamed =
-        recorderId !== null &&
-        [...frame.answeredLabels.values()].includes(recorderId);
+        recorderId !== null && confirmedPeople.has(recorderId);
     const asRecorder = items.filter(
         (item) => item.kind === "speaker" && item.payload.recorder,
     );
@@ -591,7 +731,12 @@ export function validateLearnOutput(
         }
     }
 
-    appendSpeakerGuesses(output, frame, items, { dismissed, drop });
+    appendSpeakerGuesses(output, frame, items, {
+        confirmedPeople,
+        dismissed,
+        speakerDismissed,
+        drop,
+    });
 
     if (frame.kind !== "mail") {
         const proposed = new Set(
@@ -620,6 +765,11 @@ export function validateLearnOutput(
             });
             proposed.add(label);
         }
+        if (rankSpeakers && items.some((item) => item.kind === "speaker"))
+            prepareSpeakerCandidateAttachment(originalFrame)(
+                items,
+                originalFrame.recentSpeakers,
+            );
     }
 
     const correctionAnchors = [
@@ -824,7 +974,26 @@ export function validateLearnOutput(
             object.key,
             transcriptKey,
         );
-        if (dismissed(fingerprint)) continue;
+        const legacyLabels =
+            subjectSide.key === null && "speakerLabel" in fact.subject
+                ? rawLabels.get(fact.subject.speakerLabel)
+                : undefined;
+        if (
+            dismissed(fingerprint) ||
+            (legacyLabels &&
+                [...legacyLabels].some((label) =>
+                    dismissed(
+                        factFingerprint(
+                            fact,
+                            null,
+                            object.key,
+                            transcriptKey,
+                            label,
+                        ),
+                    ),
+                ))
+        )
+            continue;
         const replaces =
             relation.cardinality === "one" && subjectSide.key !== null
                 ? frame.currentFacts?.get(
@@ -1117,12 +1286,13 @@ function factFingerprint(
     subjectKey: string | null,
     objectKey: string,
     transcriptKey: string,
+    legacyLabel?: string,
 ): string {
     // About a voice: that voice is one label of one transcript.
     const subject =
         subjectKey ??
         ("speakerLabel" in fact.subject
-            ? `s:${transcriptKey}:${fact.subject.speakerLabel}`
+            ? `s:${transcriptKey}:${legacyLabel ?? fact.subject.speakerLabel}`
             : "");
     return JSON.stringify(["fact", subject, fact.relationKey, objectKey]);
 }

@@ -19,6 +19,7 @@ import {
     listLearnNameSightings,
     writeLearnNameMemoryInTx,
 } from "@/db/queries/learn-seen-names";
+import { recentLearnSpeakers } from "@/db/queries/learn-speaker-history";
 import {
     chatterItems,
     knowledgeAliases,
@@ -103,6 +104,7 @@ import {
     runFallbackPass,
 } from "@/lib/learn/run-fallback";
 import { issueLearnRunToken } from "@/lib/learn/run-token";
+import { liveSpeakerCandidateIds } from "@/lib/learn/speaker-candidate-visibility";
 import { speakerPromptContext } from "@/lib/learn/speaker-prompt-context";
 import { findEntities, type LearnToolContext } from "@/lib/learn/tools";
 import {
@@ -110,6 +112,7 @@ import {
     factKey,
     heardAsKey,
     type LearnRunFrame,
+    prepareSpeakerCandidateAttachment,
     type ReviewCandidate,
     validateLearnOutput,
 } from "@/lib/learn/validate";
@@ -991,6 +994,7 @@ async function runLearnJob({
             itemId: run.itemId,
             shared,
             calendarEventId: selectedEventId,
+            includeLikelyPeople: true,
         });
         await db
             .update(learnRuns)
@@ -1044,11 +1048,13 @@ async function runLearnJob({
                 personIds,
             );
         const { knownPeople, answeredSpeakers, knownFacts } = promptContext();
+        const inferredLanguage =
+            contentLanguage ??
+            detectLanguage(turns.map((turn) => turn.text).join("\n"));
         const reviewLocale = await resolveLearnReviewLocale(
             db,
             run,
-            contentLanguage ??
-                detectLanguage(turns.map((turn) => turn.text).join("\n")),
+            inferredLanguage,
         );
         reportProgress({ phase: "reading" });
         const pass =
@@ -1096,6 +1102,18 @@ async function runLearnJob({
                       signal,
                   });
         reportProgress({ phase: "checking" });
+        const organization = run.view === "org";
+        const speakerScopes = readableScopes(
+            {
+                kind: "recording",
+                ownerUserId: run.userId,
+                shared: organization,
+            },
+            orgUserId,
+        );
+        const recentSpeakers = organization
+            ? undefined
+            : await recentLearnSpeakers(run.userId, run.itemId, run.createdAt);
 
         // Validated against the knowledge as it is now; written under the
         // recording and transcript locks, with the revision, the writer
@@ -1121,14 +1139,24 @@ async function runLearnJob({
                 language: contentLanguage,
                 provider: transcript.provider,
             });
-            const validated = validateLearnOutput(pass.output, {
+            const validationFrame = {
                 ...frame,
                 newRecordMemory: await newRecordMemory(
                     run,
                     pass.output.newRecords,
                 ),
                 speakerCandidates,
-            });
+                likelyRosterIds: roster?.likelyPersonIds,
+                reviewLocale,
+                inferredLanguage,
+            };
+            const validated = validateLearnOutput(
+                pass.output,
+                validationFrame,
+                {
+                    rankSpeakers: false,
+                },
+            );
             for (const [reason, count] of Object.entries(
                 roster?.dropped ?? {},
             )) {
@@ -1142,26 +1170,32 @@ async function runLearnJob({
                 transcript.detectedLanguage,
                 confirmedLanguage,
             );
-            if (
+            const showLanguage =
                 languageItem &&
                 !frame.dismissed.has(
                     learnFingerprintHmac(languageItem.fingerprint),
-                )
-            )
-                validated.items.unshift(languageItem);
-            const items: ReviewCandidate[] = lastAttempt
+                );
+            const defaults: ReviewCandidate[] = lastAttempt
                 ? validated.items.map((item) =>
-                      item.kind === "language"
+                      item.kind === "language" || item.kind === "speaker"
                           ? item
                           : { ...item, preTicked: false },
                   )
                 : validated.items;
+            const preparedItems = showLanguage
+                ? [languageItem, ...defaults]
+                : defaults;
             // Decided before the transaction: it may ask the identity
             // provider, which no transaction waits on.
             const curatesNow =
                 run.view === "org" && run.actorUserId
                     ? await userCuratesOrganizationNow(run.actorUserId)
                     : false;
+            const attachCandidates =
+                preparedItems.some(needsLearnReview) &&
+                preparedItems.some((item) => item.kind === "speaker")
+                    ? prepareSpeakerCandidateAttachment(validationFrame)
+                    : undefined;
             const outcome = await commitLearnFrame(async (tx) => {
                 await lockOrgPeopleShared(tx);
                 const [currentRecording] = await tx
@@ -1195,33 +1229,23 @@ async function runLearnJob({
                 if (!current || still?.status !== "running") {
                     return { status: "cancelled" as const, items: 0 };
                 }
-                if (currentRecording?.confirmedLanguage) {
-                    const index = items.findIndex(
-                        (item) => item.kind === "language",
-                    );
-                    if (index >= 0) items.splice(index, 1);
-                }
-                // Coverage rows exist only when a person will review other findings.
-                if (!items.some(needsLearnReview)) {
-                    for (let index = items.length - 1; index >= 0; index--)
-                        if (isUnmentionedSpeaker(items[index]))
-                            items.splice(index, 1);
-                }
-                const stats = counts(items, {
-                    ...baseStats,
-                    ...(fenceAttempt > 1
-                        ? { fence_retries: fenceAttempt - 1 }
-                        : {}),
-                    ...Object.fromEntries(
-                        Object.entries(validated.dropped).map(([reason, n]) => [
-                            `dropped_${reason}`,
-                            n ?? 0,
-                        ]),
-                    ),
-                });
+                let items = currentRecording?.confirmedLanguage
+                    ? defaults
+                    : preparedItems;
                 const finish = async (
                     status: "ready" | "finished" | "superseded" | "cancelled",
                 ) => {
+                    const stats = counts(items, {
+                        ...baseStats,
+                        ...(fenceAttempt > 1
+                            ? { fence_retries: fenceAttempt - 1 }
+                            : {}),
+                        ...Object.fromEntries(
+                            Object.entries(validated.dropped).map(
+                                ([reason, n]) => [`dropped_${reason}`, n ?? 0],
+                            ),
+                        ),
+                    });
                     await tx
                         .update(learnRuns)
                         .set({
@@ -1242,6 +1266,7 @@ async function runLearnJob({
                         view: run.view,
                         reason: "learn-settled",
                     });
+                    return stats;
                 };
                 if (
                     validated.superseded ||
@@ -1266,6 +1291,36 @@ async function runLearnJob({
                         fence
                 ) {
                     throw new LearnFrameStale();
+                }
+                if (!items.some(needsLearnReview)) {
+                    items = items.filter((item) => !isUnmentionedSpeaker(item));
+                } else if (attachCandidates) {
+                    const livePeople = await liveSpeakerCandidateIds(
+                        frame.people.keys(),
+                        speakerScopes,
+                        tx,
+                    );
+                    items = items.map((item) =>
+                        item.kind === "speaker" &&
+                        item.preTicked &&
+                        item.payload.personId !== null &&
+                        !livePeople.has(item.payload.personId)
+                            ? { ...item, preTicked: false }
+                            : item,
+                    );
+                    attachCandidates(
+                        items,
+                        organization
+                            ? await recentLearnSpeakers(
+                                  run.userId,
+                                  run.itemId,
+                                  run.createdAt,
+                                  run.scopeUserId,
+                                  tx,
+                              )
+                            : recentSpeakers,
+                        livePeople,
+                    );
                 }
                 await tx
                     .delete(transcriptSpeakers)
@@ -1341,7 +1396,7 @@ async function runLearnJob({
                     items.length > 0
                         ? ("ready" as const)
                         : ("finished" as const);
-                await finish(status);
+                const stats = await finish(status);
                 // Nothing to review: the transcript is read again now.
                 const correcting =
                     status === "finished" &&

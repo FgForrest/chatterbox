@@ -102,6 +102,7 @@ import type {
 import { refsIn } from "@/lib/learn/new-refs";
 import type { SpeakerProposalContext } from "@/lib/learn/output";
 import { needsLearnReview } from "@/lib/learn/review-policy";
+import type { SpeakerCandidate } from "@/lib/learn/speaker-candidates";
 import type { MailDetail } from "@/lib/mail/detail";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import type { WorkflowWidgetFrame } from "@/lib/pipeline/workflow-widgets";
@@ -126,6 +127,7 @@ type Target =
 type Side = Target | { speakerLabel: string } | { literal: string };
 
 interface SpeakerPayload extends SpeakerProposalContext {
+    candidates?: readonly SpeakerCandidate[];
     label: string;
     personId: string | null;
     newRef?: string;
@@ -1186,7 +1188,16 @@ export function LearnWidget({
             onToggle: () => {
                 const acceptedRecords = new Set<string>();
                 for (const item of open) {
-                    if (selected(item) !== all) continue;
+                    const defaultSpeaker =
+                        item.kind === "speaker" &&
+                        item.preTicked &&
+                        item.decision === null;
+                    if (
+                        all
+                            ? !selected(item)
+                            : selected(item) && !defaultSpeaker
+                    )
+                        continue;
                     void decide(
                         item,
                         all ? untickedAs(item) : "accepted",
@@ -1423,19 +1434,19 @@ export function LearnWidget({
                       "Skips the rest of Learn, starts the summary now and skips its task proposals; you will find them under the summary.",
                   )
                 : i18n(
-                      "Uses the speakers you confirm below and the corrections you confirmed before. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner. Skipped task proposals remain available under the summary.",
+                      "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner. Skipped task proposals remain available under the summary.",
                   )
             : kind === "mail"
               ? i18n("Skips the rest of Learn and starts the summary now.")
               : i18n(
-                    "Uses the speakers you confirm below and the corrections you confirmed before. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner.",
+                    "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner.",
                 )
         : kind === "mail"
           ? i18n(
                 "Skips the rest of Learn without rejecting its suggestions. You can run Learn again later.",
             )
           : i18n(
-                "Uses the speakers you confirm below and the corrections you confirmed before. Learn checks the transcript again if transcript correction is enabled. Skipped suggestions can return when you run Learn again.",
+                "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. Learn checks the transcript again if transcript correction is enabled. Skipped suggestions can return when you run Learn again.",
             );
     if (
         deferred.hidden ||
@@ -2402,9 +2413,8 @@ export function LearnWidget({
             )}
             {picking && (
                 <SpeakerPicker
-                    label={speakerLabel(
-                        (picking.payload as { label: string }).label,
-                    )}
+                    label={speakerLabel(speakerPayload(picking).label)}
+                    candidates={speakerPayload(picking).candidates}
                     organizationOnly={view === "org"}
                     onPick={async (chosen) => {
                         await decide(picking, "accepted", chosen);

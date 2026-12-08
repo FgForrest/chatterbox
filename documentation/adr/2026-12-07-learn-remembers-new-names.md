@@ -9,7 +9,7 @@ prs: []
 areas: [src/lib/learn, src/db/queries/learn-seen-names.ts, src/db/schema.ts, src/lib/export, src/app/api/knowledge/learn-seen-names, src/lib/knowledge/person-name-check.ts, src/lib/knowledge/person-name-write.ts, src/app/api/people/route.ts, src/app/api/people/[id]/route.ts, src/app/api/recordings/[id]/speakers/route.ts, src/app/api/knowledge/import/route.ts]
 supersedes: [2026-10-01-almanac-and-new-records]
 superseded-by: []
-relates: []
+relates: [2026-12-07-learn-speaker-candidates]
 ---
 
 # Learn proposes new names on evidence and remembers sightings across items
@@ -104,3 +104,5 @@ committed its sighting. Once committed, both sources count for later runs.
 
 [Almanac and new records](2026-10-01-almanac-and-new-records.md) is superseded for which new
 records enter review. Its other review, editing and Almanac rules still hold.
+
+[Learn speaker candidates](2026-12-07-learn-speaker-candidates.md) ranks existing people in the speaker picker.
