@@ -184,6 +184,9 @@ export async function collectArchivedMeetings(
                           and(
                               eq(chatterItems.id, agenda.meetingItemId),
                               eq(chatterItems.userId, agenda.userId),
+                              publishedOnly
+                                  ? archivedItemCondition(scope)
+                                  : undefined,
                           ),
                       )
                 : [],
@@ -316,6 +319,7 @@ export async function collectArchivedMeetings(
                         (assigneeHint ? decryptText(assigneeHint) : null),
                 })),
             ),
+            meetingItemId: publishedOnly && !item ? null : agenda.meetingItemId,
             recordingItemId: includesRecording ? agenda.recordingItemId : null,
             outcomeSummaryId: includesRecording
                 ? agenda.outcomeSummaryId

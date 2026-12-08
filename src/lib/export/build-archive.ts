@@ -1016,9 +1016,11 @@ async function collectArchiveEntries(
         );
         if (primary) {
             const transcriptPath = `${folder}/transcript.txt`;
+            const text = decryptText(primary.text);
+            const mask = await maskArchive?.(text);
             await writer.appendEntry(
                 transcriptPath,
-                Buffer.from(decryptText(primary.text), "utf-8"),
+                Buffer.from(mask ? mask(text) : text, "utf-8"),
             );
             entry.transcript = { included: true, path: transcriptPath };
         }

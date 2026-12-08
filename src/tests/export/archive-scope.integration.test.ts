@@ -132,7 +132,10 @@ import {
     POST as startBackup,
 } from "@/app/api/backup/route";
 import { GET as exportFile } from "@/app/api/export/route";
-import { listUsersDueForScheduledBackup } from "@/db/queries/export-jobs";
+import {
+    claimPendingExportJobs,
+    listUsersDueForScheduledBackup,
+} from "@/db/queries/export-jobs";
 import {
     deleteSummaryForRecording,
     deleteTranscriptsForRecording,
@@ -145,6 +148,10 @@ import {
     folderExportDocumentOptions,
     getRecordingMarkdownDocument,
 } from "@/lib/export/document-sidecars";
+import {
+    isPublishedBackupResult,
+    PUBLISHED_BACKUP_CLAIM_PREFIX,
+} from "@/lib/export/job-policy";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { addRecordingToFolder } from "@/lib/folders/folders";
 import { acceptCorrection } from "@/lib/knowledge/corrections";
@@ -1640,6 +1647,11 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
 
         const secret = "inbox.mask-me@mail.example.test";
         const multiline = `Published mail\n${secret}\n"${secret}\n\\${secret}`;
+        const transcriptText = `Published transcript\n${secret}`;
+        await db()
+            .update(transcriptions)
+            .set({ text: encryptText(transcriptText) })
+            .where(eq(transcriptions.id, ownedTranscript));
         await db()
             .insert(mailAddresses)
             .values({
@@ -1798,6 +1810,22 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         expect.soft(delegated.text).toContain("notes.txt");
         expect.soft(delegated.text).toContain("visible-profile-current");
         expect.soft(delegated.text).toContain("visible-profile-used");
+        const published = delegated
+            .json("manifest.json")
+            .recordings.find(
+                (entry: { id: string }) => entry.id === ownedRecording,
+            );
+        const accountRecording = full
+            .json("manifest.json")
+            .recordings.find(
+                (entry: { id: string }) => entry.id === ownedRecording,
+            );
+        expect
+            .soft(delegated.files.get(published.transcript.path))
+            .toBe("Published transcript\ninbox.•••••••@mail.example.test");
+        expect
+            .soft(full.files.get(accountRecording.transcript.path))
+            .toBe(transcriptText);
         const limitations = delegated
             .json("manifest.json")
             .limitations.join(" ");
@@ -1840,6 +1868,83 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         ]) {
             expect.soft(full.text).toContain(marker);
         }
+    });
+
+    it("excludes restricted, restricting, and withheld items from a delegated ZIP", async () => {
+        const [open] = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(eq(recordingFolders.userId, orgUserId));
+        const at = new Date();
+        await db()
+            .insert(recordingFolders)
+            .values([
+                {
+                    id: "restricted-archive-folder",
+                    parentId: open.id,
+                    userId: orgUserId,
+                    name: encryptText("Restricted archive folder"),
+                    nameHash: "restricted-archive-folder",
+                    restrictedAt: at,
+                },
+                {
+                    id: "restricting-archive-folder",
+                    parentId: open.id,
+                    userId: orgUserId,
+                    name: encryptText("Restricting archive folder"),
+                    nameHash: "restricting-archive-folder",
+                    restrictingAt: at,
+                },
+            ]);
+        const hidden = [
+            {
+                id: "restricted-archive-item",
+                folderId: "restricted-archive-folder",
+                withheld: false,
+            },
+            {
+                id: "restricting-archive-item",
+                folderId: "restricting-archive-folder",
+                withheld: false,
+            },
+            { id: "withheld-archive-item", folderId: open.id, withheld: true },
+        ];
+        for (const { id, folderId, withheld } of hidden) {
+            await recording(id, orgUserId, `Hidden title for ${id}`);
+            await transcript(id, orgUserId, `Hidden transcript for ${id}`);
+            await db().insert(recordingFolderAssignments).values({
+                itemId: id,
+                folderId,
+                userId: orgUserId,
+                withheld,
+            });
+        }
+        const storage = new ArchiveStorage();
+        const exists = vi.spyOn(storage, "exists").mockResolvedValue(true);
+        const download = vi
+            .spyOn(storage, "downloadStream")
+            .mockImplementation(async () =>
+                Readable.from([Buffer.from("Published audio")]),
+            );
+
+        const zip = await archive(
+            { kind: "organization", orgUserId, publishedOnly: true },
+            storage,
+        );
+        const contents = [...zip.files.keys(), zip.text].join("\n");
+        for (const { id } of hidden) expect(contents).not.toContain(id);
+        expect(contents).not.toContain("restricted-archive-folder");
+        expect(contents).not.toContain("restricting-archive-folder");
+        expect(zip.files.has("organization/restrictions.json")).toBe(false);
+        expect(zip.json("manifest.json").recordings).toEqual([
+            expect.objectContaining({
+                id: SHARED,
+                audio: expect.objectContaining({ included: true }),
+            }),
+        ]);
+        expect(zip.text).toContain("Published audio");
+        expect(exists.mock.calls).toEqual([[`${ALICE}/${SHARED}.mp3`]]);
+        expect(download.mock.calls).toEqual([[`${ALICE}/${SHARED}.mp3`]]);
     });
 
     it("does not read surviving audio or export reaped content and speaker data", async () => {
@@ -2764,6 +2869,156 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         );
     });
 
+    it.each([
+        "restricted",
+        "open",
+    ] as const)("uses only published agenda meeting items in delegated output (%s folder)", async (folderKind) => {
+        const meetingId = "attached-meeting-item";
+        const meetingTitle = "Title of the attached meeting item";
+        const mailId = "meeting-reference-mail";
+        const evidenceQuote = "Evidence from the attached meeting item";
+        const quoteText = "Readable quote in the published mail";
+        const [root] = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(eq(recordingFolders.userId, orgUserId));
+        await db()
+            .insert(recordingFolders)
+            .values({
+                id: "attached-meeting-folder",
+                userId: orgUserId,
+                parentId: root.id,
+                name: encryptText("Folder for the attached meeting"),
+                nameHash: "attached-meeting-folder",
+                restrictedAt: folderKind === "restricted" ? new Date() : null,
+            });
+        await db()
+            .insert(chatterItems)
+            .values([
+                {
+                    id: meetingId,
+                    userId: orgUserId,
+                    kind: "meeting",
+                    title: encryptText(meetingTitle),
+                    occurredAt: new Date(),
+                },
+                {
+                    id: mailId,
+                    userId: ALICE,
+                    kind: "mail",
+                    title: encryptText("Published meeting follow-up"),
+                    occurredAt: new Date(),
+                },
+            ]);
+        await db()
+            .insert(recordingFolderAssignments)
+            .values([
+                {
+                    itemId: meetingId,
+                    userId: orgUserId,
+                    folderId: "attached-meeting-folder",
+                },
+                { itemId: mailId, userId: ALICE, folderId: root.id },
+            ]);
+        await db().insert(meetingAgendas).values({
+            id: "attached-agenda",
+            userId: orgUserId,
+            meetingItemId: meetingId,
+            recordingItemId: SHARED,
+            state: "held",
+        });
+        const [fact] = await db()
+            .insert(knowledgeFacts)
+            .values({
+                userId: orgUserId,
+                subjectPersonId: colleague,
+                subjectKey: `p:${colleague}`,
+                relationKey: "role",
+                objectKey: "l:attached-meeting",
+                objectLiteral: encryptText("Role from the attached meeting"),
+                origin: "recording",
+            })
+            .returning({ id: knowledgeFacts.id });
+        await db()
+            .insert(knowledgeFactEvidence)
+            .values({
+                factId: fact.id,
+                userId: orgUserId,
+                itemId: meetingId,
+                transcriptRevision: 0,
+                segmentIndex: 0,
+                charStart: 0,
+                charEnd: evidenceQuote.length,
+                quote: encryptText(evidenceQuote),
+            });
+        await db()
+            .insert(mailMessages)
+            .values({
+                id: mailId,
+                userId: ALICE,
+                receivedAt: new Date(),
+                rawHash: "7".repeat(64),
+                sizeBytes: 120,
+                senderVerified: true,
+                auth: encryptJsonField({}),
+            });
+        await db()
+            .insert(mailContents)
+            .values({
+                itemId: mailId,
+                userId: ALICE,
+                parserVersion: 1,
+                segments: encryptJsonField([
+                    { text: quoteText, role: "quoted", knownItemId: meetingId },
+                ]),
+            });
+
+        for (const publishedOnly of [true, false]) {
+            const zip = await archive({
+                kind: "organization",
+                orgUserId,
+                ...(publishedOnly ? { publishedOnly: true } : {}),
+            });
+            const included = !publishedOnly || folderKind === "open";
+            const expectedMeetingId = included ? meetingId : null;
+            const expectedTitle = included ? meetingTitle : "Meeting";
+            expect.soft(zip.json("meetings/agendas.json")).toContainEqual(
+                expect.objectContaining({
+                    id: "attached-agenda",
+                    recordingItemId: SHARED,
+                    meetingItemId: expectedMeetingId,
+                    title: expectedTitle,
+                }),
+            );
+            const mailPath = [...zip.files.keys()].find((path) =>
+                path.endsWith(`_${mailId}/mail.json`),
+            );
+            expect(mailPath).toBeDefined();
+            expect.soft(zip.json(mailPath ?? "").segments).toEqual([
+                expect.objectContaining({
+                    text: quoteText,
+                    knownItemId: expectedMeetingId,
+                }),
+            ]);
+            if (included) {
+                expect
+                    .soft(zip.json("knowledge/facts.json").evidence)
+                    .toContainEqual(
+                        expect.objectContaining({
+                            recordingId: meetingId,
+                            quote: evidenceQuote,
+                        }),
+                    );
+            } else {
+                expect.soft(zip.files.has("knowledge/facts.json")).toBe(false);
+                const contents = [...zip.files.keys(), zip.text].join("\n");
+                expect.soft(contents).not.toContain(meetingId);
+                expect.soft(contents).not.toContain(meetingTitle);
+                expect.soft(contents).not.toContain(evidenceQuote);
+            }
+        }
+    });
+
     it("uses one snapshot across mail withdrawal and recording publication", async () => {
         const [root] = await db()
             .select()
@@ -3011,6 +3266,55 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
             },
         );
         expect(response.status).toBe(404);
+    });
+
+    it("assigns publication-scoped claim tokens to delegated jobs only", async () => {
+        const [delegated] = await db()
+            .insert(exportJobs)
+            .values({ userId: orgUserId, requestedByUserId: ALICE })
+            .returning();
+        const [delegatedClaim] = await claimPendingExportJobs(1);
+        expect(delegatedClaim).toMatchObject({
+            id: delegated.id,
+            requestedByUserId: ALICE,
+            claimToken: expect.stringMatching(
+                new RegExp(`^${PUBLISHED_BACKUP_CLAIM_PREFIX}.+`),
+            ),
+        });
+
+        await db()
+            .update(exportJobs)
+            .set({ status: "completed" })
+            .where(eq(exportJobs.id, delegated.id));
+        const [full] = await db()
+            .insert(exportJobs)
+            .values({ userId: orgUserId })
+            .returning();
+        const [fullClaim] = await claimPendingExportJobs(1);
+        expect(fullClaim).toMatchObject({
+            id: full.id,
+            requestedByUserId: null,
+            claimToken: expect.any(String),
+        });
+        expect(
+            fullClaim.claimToken.startsWith(PUBLISHED_BACKUP_CLAIM_PREFIX),
+        ).toBe(false);
+
+        const claimToken = delegatedClaim.claimToken;
+        expect(
+            isPublishedBackupResult({
+                ...delegated,
+                claimToken,
+                storageKey: `exports/${orgUserId}/${delegated.id}-${claimToken}.zip`,
+            }),
+        ).toBe(true);
+        expect(
+            isPublishedBackupResult({
+                ...delegated,
+                claimToken,
+                storageKey: `exports/${orgUserId}/${full.id}-${fullClaim.claimToken}.zip`,
+            }),
+        ).toBe(false);
     });
 
     it("waits for a delegated build without counting it as a full scheduled backup", async () => {

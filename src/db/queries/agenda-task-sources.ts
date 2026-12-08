@@ -37,11 +37,11 @@ export function agendaPointTaskSourcesVisible(
     )`;
 }
 
-/** A curator backup carries agenda points whose source items are published. */
+/** Existing source items must be published. Missing historical references do not hide a point. */
 export function agendaPointItemSourcesPublished(orgUserId: string) {
     return sql`not exists (
         select 1 from jsonb_array_elements_text(${agendaPoints.sources}->'itemIds') source(item_id)
-        left join ${chatterItems} on ${chatterItems.id} = source.item_id
+        inner join ${chatterItems} on ${chatterItems.id} = source.item_id
         where (${chatterItems.deletedAt} is null
             and ${sharedItemCondition(orgUserId, chatterItems.id, true)}) is not true
     )`;

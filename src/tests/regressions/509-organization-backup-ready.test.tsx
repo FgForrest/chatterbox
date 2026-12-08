@@ -7,10 +7,12 @@ import {
     screen,
     waitFor,
 } from "@testing-library/react";
+import { IntlProvider } from "use-intl/react";
 import { afterEach, expect, it, vi } from "vitest";
 import SettingsPage from "@/app/(app)/settings/page";
 import { ExportSection } from "@/components/settings-sections/export-section";
 import { useSettingsNav } from "@/hooks/use-settings-nav";
+import { messagesForLocale } from "@/lib/i18n/messages";
 
 const mocks = vi.hoisted(() => ({
     mayUseDelegatedBackup: vi.fn(),
@@ -151,4 +153,39 @@ it("keeps the ready download available while recent history can be retried", asy
         expect(screen.queryByRole("button", { name: "Retry" })).toBeNull(),
     );
     expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
+});
+
+it("formats the archive timestamp in the app locale", async () => {
+    const createdAt = "2026-01-02T10:00:00Z";
+    vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+            Response.json({
+                scope: "organization",
+                jobs: [
+                    { id: "localized-backup", status: "completed", createdAt },
+                ],
+            }),
+        ),
+    );
+    const locale = "cs-CZ";
+    const { container } = render(
+        <IntlProvider
+            locale={locale}
+            messages={messagesForLocale(locale)}
+            timeZone="UTC"
+        >
+            <ExportSection organizationBackupView />
+        </IntlProvider>,
+    );
+    const expected = new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: "UTC",
+    }).format(new Date(createdAt));
+    await waitFor(() => {
+        const time = container.querySelector("time");
+        expect(time?.getAttribute("datetime")).toBe(createdAt);
+        expect(time?.textContent).toBe(expected);
+    });
 });

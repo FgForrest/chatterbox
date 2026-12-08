@@ -54,7 +54,7 @@ Each archive stays downloadable for seven days. A personal backup holds your own
 
 Curators can switch to the Organization view and choose **Settings → Export/Backup → Create Organization backup**. All current curators can see recent Organization backups requested by a curator, follow their progress and download them. The ready email opens the backup in Settings after sign-in.
 
-Each archive holds published Organization items with their owners, accepted tasks and the Organization Almanac. It includes non-deleted Organization profiles with their current revisions and any revisions used by included items. Its `manifest.json` lists the omissions, including restricted folders, withheld placements, unpublished items, task proposals and review history, Learn reviews, the account AI usage ledger and provider rates, original email messages and mail attachment files. Secret addresses are masked in the included mail, including in quotes, summaries and task evidence.
+An Organization backup holds published Organization items with their owners, accepted tasks and the Organization Almanac. It includes non-deleted Organization profiles with their current revisions and any revisions used by included items. Its `manifest.json` lists the omissions, including restricted folders, withheld placements, unpublished items, task proposals and review history, Learn reviews, the account AI usage ledger and provider rates, original email messages and mail attachment files. Secret addresses are masked in the included mail, including in quotes, summaries and task evidence.
 
 The archive keeps information about attachments, such as their filenames. Audio and recording content already removed by retention or erasure are omitted.
 

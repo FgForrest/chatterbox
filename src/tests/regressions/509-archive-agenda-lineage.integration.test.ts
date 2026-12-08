@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "@/db";
 import {
@@ -145,6 +146,29 @@ describe.skipIf(!url)("public agenda carry-over", () => {
                 blockPosition: 2,
             });
         }
+        await db.insert(chatterItems).values({
+            id: "deleted-source",
+            userId: "org",
+            kind: "meeting",
+            title: encryptText("Old source"),
+            occurredAt: new Date(),
+        });
+        await db.insert(recordingFolderAssignments).values({
+            itemId: "deleted-source",
+            userId: "org",
+            folderId: "open",
+        });
+        await db.insert(agendaPoints).values({
+            id: "retained-point",
+            agendaId: "later",
+            userId: "org",
+            text: encryptText("Review after source deletion"),
+            sources: { itemIds: ["deleted-source"], taskIds: [] },
+        });
+        await db
+            .delete(chatterItems)
+            .where(eq(chatterItems.id, "deleted-source"));
+
         const meetings = await collectArchivedMeetings({
             kind: "organization",
             orgUserId: "org",
@@ -155,6 +179,7 @@ describe.skipIf(!url)("public agenda carry-over", () => {
             "copy",
             "copy-from-private",
             "original",
+            "retained-point",
         ]);
         expect
             .soft(points.find((point) => point.id === "copy")?.originPointId)
@@ -165,6 +190,11 @@ describe.skipIf(!url)("public agenda carry-over", () => {
                     ?.originPointId,
             )
             .toBeNull();
+        const retained = points.find((point) => point.id === "retained-point");
+        expect(retained).toMatchObject({
+            text: "Review after source deletion",
+        });
+        expect(retained).not.toHaveProperty("sources");
         const later = meetings.find((meeting) => meeting.id === "later");
         expect
             .soft(later?.tasks.find((task) => task.taskId === "task-visible"))

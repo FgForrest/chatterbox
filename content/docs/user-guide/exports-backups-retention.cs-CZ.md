@@ -64,7 +64,7 @@ Každý archiv zůstává ke stažení po dobu sedmi dnů. Osobní záloha obsah
 
 Kurátoři mohou přejít do zobrazení Organizace a zvolit **Nastavení → Export/Záloha → Vytvořit zálohu Organizace**. Všichni aktuální kurátoři vidí nedávné zálohy Organizace vyžádané kurátory, mohou sledovat jejich průběh a stáhnout je. Odkaz v e-mailu o dokončení otevře zálohu po přihlášení v nastavení.
 
-Archiv obsahuje zveřejněné položky Organizace s jejich vlastníky, přijaté úkoly a Almanach Organizace. Zahrnuje nesmazané profily Organizace, jejich aktuální verze a verze použité u zahrnutých položek. Soubor `manifest.json` uvádí, co v archivu chybí, mimo jiné složky s omezeným přístupem, nezveřejněná umístění a položky, návrhy úkolů a historii jejich kontrol, kontroly Učení, evidenci využití AI účtu a sazby poskytovatelů, původní e-mailové zprávy a soubory příloh. Tajné adresy jsou v zahrnuté poště skryté i v citacích, shrnutích a podkladech k úkolům.
+Záloha Organizace obsahuje zveřejněné položky Organizace s jejich vlastníky, přijaté úkoly a Almanach Organizace. Zahrnuje nesmazané profily Organizace, jejich aktuální verze a verze použité u zahrnutých položek. Soubor `manifest.json` uvádí, co v archivu chybí, mimo jiné složky s omezeným přístupem, nezveřejněná umístění a položky, návrhy úkolů a historii jejich kontrol, kontroly Učení, evidenci využití AI účtu a sazby poskytovatelů, původní e-mailové zprávy a soubory příloh. Tajné adresy jsou v zahrnuté poště skryté i v citacích, shrnutích a podkladech k úkolům.
 
 Archiv uchovává údaje o přílohách, například jejich názvy. Nezahrnuje zvuk ani obsah nahrávek odstraněný ručně nebo podle pravidel uchovávání.
 

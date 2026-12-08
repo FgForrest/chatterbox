@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, Users } from "lucide-react";
-import { useExtracted } from "next-intl";
+import { useExtracted, useFormatter } from "next-intl";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
@@ -51,6 +51,7 @@ export function ExportSection({
     organizationBackupView?: boolean;
 }) {
     const i18n = useExtracted();
+    const format = useFormatter();
     const exportFormatOptions = EXPORT_FORMATS.map((value) => ({
         value,
         label: exportFormatLabels[value].label,
@@ -568,10 +569,13 @@ export function ExportSection({
                                     className="text-xs text-muted-foreground"
                                     dateTime={backupJob.createdAt}
                                 >
-                                    {new Intl.DateTimeFormat(undefined, {
-                                        dateStyle: "medium",
-                                        timeStyle: "short",
-                                    }).format(new Date(backupJob.createdAt))}
+                                    {format.dateTime(
+                                        new Date(backupJob.createdAt),
+                                        {
+                                            dateStyle: "medium",
+                                            timeStyle: "short",
+                                        },
+                                    )}
                                 </time>
                             )}
                             {!organizationBackupView &&
