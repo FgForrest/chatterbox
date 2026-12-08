@@ -48,6 +48,14 @@ describe("every speaker in Learn", () => {
                 evidenceMs: [],
                 reason: "",
                 unmentioned: true,
+                candidates: [
+                    {
+                        personId: "p1",
+                        reasons: ["mentioned"],
+                        score: 1,
+                        alreadyAnswered: true,
+                    },
+                ],
             })),
         );
         expect(

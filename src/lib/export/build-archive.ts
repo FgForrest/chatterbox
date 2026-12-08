@@ -68,6 +68,7 @@ import {
 } from "@/lib/export/trim-proposal";
 import { collectCareArchive } from "@/lib/knowledge/care-archive";
 import { orgOwnedCondition } from "@/lib/knowledge/org-people";
+import { filterArchivedSpeakerCandidates } from "@/lib/learn/speaker-candidate-visibility";
 import { collectArchivedMail } from "@/lib/mail/archive";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
@@ -2123,11 +2124,15 @@ async function collectLearn(userId: string): Promise<ArchivedLearn> {
             finishedAt: run.finishedAt?.toISOString() ?? null,
             updatedAt: run.updatedAt.toISOString(),
         })),
-        items: items.map((item) => ({
-            ...item,
-            payload: decryptJsonField(item.payload),
-            choice: item.choice ? decryptJsonField(item.choice) : null,
-        })),
+        items: await filterArchivedSpeakerCandidates(
+            userId,
+            runs,
+            items.map((item) => ({
+                ...item,
+                payload: decryptJsonField(item.payload),
+                choice: item.choice ? decryptJsonField(item.choice) : null,
+            })),
+        ),
     };
 }
 

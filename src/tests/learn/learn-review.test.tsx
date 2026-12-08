@@ -105,8 +105,9 @@ function respond(routes: Record<string, unknown>) {
 }
 
 describe("LearnReview", () => {
-    afterEach(() => {
+    afterEach(async () => {
         cleanup();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
         vi.unstubAllGlobals();
     });
 
@@ -837,6 +838,26 @@ describe("LearnReview", () => {
         expect(all.indeterminate).toBe(true);
         expect(screen.getByText(/1 of 2 selected/)).toBeTruthy();
         fireEvent.click(all);
+        await waitFor(() => {
+            const patches = fetch.mock.calls.filter(
+                ([, init]) => init?.method === "PATCH",
+            );
+            expect(
+                patches.map(([url, init]) => [
+                    url,
+                    JSON.parse(String(init?.body)).decision,
+                ]),
+            ).toEqual([
+                [
+                    "/api/recordings/rec-1/review/items/speaker_0?source=riffado",
+                    "accepted",
+                ],
+                [
+                    "/api/recordings/rec-1/review/items/speaker_1?source=riffado",
+                    "accepted",
+                ],
+            ]);
+        });
         await screen.findByText(/2 of 2 selected/);
         expect(all.checked).toBe(true);
         expect(all.indeterminate).toBe(false);
@@ -850,6 +871,7 @@ describe("LearnReview", () => {
                 )
                 .map(([url]) => url),
         ).toEqual([
+            "/api/recordings/rec-1/review/items/speaker_0?source=riffado",
             "/api/recordings/rec-1/review/items/speaker_1?source=riffado",
             "/api/recordings/rec-1/review/items/speaker_0?source=riffado",
             "/api/recordings/rec-1/review/items/speaker_1?source=riffado",
@@ -1965,8 +1987,9 @@ describe.each([
     "inline",
     "dialog",
 ] as const)("quick Learn in the %s frame", (frame) => {
-    afterEach(() => {
+    afterEach(async () => {
         cleanup();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
         vi.unstubAllGlobals();
         vi.clearAllMocks();
     });

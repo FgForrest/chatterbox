@@ -10,6 +10,7 @@ export function appendSpeakerGuesses(
     items: ReviewCandidate[],
     checks: {
         dismissed: (fingerprint: string) => boolean;
+        speakerDismissed: (label: string, personIdOrName: string) => boolean;
         drop: (reason: DropReason) => void;
     },
 ): void {
@@ -139,7 +140,8 @@ export function appendSpeakerGuesses(
             speaker.label,
             personId ?? nameKey,
         ]);
-        if (checks.dismissed(fingerprint)) continue;
+        if (checks.speakerDismissed(speaker.label, personId ?? nameKey))
+            continue;
         const rosterMatches = (frame.speakerCandidates ?? []).filter((one) =>
             one.personId
                 ? one.personId === personId

@@ -13,6 +13,7 @@ import {
 import {
     matchRosterPeople,
     type RosterAttendeeInput,
+    type RosterEmailLookups,
 } from "./match-roster-people";
 import { getMeetSpeakerCandidates } from "./meet-speaker-candidates";
 import { attendeeNameKey } from "./meeting-roster-names";
@@ -27,6 +28,7 @@ export type MeetingAttendee = LearnSpeakerCandidate & {
 export interface MeetingRoster {
     eventId: string;
     attendees: MeetingAttendee[];
+    likelyPersonIds?: string[];
     dropped?: Partial<Record<"ambiguousName" | "conflicting", number>>;
 }
 
@@ -83,6 +85,7 @@ export async function resolveMeetingRoster(input: {
     itemId: string;
     shared?: boolean;
     calendarEventId?: string;
+    includeLikelyPeople?: boolean;
     fetchImpl?: typeof fetch;
 }): Promise<MeetingRoster | null> {
     try {
@@ -173,14 +176,15 @@ export async function resolveMeetingRoster(input: {
         });
         const names = new Map<string, RosterAttendeeInput>();
         const attendees: RosterAttendeeInput[] = [
-            ...event.attendees.map(({ name, email }) => ({
+            ...event.attendees.map(({ name, email, accepted }) => ({
                 name,
                 source: "calendar" as const,
                 emails: email ? [email] : [],
+                accepted,
             })),
             ...joined,
         ];
-        for (const attendee of attendees) {
+        for (const { accepted: _accepted, ...attendee } of attendees) {
             const key =
                 attendeeNameKey(attendee.name) ||
                 (attendee.emails?.[0]
@@ -210,48 +214,106 @@ export async function resolveMeetingRoster(input: {
                 );
         }
         const raw = [...names.values()];
-        if (!raw.some((attendee) => attendee.emails?.length)) {
+        const readPeople = async () => {
+            const shared = input.shared === true;
+            const view = await knowledgeView({
+                kind: "recording",
+                ownerUserId: input.ownerUserId,
+                shared,
+            });
             return {
-                eventId: event.id,
-                attendees: raw.map(({ name, source, invited }) => ({
-                    name,
-                    source,
-                    ...(invited ? { invited } : {}),
-                })),
+                ownerUserId: input.ownerUserId,
+                scopeUserId: shared
+                    ? ((await sharingOrgUserId()) ?? input.ownerUserId)
+                    : input.ownerUserId,
+                people: new Map(
+                    view.items.flatMap((item) =>
+                        item.kind === "person"
+                            ? [
+                                  [
+                                      item.id,
+                                      {
+                                          name: item.name,
+                                          aliases: item.names
+                                              .filter(
+                                                  (name) =>
+                                                      name.kind === "alias",
+                                              )
+                                              .map((name) => name.text),
+                                      },
+                                  ] as const,
+                              ]
+                            : [],
+                    ),
+                ),
             };
+        };
+        const context = raw.some((attendee) => attendee.emails?.length)
+            ? await readPeople()
+            : null;
+        const emailLookups: RosterEmailLookups = new Map();
+        const baseline = context
+            ? await matchRosterPeople({
+                  ...context,
+                  attendees: raw,
+                  emailLookups,
+              })
+            : {
+                  attendees: raw.map(({ name, source, invited }) => ({
+                      name,
+                      source,
+                      ...(invited ? { invited } : {}),
+                  })),
+              };
+        const roster: MeetingRoster = {
+            eventId: event.id,
+            attendees: baseline.attendees,
+            ...("dropped" in baseline ? { dropped: baseline.dropped } : {}),
+        };
+        if (!input.includeLikelyPeople) return roster;
+
+        const calendarGuests = new Map<string, RosterAttendeeInput[]>();
+        for (const attendee of attendees) {
+            if (attendee.source !== "calendar") continue;
+            const key = attendeeNameKey(attendee.name);
+            if (!key) continue;
+            const guests = calendarGuests.get(key) ?? [];
+            guests.push(attendee);
+            calendarGuests.set(key, guests);
         }
-        const shared = input.shared === true;
-        const view = await knowledgeView({
-            kind: "recording",
-            ownerUserId: input.ownerUserId,
-            shared,
-        });
-        const people = new Map(
-            view.items.flatMap((item) =>
-                item.kind === "person"
-                    ? [
-                          [
-                              item.id,
-                              {
-                                  name: item.name,
-                                  aliases: item.names
-                                      .filter((name) => name.kind === "alias")
-                                      .map((name) => name.text),
-                              },
-                          ] as const,
-                      ]
-                    : [],
-            ),
-        );
-        const matched = await matchRosterPeople({
-            ownerUserId: input.ownerUserId,
-            scopeUserId: shared
-                ? ((await sharingOrgUserId()) ?? input.ownerUserId)
-                : input.ownerUserId,
-            people,
-            attendees: raw,
-        });
-        return { eventId: event.id, ...matched };
+        const eligible = attendees
+            .filter(
+                (attendee) => attendee.accepted || attendee.source === "meet",
+            )
+            .map((attendee) => {
+                const calendarMatches =
+                    calendarGuests.get(attendeeNameKey(attendee.name)) ?? [];
+                const invitation =
+                    attendee.source === "meet" && calendarMatches.length === 1
+                        ? calendarMatches[0]
+                        : undefined;
+                return {
+                    ...attendee,
+                    emails: [
+                        ...(attendee.emails ?? []),
+                        ...(invitation?.emails ?? []),
+                    ],
+                    allowNameOnlyCandidate: calendarMatches.length < 2,
+                };
+            });
+        if (eligible.length === 0) return roster;
+        try {
+            const { likelyPersonIds } = await matchRosterPeople({
+                ...(context ?? (await readPeople())),
+                attendees: eligible,
+                emailLookups,
+            });
+            if (likelyPersonIds?.length)
+                roster.likelyPersonIds = likelyPersonIds;
+        } catch {
+            return roster;
+        }
+        return roster;
     } catch {
         return null;
     }

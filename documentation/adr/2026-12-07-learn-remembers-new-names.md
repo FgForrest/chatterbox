@@ -1,7 +1,7 @@
 ---
 title: Learn proposes new names on evidence and remembers sightings across items
 date: 2026-12-07
-updated: 2026-12-08 02:02
+updated: 2026-12-08 03:28
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: []
 areas: [src/lib/learn, src/db/queries/learn-seen-names.ts, src/db/schema.ts, src/lib/export, src/app/api/knowledge/learn-seen-names]
 supersedes: [2026-10-01-almanac-and-new-records]
 superseded-by: []
-relates: []
+relates: [2026-12-07-learn-speaker-candidates]
 ---
 
 # Learn proposes new names on evidence and remembers sightings across items
@@ -101,3 +101,5 @@ committed its sighting. Once committed, both sources count for later runs.
 
 [Almanac and new records](2026-10-01-almanac-and-new-records.md) is superseded for which new
 records enter review. Its other review, editing and Almanac rules still hold.
+
+[Learn speaker candidates](2026-12-07-learn-speaker-candidates.md) ranks existing people in the speaker picker.

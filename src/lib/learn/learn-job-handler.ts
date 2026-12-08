@@ -19,6 +19,7 @@ import {
     listLearnNameSightings,
     writeLearnNameMemoryInTx,
 } from "@/db/queries/learn-seen-names";
+import { recentLearnSpeakers } from "@/db/queries/learn-speaker-history";
 import {
     chatterItems,
     knowledgeAliases,
@@ -103,6 +104,7 @@ import {
     runFallbackPass,
 } from "@/lib/learn/run-fallback";
 import { issueLearnRunToken } from "@/lib/learn/run-token";
+import { liveSpeakerCandidateIds } from "@/lib/learn/speaker-candidate-visibility";
 import { speakerPromptContext } from "@/lib/learn/speaker-prompt-context";
 import { findEntities, type LearnToolContext } from "@/lib/learn/tools";
 import {
@@ -110,6 +112,7 @@ import {
     factKey,
     heardAsKey,
     type LearnRunFrame,
+    prepareSpeakerCandidateAttachment,
     type ReviewCandidate,
     validateLearnOutput,
 } from "@/lib/learn/validate";
@@ -990,6 +993,7 @@ async function runLearnJob({
             itemId: run.itemId,
             shared,
             calendarEventId: selectedEventId,
+            includeLikelyPeople: true,
         });
         await db
             .update(learnRuns)
@@ -1043,11 +1047,13 @@ async function runLearnJob({
                 personIds,
             );
         const { knownPeople, answeredSpeakers, knownFacts } = promptContext();
+        const inferredLanguage =
+            contentLanguage ??
+            detectLanguage(turns.map((turn) => turn.text).join("\n"));
         const reviewLocale = await resolveLearnReviewLocale(
             db,
             run,
-            contentLanguage ??
-                detectLanguage(turns.map((turn) => turn.text).join("\n")),
+            inferredLanguage,
         );
         reportProgress({ phase: "reading" });
         const pass =
@@ -1095,6 +1101,18 @@ async function runLearnJob({
                       signal,
                   });
         reportProgress({ phase: "checking" });
+        const organization = run.view === "org";
+        const speakerScopes = readableScopes(
+            {
+                kind: "recording",
+                ownerUserId: run.userId,
+                shared: organization,
+            },
+            orgUserId,
+        );
+        const recentSpeakers = organization
+            ? undefined
+            : await recentLearnSpeakers(run.userId, run.itemId, run.createdAt);
 
         // Validated against the knowledge as it is now; written under the
         // recording and transcript locks, with the revision, the writer
@@ -1120,14 +1138,24 @@ async function runLearnJob({
                 language: contentLanguage,
                 provider: transcript.provider,
             });
-            const validated = validateLearnOutput(pass.output, {
+            const validationFrame = {
                 ...frame,
                 newRecordMemory: await newRecordMemory(
                     run,
                     pass.output.newRecords,
                 ),
                 speakerCandidates,
-            });
+                likelyRosterIds: roster?.likelyPersonIds,
+                reviewLocale,
+                inferredLanguage,
+            };
+            const validated = validateLearnOutput(
+                pass.output,
+                validationFrame,
+                {
+                    rankSpeakers: false,
+                },
+            );
             for (const [reason, count] of Object.entries(
                 roster?.dropped ?? {},
             )) {
@@ -1150,7 +1178,7 @@ async function runLearnJob({
                 validated.items.unshift(languageItem);
             const items: ReviewCandidate[] = lastAttempt
                 ? validated.items.map((item) =>
-                      item.kind === "language"
+                      item.kind === "language" || item.kind === "speaker"
                           ? item
                           : { ...item, preTicked: false },
                   )
@@ -1161,6 +1189,9 @@ async function runLearnJob({
                 run.view === "org" && run.actorUserId
                     ? await userCuratesOrganizationNow(run.actorUserId)
                     : false;
+            const attachCandidates = items.some(needsLearnReview)
+                ? prepareSpeakerCandidateAttachment(items, validationFrame)
+                : undefined;
             const outcome = await commitLearnFrame(async (tx) => {
                 await lockOrgPeopleShared(tx);
                 const [currentRecording] = await tx
@@ -1317,6 +1348,25 @@ async function runLearnJob({
                                 : [],
                         ),
                     });
+                    if (attachCandidates) {
+                        const livePeople = await liveSpeakerCandidateIds(
+                            frame.people.keys(),
+                            speakerScopes,
+                            tx,
+                        );
+                        attachCandidates(
+                            organization
+                                ? await recentLearnSpeakers(
+                                      run.userId,
+                                      run.itemId,
+                                      run.createdAt,
+                                      run.scopeUserId,
+                                      tx,
+                                  )
+                                : recentSpeakers,
+                            livePeople,
+                        );
+                    }
                     await tx.insert(learnReviewItems).values(
                         items.map((item) => ({
                             runId: run.id,

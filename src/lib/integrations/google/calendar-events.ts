@@ -23,7 +23,7 @@ export interface CalendarEventCandidate {
     title: string;
     start: string;
     end: string;
-    attendees: { name: string; email?: string }[];
+    attendees: { name: string; email?: string; accepted?: true }[];
     recurringEventId?: string | null;
     organizer?: { self: boolean; name?: string; email?: string };
     description?: string;
@@ -169,6 +169,9 @@ export async function listCalendarEventsForRecording(input: {
                                   ...(typeof attendee.email === "string"
                                       ? { email: attendee.email.trim() }
                                       : {}),
+                                  ...(attendee.responseStatus === "accepted"
+                                      ? { accepted: true as const }
+                                      : {}),
                               }))
                               .filter(
                                   (attendee) =>
@@ -243,6 +246,9 @@ function upcomingCandidate(
                       name: (attendee.displayName ?? "").trim().slice(0, 120),
                       ...(attendee.email
                           ? { email: attendee.email.trim() }
+                          : {}),
+                      ...(attendee.responseStatus === "accepted"
+                          ? { accepted: true as const }
                           : {}),
                   }))
                   .filter((attendee) => attendee.name || attendee.email),

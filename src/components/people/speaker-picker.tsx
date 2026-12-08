@@ -2,7 +2,7 @@
 
 import { Loader2, X } from "lucide-react";
 import Link from "next/link";
-import { useExtracted } from "next-intl";
+import { useExtracted, useLocale } from "next-intl";
 import { useEffect, useState } from "react";
 import { PersonNameNotice } from "@/components/people/person-name-notice";
 import type { PlayAtTarget } from "@/components/playback/play-at-button";
@@ -20,6 +20,11 @@ import type {
     PersonNameIssue,
     SuggestedEntityType,
 } from "@/lib/knowledge/person-name-check";
+import type {
+    SpeakerCandidate,
+    SpeakerCandidateReason,
+} from "@/lib/learn/speaker-candidates";
+import { compareNamesBySurname } from "@/lib/people/name-order";
 import { foldPersonSearch } from "@/lib/people/name-search";
 import { PeopleSearchList, type PickablePerson } from "./people-search-list";
 
@@ -28,6 +33,8 @@ export interface SpeakerPickerProps {
     label: string;
     /** The confirmed person, whose Almanac page the picker links to. */
     personId?: string;
+    /** Ranked people from this label’s Learn review item. */
+    candidates?: readonly SpeakerCandidate[];
     /** Resolves true only after the attribution was persisted. */
     onPick: (
         choice:
@@ -72,6 +79,7 @@ export interface SpeakerPickerProps {
 export function SpeakerPicker({
     label,
     personId,
+    candidates,
     onPick,
     onAddThing,
     onMarkUnknown,
@@ -84,6 +92,7 @@ export function SpeakerPicker({
     onUnlinkVoice,
 }: SpeakerPickerProps) {
     const i18n = useExtracted();
+    const locale = useLocale();
     const [knownPeople, setKnownPeople] = useState<PickablePerson[] | null>(
         null,
     );
@@ -141,6 +150,37 @@ export function SpeakerPicker({
         people !== null &&
         Boolean(personToSelect || (trimmedQuery && !ambiguous));
     const createsPerson = canSubmit && !personToSelect;
+
+    const compareNames = compareNamesBySurname(locale);
+    const candidateNames = new Map(
+        people?.map((person) => [person.id, person.displayName]),
+    );
+    const likely = new Map(
+        [...(candidates ?? [])]
+            .sort(
+                (a, b) =>
+                    Number(Boolean(a.alreadyAnswered)) -
+                        Number(Boolean(b.alreadyAnswered)) ||
+                    b.score - a.score ||
+                    compareNames(
+                        candidateNames.get(a.personId) ?? "",
+                        candidateNames.get(b.personId) ?? "",
+                    ),
+            )
+            .map(({ personId, reasons }) => [personId, reasons[0]]),
+    );
+    const reasonLabel = (reason: SpeakerCandidateReason) => {
+        switch (reason) {
+            case "recorder":
+                return i18n("Recorded this");
+            case "calendar":
+                return i18n("Invited or attended");
+            case "history":
+                return i18n("Spoke in a recent recording");
+            case "mentioned":
+                return i18n("Mentioned here");
+        }
+    };
 
     async function submit(person = personToSelect, confirmedPerson?: true) {
         if (
@@ -275,6 +315,23 @@ export function SpeakerPicker({
                 )}
                 <PeopleSearchList
                     framed
+                    context={
+                        likely.size
+                            ? {
+                                  ids: [...likely.keys()],
+                                  heading: i18n("Likely"),
+                                  first: true,
+                              }
+                            : undefined
+                    }
+                    personDetail={(person) => {
+                        const reason = likely.get(person.id);
+                        return reason ? (
+                            <span className="max-w-32 shrink-0 text-right text-xs text-muted-foreground">
+                                {reasonLabel(reason)}
+                            </span>
+                        ) : null;
+                    }}
                     people={people?.map((person) => ({
                         ...person,
                         name: person.displayName,
