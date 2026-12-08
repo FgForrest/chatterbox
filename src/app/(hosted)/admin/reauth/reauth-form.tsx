@@ -28,7 +28,13 @@ export function ReauthForm({ email, next }: { email: string; next: string }) {
                 return;
             }
             if (!res.ok) {
-                setError("Incorrect password");
+                const body: { error?: unknown } | null =
+                    res.status === 429 ? await res.json() : null;
+                setError(
+                    typeof body?.error === "string"
+                        ? body.error
+                        : "Incorrect password",
+                );
                 setSubmitting(false);
                 return;
             }

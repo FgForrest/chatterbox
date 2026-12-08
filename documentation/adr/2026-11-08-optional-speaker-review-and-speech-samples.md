@@ -1,7 +1,7 @@
 ---
 title: Show every unanswered speaker without making optional naming hold processing
 date: 2026-11-08
-updated: 2026-11-08 21:05
+updated: 2026-12-08 03:28
 status: accepted
 kind: feature
 issues: [354]
@@ -9,7 +9,7 @@ prs: []
 areas: [src/lib/learn, src/lib/pipeline/presentation.ts, src/lib/transcript/speech-samples.ts, src/components/learn, src/components/dashboard/transcription-panel.tsx]
 supersedes: [2026-09-30-learn]
 superseded-by: []
-relates: [2026-09-14-speaker-identity-without-biometrics]
+relates: [2026-09-14-speaker-identity-without-biometrics, 2026-12-07-learn-speaker-candidates]
 ---
 
 # Show every unanswered speaker without making optional naming hold processing
@@ -154,6 +154,8 @@ running Learn again or rolling back the application. Neither mode requires data 
   scope and hold rules remain in force.
 - [Speaker identity without biometrics](2026-09-14-speaker-identity-without-biometrics.md): listening
   shortcuts replay the existing recording without stored voice samples, profiles or identity inference.
+
+[Learn speaker candidates](2026-12-07-learn-speaker-candidates.md) adds a ranked picker and a recorder default to speaker review.
 
 ## Timeline
 

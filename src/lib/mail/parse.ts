@@ -5,6 +5,7 @@ import {
     simpleParser,
 } from "mailparser";
 import type { ParsedMailbox } from "@/lib/mail/address-list";
+import { rawHeaderBlock } from "@/lib/mail/headers";
 
 /** An attachment as stored and listed: never its content. */
 export interface AttachmentMeta {
@@ -124,6 +125,23 @@ function messageIds(value: string[] | string | undefined): string[] {
     return (Array.isArray(value) ? value : value.split(/\s+/))
         .map((id) => id.trim())
         .filter(Boolean);
+}
+
+/** Reads the stored-author interpretation from the root headers alone. */
+export async function parseMessageAuthor(
+    raw: Buffer,
+): Promise<ParsedMailbox[]> {
+    const block = rawHeaderBlock(raw);
+    if (!block) return [];
+    try {
+        const mail = await simpleParser(block, { keepCidLinks: true });
+        if (mail.headerLines.filter(({ key }) => key === "from").length === 1) {
+            return mailboxes(mail.from);
+        }
+    } catch {
+        return [];
+    }
+    return [];
 }
 
 /** Parses a raw message. Attachments are listed, never kept. */

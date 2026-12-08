@@ -34,6 +34,9 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("@/lib/auth-client", () => ({ signIn: { social: vi.fn() } }));
+vi.mock("@/lib/hosted/admin/guard", () => ({
+    requireAdminPage: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@/components/confirm-dialog", () => ({ useConfirm: () => vi.fn() }));
 vi.mock("@/components/plaud-connect-tabs", () => ({
     PlaudConnectTabs: () => null,

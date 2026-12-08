@@ -7,6 +7,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeTopicPromptConfig } from "@/lib/topics/topic-presets";
 
+vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+
 // The route says whether automatic Learn is offered here.
 vi.mock("@/lib/settings/organization", () => ({
     organizationSettingsContext: vi.fn(),

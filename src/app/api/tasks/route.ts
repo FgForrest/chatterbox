@@ -61,7 +61,7 @@ export const GET = apiHandler(async (request) => {
     return NextResponse.json({ tasks, folderIds });
 });
 
-/** Add an own task for the signed-in person. */
+/** Add an own task or a direct assignment. */
 export const POST = apiHandler(async (request) => {
     const viewer = await requireTaskViewer(request);
     await enforceTaskWriteRateLimit(viewer);
@@ -79,6 +79,7 @@ export const POST = apiHandler(async (request) => {
             text: body.text,
             dueDate: body.dueDate as string | null | undefined,
             folderId: optionalNullableString(body, "folderId"),
+            assigneePersonId: optionalNullableString(body, "assigneePersonId"),
         }),
         { status: 201 },
     );

@@ -1,17 +1,21 @@
 "use client";
 
-import { Lock } from "lucide-react";
+import { Lock, Users } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
-import { addOwnTask } from "@/components/tasks/task-api";
+import {
+    type AssigneeChoice,
+    AssigneePicker,
+} from "@/components/tasks/assignee-picker";
+import { addItemlessTask } from "@/components/tasks/task-api";
 import { TaskFolderPicker } from "@/components/tasks/task-folder-picker";
 import { folderDisplayPath } from "@/lib/folders/labels";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
-import type { TaskListItem } from "@/lib/tasks/tasks";
+import type { TaskListItem, TaskTab } from "@/lib/tasks/tasks";
 import type { RecordingFolder } from "@/types/folder";
 
-/** The first row of Mine creates a private task; its Add task trigger sits above the list. */
+/** The inline form for own tasks and direct assignments. */
 export function OwnTaskForm({
     open,
     onOpenChange,
@@ -22,6 +26,9 @@ export function OwnTaskForm({
     focusRequest,
     triggerRef,
     onSavingChange,
+    tab,
+    onOpenFollowed,
+    onOpenMine,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -32,6 +39,9 @@ export function OwnTaskForm({
     focusRequest?: string | null;
     triggerRef: RefObject<HTMLButtonElement | null>;
     onSavingChange: (saving: boolean) => void;
+    tab: TaskTab;
+    onOpenFollowed: () => void;
+    onOpenMine: () => void;
 }) {
     const i18n = useExtracted();
     const formId = useId();
@@ -48,6 +58,7 @@ export function OwnTaskForm({
     }, [open, focusRequest, triggerRef]);
     const [text, setText] = useState("");
     const [dueDate, setDueDate] = useState("");
+    const [assignee, setAssignee] = useState<AssigneeChoice | null>(null);
     const [saving, setSavingState] = useState(false);
     const setSaving = (value: boolean) => {
         setSavingState(value);
@@ -76,6 +87,9 @@ export function OwnTaskForm({
                 onSubmit={(event) => {
                     event.preventDefault();
                     if (!text.trim() || saving) return;
+                    const showOptimistic = assignee
+                        ? tab !== "mine"
+                        : tab !== "followed";
                     const temporaryId = `pending-${formId}-${++nextId.current}`;
                     const now = new Date().toISOString();
                     const folder = folders.find(
@@ -89,8 +103,8 @@ export function OwnTaskForm({
                         evidenceAudioAvailable: false,
                         status: "open",
                         text: text.trim(),
-                        assignee: null,
-                        assigneeHasEmail: false,
+                        assignee,
+                        assigneeHasEmail: assignee?.hasEmail ?? false,
                         assigneeHint: null,
                         assigneeCheck: false,
                         dueDate: dueDate || null,
@@ -99,12 +113,15 @@ export function OwnTaskForm({
                         evidenceStartMs: null,
                         evidenceText: null,
                         evidenceProvenance: null,
-                        source: "personal",
-                        own: true,
+                        source: assignee ? "direct" : "personal",
+                        own: !assignee,
                         folder: folder
                             ? {
                                   id: folder.id,
                                   name: folder.name,
+                                  scope: folder.scope,
+                                  restricted:
+                                      folder.restricted || folder.restricting,
                                   path: folderDisplayPath(
                                       folder,
                                       new Map(
@@ -120,8 +137,8 @@ export function OwnTaskForm({
                         note: null,
                         noteBy: null,
                         noteUpdatedAt: null,
-                        following: false,
-                        automaticFollow: false,
+                        following: Boolean(assignee),
+                        automaticFollow: Boolean(assignee),
                         canFollow: false,
                         canMerge: false,
                         canEdit: false,
@@ -137,14 +154,42 @@ export function OwnTaskForm({
                         visibleMentionQuotes: [],
                     };
                     setSaving(true);
-                    onAdded(optimistic);
+                    if (showOptimistic) onAdded(optimistic);
                     close();
-                    void addOwnTask(text, dueDate || null, folderId)
+                    void addItemlessTask(
+                        text,
+                        dueDate || null,
+                        folderId,
+                        assignee?.personId,
+                    )
                         .then((task) => {
                             onReconciled(temporaryId, task);
+                            if (assignee && task.source === "direct")
+                                toast.success(
+                                    i18n("Task added for {name}", {
+                                        name: assignee.name,
+                                    }),
+                                    {
+                                        action: {
+                                            label: i18n("Followed"),
+                                            onClick: onOpenFollowed,
+                                        },
+                                    },
+                                );
+                            else if (
+                                tab === "followed" &&
+                                task.source === "personal"
+                            )
+                                toast.success(i18n("Task added to Mine"), {
+                                    action: {
+                                        label: i18n("Mine"),
+                                        onClick: onOpenMine,
+                                    },
+                                });
                             setText("");
                             setDueDate("");
                             setChosenFolder(null);
+                            setAssignee(null);
                         })
                         .catch((error: unknown) => {
                             onReconciled(temporaryId, null);
@@ -171,9 +216,28 @@ export function OwnTaskForm({
                 />
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="inline-flex items-center gap-1 rounded-md border px-2 py-1">
-                        <Lock className="size-3" />
-                        {i18n("Only you")}
+                        {assignee?.hasEmail ? (
+                            <>
+                                <Users className="size-3" />
+                                {i18n("You and {name}", {
+                                    name: assignee.name,
+                                })}
+                            </>
+                        ) : (
+                            <>
+                                <Lock className="size-3" />
+                                {i18n("Only you")}
+                            </>
+                        )}
                     </span>
+                    <AssigneePicker
+                        itemless
+                        organizationOnly
+                        speakers={[]}
+                        value={assignee}
+                        disabled={saving}
+                        onChange={setAssignee}
+                    />
                     <TaskFolderPicker
                         folders={folders}
                         value={folderId}
@@ -202,6 +266,14 @@ export function OwnTaskForm({
                         {i18n("Add")}
                     </button>
                 </div>
+                {assignee && !assignee.hasEmail && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                        {i18n(
+                            "{name} has no email, so only you will see this task.",
+                            { name: assignee.name },
+                        )}
+                    </p>
+                )}
             </form>
         </li>
     );

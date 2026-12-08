@@ -82,7 +82,6 @@ function output(overrides: Partial<LearnOutput> = {}): LearnOutput {
         speakers: [],
         corrections: [],
         facts: [],
-        relationPhrases: [],
         ...overrides,
     };
 }
@@ -121,6 +120,20 @@ const worksFor = (
 const kinds = (result: ReturnType<typeof validateLearnProposals>) =>
     result.items.map((item) => item.kind);
 
+function remembering(
+    ...names: [name: string, typeKey?: string][]
+): LearnRunFrame["newRecordMemory"] {
+    return {
+        itemId: "current",
+        sightings: names.map(([name, typeKey = "organization"]) => ({
+            kind: "entity",
+            name,
+            typeKey,
+            itemId: "previous",
+        })),
+    };
+}
+
 describe("Learn's new records", () => {
     it("proposes a thing named in its evidence, unticked, and what refers to it by its ref", () => {
         const result = validateLearnProposals(
@@ -128,7 +141,7 @@ describe("Learn's new records", () => {
                 newRecords: [record("n1", "Veltrix", "0:00")],
                 facts: [worksFor({ personId: "p-marek" }, { newRef: "n1" })],
             }),
-            frame(),
+            frame({ newRecordMemory: remembering(["Veltrix"]) }),
         );
         expect(kinds(result)).toEqual(["new_record", "fact"]);
         const [added, fact] = result.items;
@@ -313,6 +326,10 @@ describe("Learn's new records", () => {
                 ],
             }),
             frame({
+                newRecordMemory: remembering(
+                    ["Orbitta", "project"],
+                    ["Veltrix"],
+                ),
                 turns: [
                     {
                         speaker: "speaker_0",
@@ -330,7 +347,7 @@ describe("Learn's new records", () => {
         expect(result.items[1]?.payload).not.toHaveProperty("maybe");
     });
 
-    it("hints a known record behind a first name, or a letter off, and not behind a longer name or another person's forms", () => {
+    it("hints a known record a letter off and keeps longer names and different people distinct", () => {
         const result = validateLearnProposals(
             output({
                 newRecords: [
@@ -349,6 +366,10 @@ describe("Learn's new records", () => {
                 ],
             }),
             frame({
+                newRecordMemory: remembering(
+                    ["Orbita server", "product"],
+                    ["Velltrix"],
+                ),
                 turns: [
                     {
                         speaker: "speaker_0",
@@ -372,7 +393,6 @@ describe("Learn's new records", () => {
                 return [payload.name, payload.maybe];
             }),
         ).toEqual([
-            ["Marek", { personId: "p-marek" }],
             // "Orbita" names a project: the server is something else.
             ["Orbita server", undefined],
             ["Velltrix", { entityId: "e-veltrix" }],
@@ -383,6 +403,10 @@ describe("Learn's new records", () => {
 
     it("hints the known thing of the same type, and none where two fit", () => {
         const said = frame({
+            newRecordMemory: remembering(
+                ["Apolo", "project"],
+                ["Kometta", "project"],
+            ),
             turns: [
                 {
                     speaker: "speaker_0",
@@ -420,12 +444,12 @@ describe("Learn's new records", () => {
                     record("n1", "Lumenka", "0:20", { typeKey: "project" }),
                 ],
             }),
-            frame(),
+            frame({ newRecordMemory: remembering(["Lumenka", "project"]) }),
         );
         expect(kinds(result)).toEqual(["new_record"]);
     });
 
-    it("keeps a common word out: a person needs a capital, a term two turns", () => {
+    it("remembers common terms without proposing them on recurrence and rejects a lowercase login", () => {
         const result = validateLearnProposals(
             output({
                 newRecords: [
@@ -437,15 +461,25 @@ describe("Learn's new records", () => {
                     }),
                 ],
             }),
-            frame(),
+            frame({
+                newRecordMemory: remembering(
+                    ["backlog", "term"],
+                    ["sprint", "term"],
+                ),
+            }),
         );
-        expect(
-            result.items.map((item) => (item.payload as { name: string }).name),
-        ).toEqual(["backlog"]);
-        expect(result.dropped).toMatchObject({ generic: 2 });
+        expect(result.items).toEqual([]);
+        expect(result.dropped).toMatchObject({
+            insufficientGrounds: 2,
+            invalidName: 1,
+        });
+        expect(result.seenNewRecords.map(({ name }) => name).sort()).toEqual([
+            "backlog",
+            "sprint",
+        ]);
     });
 
-    it("joins refs that name one record, and points what refers to either at it", () => {
+    it("keeps each proposed ref even when spellings differ only in case", () => {
         const result = validateLearnProposals(
             output({
                 newRecords: [
@@ -458,6 +492,7 @@ describe("Learn's new records", () => {
                 facts: [worksFor({ personId: "p-marek" }, { newRef: "w2n1" })],
             }),
             frame({
+                newRecordMemory: remembering(["Veltrix"]),
                 turns: [
                     ...TURNS.slice(0, 3),
                     {
@@ -469,13 +504,17 @@ describe("Learn's new records", () => {
                 ],
             }),
         );
-        expect(kinds(result)).toEqual(["new_record", "fact"]);
+        expect(kinds(result)).toEqual(["new_record", "new_record", "fact"]);
         expect(result.items[0]?.payload).toMatchObject({
             ref: "w1n1",
-            evidenceMs: [0, 30_000],
+            evidenceMs: [0],
         });
         expect(result.items[1]?.payload).toMatchObject({
-            object: { newRef: "w1n1" },
+            ref: "w2n1",
+            evidenceMs: [30_000],
+        });
+        expect(result.items[2]?.payload).toMatchObject({
+            object: { newRef: "w2n1" },
         });
     });
 
@@ -490,7 +529,7 @@ describe("Learn's new records", () => {
                 ],
                 facts: [worksFor({ personId: "p-marek" }, { newRef: "n1" })],
             }),
-            frame(),
+            frame({ newRecordMemory: remembering(["Lumenka", "project"]) }),
         );
         expect(
             result.items.map((item) => (item.payload as { name: string }).name),
@@ -517,7 +556,7 @@ describe("Learn's new records", () => {
     it(`keeps at most ${MAX_NEW_RECORDS}`, () => {
         const text = Array.from(
             { length: MAX_NEW_RECORDS + 2 },
-            (_, index) => `Firma${String.fromCharCode(65 + index)}`,
+            (_, index) => `Zelv${String.fromCharCode(65 + index)}karin`,
         );
         const result = validateLearnProposals(
             output({
@@ -526,6 +565,9 @@ describe("Learn's new records", () => {
                 ),
             }),
             frame({
+                newRecordMemory: remembering(
+                    ...text.map((name): [string] => [name]),
+                ),
                 turns: [
                     {
                         speaker: "speaker_0",
@@ -540,11 +582,12 @@ describe("Learn's new records", () => {
         expect(result.dropped).toMatchObject({ budget: 2 });
     });
 
-    it("marks a person named by one word, for the reviewer", () => {
+    it("marks a corrected mononym for the reviewer", () => {
+        const charStart = TURNS[1]?.text.indexOf("Ondřej") ?? -1;
         const result = validateLearnProposals(
             output({
                 newRecords: [
-                    record("n1", "Ondřej", "0:10", {
+                    record("n1", "Ondřan", "0:10", {
                         kind: "person",
                         typeKey: null,
                     }),
@@ -553,11 +596,26 @@ describe("Learn's new records", () => {
                         typeKey: null,
                     }),
                 ],
+                corrections: [
+                    {
+                        turnIndex: 1,
+                        charStart,
+                        charEnd: charStart + "Ondřej".length,
+                        heard: "Ondřej",
+                        kind: "correct",
+                        target: { newRef: "n1" },
+                        replacement: "Ondřan",
+                    },
+                ],
             }),
             frame(),
         );
-        expect(result.items.map((item) => item.payload)).toMatchObject([
-            { name: "Ondřej", onlyFirstName: true },
+        expect(
+            result.items
+                .filter((item) => item.kind === "new_record")
+                .map((item) => item.payload),
+        ).toMatchObject([
+            { name: "Ondřan", onlyFirstName: true },
             { name: "Petra Kolářová" },
         ]);
         expect(result.items[1]?.payload).not.toHaveProperty("onlyFirstName");

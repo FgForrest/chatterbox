@@ -45,6 +45,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { db } from "@/db";
+import { removeLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import {
     knowledgeAliases,
     knowledgeFactEvidence,
@@ -67,6 +68,7 @@ import {
     findUsableRelationInTx,
     objectKeyOf,
 } from "@/lib/knowledge/facts";
+import { publishMeetRosterInTx } from "@/lib/knowledge/meet-identities";
 import { orgOwnedCondition } from "@/lib/knowledge/org-people";
 import { planPersonPromotionInTx } from "@/lib/knowledge/people";
 import { scopesNamingInTx } from "@/lib/knowledge/scope-generation";
@@ -83,7 +85,10 @@ import {
     dropUnusedAdoptionsInTx,
 } from "@/lib/knowledge/vocabulary";
 import { publishFinishedPrivateLearnInTx } from "@/lib/learn/share-finished";
-import { cancelPrivateLearnAtShareInTx } from "@/lib/learn/sharing";
+import {
+    cancelPrivateCorrectionsAtShareInTx,
+    cancelPrivateLearnAtShareInTx,
+} from "@/lib/learn/sharing";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -196,6 +201,8 @@ export async function publishKnowledgeInTx(
         recordingId,
         ownerUserId,
     );
+    if (cancelled)
+        await cancelPrivateCorrectionsAtShareInTx(tx, recordingId, ownerUserId);
     const result: PublishedKnowledge = {
         corrections: 0,
         facts: 0,
@@ -204,6 +211,11 @@ export async function publishKnowledgeInTx(
         scopes: new Set([ownerUserId, orgUserId]),
     };
     const settleLearn = async () => {
+        await publishMeetRosterInTx(tx, {
+            ownerId: ownerUserId,
+            recordingId,
+            orgId: orgUserId,
+        });
         if (cancelled) return;
         for (const scope of await publishFinishedPrivateLearnInTx(tx, {
             itemId: recordingId,
@@ -591,6 +603,7 @@ export async function withdrawKnowledgeInTx(
             ),
         );
 
+    await removeLearnSeenSourcesInTx(tx, orgUserId, [recordingId], "org");
     const transcriptIds = await transcriptIdsOf(tx, recordingId);
     const removed = await tx
         .delete(knowledgeFactEvidence)

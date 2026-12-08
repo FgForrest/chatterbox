@@ -1,13 +1,5 @@
 # Security Policy
 
-## Supported Versions
-
-We release patches for security vulnerabilities for the following versions:
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
-
 ## Reporting a Vulnerability
 
 **Please do not report security vulnerabilities through public GitHub issues.**
@@ -30,86 +22,21 @@ This information will help us triage your report more quickly.
 
 ## Security Best Practices
 
-When deploying Chatterbox:
-
-### 1. Environment Variables
-- **Never commit `.env` files** to version control
-- Use strong, randomly generated values for:
-  - `BETTER_AUTH_SECRET` (min 32 characters)
-  - `ENCRYPTION_KEY` (exactly 64 hex characters)
-- Rotate secrets regularly
-
-### 2. Database Security
-- Use strong database passwords
-- Enable SSL/TLS for database connections in production
-- Restrict database access to application servers only
-- Regular database backups with encryption
-
-### 3. API Keys & Tokens
-- All API keys and Plaud bearer tokens are encrypted at rest using AES-256-GCM
-- Never expose API keys in client-side code
-- Rotate API keys periodically
-- Use least-privilege access for AI API keys
-
-### 4. Network Security
-- Deploy behind HTTPS/TLS in production
-- Use reverse proxy (nginx, Caddy) for SSL termination
-- Enable CORS only for trusted domains
-- Consider rate limiting on API endpoints
-
-### 5. Docker Security
-- Run containers as non-root user (already configured)
-- Keep base images updated
-- Scan images for vulnerabilities
-- Use Docker secrets for sensitive data
-
-### 6. Storage Security
-- **Local Storage**: Ensure proper file permissions (600 for files, 700 for directories)
-- **S3 Storage**:
-  - Use IAM roles with minimal permissions
-  - Enable encryption at rest
-  - Enable access logging
-  - Use bucket policies to restrict access
-
-### 7. Authentication
-- Enforce strong passwords
-- Consider enabling 2FA (future feature)
-- Session tokens are httpOnly cookies
-- Sessions expire automatically
-
-## Known Security Considerations
-
-### 1. Plaud Bearer Token
-- Bearer tokens are obtained from plaud.ai and stored encrypted
-- Tokens may have long expiration times (controlled by Plaud)
-- If compromised, attacker could access Plaud recordings
-- **Mitigation**: Regularly rotate by reconnecting device
-
-### 2. Client-Side Transcription
-- Browser-based transcription downloads ML models (~100-200MB)
-- Models are from HuggingFace CDN
-- **Mitigation**: Verify model integrity, use subresource integrity when possible
-
-### 3. File Uploads
-- Recording files can be large (up to GB)
-- **Mitigation**:
-  - Validate file types
-  - Implement file size limits
-  - Path traversal protection already implemented
-
-### 4. Server-Side Request Forgery (SSRF)
-- Application fetches from Plaud API and AI providers
-- **Mitigation**:
-  - Validate URLs
-  - Whitelist allowed domains
-  - Use timeouts for external requests
+- Generate a random `BETTER_AUTH_SECRET` and a random 64-hex-character
+  `ENCRYPTION_KEY`. Keep your environment files out of version control.
+- Choose a strong database password and restrict database access to the
+  services and operators that need it.
+- Put internet-facing installs behind an HTTPS reverse proxy and restrict
+  direct access to the app port.
+- The default app container runs as root, including when it processes
+  uploads with FFmpeg. Keep the image up to date and limit host mounts to
+  the paths the deployment needs.
+- Protect recordings and backups with filesystem permissions or private
+  bucket policies.
 
 ## Security Updates
 
-We will notify users of security updates through:
-- GitHub Security Advisories
-- Release notes
-- CHANGELOG.md
+See the release notes for fixes and GitHub Security Advisories for published advisories.
 
 ## Disclosure Policy
 
@@ -117,7 +44,7 @@ When we receive a security bug report, we will:
 
 1. Confirm the problem and determine affected versions
 2. Audit code to find similar problems
-3. Prepare fixes for all supported versions
+3. Prepare a fix
 4. Release new versions as soon as possible
 
 We aim for a 90-day disclosure timeline from report to public disclosure.

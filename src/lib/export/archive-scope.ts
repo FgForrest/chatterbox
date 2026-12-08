@@ -1,22 +1,43 @@
-import { and, eq, isNull, or } from "drizzle-orm";
+import { type AnyColumn, and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { chatterItems, processingProfiles, recordings } from "@/db/schema";
 import {
+    organizationPublicationPlacement,
     sharedItemCondition,
     sharedRecordingCondition,
 } from "@/lib/sharing/shared";
 
 /**
  * Whose content a backup or an export carries: one person's own, or the
- * Organization's, including that account's own content. Never chosen by the request: the account
- * asking decides it.
+ * Organization's. Delegated backups carry only published material.
  */
 export type ArchiveScope =
     | { kind: "personal"; userId: string }
-    | { kind: "organization"; orgUserId: string };
+    | { kind: "organization"; orgUserId: string; publishedOnly?: true };
 
 /** The account a scope's own knowledge rows (`userId`) belong to. */
 export function scopeUserId(scope: ArchiveScope): string {
     return scope.kind === "personal" ? scope.userId : scope.orgUserId;
+}
+
+/** A curator backup uses the publication boundary even for Organization-owned content. */
+export function isPublishedArchive(scope: ArchiveScope): boolean {
+    return scope.kind === "organization" && scope.publishedOnly === true;
+}
+
+/** Bind a published archive's ID list as one PostgreSQL array. */
+export function archiveIdsCondition(
+    column: AnyColumn,
+    ids: readonly string[],
+    publishedOnly: boolean,
+) {
+    return publishedOnly
+        ? sql`${column} = any(${sql.param(ids)}::text[])`
+        : inArray(column, ids);
+}
+
+/** Match a placement in an open Organization folder eligible for a curator backup. */
+export function publishedArchivePlacementCondition(orgUserId: string) {
+    return organizationPublicationPlacement(orgUserId, true);
 }
 
 /**
@@ -28,10 +49,12 @@ export function archivedRecordingCondition(scope: ArchiveScope) {
     return and(
         scope.kind === "personal"
             ? eq(recordings.userId, scope.userId)
-            : or(
-                  eq(recordings.userId, scope.orgUserId),
-                  sharedRecordingCondition(scope.orgUserId),
-              ),
+            : scope.publishedOnly
+              ? sharedItemCondition(scope.orgUserId, recordings.id, true)
+              : or(
+                    eq(recordings.userId, scope.orgUserId),
+                    sharedRecordingCondition(scope.orgUserId),
+                ),
         isNull(recordings.deletedAt),
     );
 }
@@ -41,10 +64,12 @@ export function archivedItemCondition(scope: ArchiveScope) {
     return and(
         scope.kind === "personal"
             ? eq(chatterItems.userId, scope.userId)
-            : or(
-                  eq(chatterItems.userId, scope.orgUserId),
-                  sharedItemCondition(scope.orgUserId),
-              ),
+            : scope.publishedOnly
+              ? sharedItemCondition(scope.orgUserId, chatterItems.id, true)
+              : or(
+                    eq(chatterItems.userId, scope.orgUserId),
+                    sharedItemCondition(scope.orgUserId),
+                ),
         isNull(chatterItems.deletedAt),
     );
 }

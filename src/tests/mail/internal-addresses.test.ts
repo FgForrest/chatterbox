@@ -65,7 +65,6 @@ describe("internal mail addresses", () => {
         expect(
             participantProposals(
                 [participant(address)],
-                [],
                 new Map(),
                 (value) => value,
                 reasons,
@@ -80,7 +79,6 @@ describe("internal mail addresses", () => {
         expect(
             participantProposals(
                 [participant("mailbox@INBOUND.EXAMPLE.TEST")],
-                [],
                 knownByName,
                 (value) => value,
                 reasons,
@@ -89,7 +87,6 @@ describe("internal mail addresses", () => {
         expect(
             participantProposals(
                 [participant("luma@example.test")],
-                [],
                 knownByName,
                 (value) => value,
                 reasons,

@@ -5,6 +5,7 @@ import {
     listGraceUsers,
     listSubscriptions,
 } from "@/db/queries/admin-billing";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { RelativeDate } from "../_components/metrics";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export default async function AdminBillingPage({
 }: {
     searchParams: Promise<{ status?: string; page?: string }>;
 }) {
+    await requireAdminPage();
     const sp = await searchParams;
     const status = sp.status || undefined;
     const page = Math.max(1, parseInt(sp.page ?? "1", 10) || 1);

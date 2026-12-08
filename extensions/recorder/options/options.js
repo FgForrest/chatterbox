@@ -1,6 +1,13 @@
 import { formatBufferedBytes, pendingRecordingBytes, pendingRecordingStatus } from "../lib/pending-recordings.js";
 import { serverUnavailable } from "../lib/server-connection.js";
 import { supportsAgendas } from "../lib/agendas.js";
+import {
+    CAPTURE_REFUSALS_KEY,
+    captureRefusalDetails,
+    captureRefusalNotice,
+    clearCaptureRefusals,
+    readCaptureRefusals,
+} from "../lib/capture-refusals.js";
 import { captureAgendaTitleKey, captureHasGap, listPendingCaptures, serverSessionFor } from "../lib/capture-state.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
 import { localizeDocument, t } from "../lib/i18n.js";
@@ -33,6 +40,8 @@ import {
     returnToSetupTab,
 } from "../lib/setup.js";
 import { SETUP_FLOW_TTL_MS } from "../lib/setup-flow.js";
+import { canOverrideRecordingFolder, recordingFolderLabel, startRecordingFolder } from "../lib/upload-state.js";
+import { createRecordingFolder } from "../generated/folders.js";
 import {
     microphonePromptCopy,
     setupBrowserInfo,
@@ -391,6 +400,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
         void renderSetup();
     }
     if (area === "local" && changes.serverDefaults) void renderAgendaSettings();
+    if (area === "local" && changes[CAPTURE_REFUSALS_KEY]) void renderCaptureRefusals();
     if (area === "local" && (changes.encryptedApiKey || changes.serverUrl)) {
         void restore();
     }
@@ -458,6 +468,7 @@ el("disconnect").addEventListener("click", async () => {
 
 const pendingBufferRetries = new Set();
 const pendingBufferMessages = new Map();
+const pendingFolderControls = [];
 let pendingBufferRender = 0;
 let pendingBufferTimer;
 
@@ -485,6 +496,7 @@ async function renderPendingBuffers() {
     ]);
     if (version !== pendingBufferRender) return;
     const list = el("pending-buffer-list");
+    for (const control of pendingFolderControls.splice(0)) control.destroy();
     list.replaceChildren();
     el("pending-buffers").hidden = captures.length === 0;
     el("manual-recovery-label").hidden = captures.length === 0;
@@ -493,6 +505,7 @@ async function renderPendingBuffers() {
     for (const { id, meta, bytes } of captures) {
         const item = document.createElement("li");
         const model = pendingRecordingStatus(meta ?? {}, settings, unavailable);
+        const folderRefused = meta?.refusal?.field === "folderId";
         const gap = captureHasGap(meta ?? {});
         const title = titles[captureAgendaTitleKey(id)];
         const agendaTitle = !model.other && title?.agendaId === meta?.agendaId ? title?.title : null;
@@ -527,7 +540,7 @@ async function renderPendingBuffers() {
         status.setAttribute("role", "status");
         const busy = pendingBufferRetries.has(id);
         retry.disabled = busy;
-        retry.hidden = model.other;
+        retry.hidden = model.other || folderRefused;
         save.disabled = busy;
         check.disabled = busy;
         check.hidden = localOnly;
@@ -540,7 +553,7 @@ async function renderPendingBuffers() {
         check.addEventListener("change", () => {
             button.disabled = pendingBufferRetries.has(id) || !check.checked;
         });
-        async function resume(type) {
+        async function resume(type, fields = {}) {
             if (pendingBufferRetries.has(id)) return;
             pendingBufferRetries.add(id);
             retry.disabled = true;
@@ -549,7 +562,7 @@ async function renderPendingBuffers() {
             check.disabled = true;
             setStatus(status, t("retryBufferRunning"), true);
             try {
-                const result = await chrome.runtime.sendMessage({ type, bufferId: id });
+                const result = await chrome.runtime.sendMessage({ type, bufferId: id, ...fields });
                 pendingBufferMessages.set(id, {
                     text: result?.ok ? t("retryBufferResumed") : result?.error ?? t("somethingWrong"),
                     error: !result?.ok,
@@ -581,11 +594,67 @@ async function renderPendingBuffers() {
         const actions = document.createElement("div");
         actions.className = "row";
         actions.append(retry, check, button);
-        if (gap && !model.other && meta.verifiedPrefix >= 0) actions.append(save);
-        item.append(label, info, summary, actions, status);
+        if (gap && !model.other && !folderRefused && meta.verifiedPrefix >= 0) actions.append(save);
+        item.append(label, info, summary);
         list.append(item);
+        if (folderRefused && !model.other) {
+            const container = document.createElement("div");
+            item.append(container);
+            const control = createRecordingFolder({
+                container, prefix: `pending-folder-${id}`, t,
+                request: (params) => chrome.runtime.sendMessage({ type: "get-folders", ...params }),
+                send: (message) => chrome.runtime.sendMessage(message),
+            });
+            pendingFolderControls.push(control);
+            control.render({
+                ...meta, captureId: id, completionFolderRefused: true,
+                recordingFolderOverride: !busy && canOverrideRecordingFolder(meta, settings),
+            }, { refresh: !unavailable });
+            if (meta.startFolderId !== undefined) {
+                const start = document.createElement("button");
+                start.type = "button";
+                start.disabled = busy;
+                start.textContent = t("saveStartFolder", recordingFolderLabel(startRecordingFolder(meta)));
+                start.addEventListener("click", () => resume("retry-completion-folder", { captureId: id, useStartFolder: true }));
+                actions.prepend(start);
+            }
+        }
+        item.append(actions, status);
     }
 }
+
+async function renderCaptureRefusals() {
+    const entries = await readCaptureRefusals();
+    el("capture-refusals").hidden = entries.length === 0;
+    el("capture-refusal-list").replaceChildren(...entries.toReversed().map((entry) => {
+        const item = document.createElement("li");
+        const time = document.createElement("strong");
+        const at = Date.parse(entry.at);
+        time.textContent = Number.isFinite(at) ? new Date(at).toLocaleString() : t("unknown");
+        const notice = document.createElement("p");
+        notice.textContent = captureRefusalNotice(entry);
+        const details = document.createElement("p");
+        details.className = "hint";
+        details.textContent = captureRefusalDetails(entry).join(" · ");
+        item.append(time, notice, details);
+        return item;
+    }));
+}
+
+el("copy-capture-refusals").addEventListener("click", async () => {
+    try {
+        await navigator.clipboard.writeText(JSON.stringify(await readCaptureRefusals(), null, 2));
+        setStatus(el("capture-refusals-status"), t("captureRefusalsCopied"), true);
+    } catch (error) {
+        setStatus(el("capture-refusals-status"), error?.message ?? t("somethingWrong"), false);
+    }
+});
+
+el("clear-capture-refusals").addEventListener("click", async () => {
+    await clearCaptureRefusals();
+    setStatus(el("capture-refusals-status"), "", true);
+    await renderCaptureRefusals();
+});
 
 el("refresh-config").addEventListener("click", async () => {
     if (!requireDataUseConsent()) return;
@@ -915,6 +984,7 @@ async function restore() {
     }
     await Promise.all([
         renderPendingBuffers(),
+        renderCaptureRefusals(),
         renderPendingPair(),
         renderServerDefaults(),
         renderAgendaSettings(),

@@ -29,7 +29,9 @@ A processing profile is a recipe for one kind of item. Open **Settings → Profi
 
 ![The processing profiles list](images/profiles.png)
 
-Each profile contains the steps that apply to that kind of item. Recording profiles can transcribe, propose an edge trim, Learn, generate a title, write a summary, find topics, and find tasks. Mail profiles start with Learn and the summary steps. Every paid step has its own **Run automatically** switch. An automatic title is generated once, from the first completed summary. Re-summarizing, re-transcribing, correcting with Learn, changing the profile, or choosing **Process again** does not replace it. A step that is off can still be run by hand.
+Each profile contains the steps that apply to that kind of item. Recording profiles can transcribe, propose an edge trim, Learn, generate a title, write a summary, find topics, and find tasks. Mail profiles start with Learn and the summary steps. Processing steps can be run by hand or set to **Run automatically** where the switch is offered. An automatic title is generated once, from the first completed summary. Re-summarizing, re-transcribing, correcting with Learn, changing the profile, or choosing **Process again** does not replace it.
+
+The **Agenda** step in an advanced recording profile runs when you click **Draft agenda**. Pin a provider or use the [Agenda default](settings.md#agenda). The prompt initially shows the built-in editorial text in your app language. You can edit and restore the default for each language, or set a full prompt for both. The app adds the answer format and source rules to every draft.
 
 A profile also holds the choices for that work: provider and model, transcription language, summary instructions, output language and output format, and multi-pass settings. **Auto (match content)** keeps the output in the item's language. Editing a profile creates a new revision; items already in progress keep the revision they started with.
 

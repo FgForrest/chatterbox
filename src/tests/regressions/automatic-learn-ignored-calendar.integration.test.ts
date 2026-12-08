@@ -108,6 +108,7 @@ import {
 } from "@/lib/knowledge/attribution";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
+import * as peopleQueries from "@/lib/knowledge/people";
 import { createPerson } from "@/lib/knowledge/people";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
@@ -118,6 +119,10 @@ import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import { llmRendering } from "@/lib/learn/llm-input";
 import { decideReviewItem, finishReview, loadReview } from "@/lib/learn/review";
 import { withSpeakerProposalContext } from "@/lib/learn/speaker-proposal-context";
+import {
+    cachedMeetingCalendarSnapshot,
+    encryptCalendarSnapshot,
+} from "@/lib/meetings/calendar-snapshot";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { requireRecordingView } from "@/lib/sharing/access";
 import { insertRecordings } from "@/tests/integration/items";
@@ -313,7 +318,6 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
                 corrections: [],
                 newRecords: [],
                 facts: [],
-                relationPhrases: [],
             });
         });
     });
@@ -590,6 +594,255 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
             }),
         ).toBeNull();
     });
+    it.each([
+        "Guest",
+        "Petr Novák",
+    ])("keeps same-name RSVP eligibility per guest in either order (%s)", async (displayName) => {
+        await createPerson({
+            userId: "owner",
+            displayName: "Petr Novák",
+            primaryEmail: "petr@example.test",
+        });
+        const guests = [
+            {
+                displayName,
+                email: "petr@example.test",
+                responseStatus: "tentative",
+            },
+            {
+                displayName,
+                email: "other@example.test",
+                responseStatus: "accepted",
+            },
+            {
+                displayName: "Petr Novák",
+                email: "petr@example.test",
+                responseStatus: "accepted",
+                resource: true,
+            },
+        ];
+        const fetchImpl = async () =>
+            Response.json({
+                items: [
+                    {
+                        id: "meeting",
+                        start: { dateTime: start.toISOString() },
+                        end: { dateTime: end.toISOString() },
+                        attendees: guests,
+                    },
+                ],
+            });
+        const input = {
+            ownerUserId: "owner",
+            itemId: "recording",
+            includeLikelyPeople: true,
+            fetchImpl,
+        };
+        expect(
+            (await resolveMeetingRoster(input))?.likelyPersonIds,
+        ).toBeUndefined();
+        guests.reverse();
+        expect(
+            (await resolveMeetingRoster(input))?.likelyPersonIds,
+        ).toBeUndefined();
+    });
+
+    it.each([
+        false,
+        true,
+    ])("reuses the email lookup and its ambiguity across the roster (ambiguous: %s)", async (ambiguous) => {
+        const person = await createPerson({
+            userId: "owner",
+            displayName: "Petr Novák",
+            primaryEmail: "petr@example.test",
+        });
+        const fetchImpl = async () =>
+            Response.json({
+                items: [
+                    {
+                        id: "meeting",
+                        start: { dateTime: start.toISOString() },
+                        end: { dateTime: end.toISOString() },
+                        attendees: [
+                            {
+                                displayName: "Petr Novák",
+                                email: "petr@example.test",
+                                responseStatus: "accepted",
+                            },
+                        ],
+                    },
+                ],
+            });
+        const spy = vi.spyOn(peopleQueries, "findPersonByEmail");
+        if (ambiguous) {
+            spy.mockImplementation(async (_ownerUserId, _email, options) => {
+                options?.onAmbiguous();
+                return null;
+            });
+        }
+        try {
+            for (const includeLikelyPeople of [false, true]) {
+                spy.mockClear();
+                const roster = await resolveMeetingRoster({
+                    ownerUserId: "owner",
+                    itemId: "recording",
+                    includeLikelyPeople,
+                    fetchImpl,
+                });
+                expect(roster?.attendees[0]?.personId).toBe(
+                    ambiguous ? undefined : person.id,
+                );
+                expect(roster?.likelyPersonIds).toEqual(
+                    includeLikelyPeople && !ambiguous ? [person.id] : undefined,
+                );
+                expect(spy).toHaveBeenCalledOnce();
+            }
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it.each([
+        false,
+        true,
+    ])("shortlists a Meet attendee matched by tentative Calendar email only for a unique display name (duplicate: %s)", async (duplicate) => {
+        const person = await createPerson({
+            userId: "owner",
+            displayName: "Petr Novák",
+            primaryEmail: "petr@example.test",
+        });
+        mocks.connection.mockResolvedValue({
+            status: "active",
+            subject: "owner-google",
+            scopes: [calendarScope, meetScope],
+        });
+        const fetchEvent = googleFetch();
+        const fetchImpl: typeof fetch = async (input) => {
+            const response = await fetchEvent(input);
+            const path = new URL(String(input)).pathname;
+            if (path.endsWith("/participants")) {
+                return Response.json({
+                    participants: [
+                        { signedinUser: { displayName: "Conference tablet" } },
+                    ],
+                });
+            }
+            if (!path.endsWith("/events")) return response;
+            const body = (await response.json()) as {
+                items: {
+                    attendees: {
+                        displayName: string;
+                        email?: string;
+                        responseStatus?: string;
+                    }[];
+                }[];
+            };
+            const [event] = body.items;
+            if (!event) throw new Error("Missing Calendar fixture");
+            event.attendees = [
+                {
+                    displayName: "Conference tablet",
+                    email: "petr@example.test",
+                    responseStatus: "tentative",
+                },
+                ...(duplicate
+                    ? [
+                          {
+                              displayName: "Conference tablet",
+                              email: "other@example.test",
+                              responseStatus: "tentative",
+                          },
+                      ]
+                    : []),
+            ];
+            return Response.json(body);
+        };
+        const roster = await resolveMeetingRoster({
+            ownerUserId: "owner",
+            itemId: "recording",
+            includeLikelyPeople: true,
+            fetchImpl,
+        });
+        expect(roster?.attendees).toContainEqual(
+            expect.objectContaining({
+                source: "meet",
+                personId: person.id,
+                matchedByEmail: true,
+            }),
+        );
+        expect(roster?.likelyPersonIds).toEqual(
+            duplicate ? undefined : [person.id],
+        );
+    });
+
+    it("keeps the selected event and model roster when optional candidate lookup fails", async () => {
+        mocks.connection.mockResolvedValue({
+            status: "active",
+            subject: "owner-google",
+            scopes: [calendarScope, meetScope],
+        });
+        const input = { ownerUserId: "owner", itemId: "recording" };
+        const baseline = await resolveMeetingRoster(input);
+        expect(baseline?.attendees.length).toBeGreaterThan(0);
+        const failure = vi
+            .spyOn(knowledgeStore(), "get")
+            .mockRejectedValueOnce(new Error("Fixture read unavailable"));
+        try {
+            expect(
+                await resolveMeetingRoster({
+                    ...input,
+                    includeLikelyPeople: true,
+                }),
+            ).toEqual(baseline);
+            expect(failure).toHaveBeenCalledOnce();
+        } finally {
+            failure.mockRestore();
+        }
+    });
+
+    it("preserves the model roster and Calendar event in automatic Learn after an optional lookup failure", async () => {
+        const get = vi.spyOn(knowledgeStore(), "get");
+        const fetchEvent = googleFetch();
+        vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+            const response = await fetchEvent(input);
+            if (!new URL(String(input)).pathname.endsWith("/events"))
+                return response;
+            const body = (await response.json()) as {
+                items: {
+                    attendees: {
+                        displayName: string;
+                        responseStatus?: string;
+                    }[];
+                }[];
+            };
+            for (const guest of body.items.flatMap((item) => item.attendees))
+                guest.responseStatus = "accepted";
+            get.mockRejectedValueOnce(new Error("Fixture read unavailable"));
+            return Response.json(body);
+        });
+        try {
+            await runAutomatic();
+        } finally {
+            get.mockRestore();
+        }
+    });
+
+    it("keeps agenda snapshots stable for RSVP-only changes", () => {
+        const pending = event("agenda", "10:00", "10:10");
+        const accepted = {
+            ...pending,
+            attendees: pending.attendees.map((person) => ({
+                ...person,
+                accepted: true as const,
+            })),
+        };
+        const snapshot = (calendarEvent: CalendarEventCandidate) =>
+            cachedMeetingCalendarSnapshot({
+                calendarSnapshot: encryptCalendarSnapshot(calendarEvent),
+            });
+        expect(snapshot(accepted)).toEqual(snapshot(pending));
+    });
+
     it("returns a single event, and merges Meet names without case or diacritic duplicates", async () => {
         expect(
             await resolveMeetingRoster({
@@ -605,17 +858,26 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
             subject: "owner-google",
             scopes: [calendarScope, meetScope],
         });
+        const attendees = [
+            { name: "néra veln", source: "meet", invited: true },
+            { name: "Míra Luvin", source: "meet" },
+        ];
         expect(
             await resolveMeetingRoster({
                 ownerUserId: "owner",
                 itemId: "recording",
             }),
+        ).toEqual({ eventId: "meeting", attendees });
+        expect(
+            await resolveMeetingRoster({
+                ownerUserId: "owner",
+                itemId: "recording",
+                includeLikelyPeople: true,
+            }),
         ).toEqual({
             eventId: "meeting",
-            attendees: [
-                { name: "néra veln", source: "meet", invited: true },
-                { name: "Míra Luvin", source: "meet" },
-            ],
+            attendees,
+            likelyPersonIds: [personId],
         });
     });
 
@@ -899,7 +1161,6 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
                               newRecords: [],
                               corrections: [],
                               facts: [],
-                              relationPhrases: [],
                           }),
             );
         expect(
@@ -1229,7 +1490,6 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
                       newRecords: [],
                       corrections: [],
                       facts: [],
-                      relationPhrases: [],
                   }),
         );
         const items = await runAutomatic(true);

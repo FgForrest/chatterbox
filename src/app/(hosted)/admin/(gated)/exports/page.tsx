@@ -4,6 +4,7 @@ import {
     exportJobsOverview,
     listRecentExportJobs,
 } from "@/db/queries/admin-export";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import {
     formatBytes,
     formatDate,
@@ -34,6 +35,7 @@ export default async function AdminExportsPage({
 }: {
     searchParams: Promise<{ status?: string; page?: string }>;
 }) {
+    await requireAdminPage();
     const sp = await searchParams;
     // Validate against the known enum values -- an arbitrary querystring
     // value would otherwise reach the raw-SQL status filter in

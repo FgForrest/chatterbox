@@ -1,9 +1,24 @@
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    desc,
+    eq,
+    exists,
+    inArray,
+    isNull,
+    max,
+    ne,
+    not,
+    or,
+    type SQL,
+    sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
     chatterItems,
     type EvidenceProvenance,
+    mailContents,
     mailPendingShares,
     people,
     recordingFolderAssignments,
@@ -14,6 +29,7 @@ import {
     taskVectors,
     transcriptions,
 } from "@/db/schema";
+import { audioContentFrom } from "@/lib/content/audio-content";
 import { contentKindColumn, hasContentKind } from "@/lib/content/item-kinds";
 import { readItemContent } from "@/lib/content/read-item-content";
 import type { ItemContent } from "@/lib/content/types";
@@ -42,11 +58,10 @@ import { itemScopeFingerprint } from "@/lib/pipeline/scope-fingerprint";
 import {
     ANY_TASK_ITEM,
     assignedToViewer,
-    mayMergeTaskOwners,
     type TaskViewer,
     taskClosable,
-    taskEditable,
     taskMergeable,
+    taskReceived,
     taskRecordingShared,
     taskVisible,
 } from "@/lib/tasks/access";
@@ -60,16 +75,26 @@ import {
     taskMentionVisible,
 } from "@/lib/tasks/mentions";
 import {
+    MAX_TASK_TEXT,
+    type MergeTaskInput,
+    mergeTargetPermission,
+    prepareTaskMerge,
+    privateProposalMayDisclose,
+} from "@/lib/tasks/merge-rules";
+import {
     locateQuote,
     locateTextQuote,
     normalizeTaskText,
 } from "@/lib/tasks/quote";
 import {
+    filterTaskSearchCandidates,
     type RankedTaskCandidate,
+    rankSimilarTaskCandidates,
     rankTaskCandidates,
     rankTaskSearchCandidates,
     TASK_CANDIDATE_LIMIT,
     type TaskRankingCandidate,
+    type TaskSearchGroup,
     taskContentChunks,
 } from "@/lib/tasks/ranking";
 import type {
@@ -86,6 +111,7 @@ import {
     resolveOfferedTaskReference,
     speakerLabelOf,
 } from "@/lib/tasks/summary-items";
+import { readPreferredTranscript } from "@/lib/transcription/read-source";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
 /** Already-decided tasks of a recording shown to its summary, at most. */
@@ -94,6 +120,12 @@ const MAX_DECIDED_IN_PROMPT = 60;
 const NAME_MATCH_FLOOR = 0.9;
 
 export const MERGE_CANDIDATE_SCAN_LIMIT = 2_000;
+const MERGE_VECTOR_LIMIT = 5_000;
+const TASK_VECTOR_BATCH_SIZE = 500;
+const MERGE_PAGE_REF_LIMIT = 60;
+
+const QUERY_EMBEDDING_TIMEOUT_MS = 3_000;
+const QUERY_EMBEDDING_MAX_LENGTH = 512;
 
 /** The keyed fingerprint a task proposal is recognised by, rejected or kept. */
 export function taskFingerprint(text: string): string {
@@ -122,9 +154,9 @@ interface CandidateTask extends TaskRankingCandidate {
     userId: string;
     dueDate: string | null;
     duePhrase: string | null;
-    homeItemId: string;
-    homeItemKind: "audio" | "mail";
-    homeItemTitle: string;
+    homeItemId: string | null;
+    homeItemKind: "audio" | "mail" | null;
+    homeItemTitle: string | null;
     assigneeName: string | null;
     shared: boolean;
 }
@@ -165,6 +197,53 @@ async function confirmedSpeakers(
     return confirmedSpeakerMap(rows);
 }
 
+async function scopedTaskItemIds(
+    reviewer: TaskViewer,
+    scopeFolderIds: readonly string[],
+): Promise<string[]> {
+    if (scopeFolderIds.length === 0) return [];
+    const folders = [...scopeFolderIds];
+    const visible = and(
+        isNull(chatterItems.deletedAt),
+        taskVisible(reviewer, ANY_TASK_ITEM),
+    );
+    const [assigned, pending] = await Promise.all([
+        db
+            .select({ itemId: recordingFolderAssignments.itemId })
+            .from(recordingFolderAssignments)
+            .innerJoin(
+                chatterItems,
+                and(
+                    eq(chatterItems.id, recordingFolderAssignments.itemId),
+                    eq(chatterItems.userId, recordingFolderAssignments.userId),
+                ),
+            )
+            .where(
+                and(
+                    sql`${recordingFolderAssignments.folderId} = any(${sql.param(folders)}::text[])`,
+                    visible,
+                ),
+            ),
+        db
+            .select({ itemId: mailPendingShares.itemId })
+            .from(mailPendingShares)
+            .innerJoin(
+                chatterItems,
+                and(
+                    eq(chatterItems.id, mailPendingShares.itemId),
+                    eq(chatterItems.userId, mailPendingShares.userId),
+                ),
+            )
+            .where(
+                and(
+                    sql`${mailPendingShares.folderId} = any(${sql.param(folders)}::text[])`,
+                    visible,
+                ),
+            ),
+    ]);
+    return [...new Set([...assigned, ...pending].map((row) => row.itemId))];
+}
+
 async function scopedCandidates(
     recording: Pick<RecordingRow, "id">,
     reviewer: TaskViewer,
@@ -172,96 +251,85 @@ async function scopedCandidates(
     excludeCurrentItem = true,
     includeDecided = false,
 ): Promise<CandidateTask[]> {
-    const [assigned, pending] = await Promise.all([
-        db
-            .select({ itemId: recordingFolderAssignments.itemId })
-            .from(recordingFolderAssignments)
-            .where(
-                inArray(recordingFolderAssignments.folderId, [
-                    ...scopeFolderIds,
-                ]),
-            ),
-        db
-            .select({ itemId: mailPendingShares.itemId })
-            .from(mailPendingShares)
-            .where(inArray(mailPendingShares.folderId, [...scopeFolderIds])),
-    ]);
-    const scopedItemIds = [
-        ...new Set([...assigned, ...pending].map((row) => row.itemId)),
-    ];
-    if (scopedItemIds.length === 0) return [];
-    const rows = await db
-        .select({
-            id: recordingTasks.id,
-            userId: recordingTasks.userId,
-            text: recordingTasks.text,
-            assigneePersonId: recordingTasks.assigneePersonId,
-            assigneeName: candidateAssignee.displayName,
-            dueDate: recordingTasks.dueDate,
-            duePhrase: recordingTasks.duePhrase,
-            homeItemId: candidateHomeItem.id,
-            homeItemKind: contentKindColumn(candidateHomeItem.kind),
-            homeItemTitle: candidateHomeItem.title,
-            shared: sql<boolean>`${taskRecordingShared(reviewer, {
-                id: candidateHomeItem.id,
-                userId: candidateHomeItem.userId,
-            })}`,
-            statementAt: taskMentions.statementAt,
-        })
-        .from(taskMentions)
-        .innerJoin(recordingTasks, eq(recordingTasks.id, taskMentions.taskId))
-        .innerJoin(
-            candidateHomeItem,
-            eq(candidateHomeItem.id, recordingTasks.itemId),
-        )
-        .innerJoin(
-            candidateMentionItem,
-            eq(candidateMentionItem.id, taskMentions.itemId),
-        )
-        .leftJoin(
-            candidateAssignee,
-            eq(candidateAssignee.id, recordingTasks.assigneePersonId),
-        )
-        .where(
-            and(
-                includeDecided
-                    ? inArray(recordingTasks.status, [
-                          "open",
-                          "done",
-                          "dropped",
-                      ])
-                    : eq(recordingTasks.status, "open"),
-                ...(excludeCurrentItem
-                    ? [ne(recordingTasks.itemId, recording.id)]
-                    : []),
-                isNull(candidateHomeItem.deletedAt),
-                inArray(candidateHomeItem.kind, ["audio", "mail"]),
-                taskVisible(reviewer, {
-                    id: candidateHomeItem.id,
-                    userId: candidateHomeItem.userId,
-                }),
-                linkedTaskMentionCondition(),
-                inArray(taskMentions.itemId, scopedItemIds),
-                taskMentionVisible(
-                    reviewer,
-                    {
-                        itemId: taskMentions.itemId,
-                        userId: taskMentions.userId,
-                        view: taskMentions.view,
-                    },
-                    {
-                        id: candidateMentionItem.id,
-                        userId: candidateMentionItem.userId,
-                        deletedAt: candidateMentionItem.deletedAt,
-                    },
-                ),
-            ),
-        )
-        .orderBy(
-            desc(taskMentions.statementAt),
-            asc(recordingTasks.id),
-            asc(taskMentions.id),
-        );
+    const scopedItemIds = await scopedTaskItemIds(reviewer, scopeFolderIds);
+    const rows =
+        scopedItemIds.length === 0
+            ? []
+            : await db
+                  .select({
+                      id: recordingTasks.id,
+                      userId: recordingTasks.userId,
+                      text: recordingTasks.text,
+                      assigneePersonId: recordingTasks.assigneePersonId,
+                      assigneeName: candidateAssignee.displayName,
+                      dueDate: recordingTasks.dueDate,
+                      duePhrase: recordingTasks.duePhrase,
+                      homeItemId: candidateHomeItem.id,
+                      homeItemKind: contentKindColumn(candidateHomeItem.kind),
+                      homeItemTitle: candidateHomeItem.title,
+                      shared: sql<boolean>`${taskRecordingShared(reviewer, {
+                          id: candidateHomeItem.id,
+                          userId: candidateHomeItem.userId,
+                      })}`,
+                      statementAt: taskMentions.statementAt,
+                  })
+                  .from(taskMentions)
+                  .innerJoin(
+                      recordingTasks,
+                      eq(recordingTasks.id, taskMentions.taskId),
+                  )
+                  .innerJoin(
+                      candidateHomeItem,
+                      eq(candidateHomeItem.id, recordingTasks.itemId),
+                  )
+                  .innerJoin(
+                      candidateMentionItem,
+                      eq(candidateMentionItem.id, taskMentions.itemId),
+                  )
+                  .leftJoin(
+                      candidateAssignee,
+                      eq(candidateAssignee.id, recordingTasks.assigneePersonId),
+                  )
+                  .where(
+                      and(
+                          includeDecided
+                              ? inArray(recordingTasks.status, [
+                                    "open",
+                                    "done",
+                                    "dropped",
+                                ])
+                              : eq(recordingTasks.status, "open"),
+                          ...(excludeCurrentItem
+                              ? [ne(recordingTasks.itemId, recording.id)]
+                              : []),
+                          isNull(candidateHomeItem.deletedAt),
+                          inArray(candidateHomeItem.kind, ["audio", "mail"]),
+                          taskVisible(reviewer, {
+                              id: candidateHomeItem.id,
+                              userId: candidateHomeItem.userId,
+                          }),
+                          linkedTaskMentionCondition(),
+                          inArray(taskMentions.itemId, scopedItemIds),
+                          taskMentionVisible(
+                              reviewer,
+                              {
+                                  itemId: taskMentions.itemId,
+                                  userId: taskMentions.userId,
+                                  view: taskMentions.view,
+                              },
+                              {
+                                  id: candidateMentionItem.id,
+                                  userId: candidateMentionItem.userId,
+                                  deletedAt: candidateMentionItem.deletedAt,
+                              },
+                          ),
+                      ),
+                  )
+                  .orderBy(
+                      desc(taskMentions.statementAt),
+                      asc(recordingTasks.id),
+                      asc(taskMentions.id),
+                  );
     const candidates = new Map<string, CandidateTask>();
     for (const row of rows.filter((row) =>
         hasContentKind(row, "homeItemKind"),
@@ -276,6 +344,52 @@ async function scopedCandidates(
                 : null,
             homeItemTitle: decryptText(row.homeItemTitle),
         });
+    }
+    if (!reviewer.isOrg) {
+        const filed = await db
+            .select({
+                id: recordingTasks.id,
+                userId: recordingTasks.userId,
+                text: recordingTasks.text,
+                assigneePersonId: recordingTasks.assigneePersonId,
+                assigneeName: candidateAssignee.displayName,
+                dueDate: recordingTasks.dueDate,
+                statementAt: recordingTasks.createdAt,
+            })
+            .from(recordingTasks)
+            .leftJoin(
+                candidateHomeItem,
+                eq(candidateHomeItem.id, recordingTasks.itemId),
+            )
+            .leftJoin(
+                candidateAssignee,
+                eq(candidateAssignee.id, recordingTasks.assigneePersonId),
+            )
+            .where(
+                and(
+                    inArray(recordingTasks.folderId, [...scopeFolderIds]),
+                    isNull(recordingTasks.itemId),
+                    includeDecided
+                        ? inArray(recordingTasks.status, [
+                              "open",
+                              "done",
+                              "dropped",
+                          ])
+                        : eq(recordingTasks.status, "open"),
+                    taskVisible(reviewer, candidateHomeItem, true),
+                ),
+            );
+        for (const row of filed)
+            candidates.set(row.id, {
+                ...row,
+                text: decryptText(row.text),
+                assigneeName: decryptText(row.assigneeName) ?? null,
+                duePhrase: null,
+                homeItemId: null,
+                homeItemKind: null,
+                homeItemTitle: null,
+                shared: false,
+            });
     }
     const values = [...candidates.values()];
     const statements = await visibleStatementTimes(
@@ -292,46 +406,36 @@ async function visibleStatementTimes(
     reviewer: TaskViewer,
     taskIds: readonly string[],
 ): Promise<Map<string, Date>> {
-    const result = new Map<string, Date>();
-    if (taskIds.length === 0) return result;
-    const rows = await db
-        .select({
-            taskId: taskMentions.taskId,
-            statementAt: taskMentions.statementAt,
-        })
-        .from(taskMentions)
-        .innerJoin(
-            candidateMentionItem,
-            eq(candidateMentionItem.id, taskMentions.itemId),
-        )
-        .where(
-            and(
-                inArray(taskMentions.taskId, [...taskIds]),
-                linkedTaskMentionCondition(),
-                taskMentionVisible(
-                    reviewer,
-                    {
-                        itemId: taskMentions.itemId,
-                        userId: taskMentions.userId,
-                        view: taskMentions.view,
-                    },
-                    {
-                        id: candidateMentionItem.id,
-                        userId: candidateMentionItem.userId,
-                        deletedAt: candidateMentionItem.deletedAt,
-                    },
+    const latest = new Map<string, Date>();
+    for (let offset = 0; offset < taskIds.length; offset += 5_000) {
+        const ids = taskIds.slice(offset, offset + 5_000);
+        const rows = await db
+            .select({
+                taskId: taskMentions.taskId,
+                statementAt: max(taskMentions.statementAt),
+            })
+            .from(taskMentions)
+            .innerJoin(
+                candidateMentionItem,
+                eq(candidateMentionItem.id, taskMentions.itemId),
+            )
+            .where(
+                and(
+                    inArray(taskMentions.taskId, ids),
+                    linkedTaskMentionCondition(),
+                    taskMentionVisible(
+                        reviewer,
+                        taskMentions,
+                        candidateMentionItem,
+                    ),
                 ),
-            ),
-        )
-        .orderBy(
-            desc(taskMentions.statementAt),
-            asc(taskMentions.taskId),
-            asc(taskMentions.id),
-        );
-    for (const row of rows) {
-        if (!result.has(row.taskId)) result.set(row.taskId, row.statementAt);
+            )
+            .groupBy(taskMentions.taskId);
+        for (const row of rows) {
+            if (row.statementAt) latest.set(row.taskId, row.statementAt);
+        }
     }
-    return result;
+    return latest;
 }
 
 async function unfiledCandidates(
@@ -412,45 +516,54 @@ async function unfiledCandidates(
 }
 
 async function currentTaskVectors(
-    candidates: readonly CandidateTask[],
+    candidates: readonly Pick<CandidateTask, "id" | "text" | "userId">[],
     generation: string,
+    signal?: AbortSignal,
 ): Promise<Map<string, Float32Array>> {
     if (candidates.length === 0) return new Map();
-    const byUser = new Map<string, string[]>();
-    for (const candidate of candidates) {
-        byUser.set(candidate.userId, [
-            ...(byUser.get(candidate.userId) ?? []),
-            candidate.id,
-        ]);
-    }
-    const rows = (
-        await Promise.all(
-            [...byUser].map(([userId, taskIds]) =>
-                db
-                    .select({
-                        taskId: taskVectors.taskId,
-                        inputHmac: taskVectors.inputHmac,
-                        vector: taskVectors.vector,
-                    })
-                    .from(taskVectors)
-                    .where(
-                        and(
-                            eq(taskVectors.userId, userId),
-                            inArray(taskVectors.taskId, taskIds),
-                            eq(taskVectors.vectorGeneration, generation),
+    const vectors = new Map<string, Float32Array>();
+    for (
+        let offset = 0;
+        offset < candidates.length && !signal?.aborted;
+        offset += TASK_VECTOR_BATCH_SIZE
+    ) {
+        const batch = candidates.slice(offset, offset + TASK_VECTOR_BATCH_SIZE);
+        const byUser = new Map<string, string[]>();
+        for (const candidate of batch) {
+            const ids = byUser.get(candidate.userId);
+            if (ids) ids.push(candidate.id);
+            else byUser.set(candidate.userId, [candidate.id]);
+        }
+        const rows = await db
+            .select({
+                taskId: taskVectors.taskId,
+                inputHmac: taskVectors.inputHmac,
+                vector: taskVectors.vector,
+            })
+            .from(taskVectors)
+            .where(
+                and(
+                    eq(taskVectors.vectorGeneration, generation),
+                    or(
+                        ...[...byUser].map(([userId, taskIds]) =>
+                            and(
+                                eq(taskVectors.userId, userId),
+                                inArray(taskVectors.taskId, taskIds),
+                            ),
                         ),
                     ),
-            ),
-        )
-    ).flat();
-    const textById = new Map(
-        candidates.map((candidate) => [candidate.id, candidate.text]),
-    );
-    const vectors = new Map<string, Float32Array>();
-    for (const row of rows) {
-        const text = textById.get(row.taskId);
-        if (text && row.inputHmac === domainLookupHash("vector-input", text)) {
-            vectors.set(row.taskId, decodeVector(decryptText(row.vector)));
+                ),
+            );
+        if (signal?.aborted) break;
+        const textById = new Map(batch.map(({ id, text }) => [id, text]));
+        for (const row of rows) {
+            const text = textById.get(row.taskId);
+            if (
+                text &&
+                row.inputHmac === domainLookupHash("vector-input", text)
+            ) {
+                vectors.set(row.taskId, decodeVector(decryptText(row.vector)));
+            }
         }
     }
     return vectors;
@@ -556,7 +669,7 @@ export async function persistContentVectors(
                 ),
             )
             .limit(1);
-        if (!item) return;
+        if (!item || item.kind === "meeting") return;
         if (item.kind === "audio") {
             const [recording] = await tx
                 .select({ deletedAt: recordings.deletedAt })
@@ -580,6 +693,31 @@ export async function persistContentVectors(
                     ),
                 );
             if (!transcript || transcript.revision !== key.revision) return;
+        } else {
+            const [liveMail] = await tx
+                .select({ id: chatterItems.id })
+                .from(chatterItems)
+                .where(
+                    and(
+                        eq(chatterItems.id, key.itemId),
+                        eq(chatterItems.userId, key.userId),
+                        isNull(chatterItems.deletedAt),
+                    ),
+                )
+                .for("update");
+            if (!liveMail) return;
+            const [content] = await tx
+                .select({ id: mailContents.id })
+                .from(mailContents)
+                .where(
+                    and(
+                        eq(mailContents.id, key.sourceId),
+                        eq(mailContents.itemId, key.itemId),
+                        eq(mailContents.userId, key.userId),
+                        eq(mailContents.revision, key.revision),
+                    ),
+                );
+            if (!content) return;
         }
         await tx
             .delete(taskContentVectors)
@@ -638,36 +776,17 @@ async function rankedCandidateEntries(
     candidates: readonly CandidateTask[],
     itemText: string,
     participantPersonIds: readonly string[],
+    usage: EmbeddingUsage,
     contentKey?: ContentVectorKey,
-    usage?: EmbeddingUsage,
-): Promise<{
-    ranked: RankedTaskCandidate<CandidateTask>[];
-    usedEmbeddings: boolean;
-}> {
+): Promise<RankedTaskCandidate<CandidateTask>[]> {
+    const fallback = () =>
+        rankTaskCandidates({ itemText, participantPersonIds, candidates });
     const client = embeddingClient();
-    if (!client) {
-        return {
-            ranked: rankTaskCandidates({
-                itemText,
-                participantPersonIds,
-                candidates,
-            }),
-            usedEmbeddings: false,
-        };
-    }
+    if (!client) return fallback();
     try {
         const generation = vectorGenerationFor(client.model);
         const contentChunks = taskContentChunks(itemText);
-        if (contentChunks.length === 0) {
-            return {
-                ranked: rankTaskCandidates({
-                    itemText,
-                    participantPersonIds,
-                    candidates,
-                }),
-                usedEmbeddings: false,
-            };
-        }
+        if (contentChunks.length === 0) return fallback();
         const [taskVectorMap, contentVectorMap] = await Promise.all([
             currentTaskVectors(candidates, generation),
             contentKey
@@ -726,7 +845,7 @@ async function rankedCandidateEntries(
                     generation,
                     taskVectorsToPersist,
                 ),
-                contentKey
+                contentKey && contentVectorsToPersist.size > 0
                     ? persistContentVectors(
                           contentKey,
                           generation,
@@ -736,38 +855,20 @@ async function rankedCandidateEntries(
                     : Promise.resolve(),
             ]);
         };
-        const contentCount = pending.filter(
-            (request) => request.kind === "content",
-        ).length;
-        const groups = usage?.query
-            ? [pending.slice(0, contentCount), pending.slice(contentCount)]
-            : [pending];
-        let groupStart = 0;
-        for (const group of groups) {
-            if (group.length === 0) continue;
-            const start = groupStart;
+        if (pending.length > 0) {
             const vectors = await client.embed(
-                group.map((request) => request.text),
+                pending.map((request) => request.text),
                 {
-                    usage: usage
-                        ? {
-                              ...usage,
-                              query: Boolean(
-                                  usage.query && group[0].kind === "content",
-                              ),
-                          }
-                        : undefined,
-                    onBatch: (batch) =>
-                        acceptBatch(start + batch.start, batch.vectors),
+                    usage,
+                    onBatch: (batch) => acceptBatch(batch.start, batch.vectors),
                 },
             );
-            if (vectors.length !== group.length) {
+            if (vectors.length !== pending.length) {
                 throw new Error(
                     "The embedding response does not match the request",
                 );
             }
-            await acceptBatch(start, vectors);
-            groupStart += group.length;
+            await acceptBatch(0, vectors);
         }
         const itemVectors: Float32Array[] = [];
         for (const index of contentChunks.keys()) {
@@ -784,28 +885,18 @@ async function rankedCandidateEntries(
             }
             return { ...candidate, vector };
         });
-        return {
-            ranked: rankTaskCandidates({
-                itemText,
-                participantPersonIds,
-                candidates: withVectors,
-                itemVectors,
-            }),
-            usedEmbeddings: true,
-        };
+        return rankTaskCandidates({
+            itemText,
+            participantPersonIds,
+            candidates: withVectors,
+            itemVectors,
+        });
     } catch (error) {
         console.warn(
             "[tasks] task vectors unavailable; using word overlap:",
             error,
         );
-        return {
-            ranked: rankTaskCandidates({
-                itemText,
-                participantPersonIds,
-                candidates,
-            }),
-            usedEmbeddings: false,
-        };
+        return fallback();
     }
 }
 
@@ -814,16 +905,17 @@ async function rankedCandidates(
     itemText: string,
     participantPersonIds: readonly string[],
     usage: EmbeddingUsage,
+    contentKey?: ContentVectorKey,
 ): Promise<CandidateTask[]> {
     return (
         await rankedCandidateEntries(
             candidates,
             itemText,
             participantPersonIds,
-            undefined,
             usage,
+            contentKey,
         )
-    ).ranked
+    )
         .slice(0, TASK_CANDIDATE_LIMIT)
         .map((entry) => entry.candidate);
 }
@@ -839,165 +931,706 @@ export interface MergeCandidateView {
         kind: "audio" | "mail";
         title: string;
     } | null;
-    version?: number;
+    direct?: true;
+    version: number;
+    group: TaskSearchGroup;
+    requiresDisclosureConfirmation?: boolean;
 }
+
+export type MergeCandidateRef = Pick<MergeCandidateView, "id" | "group">;
 
 export interface MergeCandidatePage {
     candidates: MergeCandidateView[];
     nextOffset: number | null;
+    remaining?: MergeCandidateRef[];
+    nextWindowOffset?: number | null;
+    hasFolderScope?: boolean;
 }
 
-/** Search every mergeable open task in an item's folder scope. */
+interface MergeSearchQuery {
+    text: string;
+    offset: number;
+    limit: number;
+    afterId?: string;
+    similar?: boolean;
+    pageIds?: readonly string[];
+    signal?: AbortSignal;
+}
+
+interface MergeSearchItem {
+    id: string;
+    userId: string;
+    kind: "audio" | "mail";
+    title: string;
+}
+
+async function mergeRankingContent(
+    content: ItemContent | null,
+    title?: string,
+) {
+    const text = [
+        ...(title === undefined ? [] : [title]),
+        ...(content?.segments.flatMap((segment) =>
+            segment.knownItemId ? [] : [segment.text],
+        ) ?? []),
+    ].join("\n");
+    return title === undefined
+        ? text
+        : (await secretAddressMasker([text]))(text);
+}
+
+async function readMergeRankingContent(item: MergeSearchItem) {
+    if (item.kind === "mail") return readItemContent(item.userId, item.id);
+    const transcript = await readPreferredTranscript(item.id, item.userId);
+    return transcript ? audioContentFrom(transcript) : null;
+}
+
+function contentVectorKey(
+    userId: string,
+    content: ItemContent,
+): ContentVectorKey {
+    return {
+        itemId: content.itemId,
+        userId,
+        sourceId: content.sourceId,
+        revision: content.revision,
+    };
+}
+
+async function mergeSearchSource(
+    viewer: TaskViewer,
+    taskId: string,
+    reviewItemId?: string,
+) {
+    const [row] = await db
+        .select({
+            id: recordingTasks.id,
+            itemId: recordingTasks.itemId,
+            source: recordingTasks.source,
+            ownerUserId: recordingTasks.userId,
+            status: recordingTasks.status,
+            text: recordingTasks.text,
+            note: recordingTasks.note,
+            dueDate: recordingTasks.dueDate,
+            version: recordingTasks.version,
+            assigned: sql<boolean>`${assignedToViewer(viewer)}`,
+            shared: sql<boolean>`${taskRecordingShared(viewer, ANY_TASK_ITEM)}`,
+            received: sql<boolean>`${taskReceived(viewer, ANY_TASK_ITEM)}`,
+            folderId: recordingTasks.folderId,
+            itemUserId: chatterItems.userId,
+            kind: contentKindColumn(chatterItems.kind),
+            title: chatterItems.title,
+        })
+        .from(recordingTasks)
+        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+        .where(
+            and(
+                eq(recordingTasks.id, taskId),
+                isNull(chatterItems.deletedAt),
+                or(
+                    isNull(recordingTasks.itemId),
+                    inArray(chatterItems.kind, ["audio", "mail"]),
+                ),
+                taskVisible(viewer, ANY_TASK_ITEM, true),
+                reviewItemId
+                    ? and(
+                          eq(recordingTasks.itemId, reviewItemId),
+                          or(
+                              and(
+                                  eq(recordingTasks.status, "proposed"),
+                                  eq(recordingTasks.userId, viewer.userId),
+                              ),
+                              and(
+                                  eq(recordingTasks.status, "open"),
+                                  taskMergeable(viewer, ANY_TASK_ITEM),
+                              ),
+                          ),
+                      )
+                    : and(
+                          eq(recordingTasks.status, "open"),
+                          or(
+                              taskMergeable(viewer, ANY_TASK_ITEM),
+                              and(
+                                  eq(recordingTasks.source, "direct"),
+                                  assignedToViewer(viewer),
+                              ),
+                          ),
+                      ),
+            ),
+        )
+        .limit(1);
+    if (!row) return null;
+    return {
+        source: {
+            ...row,
+            visible: true,
+            text: decryptText(row.text),
+            note:
+                row.status === "open" && row.note
+                    ? decryptText(row.note)
+                    : null,
+        } satisfies MergeTaskInput,
+        item:
+            row.itemId && row.itemUserId && row.kind && row.title !== null
+                ? {
+                      id: row.itemId,
+                      userId: row.itemUserId,
+                      kind: row.kind,
+                      title: row.title,
+                  }
+                : null,
+        folderId: row.folderId,
+    };
+}
+
+function openMergeTargets(
+    viewer: TaskViewer,
+    source: MergeTaskInput,
+    filter?: SQL,
+) {
+    return db
+        .select({
+            id: recordingTasks.id,
+            userId: recordingTasks.userId,
+            itemId: recordingTasks.itemId,
+            source: recordingTasks.source,
+            folderId: recordingTasks.folderId,
+            status: recordingTasks.status,
+            text: recordingTasks.text,
+            note: recordingTasks.note,
+            dueDate: recordingTasks.dueDate,
+            duePhrase: recordingTasks.duePhrase,
+            version: recordingTasks.version,
+            assigneePersonId: recordingTasks.assigneePersonId,
+            assigneeName: candidateAssignee.displayName,
+            homeItemKind: contentKindColumn(chatterItems.kind),
+            homeItemTitle: chatterItems.title,
+            createdAt: recordingTasks.createdAt,
+            assigned: sql<boolean>`${assignedToViewer(viewer)}`,
+            shared: sql<boolean>`${taskRecordingShared(viewer, ANY_TASK_ITEM)}`,
+            received: sql<boolean>`${taskReceived(viewer, ANY_TASK_ITEM)}`,
+        })
+        .from(recordingTasks)
+        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+        .leftJoin(
+            candidateAssignee,
+            eq(candidateAssignee.id, recordingTasks.assigneePersonId),
+        )
+        .where(
+            and(
+                filter,
+                ne(recordingTasks.id, source.id),
+                eq(recordingTasks.status, "open"),
+                isNull(chatterItems.deletedAt),
+                or(
+                    isNull(recordingTasks.itemId),
+                    inArray(chatterItems.kind, ["audio", "mail"]),
+                ),
+                taskVisible(viewer, ANY_TASK_ITEM, true),
+                not(taskReceived(viewer, ANY_TASK_ITEM)),
+                source.status === "proposed" && source.shared
+                    ? taskRecordingShared(viewer, ANY_TASK_ITEM)
+                    : undefined,
+            ),
+        )
+        .orderBy(desc(recordingTasks.updatedAt), asc(recordingTasks.id));
+}
+
+function mergeFolderCondition(
+    viewer: TaskViewer,
+    scopeFolders: readonly string[],
+    scopedItems: readonly string[],
+): SQL {
+    const linked =
+        scopedItems.length > 0
+            ? exists(
+                  db
+                      .select({ id: taskMentions.id })
+                      .from(taskMentions)
+                      .innerJoin(
+                          candidateMentionItem,
+                          eq(candidateMentionItem.id, taskMentions.itemId),
+                      )
+                      .where(
+                          and(
+                              eq(taskMentions.taskId, recordingTasks.id),
+                              sql`${taskMentions.itemId} = any(${sql.param(scopedItems)}::text[])`,
+                              linkedTaskMentionCondition(),
+                              taskMentionVisible(
+                                  viewer,
+                                  taskMentions,
+                                  candidateMentionItem,
+                              ),
+                          ),
+                      ),
+              )
+            : undefined;
+    return (
+        or(
+            sql`coalesce(${recordingTasks.folderId} = any(${sql.param(scopeFolders)}::text[]), false)`,
+            linked,
+        ) ?? sql`false`
+    );
+}
+
+type MergeTarget = Awaited<ReturnType<typeof openMergeTargets>>[number];
+
+function canOfferMergeTarget(
+    viewer: TaskViewer,
+    source: MergeTaskInput,
+    row: MergeTarget,
+    reviewItemId?: string,
+): boolean {
+    // Stored note text is an upper bound on the UTF-16 length of its plaintext.
+    const noteFits =
+        (row.note?.length ?? 0) +
+            (source.note?.length ?? 0) +
+            Number(Boolean(row.note && source.note)) <=
+        MAX_TASK_TEXT;
+    try {
+        prepareTaskMerge(
+            viewer,
+            {
+                source,
+                target: {
+                    ...row,
+                    ownerUserId: row.userId,
+                    note: !noteFits && row.note ? decryptText(row.note) : null,
+                    visible: true,
+                    received: row.received,
+                },
+            },
+            { reviewItemId },
+        );
+        return true;
+    } catch (error) {
+        if (error instanceof AppError) return false;
+        throw error;
+    }
+}
+
+async function mergeCandidateViews(
+    source: MergeTaskInput,
+    item: MergeSearchItem | null,
+    sourceViewerId: string,
+    page: readonly { candidate: MergeTarget; group: TaskSearchGroup }[],
+): Promise<MergeCandidateView[]> {
+    const disclosure =
+        source.status === "proposed" &&
+        !source.shared &&
+        item &&
+        page.some(({ candidate }) => candidate.shared) &&
+        (await privateProposalMayDisclose(db, item.id, item.userId));
+    return page.map(({ candidate, group }) => ({
+        id: candidate.id,
+        text: candidate.text,
+        dueDate: candidate.dueDate,
+        duePhrase:
+            candidate.duePhrase &&
+            (candidate.itemId || candidate.userId === sourceViewerId)
+                ? decryptText(candidate.duePhrase)
+                : null,
+        assignee:
+            candidate.assigneePersonId && candidate.assigneeName
+                ? {
+                      personId: candidate.assigneePersonId,
+                      name: decryptText(candidate.assigneeName),
+                  }
+                : null,
+        homeItem:
+            candidate.itemId &&
+            candidate.homeItemKind &&
+            candidate.homeItemTitle !== null
+                ? {
+                      id: candidate.itemId,
+                      kind: candidate.homeItemKind,
+                      title: decryptText(candidate.homeItemTitle),
+                  }
+                : null,
+        ...(candidate.source === "direct" ? { direct: true as const } : {}),
+        version: candidate.version,
+        group,
+        ...(disclosure && candidate.shared
+            ? { requiresDisclosureConfirmation: true }
+            : {}),
+    }));
+}
+
+async function queryEmbedding(
+    client: NonNullable<ReturnType<typeof embeddingClient>>,
+    text: string,
+    usage: EmbeddingUsage,
+    signal?: AbortSignal,
+): Promise<Float32Array | undefined> {
+    const timeout = AbortSignal.timeout(QUERY_EMBEDDING_TIMEOUT_MS);
+    const cancel = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    if (cancel.aborted) return undefined;
+    let onAbort: () => void = () => {};
+    const aborted = new Promise<undefined>((resolve) => {
+        onAbort = () => resolve(undefined);
+        cancel.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+        return await Promise.race([
+            client
+                .embed([text.slice(0, QUERY_EMBEDDING_MAX_LENGTH)], {
+                    signal: cancel,
+                    usage,
+                })
+                .then(([vector]) => vector),
+            aborted,
+        ]);
+    } catch {
+        return undefined;
+    } finally {
+        cancel.removeEventListener("abort", onAbort);
+    }
+}
+
+/**
+ * Budget task-vector reads for one merge search. Both typed and empty searches
+ * consider at most 5,000 candidates combined, in folder-first tier order.
+ * Empty searches use vectors only for tiers that fit within the budget.
+ */
+export function mergeSearchVectorTiers<T>(tiers: readonly (readonly T[])[]) {
+    let remaining = MERGE_VECTOR_LIMIT;
+    return tiers.map((tier) => {
+        const candidates = tier.slice(0, remaining);
+        remaining -= candidates.length;
+        return candidates;
+    });
+}
+
+async function searchOpenMergeTargets(
+    viewer: TaskViewer,
+    source: MergeTaskInput,
+    item: MergeSearchItem | null,
+    folderId: string | null,
+    query: MergeSearchQuery,
+    reviewItemId?: string,
+): Promise<MergeCandidatePage> {
+    const text = query.text.trim();
+    const empty = { candidates: [], nextOffset: null };
+    if (query.signal?.aborted) return empty;
+    if (query.pageIds) {
+        const ids = [...new Set(query.pageIds)].slice(0, query.limit);
+        if (!ids.length) return empty;
+        const rows = await openMergeTargets(
+            viewer,
+            source,
+            inArray(recordingTasks.id, ids),
+        );
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        const page = ids.flatMap((id) => {
+            const row = byId.get(id);
+            if (!row) return [];
+            const candidate = { ...row, text: decryptText(row.text) };
+            return canOfferMergeTarget(viewer, source, candidate, reviewItemId)
+                ? [{ candidate, group: "folder" as const }]
+                : [];
+        });
+        return {
+            candidates: await mergeCandidateViews(
+                source,
+                item,
+                viewer.userId,
+                page,
+            ),
+            nextOffset: null,
+        };
+    }
+    const client = !text || query.similar ? embeddingClient() : null;
+    if (
+        query.similar &&
+        (text.length < 2 || query.offset !== 0 || !client?.available)
+    )
+        return empty;
+    const [scopeFolders, content] = await Promise.all([
+        item
+            ? itemScopeFolderIds(
+                  item.id,
+                  source.shared ? "org" : "private",
+                  item.userId,
+              )
+            : Promise.resolve(folderId ? [folderId] : []),
+        !text && item ? readMergeRankingContent(item) : null,
+    ]);
+    const hasFolderScope = scopeFolders.length > 0;
+    const scopedItems = await scopedTaskItemIds(viewer, scopeFolders);
+    const inFolder = hasFolderScope
+        ? mergeFolderCondition(viewer, scopeFolders, scopedItems)
+        : null;
+    const [folder, other] = await Promise.all([
+        inFolder ? openMergeTargets(viewer, source, inFolder) : [],
+        openMergeTargets(
+            viewer,
+            source,
+            and(
+                inFolder ? not(inFolder) : undefined,
+                mergeTargetPermission(viewer, source),
+            ),
+        ).limit(MERGE_CANDIDATE_SCAN_LIMIT),
+    ]);
+    if (query.signal?.aborted) return empty;
+    const groups = [
+        { tier: "folder" as const, rows: folder },
+        { tier: "other" as const, rows: other },
+    ];
+    const tiers = groups.map(({ tier, rows }) => {
+        const decrypted = rows.map((row) => ({
+            ...row,
+            tier,
+            text: decryptText(row.text),
+        }));
+        const matches = text
+            ? filterTaskSearchCandidates(
+                  decrypted,
+                  text,
+                  query.similar === true,
+              )
+            : decrypted;
+        return matches.filter((row) =>
+            canOfferMergeTarget(viewer, source, row, reviewItemId),
+        );
+    });
+    if (tiers.every((tier) => tier.length === 0)) return empty;
+    const generation = client ? vectorGenerationFor(client.model) : null;
+    const vectorTiers = generation ? mergeSearchVectorTiers(tiers) : [];
+    if (query.similar && client && generation) {
+        const candidates = vectorTiers.flat().map((candidate) => ({
+            ...candidate,
+            statementAt: candidate.createdAt,
+        }));
+        const vectors = await currentTaskVectors(
+            candidates,
+            generation,
+            query.signal,
+        );
+        if (query.signal?.aborted || !vectors.size) return empty;
+        const vector = await queryEmbedding(
+            client,
+            text,
+            {
+                userId: source.ownerUserId,
+                recordingId: source.itemId,
+                actorUserId: viewer.userId,
+                credentialUserIds: [viewer.userId],
+                query: true,
+                payerUserId:
+                    (source.shared ? viewer.orgUserId : null) ??
+                    source.ownerUserId,
+            },
+            query.signal,
+        );
+        const page = rankSimilarTaskCandidates(
+            candidates,
+            text,
+            vectors,
+            vector,
+        );
+        return {
+            candidates: await mergeCandidateViews(
+                source,
+                item,
+                viewer.userId,
+                page,
+            ),
+            nextOffset: null,
+        };
+    }
+
+    const fullVectorTiers = vectorTiers.map((candidates, index) =>
+        candidates.length === tiers[index]?.length ? candidates : [],
+    );
+    const rankingText =
+        text ||
+        (item
+            ? await mergeRankingContent(
+                  content,
+                  item.kind === "mail" ? decryptText(item.title) : undefined,
+              )
+            : source.text);
+    const [latest, speakers, contentVectors] = await Promise.all([
+        visibleStatementTimes(
+            viewer,
+            tiers.flat().map(({ id }) => id),
+        ),
+        item && content?.kind === "audio"
+            ? confirmedSpeakers(item.userId, content.sourceId, source.shared)
+            : null,
+        generation &&
+        item &&
+        content &&
+        fullVectorTiers.some((tier) => tier.length > 0)
+            ? currentContentVectors(
+                  contentVectorKey(item.userId, content),
+                  generation,
+                  rankingText,
+              )
+            : new Map<number, Float32Array>(),
+    ]);
+    const participantPersonIds = [
+        ...(content?.participants.flatMap(({ personId }) =>
+            personId ? [personId] : [],
+        ) ?? []),
+        ...[...(speakers?.values() ?? [])].map(({ personId }) => personId),
+    ];
+    const itemVectors = [...contentVectors.values()];
+    const rankedTiers = await Promise.all(
+        tiers.map(async (tier, index) => {
+            const vectors =
+                generation && itemVectors.length
+                    ? await currentTaskVectors(
+                          fullVectorTiers[index] ?? [],
+                          generation,
+                          query.signal,
+                      )
+                    : new Map<string, Float32Array>();
+            const useVectors =
+                vectors.size === tier.length &&
+                itemVectors.length > 0 &&
+                [...vectors.values()].every(
+                    (vector) =>
+                        vector.length > 0 &&
+                        itemVectors.every(
+                            (chunk) => chunk.length === vector.length,
+                        ),
+                );
+            return rankTaskSearchCandidates(
+                rankTaskCandidates({
+                    itemText: rankingText,
+                    participantPersonIds,
+                    candidates: tier
+                        .map((candidate) => ({
+                            ...candidate,
+                            statementAt:
+                                latest.get(candidate.id) ?? candidate.createdAt,
+                            vector: vectors.get(candidate.id),
+                        }))
+                        .sort((left, right) => left.id.localeCompare(right.id)),
+                    itemVectors: useVectors ? itemVectors : undefined,
+                }),
+                text,
+            );
+        }),
+    );
+    if (query.signal?.aborted) return empty;
+    const ranked = rankedTiers.flat();
+    let start = query.offset;
+    if (query.afterId) {
+        const anchor = ranked.findIndex(
+            ({ candidate }) => candidate.id === query.afterId,
+        );
+        start = anchor >= 0 ? anchor + 1 : Math.max(0, start - query.limit);
+    }
+    const end = start + query.limit;
+    const page = ranked.slice(start, end);
+    const windowEnd = end + MERGE_PAGE_REF_LIMIT;
+    const remaining = ranked
+        .slice(end, windowEnd)
+        .map(({ candidate, group }) => ({ id: candidate.id, group }));
+    return {
+        candidates: await mergeCandidateViews(
+            source,
+            item,
+            viewer.userId,
+            page,
+        ),
+        nextOffset: remaining.length ? end : null,
+        remaining,
+        nextWindowOffset: ranked.length > windowEnd ? windowEnd : null,
+        hasFolderScope,
+    };
+}
+
+/** Search open targets for a proposal reviewed on this item. */
 export async function searchMergeCandidates(
     reviewer: TaskViewer,
     itemId: string,
-    query: {
-        text: string;
-        sourceTaskId?: string | null;
-        offset: number;
-        limit: number;
-    },
+    query: MergeSearchQuery & { sourceTaskId?: string | null },
 ): Promise<MergeCandidatePage> {
-    const text = query.text.trim();
+    if (query.sourceTaskId) {
+        const found = await mergeSearchSource(
+            reviewer,
+            query.sourceTaskId,
+            itemId,
+        );
+        if (!found?.item)
+            throw new AppError(ErrorCode.NOT_FOUND, "Task not found", 404);
+        return searchOpenMergeTargets(
+            reviewer,
+            found.source,
+            found.item,
+            found.folderId,
+            query,
+            itemId,
+        );
+    }
     const [item] = await db
         .select({
             id: chatterItems.id,
             userId: chatterItems.userId,
             kind: contentKindColumn(chatterItems.kind),
             title: chatterItems.title,
-            occurredAt: chatterItems.occurredAt,
-            shared: sql<boolean>`${taskRecordingShared(
-                reviewer,
-                ANY_TASK_ITEM,
-            )}`,
-            canReview: sql<boolean>`${taskEditable(reviewer, ANY_TASK_ITEM)}`,
+            shared: sql<boolean>`${taskRecordingShared(reviewer, ANY_TASK_ITEM)}`,
         })
         .from(chatterItems)
         .where(
             and(
                 eq(chatterItems.id, itemId),
+                eq(chatterItems.userId, reviewer.userId),
                 isNull(chatterItems.deletedAt),
                 inArray(chatterItems.kind, ["audio", "mail"]),
             ),
         )
         .limit(1);
-    if (!item?.canReview) {
+    if (!item || !hasContentKind(item, "kind")) {
         throw new AppError(
             ErrorCode.FORBIDDEN,
-            "Merge search is limited to the item's owner or a curator",
+            "Merge search is limited to the item's owner",
             403,
         );
     }
-    const [source] = query.sourceTaskId
-        ? await db
-              .select({
-                  id: recordingTasks.id,
-                  userId: recordingTasks.userId,
-                  status: recordingTasks.status,
-              })
-              .from(recordingTasks)
-              .where(
-                  and(
-                      eq(recordingTasks.id, query.sourceTaskId),
-                      eq(recordingTasks.itemId, item.id),
-                      eq(recordingTasks.userId, item.userId),
-                  ),
-              )
-              .limit(1)
-        : [];
-    if (query.sourceTaskId && !source) {
-        throw new AppError(ErrorCode.NOT_FOUND, "Task not found", 404);
-    }
-    const scopeFolderIds = await itemScopeFolderIds(
-        item.id,
-        item.shared ? "org" : "private",
-        item.userId,
-    );
-    if (scopeFolderIds.length === 0) {
-        return { candidates: [], nextOffset: null };
-    }
-    const eligible = (
-        await scopedCandidates(item, reviewer, scopeFolderIds, false)
-    )
-        .filter((candidate) => candidate.id !== query.sourceTaskId)
-        .filter((candidate) => {
-            if (!source || source.status === "proposed") return true;
-            return mayMergeTaskOwners(
-                reviewer,
-                source.userId,
-                candidate.userId,
-            );
-        })
-        .filter((candidate) => candidate.shared === item.shared);
-    const content = text ? null : await readItemContent(item.userId, item.id);
-    const rankingText = text
-        ? text
-        : [
-              ...(item.kind === "mail" ? [decryptText(item.title)] : []),
-              ...(content?.segments.flatMap((segment) =>
-                  segment.knownItemId ? [] : [segment.text],
-              ) ?? []),
-          ].join("\n");
-    const participantPersonIds = text
-        ? []
-        : [
-              ...new Set(
-                  content?.participants.flatMap((participant) =>
-                      participant.personId ? [participant.personId] : [],
-                  ) ?? [],
-              ),
-          ];
-    const ranking = await rankedCandidateEntries(
-        eligible,
-        rankingText,
-        participantPersonIds,
-        content
-            ? {
-                  itemId: item.id,
-                  userId: item.userId,
-                  sourceId: content.sourceId,
-                  revision: content.revision,
-              }
-            : undefined,
+    return searchOpenMergeTargets(
+        reviewer,
         {
-            userId: item.userId,
-            recordingId: item.id,
-            actorUserId: reviewer.userId,
-            credentialUserIds: [reviewer.userId],
-            query: Boolean(text),
-            payerUserId:
-                (item.shared ? reviewer.orgUserId : null) ?? item.userId,
+            id: "",
+            itemId,
+            ownerUserId: item.userId,
+            source: "manual",
+            status: "proposed",
+            version: 0,
+            dueDate: null,
+            text: "",
+            note: null,
+            assigned: false,
+            visible: true,
+            shared: item.shared,
+            received: false,
         },
+        item,
+        null,
+        query,
+        itemId,
     );
-    const matching = text
-        ? rankTaskSearchCandidates(ranking.ranked, text, ranking.usedEmbeddings)
-        : ranking.ranked;
-    const page = matching.slice(query.offset, query.offset + query.limit);
-    const nextOffset =
-        query.offset + page.length < matching.length
-            ? query.offset + page.length
-            : null;
-    return {
-        candidates: page.map(({ candidate }) => ({
-            id: candidate.id,
-            text: candidate.text,
-            dueDate: candidate.dueDate,
-            duePhrase: candidate.duePhrase,
-            assignee:
-                candidate.assigneePersonId && candidate.assigneeName
-                    ? {
-                          personId: candidate.assigneePersonId,
-                          name: candidate.assigneeName,
-                      }
-                    : null,
-            homeItem: {
-                id: candidate.homeItemId,
-                kind: candidate.homeItemKind,
-                title: candidate.homeItemTitle,
-            },
-        })),
-        nextOffset,
-    };
+}
+
+/** Search open targets for an accepted task the caller may merge. */
+export async function searchAssignedMergeCandidates(
+    viewer: TaskViewer,
+    taskId: string,
+    query: MergeSearchQuery,
+): Promise<MergeCandidatePage | null> {
+    const found = await mergeSearchSource(viewer, taskId);
+    return found
+        ? searchOpenMergeTargets(
+              viewer,
+              found.source,
+              found.item,
+              found.folderId,
+              query,
+          )
+        : null;
 }
 
 /**
@@ -1014,6 +1647,7 @@ export async function loadTasksPromptContext({
     language = null,
     participants = [],
     itemText = "",
+    rankingContent,
     agendaTasks = [],
 }: {
     recording: RecordingRow;
@@ -1029,6 +1663,7 @@ export async function loadTasksPromptContext({
     >[];
     /** Plain item content used only to rank visible candidate tasks. */
     itemText?: string;
+    rankingContent?: { content: ItemContent; title?: string };
     agendaTasks?: readonly AgendaReviewedTask[];
 }): Promise<TasksPromptContext> {
     const decidedRows = await db
@@ -1078,22 +1713,27 @@ export async function loadTasksPromptContext({
         orgView ? "org" : "private",
         recording.userId,
     );
+    const scopeViewer = orgView
+        ? { ...reviewer, isOrg: true, includeReceived: false }
+        : reviewer;
     const eligible =
         scopeFolderIds.length > 0
-            ? await scopedCandidates(recording, reviewer, scopeFolderIds)
-            : await unfiledCandidates(recording, reviewer, [...labelOf.keys()]);
+            ? await scopedCandidates(recording, scopeViewer, scopeFolderIds)
+            : await unfiledCandidates(recording, scopeViewer, [
+                  ...labelOf.keys(),
+              ]);
     const agendaEligible = agendaTasks.length
         ? scopeFolderIds.length > 0
             ? await scopedCandidates(
                   recording,
-                  reviewer,
+                  scopeViewer,
                   scopeFolderIds,
                   true,
                   true,
               )
             : await unfiledCandidates(
                   recording,
-                  reviewer,
+                  scopeViewer,
                   [...labelOf.keys()],
                   true,
               )
@@ -1105,7 +1745,12 @@ export async function loadTasksPromptContext({
     const reviewedIds = new Set(reviewedTasks.map((task) => task.id));
     const ranked = await rankedCandidates(
         eligible.filter((task) => !reviewedIds.has(task.id)),
-        itemText,
+        rankingContent
+            ? await mergeRankingContent(
+                  rankingContent.content,
+                  rankingContent.title,
+              )
+            : itemText,
         participantPersonIds,
         {
             userId: recording.userId,
@@ -1115,6 +1760,9 @@ export async function loadTasksPromptContext({
             payerUserId:
                 (orgView ? reviewer.orgUserId : null) ?? recording.userId,
         },
+        rankingContent
+            ? contentVectorKey(recording.userId, rankingContent.content)
+            : undefined,
     );
     const rows = [
         ...reviewedTasks
@@ -1478,115 +2126,5 @@ function matchPerson(
         aliases: person.names
             .filter((name) => name.kind === "alias")
             .map((name) => name.text),
-    };
-}
-
-/** Offer the assignee's other open tasks across all visible items and own tasks. */
-export async function searchAssignedMergeCandidates(
-    viewer: TaskViewer,
-    taskId: string,
-    query: { text: string; offset: number; limit: number },
-): Promise<MergeCandidatePage | null> {
-    const [source] = await db
-        .select({
-            text: recordingTasks.text,
-            itemId: recordingTasks.itemId,
-            canEdit: sql<boolean>`${taskEditable(viewer, ANY_TASK_ITEM, true)}`,
-        })
-        .from(recordingTasks)
-        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
-        .where(
-            and(
-                eq(recordingTasks.id, taskId),
-                eq(recordingTasks.status, "open"),
-                taskMergeable(viewer, ANY_TASK_ITEM),
-                assignedToViewer(viewer),
-                isNull(chatterItems.deletedAt),
-                or(
-                    isNull(chatterItems.id),
-                    inArray(chatterItems.kind, ["audio", "mail"]),
-                ),
-            ),
-        )
-        .limit(1);
-    if (!source) return null;
-    const rows = await db
-        .select({
-            id: recordingTasks.id,
-            text: recordingTasks.text,
-            dueDate: recordingTasks.dueDate,
-            duePhrase: recordingTasks.duePhrase,
-            version: recordingTasks.version,
-            createdAt: recordingTasks.createdAt,
-            assigneePersonId: recordingTasks.assigneePersonId,
-            assigneeName: people.displayName,
-            itemId: chatterItems.id,
-            kind: contentKindColumn(chatterItems.kind),
-            title: chatterItems.title,
-        })
-        .from(recordingTasks)
-        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
-        .leftJoin(people, eq(people.id, recordingTasks.assigneePersonId))
-        .where(
-            and(
-                ne(recordingTasks.id, taskId),
-                eq(recordingTasks.status, "open"),
-                taskMergeable(viewer, ANY_TASK_ITEM),
-                or(
-                    assignedToViewer(viewer),
-                    source.canEdit && source.itemId
-                        ? eq(recordingTasks.itemId, source.itemId)
-                        : undefined,
-                ),
-                isNull(chatterItems.deletedAt),
-                or(
-                    isNull(chatterItems.id),
-                    inArray(chatterItems.kind, ["audio", "mail"]),
-                ),
-            ),
-        )
-        .orderBy(desc(recordingTasks.createdAt), asc(recordingTasks.id))
-        .limit(MERGE_CANDIDATE_SCAN_LIMIT);
-    const candidates = rows.map((row) => ({
-        ...row,
-        text: decryptText(row.text),
-        statementAt: row.createdAt,
-    }));
-    const ranked = rankTaskCandidates({
-        itemText: query.text || decryptText(source.text),
-        participantPersonIds: [],
-        candidates,
-    });
-    const matching = query.text
-        ? rankTaskSearchCandidates(ranked, query.text, false)
-        : ranked;
-    const page = matching.slice(query.offset, query.offset + query.limit);
-    return {
-        candidates: page.map(({ candidate: row }) => ({
-            id: row.id,
-            version: row.version,
-            text: row.text,
-            dueDate: row.dueDate,
-            duePhrase: row.duePhrase ? decryptText(row.duePhrase) : null,
-            assignee:
-                row.assigneePersonId && row.assigneeName
-                    ? {
-                          personId: row.assigneePersonId,
-                          name: decryptText(row.assigneeName),
-                      }
-                    : null,
-            homeItem:
-                row.itemId && row.kind && row.title
-                    ? {
-                          id: row.itemId,
-                          kind: row.kind,
-                          title: decryptText(row.title),
-                      }
-                    : null,
-        })),
-        nextOffset:
-            query.offset + page.length < matching.length
-                ? query.offset + page.length
-                : null,
     };
 }

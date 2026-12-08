@@ -238,6 +238,7 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
             id: "drafts",
             name: "Drafts",
             path: "Private / Projects / Drafts",
+            scope: "personal",
         });
         expect(
             (await getCallerTask(viewer("author"), task.id))?.folder,
@@ -266,8 +267,6 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
     });
     it.each([
         "private",
-        "team",
-        "team-project",
         "foreign",
         "public",
         "missing",
@@ -308,17 +307,26 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
         const nested = await own("drafts", "Nested");
         const elsewhere = await own("later", "Elsewhere");
         const unfiled = await own(null, "Unfiled");
+        const organization = await own("team-project", "Organization folder");
         const ids = async (folderId: string | null) =>
             (await list(folderId)).map((task) => task.id).sort();
         expect(await ids("projects")).toEqual([direct.id, nested.id].sort());
         expect(await ids("drafts")).toEqual([nested.id]);
         expect(await ids("later")).toEqual([elsewhere.id]);
-        expect(await ids("team")).toEqual([]);
+        expect(await ids("team")).toEqual([organization.id]);
         expect(await ids("foreign")).toEqual([]);
         expect(await ids(null)).toEqual(
+            [
+                direct.id,
+                nested.id,
+                elsewhere.id,
+                unfiled.id,
+                organization.id,
+            ].sort(),
+        );
+        expect(await ids("private")).toEqual(
             [direct.id, nested.id, elsewhere.id, unfiled.id].sort(),
         );
-        expect(await ids("private")).toEqual(await ids(null));
         expect(await list("projects", "author", "followed")).toEqual([]);
         await followTask(viewer("author"), direct.id, true);
         expect(
@@ -539,7 +547,6 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
     });
     it.each([
         "private",
-        "team-project",
         "foreign",
     ])("refuses %s through MCP create and update", async (folder) => {
         await expect(
@@ -606,9 +613,8 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
     it.each([
         "private",
         "foreign",
-        "team-project",
         "public",
-    ])("refuses a restore mapping to %s", async (restoredId) => {
+    ])("restores without filing when a mapping targets %s", async (restoredId) => {
         const task = await own("drafts");
         const personal = await personalTasksForArchive({
             kind: "personal",
@@ -620,8 +626,10 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
                 personal,
                 folders: [{ id: "drafts", restoredId }],
             }),
-        ).rejects.toMatchObject({ statusCode: 404 });
-        expect(await list()).toEqual([]);
+        ).resolves.toMatchObject({ tasks: 1, skipped: 1 });
+        expect(await getCallerTask(viewer("author"), task.id)).toMatchObject({
+            folder: null,
+        });
     });
     it("writes own-task folder references alongside the personal folder tree in the ZIP", async () => {
         const task = await own("drafts");

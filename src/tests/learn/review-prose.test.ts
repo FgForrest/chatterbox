@@ -62,16 +62,6 @@ function output(): LearnOutput {
                 replacement: "Jane Smith",
             },
         ],
-        relationPhrases: [
-            {
-                phrase: "is the director of",
-                subject: { newRef: "n1" },
-                object: { literal: "The company in the transcript" },
-                start: "00:00",
-                end: "00:00",
-                sensitivity: "none",
-            },
-        ],
     };
 }
 

@@ -64,6 +64,7 @@ import {
     reminderMeetings,
 } from "@/lib/meetings/service";
 import { agendaSuggestionsProvider } from "@/lib/meetings/suggestions-provider";
+import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { changeFolderShare, inviteToFolder } from "@/lib/sharing/folder-shares";
 import {
     changePersonShare,
@@ -881,18 +882,11 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
                     plan.meeting.meetingItemId as string,
                 ),
             );
+        const settings = defaultProfileSettings("audio");
+        settings.steps.summary.outputLanguage = "en";
         profile.mockResolvedValue({
             status: "resolved",
-            profile: {
-                settings: {
-                    steps: {
-                        summary: {
-                            provider: { kind: "default" },
-                            outputLanguage: "en",
-                        },
-                    },
-                },
-            },
+            profile: { settings },
         });
         provider.mockResolvedValue({ kind: "credential", credential: {} });
         await agendaSuggestionsProvider("receiver", plan.id);
@@ -904,7 +898,10 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
             }),
         );
         expect(provider).toHaveBeenCalledWith(
-            expect.objectContaining({ actorUserId: "receiver" }),
+            expect.objectContaining({
+                actorUserId: "receiver",
+                step: "agenda",
+            }),
         );
     });
 
@@ -1315,18 +1312,11 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
             });
         } else if (placement === "private")
             await invite(plan.meeting.meetingItemId as string);
+        const settings = defaultProfileSettings("audio");
+        settings.steps.summary.outputLanguage = "cs";
         profile.mockResolvedValue({
             status: "resolved",
-            profile: {
-                settings: {
-                    steps: {
-                        summary: {
-                            provider: { kind: "default" },
-                            outputLanguage: "cs",
-                        },
-                    },
-                },
-            },
+            profile: { settings },
         });
         provider.mockResolvedValue({ kind: "credential", credential: {} });
         await agendaSuggestionsProvider("receiver", plan.id);
@@ -1345,7 +1335,10 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
             }),
         );
         expect(provider).toHaveBeenLastCalledWith(
-            expect.objectContaining({ actorUserId: "receiver" }),
+            expect.objectContaining({
+                actorUserId: "receiver",
+                step: "agenda",
+            }),
         );
     });
 

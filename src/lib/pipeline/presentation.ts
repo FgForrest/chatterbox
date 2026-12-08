@@ -49,7 +49,10 @@ import { learnRunCurrentScope } from "@/lib/learn/learn-open";
 import { needsLearnReview } from "@/lib/learn/review-policy";
 import { getOrgUserId, isOrgScopeEnabled } from "@/lib/org/config";
 import { pipelineDriver } from "@/lib/pipeline/driver";
-import { effectiveManualOnly } from "@/lib/pipeline/effective-profile";
+import {
+    effectiveManualOnly,
+    effectiveProfilePinSql,
+} from "@/lib/pipeline/effective-profile";
 import { processAgainPending } from "@/lib/pipeline/outdated";
 import {
     type ProcessingRequestOrigin,
@@ -69,11 +72,13 @@ import { canUsePlaudTranscript } from "@/lib/pipeline/transcript-policy";
 import type {
     PhaseName,
     PipelinePhases,
-    PipelineProfileFacts,
     SummaryStepName,
 } from "@/lib/pipeline/types";
 import { profileHistoryName } from "@/lib/profiles/history-name";
-import { parseProfileSettings } from "@/lib/profiles/settings";
+import {
+    parseProfileSettings,
+    processingProfilePanelAutomation,
+} from "@/lib/profiles/settings";
 import { resolveRecordingLanguageProfile } from "@/lib/recordings/language-metadata";
 import type { StoredTrimProposal } from "@/lib/recordings/trim-proposal";
 import { requestedRecordingView } from "@/lib/sharing/access";
@@ -449,6 +454,7 @@ export async function loadPrivateItemProcessing(
     const shared = orgUserId ? sharedItemCondition(orgUserId) : sql`false`;
     const contentScope = sql`case when ${shared} then 'org' else 'private' end`;
     const driver = pipelineDriver(ownerUserId);
+    const pin = effectiveProfilePinSql(itemProcessing);
     const [item] = await db
         .select({
             kind: chatterItems.kind,
@@ -496,20 +502,11 @@ export async function loadPrivateItemProcessing(
                 eq(itemProcessing.view, driver.view),
             ),
         )
-        .leftJoin(
-            processingProfiles,
-            eq(
-                processingProfiles.id,
-                sql<string>`coalesce(${itemProcessing.phases}->'categorize'->'placementProfile'->>'profileId', ${itemProcessing.profileId})`,
-            ),
-        )
+        .leftJoin(processingProfiles, eq(processingProfiles.id, pin.profileId))
         .leftJoin(
             processingProfileRevisions,
             and(
-                eq(
-                    processingProfileRevisions.id,
-                    sql<string>`coalesce(${itemProcessing.phases}->'categorize'->'placementProfile'->>'profileRevisionId', ${itemProcessing.profileRevisionId})`,
-                ),
+                eq(processingProfileRevisions.id, pin.profileRevisionId),
                 eq(processingProfileRevisions.profileId, processingProfiles.id),
             ),
         )
@@ -693,6 +690,7 @@ export async function loadPrivateItemProcessing(
                     eq(learnRuns.status, "ready"),
                     eq(learnReviewItems.userId, learnRuns.scopeUserId),
                     ne(learnReviewItems.kind, "known_fact"),
+                    ne(learnReviewItems.kind, "relation_phrase"),
                     ne(learnReviewItems.kind, "speaker"),
                 ),
             ),
@@ -878,40 +876,21 @@ export async function loadPrivateItemProcessing(
     const legacy =
         item.processingItemId === null ||
         item.phases?.categorize?.reason === "legacy";
-    let automatic: {
-        transcribe: boolean;
-        learn: boolean;
-        summary: boolean;
-        title: boolean;
-        topics: boolean;
-        tasksEnabled: boolean;
-    } | null = null;
-    let transcriptionPolicy: PipelineProfileFacts["transcribe"];
-    if (!legacy && item.profileSettings) {
-        const storedSettings = JSON.parse(decryptText(item.profileSettings));
-        if (item.kind === "audio") {
-            const settings = parseProfileSettings("audio", storedSettings);
-            transcriptionPolicy = settings.steps.transcribe;
-            automatic = {
-                transcribe: settings.steps.transcribe.automatic,
-                learn: settings.steps.learn.automatic,
-                summary: settings.steps.summary.automatic,
-                title: settings.steps.title.automatic,
-                topics: settings.steps.topics.automatic,
-                tasksEnabled: settings.steps.tasks.enabled,
-            };
-        } else {
-            const settings = parseProfileSettings("mail", storedSettings);
-            automatic = {
-                transcribe: false,
-                learn: settings.steps.learn.automatic,
-                summary: settings.steps.summary.automatic,
-                title: settings.steps.title.automatic,
-                topics: false,
-                tasksEnabled: settings.steps.tasks.enabled,
-            };
-        }
-    }
+    const profileSettings =
+        !legacy && item.profileSettings
+            ? parseProfileSettings(
+                  item.kind,
+                  JSON.parse(decryptText(item.profileSettings)),
+              )
+            : null;
+    const profileSteps = profileSettings?.steps;
+    const automatic = profileSettings
+        ? processingProfilePanelAutomation(profileSettings)
+        : null;
+    const transcriptionPolicy =
+        profileSteps && "transcribe" in profileSteps
+            ? profileSteps.transcribe
+            : undefined;
     const profile =
         !legacy &&
         item.profileId &&
@@ -928,12 +907,7 @@ export async function loadPrivateItemProcessing(
                   ),
                   scope: item.profileScope,
                   revisionId: item.profileRevisionId,
-                  automatic: {
-                      transcribe: automatic.transcribe,
-                      learn: automatic.learn,
-                      summary: automatic.summary,
-                      taskReview: automatic.summary && automatic.tasksEnabled,
-                  },
+                  automatic,
               }
             : null;
     const learnDone = learnRunRows.some((run) => {
@@ -998,8 +972,13 @@ export async function loadPrivateItemProcessing(
     const processAgain =
         !legacy &&
         !effectiveManualOnly(item) &&
-        automatic !== null &&
-        Object.values(automatic).some(Boolean) &&
+        profileSteps !== undefined &&
+        (automatic?.transcribe ||
+            profileSteps.learn.automatic ||
+            profileSteps.summary.automatic ||
+            profileSteps.title.automatic ||
+            ("topics" in profileSteps && profileSteps.topics.automatic) ||
+            profileSteps.tasks.enabled) &&
         processAgainPending(item.phases ?? {});
     const ownerTrim =
         viewerUserId === ownerUserId &&

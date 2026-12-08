@@ -496,7 +496,13 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(
             await agendaSuggestionsProvider("owner", meeting.id),
         ).toMatchObject({
-            pin: { scope: "personal", credentialId: "own-local-provider" },
+            pin: null,
+            inheritedPins: {
+                summary: {
+                    scope: "personal",
+                    credentialId: "own-local-provider",
+                },
+            },
         });
         await db
             .delete(folderDefaultProfiles)
@@ -504,7 +510,13 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(
             await agendaSuggestionsProvider("owner", meeting.id),
         ).toMatchObject({
-            pin: { scope: "personal", credentialId: "own-local-provider" },
+            pin: null,
+            inheritedPins: {
+                summary: {
+                    scope: "personal",
+                    credentialId: "own-local-provider",
+                },
+            },
         });
         await db.insert(folderDefaultProfiles).values([
             {
@@ -522,7 +534,13 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(
             await agendaSuggestionsProvider("owner", orgMeeting.id),
         ).toMatchObject({
-            pin: { scope: "organization", credentialId: "org-cloud-provider" },
+            pin: null,
+            inheritedPins: {
+                summary: {
+                    scope: "organization",
+                    credentialId: "org-cloud-provider",
+                },
+            },
         });
         const memberSettings = defaultProfileSettings("audio");
         memberSettings.steps.summary.provider = {
@@ -551,7 +569,13 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(
             await agendaSuggestionsProvider("other", orgMeeting.id),
         ).toMatchObject({
-            pin: { scope: "organization", credentialId: "org-cloud-provider" },
+            pin: null,
+            inheritedPins: {
+                summary: {
+                    scope: "organization",
+                    credentialId: "org-cloud-provider",
+                },
+            },
         });
         expect(providers.resolve).toHaveBeenLastCalledWith(
             expect.objectContaining({ actorUserId: "other" }),
@@ -563,7 +587,13 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(
             await agendaSuggestionsProvider("other", ownerMeeting.id),
         ).toMatchObject({
-            pin: { scope: "organization", credentialId: "org-cloud-provider" },
+            pin: null,
+            inheritedPins: {
+                summary: {
+                    scope: "organization",
+                    credentialId: "org-cloud-provider",
+                },
+            },
         });
     });
 
@@ -611,7 +641,11 @@ suite("meeting planning server (PostgreSQL)", () => {
         const provider = await agendaSuggestionsProvider("owner", meeting.id);
         expect(provider).toMatchObject({
             folders: [],
-            pin: settings.steps.summary.provider,
+            pin: null,
+            inheritedPins: {
+                title: null,
+                summary: settings.steps.summary.provider,
+            },
         });
         expect(
             await agendaSuggestionsAvailability("owner", meeting.id),
@@ -636,7 +670,11 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(providers.resolve).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
                 actorUserId: "owner",
-                pin: settings.steps.summary.provider,
+                pin: null,
+                inheritedPins: {
+                    title: null,
+                    summary: settings.steps.summary.provider,
+                },
             }),
         );
     });

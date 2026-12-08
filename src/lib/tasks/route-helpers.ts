@@ -79,9 +79,11 @@ export function optionalNullableString(
 /** Bound repeated full-scope merge searches for one signed-in user. */
 export async function enforceTaskMergeSearchRateLimit(
     viewer: TaskViewer,
+    similar = false,
 ): Promise<void> {
+    const bucket = similar ? "merge-similar" : "merge-search";
     const result = await consumeRateLimitBucket(
-        `tasks:merge-search:user:${viewer.userId}`,
+        `tasks:${bucket}:user:${viewer.userId}`,
         { limit: 60, windowMs: 60_000 },
     );
     if (result.allowed) return;

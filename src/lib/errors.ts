@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { APIError as OpenAIAPIError } from "openai";
+import { sanitizeDatabaseError } from "@/lib/database-error";
 import { captureServerException } from "@/lib/posthog-server";
 
 export enum ErrorCode {
@@ -28,6 +29,7 @@ export enum ErrorCode {
     INVALID_INPUT = "INVALID_INPUT",
     MISSING_REQUIRED_FIELD = "MISSING_REQUIRED_FIELD",
     INVALID_FILE_FORMAT = "INVALID_FILE_FORMAT",
+    PERSON_NAME_CHECK = "PERSON_NAME_CHECK",
 
     NOT_FOUND = "NOT_FOUND",
     CONFLICT = "CONFLICT",
@@ -111,6 +113,8 @@ export enum ErrorCode {
     INTERNAL_ERROR = "INTERNAL_ERROR",
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE",
     RATE_LIMITED = "RATE_LIMITED",
+    /** Too many password sign-ins for one address from this client (429). */
+    SIGN_IN_TEMPORARILY_LOCKED = "SIGN_IN_TEMPORARILY_LOCKED",
     UPSTREAM_BAD_RESPONSE = "UPSTREAM_BAD_RESPONSE",
 }
 
@@ -153,7 +157,11 @@ export function errorResponse(error: AppError | Error | unknown): NextResponse {
     const app = mapErrorToAppError(error);
     if (app.statusCode >= 500) {
         const errorId = attachErrorId(app);
-        console.error(`[api] [${errorId}]`, app.code, error);
+        console.error(
+            `[api] [${errorId}]`,
+            app.code,
+            sanitizeDatabaseError(error),
+        );
         captureServerException(error, {
             source: "api",
             errorId,
@@ -186,7 +194,7 @@ export function apiHandler<Ctx = unknown>(
                 console.error(
                     `[api] [${errorId}] ${request.method} ${pathname}`,
                     app.code,
-                    error,
+                    sanitizeDatabaseError(error),
                 );
                 captureServerException(error, {
                     source: "api",

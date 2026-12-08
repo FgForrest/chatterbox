@@ -17,7 +17,9 @@ vi.mock("@/db", () => ({
 vi.mock("@/lib/learn/run-token", () => ({
     verifyLearnRunToken: (token: string) => (token === "learn" ? "run" : null),
     verifyCorrectionPassToken: (token: string) =>
-        token === "correction" ? "run" : null,
+        token === "correction"
+            ? { passId: "run", startedAt: new Date(0) }
+            : null,
 }));
 vi.mock("@/lib/recordings/read-language", () => ({
     readConfirmedLanguage: async () => null,

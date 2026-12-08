@@ -1,8 +1,8 @@
 "use client";
 
 import {
+    Ellipsis,
     History,
-    LoaderCircle,
     MessageSquareText,
     PencilLine,
     Play,
@@ -36,6 +36,12 @@ import { announceTasksChanged } from "@/components/tasks/task-api";
 import { TaskRow } from "@/components/tasks/task-row";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { EditorActions } from "@/components/ui/editor-actions";
 import { InlineEditorTrigger } from "@/components/ui/inline-editor-trigger";
 import { LinkedText } from "@/components/ui/linked-text";
@@ -51,6 +57,8 @@ import { cn } from "@/lib/utils";
 import type { RecordingFolder } from "@/types/folder";
 import type { Recording } from "@/types/recording";
 import { AgendaAttribution } from "./agenda-attribution";
+import { pendingAgendaPoint } from "./agenda-draft";
+import { AgendaDraftPreview } from "./agenda-draft-preview";
 import { AgendaCalendarExport, AgendaExport } from "./agenda-export";
 import { AgendaFolderTags } from "./agenda-folder-tags";
 import { AgendaTaskGroups } from "./agenda-task-groups";
@@ -120,7 +128,26 @@ export function AgendaBody({
         Boolean(detail?.attachedRecording) ||
         Boolean(detail?.recordingItemId);
     const canEdit = Boolean(detail?.permissions.edit) && !readOnly;
-    const [tasksCollapsed, toggleTasks] = useAgendaCollapse(id, "tasks");
+    const hasPlacedTasks = Boolean(
+        detail?.tasks.some(
+            (task) =>
+                !task.removedAt &&
+                task.blockPointId &&
+                detail.points.some(
+                    (point) =>
+                        point.id === task.blockPointId &&
+                        point.parentId === null,
+                ),
+        ),
+    );
+    const [tasksCollapsed, toggleTasks] = useAgendaCollapse(
+        id,
+        "tasks",
+        hasPlacedTasks,
+    );
+    const [completionNotes, setCompletionNotes] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    );
     const [pointsCollapsed, togglePoints] = useAgendaCollapse(id, "points");
     const [olderOpen, setOlderOpen] = useState(false);
     const [attachOpen, setAttachOpen] = useState(false);
@@ -137,7 +164,9 @@ export function AgendaBody({
               detail?.aiSuggestions.job?.state ?? null,
               detail?.aiSuggestions.job?.errorCode ?? null,
               detail?.suggestions
-                  .filter((entry) => entry.kind === "ai")
+                  .filter(
+                      (entry) => entry.kind === "ai" || entry.kind === "block",
+                  )
                   .map((entry) => [entry.id, entry.state]),
           ])
         : null;
@@ -164,14 +193,16 @@ export function AgendaBody({
           ? "failed"
           : detail?.aiSuggestions.job?.state;
     const previousSuggestionJob = useRef({ id, state: suggestionState });
-    const aiSuggestionCount =
+    const draftSuggestionCount =
         (canEdit
             ? detail?.suggestions.filter(
-                  (entry) => entry.kind === "ai" && entry.state === "open",
+                  (entry) =>
+                      (entry.kind === "ai" || entry.kind === "block") &&
+                      entry.state === "open",
               ).length
             : 0) ?? 0;
-    const readyMessage = i18n("Point suggestions are ready.");
-    const noSuggestionsMessage = i18n("No new points to suggest.");
+    const readyMessage = i18n("The agenda draft is ready.");
+    const noSuggestionsMessage = i18n("No new agenda blocks to suggest.");
     useEffect(() => {
         if (!canEdit) {
             setSuggestionAnnouncement("");
@@ -186,7 +217,7 @@ export function AgendaBody({
             !suggestionState
         )
             setSuggestionAnnouncement(
-                aiSuggestionCount ? readyMessage : noSuggestionsMessage,
+                draftSuggestionCount ? readyMessage : noSuggestionsMessage,
             );
         else if (previous.id !== id || suggestionState)
             setSuggestionAnnouncement("");
@@ -196,7 +227,7 @@ export function AgendaBody({
         id,
         suggestionState,
         suggestionRequestPending,
-        aiSuggestionCount,
+        draftSuggestionCount,
         readyMessage,
         noSuggestionsMessage,
     ]);
@@ -206,9 +237,14 @@ export function AgendaBody({
             return;
         }
         if (!suggestionState && !suggestionRequestPending) return;
-        if (!revealSuggestions.current || !suggestionsSection.current) return;
+        if (
+            pointsCollapsed ||
+            !revealSuggestions.current ||
+            !suggestionsSection.current
+        )
+            return;
         revealSuggestions.current = false;
-        suggestionsSection.current.scrollIntoView({
+        suggestionsSection.current.scrollIntoView?.({
             behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")
                 .matches
                 ? "instant"
@@ -216,7 +252,7 @@ export function AgendaBody({
             block: "nearest",
         });
         suggestionsHeading.current?.focus({ preventScroll: true });
-    }, [canEdit, suggestionState, suggestionRequestPending]);
+    }, [canEdit, pointsCollapsed, suggestionState, suggestionRequestPending]);
     const sourceRecordings = useMemo(() => {
         const folderIds = new Set(detail?.folderRecordingIds ?? []);
         return [
@@ -272,25 +308,25 @@ export function AgendaBody({
         ? null
         : detail.aiSuggestions.reason ===
             "Choose a default processing profile before running this step"
-          ? i18n("Choose a default processing profile to suggest points.")
+          ? i18n("Choose a default processing profile to draft the agenda.")
           : suggestionsErrorCode === "CONFLICT"
             ? i18n(
-                  "The selected summary provider is disabled. Enable it or update the processing profile.",
+                  "The selected agenda provider is disabled. Enable it or update the processing profile.",
               )
             : suggestionsErrorCode === "FORBIDDEN"
               ? i18n(
-                    "Your Organization access does not permit using the selected summary provider.",
+                    "Your Organization access does not permit using the selected agenda provider.",
                 )
               : suggestionsErrorCode === "NOT_FOUND"
                 ? i18n(
-                      "The agenda folder or selected summary provider is unavailable. Check the folder and processing profile.",
+                      "The agenda folder or selected agenda provider is unavailable. Check the folder and processing profile.",
                   )
                 : suggestionsErrorCode === "INVALID_INPUT"
                   ? i18n(
-                        "Choose a chat provider for summaries in the processing profile to suggest points.",
+                        "Choose a chat provider for Agenda in the processing profile.",
                     )
                   : i18n(
-                        "Configure the processing profile’s summary provider and its default model to suggest points.",
+                        "Configure an Agenda provider and its default model to draft the agenda.",
                     );
     const groups = groupAgendaTasks(
         detail.tasks.filter((task) => !task.removedAt),
@@ -330,7 +366,7 @@ export function AgendaBody({
     const job = detail.aiSuggestions.job;
     const suggesting =
         suggestionState === "queued" || suggestionState === "running";
-    const completingSuggestions =
+    const completingDraft =
         previousSuggestionJob.current.id === id &&
         (previousSuggestionJob.current.state === "queued" ||
             previousSuggestionJob.current.state === "running");
@@ -354,6 +390,18 @@ export function AgendaBody({
             { ...patch, version: point.version },
             (value) => ({
                 ...value,
+                tasks:
+                    point.parentId === null && patch.parentId
+                        ? value.tasks.map((task) =>
+                              task.blockPointId === point.id
+                                  ? {
+                                        ...task,
+                                        blockPointId: null,
+                                        blockPosition: null,
+                                    }
+                                  : task,
+                          )
+                        : value.tasks,
                 points: (patch.siblingIndex !== undefined
                     ? (moveAgendaPoint(
                           value.points,
@@ -369,6 +417,10 @@ export function AgendaBody({
                         ? {
                               ...entry,
                               ...patch,
+                              ...(patch.parentId !== undefined &&
+                              patch.parentId !== point.parentId
+                                  ? { groupKey: null }
+                                  : {}),
                               ...(patch.discussed !== undefined
                                   ? {
                                         discussedAt: patch.discussed
@@ -471,14 +523,117 @@ export function AgendaBody({
             : i18n("{count, plural, one {# point} other {# points}}", {
                   count: topLevelPoints.length,
               });
+    const unplaceTask = (task: MeetingTask) =>
+        void mutate(
+            `/tasks/${encodeURIComponent(task.id)}`,
+            "PATCH",
+            { blockPointId: null },
+            (value) => ({
+                ...value,
+                tasks: value.tasks.map((entry) =>
+                    entry.id === task.id
+                        ? { ...entry, blockPointId: null, blockPosition: null }
+                        : entry,
+                ),
+            }),
+        );
+    const renderAgendaTask = (
+        task: MeetingTask,
+        controls?: Parameters<
+            ComponentProps<typeof AgendaTaskGroups>["renderTask"]
+        >[1],
+    ) => {
+        const inBlock = !controls;
+        const optimistic = Boolean(
+            task.blockPointId?.startsWith("pending-draft-"),
+        );
+        return (
+            <AgendaTaskRow
+                key={task.id}
+                rowProps={controls?.rowProps}
+                leading={controls?.leading}
+                orderActions={controls?.actions}
+                inBlock={inBlock}
+                onUnplace={inBlock ? () => unplaceTask(task) : undefined}
+                completionNote={
+                    inBlock
+                        ? {
+                              open: completionNotes.has(task.id),
+                              onOpenChange: (open) =>
+                                  setCompletionNotes((current) => {
+                                      const next = new Set(current);
+                                      if (open) next.add(task.id);
+                                      else next.delete(task.id);
+                                      return next;
+                                  }),
+                          }
+                        : undefined
+                }
+                showAttribution={showAttribution}
+                task={task}
+                agendaId={detail.id}
+                collaborative={detail.textProtocol === 1}
+                attribution={
+                    detail.authors.find(
+                        (author) => author.id === taskAttribution(task).userId,
+                    )?.name
+                }
+                recording={task.recording}
+                evidence={task.evidence}
+                readOnly={readOnly || (live && !canEdit)}
+                pending={optimistic || taskPending(task.id)}
+                canEdit={canEdit && !optimistic}
+                live={live}
+                changed={taskChanged(task)}
+                onRemove={() => removeTask(task, true)}
+                onNote={(note) =>
+                    mutate(
+                        `/tasks/${encodeURIComponent(task.id)}`,
+                        "PATCH",
+                        { note },
+                        (value) => ({
+                            ...value,
+                            tasks: value.tasks.map((entry) =>
+                                entry.id === task.id
+                                    ? {
+                                          ...entry,
+                                          agendaNote: note,
+                                      }
+                                    : entry,
+                            ),
+                        }),
+                    )
+                }
+                currentItemId={detail.taskSource?.id}
+                organizationOnly={detail.folders.some(
+                    (folder) =>
+                        folders.find((entry) => entry.id === folder.id)
+                            ?.scope === "org",
+                )}
+                showAssignee={inBlock}
+                onChange={(change, optimistic) =>
+                    changeTask(task, change, optimistic)
+                }
+            />
+        );
+    };
+    const tasksTitle = hasPlacedTasks
+        ? i18n("Tasks by person")
+        : i18n("1 · Tasks by person");
+    const pointsTitle = hasPlacedTasks
+        ? i18n("Discussion points")
+        : i18n("2 · Discussion points");
     const taskCard = (
-        <div className={cn(live && "order-2 sm:order-1")}>
+        <div
+            key="tasks"
+            className={cn(!hasPlacedTasks && live && "order-2 sm:order-1")}
+        >
             <AgendaSection
-                recording={variant === "recording"}
+                recording={variant === "recording" && !hasPlacedTasks}
                 id={`agenda-${id}-tasks`}
                 frame="inline"
                 tone="quiet"
-                title={i18n("1 · Task review")}
+                title={tasksTitle}
                 helpLink={
                     <HelpLink
                         topic="meetings.tasks"
@@ -487,15 +642,15 @@ export function AgendaBody({
                 }
                 collapsed={tasksCollapsed}
                 onCollapse={toggleTasks}
-                collapseLabel={i18n("Collapse task review")}
-                expandLabel={i18n("Expand task review")}
+                collapseLabel={i18n("Collapse tasks by person")}
+                expandLabel={i18n("Expand tasks by person")}
                 inlineLine={
                     tasksCollapsed ? (
                         <WorkflowWidgetLine
-                            title={i18n("1 · Task review")}
+                            title={tasksTitle}
                             facts={`${taskCount} · ${doneCount} · ${detail.noTaskSource ? i18n("No tasks from other meetings") : detail.taskSource ? i18n("from {meeting}", { meeting: detail.taskSource.title }) : i18n("No previous meeting with tasks")}`}
                             onExpand={toggleTasks}
-                            expandLabel={i18n("Expand task review")}
+                            expandLabel={i18n("Expand tasks by person")}
                         />
                     ) : undefined
                 }
@@ -551,62 +706,7 @@ export function AgendaBody({
                     detail={detail}
                     canEdit={canEdit}
                     mutate={mutate}
-                    renderTask={(task, controls) => (
-                        <AgendaTaskRow
-                            key={task.id}
-                            rowProps={controls.rowProps}
-                            leading={controls.leading}
-                            orderActions={controls.actions}
-                            showAttribution={showAttribution}
-                            task={task}
-                            agendaId={detail.id}
-                            collaborative={detail.textProtocol === 1}
-                            attribution={
-                                detail.authors.find(
-                                    (author) =>
-                                        author.id ===
-                                        taskAttribution(task).userId,
-                                )?.name
-                            }
-                            recording={task.recording}
-                            evidence={task.evidence}
-                            readOnly={readOnly || (live && !canEdit)}
-                            pending={taskPending(task.id)}
-                            canEdit={canEdit}
-                            live={live}
-                            changed={taskChanged(task)}
-                            onRemove={() => removeTask(task, true)}
-                            onNote={(note) =>
-                                mutate(
-                                    `/tasks/${encodeURIComponent(task.id)}`,
-                                    "PATCH",
-                                    { note },
-                                    (value) => ({
-                                        ...value,
-                                        tasks: value.tasks.map((entry) =>
-                                            entry.id === task.id
-                                                ? {
-                                                      ...entry,
-                                                      agendaNote: note,
-                                                  }
-                                                : entry,
-                                        ),
-                                    }),
-                                )
-                            }
-                            currentItemId={detail.taskSource?.id}
-                            organizationOnly={detail.folders.some(
-                                (folder) =>
-                                    folders.find(
-                                        (entry) => entry.id === folder.id,
-                                    )?.scope === "org",
-                            )}
-                            showAssignee={false}
-                            onChange={(change, optimistic) =>
-                                changeTask(task, change, optimistic)
-                            }
-                        />
-                    )}
+                    renderTask={renderAgendaTask}
                 />
                 {emptyInvitees && (
                     <p className="text-xs text-muted-foreground">
@@ -650,14 +750,17 @@ export function AgendaBody({
         </div>
     );
     const pointsCard = (
-        <div className={cn(live && "order-1 sm:order-2")}>
+        <div
+            key="points"
+            className={cn(!hasPlacedTasks && live && "order-1 sm:order-2")}
+        >
             <AgendaSection
                 recording={variant === "recording"}
-                divider
+                divider={!hasPlacedTasks}
                 id={`agenda-${id}-points`}
                 frame="inline"
                 tone="quiet"
-                title={i18n("2 · Discussion points")}
+                title={pointsTitle}
                 helpLink={
                     <HelpLink
                         topic="meetings.points"
@@ -671,7 +774,7 @@ export function AgendaBody({
                 inlineLine={
                     pointsCollapsed ? (
                         <WorkflowWidgetLine
-                            title={i18n("2 · Discussion points")}
+                            title={pointsTitle}
                             facts={pointCount}
                             onExpand={togglePoints}
                             expandLabel={i18n("Expand discussion points")}
@@ -681,29 +784,29 @@ export function AgendaBody({
                 headerAction={
                     canEdit &&
                     !live && (
-                        <ActionTooltip label={i18n("Suggest points")}>
-                            <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={i18n("Suggest points")}
-                                disabled={
-                                    busy ||
-                                    suggesting ||
-                                    !detail.aiSuggestions.available
-                                }
-                                aria-describedby={
-                                    suggestionsReason
-                                        ? suggestionsReasonId
-                                        : undefined
-                                }
-                                onClick={suggest}
-                            >
-                                <WandSparkles
-                                    className="size-4"
-                                    aria-hidden="true"
-                                />
-                            </Button>
-                        </ActionTooltip>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                                busy ||
+                                suggesting ||
+                                !detail.aiSuggestions.available
+                            }
+                            aria-describedby={
+                                suggestionsReason
+                                    ? suggestionsReasonId
+                                    : undefined
+                            }
+                            onClick={suggest}
+                        >
+                            <WandSparkles
+                                className="size-4"
+                                aria-hidden="true"
+                            />
+                            {suggesting
+                                ? i18n("Drafting the agenda…")
+                                : i18n("Draft agenda")}
+                        </Button>
                     )
                 }
                 footer={{
@@ -736,6 +839,30 @@ export function AgendaBody({
                         {suggestionsReason}
                     </p>
                 )}
+                {canEdit && (
+                    <AgendaDraftPreview
+                        key={id}
+                        detail={detail}
+                        mutate={mutate}
+                        userId={userId}
+                        busy={busy}
+                        live={live}
+                        suggesting={suggesting}
+                        failed={
+                            job?.state === "failed" || suggestionRequestFailed
+                        }
+                        finishing={completingDraft}
+                        emptyMessage={
+                            suggestionAnnouncement === noSuggestionsMessage
+                                ? noSuggestionsMessage
+                                : ""
+                        }
+                        headingId={suggestionsHeadingId}
+                        headingRef={suggestionsHeading}
+                        sectionRef={suggestionsSection}
+                        onRetry={suggest}
+                    />
+                )}
                 <OutlineEditor
                     showProposers={showAttribution}
                     detail={detail}
@@ -744,59 +871,71 @@ export function AgendaBody({
                     live={live}
                     pendingPaths={agenda.pendingPaths}
                     onPatch={patchPoint}
+                    renderTask={(task) => renderAgendaTask(task)}
                     onRemove={(point, mergeUp = false) => {
-                        const descendants = new Set([point.id]);
+                        const removedIds = new Set([point.id]);
                         if (!mergeUp)
                             for (let depth = 0; depth < 3; depth++)
                                 for (const entry of detail.points)
                                     if (
                                         entry.parentId &&
-                                        descendants.has(entry.parentId)
+                                        removedIds.has(entry.parentId)
                                     )
-                                        descendants.add(entry.id);
+                                        removedIds.add(entry.id);
                         void mutate(
                             `/points/${encodeURIComponent(point.id)}?version=${point.version}&mergeUp=${mergeUp}`,
                             "DELETE",
                             undefined,
                             (value) => ({
                                 ...value,
+                                tasks: value.tasks.map((task) =>
+                                    task.blockPointId &&
+                                    removedIds.has(task.blockPointId)
+                                        ? {
+                                              ...task,
+                                              blockPointId: null,
+                                              blockPosition: null,
+                                          }
+                                        : task,
+                                ),
                                 points: value.points
                                     .filter(
-                                        (entry) => !descendants.has(entry.id),
+                                        (entry) => !removedIds.has(entry.id),
                                     )
                                     .map((entry) =>
                                         mergeUp && entry.parentId === point.id
                                             ? {
                                                   ...entry,
                                                   parentId: point.parentId,
+                                                  ...(point.parentId === null
+                                                      ? { groupKey: null }
+                                                      : {}),
                                               }
                                             : entry,
                                     ),
                             }),
                         );
                     }}
-                    onAdd={async (text, parentId, position, siblingIndex) => {
-                        const at = new Date().toISOString();
-                        const point: MeetingPoint = {
-                            id: `pending-${nanoid()}`,
-                            agendaId: detail.id,
-                            userId: detail.userId,
-                            authorUserId: userId ?? null,
-                            text,
-                            parentId,
-                            position,
-                            origin: live ? "live" : "manual",
-                            originPointId: null,
-                            discussedAt: null,
-                            discussedByUserId: null,
-                            note: null,
-                            noteAt: null,
-                            updatedByUserId: userId ?? null,
-                            summaryOutcome: null,
-                            version: 0,
-                            createdAt: at,
-                            updatedAt: at,
-                        };
+                    onAdd={async (
+                        text,
+                        parentId,
+                        position,
+                        siblingIndex,
+                        groupKey,
+                    ) => {
+                        const point = pendingAgendaPoint(
+                            detail,
+                            userId,
+                            new Date().toISOString(),
+                            {
+                                id: `pending-${nanoid()}`,
+                                text,
+                                parentId,
+                                position,
+                                groupKey,
+                                origin: live ? "live" : "manual",
+                            },
+                        );
                         let savedId: string | undefined;
                         const saved = await mutate(
                             "/points",
@@ -808,6 +947,7 @@ export function AgendaBody({
                                     ? { position }
                                     : { siblingIndex }),
                                 origin: point.origin,
+                                ...(groupKey ? { groupKey } : {}),
                             },
                             (value) => ({
                                 ...value,
@@ -1141,101 +1281,32 @@ export function AgendaBody({
                 </p>
             )}
             <div className="flex flex-col gap-4">
-                {taskCard}
-                {pointsCard}
+                {hasPlacedTasks
+                    ? [pointsCard, taskCard]
+                    : [taskCard, pointsCard]}
             </div>
             {canEdit &&
+                !live &&
                 (["carry_over", "ai"] as const).map((kind) => {
                     const offered = suggestions.filter(
-                        (suggestion) => !live && suggestion.kind === kind,
+                        (suggestion) => suggestion.kind === kind,
                     );
                     const ai = kind === "ai";
-                    const failed =
-                        ai &&
-                        (job?.state === "failed" || suggestionRequestFailed);
                     return (
-                        (offered.length > 0 ||
-                            (ai &&
-                                (suggesting ||
-                                    completingSuggestions ||
-                                    failed ||
-                                    suggestionAnnouncement))) && (
+                        offered.length > 0 &&
+                        (!ai || !suggesting) && (
                             <section
                                 key={kind}
-                                ref={ai ? suggestionsSection : undefined}
-                                aria-labelledby={
-                                    ai ? suggestionsHeadingId : undefined
-                                }
-                                aria-busy={ai ? suggesting : undefined}
                                 className="space-y-3 rounded-lg border bg-muted/20 p-4"
                             >
-                                <h3
-                                    ref={ai ? suggestionsHeading : undefined}
-                                    id={ai ? suggestionsHeadingId : undefined}
-                                    tabIndex={ai ? -1 : undefined}
-                                    className="text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-                                >
+                                <h3 className="text-sm font-medium">
                                     {kind === "carry_over"
                                         ? i18n("Not covered last time")
                                         : i18n(
                                               "Suggestions from activity since the last meeting",
                                           )}
                                 </h3>
-                                {ai && suggesting && (
-                                    <output className="flex items-center gap-2 text-sm text-muted-foreground">
-                                        <LoaderCircle
-                                            aria-hidden="true"
-                                            className="size-4 shrink-0 motion-safe:animate-spin"
-                                        />
-                                        {suggestionState === "queued"
-                                            ? i18n("Suggestions queued…")
-                                            : i18n(
-                                                  "Analyzing previous meetings and tasks…",
-                                              )}
-                                    </output>
-                                )}
-                                {failed && (
-                                    <div
-                                        role="alert"
-                                        className="flex items-center gap-2 text-sm"
-                                    >
-                                        <span>
-                                            {job?.errorCode === "INVALID_INPUT"
-                                                ? i18n(
-                                                      "AI suggestions support up to 100 summaries, 200 open tasks and 160,000 characters. Reduce the agenda context.",
-                                                  )
-                                                : job?.errorCode ===
-                                                    "AI_PROVIDER_API_ERROR"
-                                                  ? i18n(
-                                                        "The provider returned invalid agenda suggestions. Try again.",
-                                                    )
-                                                  : i18n(
-                                                        "Could not suggest points. Check the processing profile and try again.",
-                                                    )}
-                                        </span>
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            disabled={
-                                                busy ||
-                                                !detail.aiSuggestions.available
-                                            }
-                                            onClick={suggest}
-                                        >
-                                            {i18n("Try again")}
-                                        </Button>
-                                    </div>
-                                )}
-                                {ai &&
-                                    !suggesting &&
-                                    !failed &&
-                                    !offered.length &&
-                                    suggestionAnnouncement && (
-                                        <p className="text-sm text-muted-foreground">
-                                            {suggestionAnnouncement}
-                                        </p>
-                                    )}
-                                {ai && !suggesting && offered.length > 0 && (
+                                {ai && (
                                     <Button
                                         size="sm"
                                         variant="ghost"
@@ -1270,90 +1341,80 @@ export function AgendaBody({
                                         {i18n("Dismiss all")}
                                     </Button>
                                 )}
-                                {(!ai || !suggesting) &&
-                                    offered.map((suggestion) => (
-                                        <div
-                                            key={suggestion.id}
-                                            className="flex flex-wrap items-start gap-2 rounded-md border bg-card p-3 text-sm"
-                                        >
-                                            <div className="min-w-0 flex-1">
-                                                <p>{suggestion.text}</p>
-                                                {suggestion.parentPointId && (
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {i18n(
-                                                            "Under: {point}",
-                                                            {
-                                                                point:
-                                                                    detail.points.find(
-                                                                        (
-                                                                            point,
-                                                                        ) =>
-                                                                            point.id ===
-                                                                            suggestion.parentPointId,
-                                                                    )?.text ??
-                                                                    "",
-                                                            },
-                                                        )}
-                                                    </p>
+                                {offered.map((suggestion) => (
+                                    <div
+                                        key={suggestion.id}
+                                        className="flex flex-wrap items-start gap-2 rounded-md border bg-card p-3 text-sm"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <p>{suggestion.text}</p>
+                                            {suggestion.parentPointId && (
+                                                <p className="text-xs text-muted-foreground">
+                                                    {i18n("Under: {point}", {
+                                                        point:
+                                                            detail.points.find(
+                                                                (point) =>
+                                                                    point.id ===
+                                                                    suggestion.parentPointId,
+                                                            )?.text ?? "",
+                                                    })}
+                                                </p>
+                                            )}
+                                            <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                                                {suggestion.sources?.itemIds?.map(
+                                                    (itemId) => (
+                                                        <Link
+                                                            className="underline"
+                                                            key={itemId}
+                                                            href={`/dashboard?recording=${encodeURIComponent(itemId)}`}
+                                                        >
+                                                            {recordings.find(
+                                                                (recording) =>
+                                                                    recording.id ===
+                                                                    itemId,
+                                                            )?.filename ??
+                                                                i18n(
+                                                                    "Source item",
+                                                                )}
+                                                        </Link>
+                                                    ),
                                                 )}
-                                                <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                                                    {suggestion.sources?.itemIds?.map(
-                                                        (itemId) => (
+                                                {suggestion.sources?.taskIds?.map(
+                                                    (taskId) => {
+                                                        const text =
+                                                            detail.suggestionTasks?.find(
+                                                                (task) =>
+                                                                    task.id ===
+                                                                    taskId,
+                                                            )?.text ??
+                                                            detail.tasks.find(
+                                                                (task) =>
+                                                                    task.id ===
+                                                                    taskId,
+                                                            )?.text;
+                                                        return (
                                                             <Link
-                                                                className="underline"
-                                                                key={itemId}
-                                                                href={`/dashboard?recording=${encodeURIComponent(itemId)}`}
+                                                                className="text-tasks underline"
+                                                                key={taskId}
+                                                                href="/tasks"
+                                                                title={text}
                                                             >
-                                                                {recordings.find(
-                                                                    (
-                                                                        recording,
-                                                                    ) =>
-                                                                        recording.id ===
-                                                                        itemId,
-                                                                )?.filename ??
-                                                                    i18n(
-                                                                        "Source item",
-                                                                    )}
+                                                                {text
+                                                                    ? text.length >
+                                                                      40
+                                                                        ? `${text.slice(0, 40)}…`
+                                                                        : text
+                                                                    : i18n(
+                                                                          "Source task",
+                                                                      )}
                                                             </Link>
-                                                        ),
-                                                    )}
-                                                    {suggestion.sources?.taskIds?.map(
-                                                        (taskId) => {
-                                                            const text =
-                                                                detail.suggestionTasks?.find(
-                                                                    (task) =>
-                                                                        task.id ===
-                                                                        taskId,
-                                                                )?.text ??
-                                                                detail.tasks.find(
-                                                                    (task) =>
-                                                                        task.id ===
-                                                                        taskId,
-                                                                )?.text;
-                                                            return (
-                                                                <Link
-                                                                    className="text-tasks underline"
-                                                                    key={taskId}
-                                                                    href="/tasks"
-                                                                    title={text}
-                                                                >
-                                                                    {text
-                                                                        ? text.length >
-                                                                          40
-                                                                            ? `${text.slice(0, 40)}…`
-                                                                            : text
-                                                                        : i18n(
-                                                                              "Source task",
-                                                                          )}
-                                                                </Link>
-                                                            );
-                                                        },
-                                                    )}
-                                                </div>
+                                                        );
+                                                    },
+                                                )}
                                             </div>
-                                            {(
-                                                ["added", "dismissed"] as const
-                                            ).map((state) => (
+                                        </div>
+                                        {(["added", "dismissed"] as const).map(
+                                            (state) => (
                                                 <Button
                                                     key={state}
                                                     size="sm"
@@ -1387,9 +1448,10 @@ export function AgendaBody({
                                                         ? i18n("Add")
                                                         : i18n("Dismiss")}
                                                 </Button>
-                                            ))}
-                                        </div>
-                                    ))}
+                                            ),
+                                        )}
+                                    </div>
+                                ))}
                             </section>
                         )
                     );
@@ -1436,6 +1498,8 @@ function AgendaTaskRow({
     attribution,
     showAttribution,
     orderActions,
+    inBlock,
+    onUnplace,
     ...rowProps
 }: Omit<ComponentProps<typeof TaskRow>, "task"> & {
     task: MeetingTask;
@@ -1450,6 +1514,8 @@ function AgendaTaskRow({
     attribution?: string | null;
     showAttribution: boolean;
     orderActions?: ReactNode;
+    inBlock: boolean;
+    onUnplace?: () => void;
 }) {
     const i18n = useExtracted();
     const [noteOpen, setNoteOpen] = useState(false);
@@ -1471,6 +1537,7 @@ function AgendaTaskRow({
             task={task}
             pending={pending}
             readOnlyCheckbox
+            hideFolderControl
             notesReadOnly={live}
             badges={
                 <>
@@ -1526,7 +1593,33 @@ function AgendaTaskRow({
             actions={
                 <>
                     {orderActions}
-                    {canEdit && (live || task.agendaNote) && (
+                    {canEdit && onUnplace && (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    disabled={pending}
+                                    aria-label={i18n(
+                                        "Block task actions for {task}",
+                                        { task: task.text },
+                                    )}
+                                >
+                                    <Ellipsis
+                                        className="size-4"
+                                        aria-hidden="true"
+                                    />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={onUnplace}>
+                                    {i18n("Remove from block")}
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
+                    {canEdit && (inBlock || live || task.agendaNote) && (
                         <ActionTooltip label={i18n("Meeting note")}>
                             <InlineEditorTrigger
                                 ref={noteTrigger}

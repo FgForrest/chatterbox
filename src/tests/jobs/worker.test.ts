@@ -31,6 +31,7 @@ const { queries, housekeeping } = vi.hoisted(() => ({
 
 vi.mock("@/db/queries/async-jobs", () => queries);
 vi.mock("@/lib/jobs/housekeeping", () => housekeeping);
+vi.mock("@/lib/org/config", () => ({ getOrgUserId: async () => null }));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),
     captureServerEvent: vi.fn(),

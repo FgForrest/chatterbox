@@ -1,8 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ cookie: undefined as string | undefined }));
+const state = vi.hoisted(() => ({
+    cookie: undefined as string | undefined,
+    pathname: "/admin/users",
+    requestCache: new Map<() => Promise<unknown>, Promise<unknown>>(),
+}));
+vi.mock("react", () => ({
+    cache: (callback: () => Promise<unknown>) => () => {
+        const cached = state.requestCache.get(callback);
+        if (cached) return cached;
+        const result = callback();
+        state.requestCache.set(callback, result);
+        return result;
+    },
+}));
 vi.mock("next/headers", () => ({
-    headers: async () => new Headers(),
+    headers: async () => new Headers({ "x-pathname": state.pathname }),
     cookies: async () => ({
         get: () => (state.cookie ? { value: state.cookie } : undefined),
     }),
@@ -10,6 +23,9 @@ vi.mock("next/headers", () => ({
 vi.mock("next/navigation", () => ({
     notFound: () => {
         throw new Error("NEXT_NOT_FOUND");
+    },
+    redirect: (location: string) => {
+        throw new Error(`NEXT_REDIRECT ${location}`);
     },
 }));
 vi.mock("@/lib/env", () => ({
@@ -48,19 +64,30 @@ import {
     requireAdminPage,
 } from "@/lib/hosted/admin/guard";
 
+function adminSession(emailVerified = true) {
+    return {
+        user: { id: "admin-user", email: "admin@example.com", emailVerified },
+        session: { id: "session-current" },
+    } as Awaited<ReturnType<typeof auth.api.getSession>>;
+}
+
+const auditValues = vi.fn().mockResolvedValue(undefined);
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    state.requestCache.clear();
+    state.cookie = undefined;
+    state.pathname = "/admin/users";
+    env.ADMIN_EMAILS = ["admin@example.com"];
+    vi.mocked(auth.api.getSession).mockResolvedValue(adminSession());
+    vi.mocked(db.insert).mockReturnValue({
+        values: auditValues,
+    } as unknown as ReturnType<typeof db.insert>);
+});
+
 describe("admin API guard", () => {
     beforeEach(() => {
-        vi.clearAllMocks();
         env.IS_HOSTED = false;
-        env.ADMIN_EMAILS = ["admin@example.com"];
-        state.cookie = undefined;
-        vi.mocked(auth.api.getSession).mockResolvedValue({
-            user: { id: "admin-user", email: "admin@example.com" },
-            session: { id: "session-current" },
-        } as Awaited<ReturnType<typeof auth.api.getSession>>);
-        vi.mocked(db.insert).mockReturnValue({
-            values: vi.fn().mockResolvedValue(undefined),
-        } as unknown as ReturnType<typeof db.insert>);
     });
 
     it("throws a JSON-mappable 404 AppError for failed API reads", async () => {
@@ -91,21 +118,24 @@ describe("admin API guard", () => {
 describe("session-bound admin elevation", () => {
     beforeEach(() => {
         env.IS_HOSTED = true;
-        env.ADMIN_EMAILS = ["admin@example.com"];
-        vi.clearAllMocks();
-        vi.mocked(auth.api.getSession).mockResolvedValue({
-            user: { id: "admin-user", email: "admin@example.com" },
-            session: { id: "session-current" },
-        } as Awaited<ReturnType<typeof auth.api.getSession>>);
-        vi.mocked(db.insert).mockReturnValue({
-            values: vi.fn().mockResolvedValue(undefined),
-        } as unknown as ReturnType<typeof db.insert>);
     });
 
-    it("accepts reads and mutations in the elevated session", async () => {
+    it("shares one page gate and audit row across concurrent consumers", async () => {
+        state.cookie = signElevatedCookie("admin-user", "session-current");
+        const page = requireAdminPage();
+        const layout = requireAdminPage();
+        expect(layout).toBe(page);
+        await expect(page).resolves.toMatchObject({ mode: "ok" });
+        expect(auth.api.getSession).toHaveBeenCalledTimes(1);
+        expect(auditValues).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ route: "/admin/users", method: "GET" }),
+        );
+    });
+
+    it("accepts API reads and mutations in the elevated session", async () => {
         state.cookie = signElevatedCookie("admin-user", "session-current");
         await expect(
-            requireAdminPage({ route: "/admin", method: "GET" }),
+            requireAdminApi({ route: "/api/admin/example", method: "GET" }),
         ).resolves.toMatchObject({ mode: "ok" });
         await expect(
             requireAdminMutation({
@@ -120,6 +150,7 @@ describe("session-bound admin elevation", () => {
         "tampered-session",
         "revoked-session",
         "missing-cookie",
+        "expired-cookie",
     ])("requires reauth and refuses API calls for %s", async (scenario) => {
         state.cookie =
             scenario === "missing-cookie"
@@ -132,15 +163,18 @@ describe("session-bound admin elevation", () => {
             );
         if (scenario === "revoked-session")
             vi.mocked(auth.api.getSession).mockResolvedValue(null);
-        if (scenario === "revoked-session") {
-            await expect(
-                requireAdminPage({ route: "/admin", method: "GET" }),
-            ).rejects.toThrow("NEXT_NOT_FOUND");
-        } else {
-            await expect(
-                requireAdminPage({ route: "/admin", method: "GET" }),
-            ).resolves.toMatchObject({ mode: "reauth" });
+        if (scenario === "expired-cookie") {
+            state.cookie = signElevatedCookie(
+                "admin-user",
+                "session-current",
+                Date.now() - 31 * 60 * 1000,
+            );
         }
+        await expect(requireAdminPage()).rejects.toThrow(
+            scenario === "revoked-session"
+                ? "NEXT_NOT_FOUND"
+                : "NEXT_REDIRECT /admin/reauth?next=%2Fadmin%2Fusers",
+        );
         await expect(
             requireAdminApi({ route: "/api/admin/example", method: "GET" }),
         ).rejects.toMatchObject({ statusCode: 404 });
@@ -150,6 +184,30 @@ describe("session-bound admin elevation", () => {
                 method: "POST",
             }),
         ).rejects.toMatchObject({ statusCode: 404 });
+        expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it("rejects an unverified allowlisted user even with an elevated cookie", async () => {
+        vi.mocked(auth.api.getSession).mockResolvedValue(adminSession(false));
+        state.cookie = signElevatedCookie("admin-user", "session-current");
+        await expect(requireAdminPage()).rejects.toThrow("NEXT_NOT_FOUND");
+        await expect(
+            requireAdminApi({ route: "/api/admin/example", method: "GET" }),
+        ).rejects.toMatchObject({ statusCode: 404 });
+        await expect(
+            requireAdminMutation({
+                route: "/api/admin/actions/example",
+                method: "POST",
+            }),
+        ).rejects.toMatchObject({ statusCode: 404 });
+        expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it("uses the admin root when the request pathname is outside admin", async () => {
+        state.pathname = "/dashboard";
+        await expect(requireAdminPage()).rejects.toThrow(
+            "NEXT_REDIRECT /admin/reauth?next=%2Fadmin",
+        );
         expect(db.insert).not.toHaveBeenCalled();
     });
 });

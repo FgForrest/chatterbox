@@ -19,9 +19,11 @@ type Json<T> = T extends Date
 type OptionalJob<T> = T extends { job: infer J }
     ? Omit<T, "job"> & { job?: J }
     : T;
+type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 type Detail = Json<
     Exclude<Awaited<ReturnType<typeof getMeeting>>, { unchanged: true }>
 >;
+type SuggestedTask = NonNullable<Detail["suggestionTasks"]>[number];
 export type MeetingDetail = Omit<
     Detail,
     | "cursor"
@@ -39,27 +41,28 @@ export type MeetingDetail = Omit<
 > & {
     textProtocol?: number;
     recordingBy?: Detail["recordingBy"];
-    points: (Omit<Detail["points"][number], "updatedByUserId"> & {
-        updatedByUserId?: string | null;
-    })[];
-    tasks: (Omit<
+    points: OptionalFields<
+        Detail["points"][number],
+        "updatedByUserId" | "groupKey"
+    >[];
+    tasks: OptionalFields<
         Detail["tasks"][number],
         | "agendaVersion"
         | "agendaUpdatedAt"
         | "agendaUpdatedByUserId"
         | "statusChangedByUserId"
-    > & {
-        agendaVersion?: number;
-        agendaUpdatedAt?: string;
-        agendaUpdatedByUserId?: string | null;
-        statusChangedByUserId?: string | null;
-    })[];
+        | "blockPointId"
+        | "blockPosition"
+    >[];
     cursor?: string;
     agendaTitle?: string;
     shared?: Detail["shared"];
     receivedShare?: Detail["receivedShare"];
     receivedFolders?: Detail["receivedFolders"];
-    suggestionTasks?: Detail["suggestionTasks"];
+    suggestionTasks?: OptionalFields<
+        SuggestedTask,
+        "status" | "assignee" | "assigneeHint" | "dueDate"
+    >[];
     folderRecordingIds?: string[];
     aiSuggestions: OptionalJob<Detail["aiSuggestions"]>;
 };

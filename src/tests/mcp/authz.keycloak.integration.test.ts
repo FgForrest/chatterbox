@@ -23,7 +23,9 @@ import {
     agendaSuggestions,
     agendaTasks,
     chatterItems,
+    mcpAccessLog,
     meetingAgendas,
+    people,
     recordingFolderAssignments,
     recordingFolders,
     recordingTasks,
@@ -486,7 +488,7 @@ describeWithKeycloak("MCP with identity-provider authorization", () => {
         });
     });
 
-    it("writes a note only with the existing tasks:write permission scope", async () => {
+    it("writes notes and direct assignments only with the existing tasks:write permission scope", async () => {
         const ann = await userId("ann");
         const [task] = await db()
             .insert(recordingTasks)
@@ -513,6 +515,35 @@ describeWithKeycloak("MCP with identity-provider authorization", () => {
             'error="insufficient_scope", scope="tasks:write"',
         );
 
+        const org = await ensureOrgAccount();
+        if (!org) throw new Error("Missing Organization account");
+        const [assignee] = await db()
+            .select({ id: people.id })
+            .from(people)
+            .where(
+                and(
+                    eq(people.userId, org),
+                    eq(
+                        people.primaryEmailHash,
+                        lookupHash("curator@example.test"),
+                    ),
+                ),
+            );
+        if (!assignee)
+            throw new Error("Missing Organization person for the recipient");
+        const directArgs = {
+            text: "Confirm the next review",
+            assignee: assignee.id,
+        };
+        const createDenied = await callTool(
+            await testerToken("ann"),
+            "create_task",
+            directArgs,
+        );
+        expect(createDenied.status).toBe(403);
+        expect(createDenied.headers.get("WWW-Authenticate")).toContain(
+            'scope="tasks:write"',
+        );
         const { http } = realm.admin;
         const [client] = await http.get<{ id: string }[]>(adminPath`/clients`, {
             clientId: "mcp-tester",
@@ -546,6 +577,51 @@ describeWithKeycloak("MCP with identity-provider authorization", () => {
                 .where(eq(recordingTasks.id, task.id));
             expect(decryptText(stored?.note ?? "")).toBe(args.note);
             expect(stored?.noteUpdatedByUserId).toBe(ann);
+
+            const created = await callTool(token, "create_task", directArgs);
+            const createdBody = await created.json();
+            expect(created.status).toBe(200);
+            expect(createdBody.result.structuredContent.task).toMatchObject({
+                kind: "direct",
+                own: false,
+                assignee: { id: assignee.id },
+            });
+            const id = createdBody.result.structuredContent.task.id as string;
+            const recipient = await testerToken(
+                "curator",
+                "openid tasks:write",
+            );
+            const closed = await callTool(recipient, "update_task", {
+                task: id,
+                version: 0,
+                status: "done",
+                note: "Confirmed",
+            });
+            expect(
+                (await closed.json()).result.structuredContent.task,
+            ).toMatchObject({
+                status: "done",
+                note: "Confirmed",
+                can_edit: false,
+                can_close: true,
+                can_merge: false,
+            });
+            const audit = await db()
+                .select()
+                .from(mcpAccessLog)
+                .where(
+                    and(
+                        eq(mcpAccessLog.tool, "create_task"),
+                        eq(mcpAccessLog.userId, ann),
+                        eq(mcpAccessLog.outcome, "ok"),
+                    ),
+                );
+            expect(audit).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ targetIds: [id] }),
+                ]),
+            );
+            expect(JSON.stringify(audit)).not.toContain(directArgs.text);
         } finally {
             await http.delete(path);
         }

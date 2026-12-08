@@ -1,0 +1,6 @@
+ALTER TABLE "recording_tasks" DROP CONSTRAINT "recording_tasks_personal_folder_check";--> statement-breakpoint
+ALTER TABLE "recording_tasks" DROP CONSTRAINT "recording_tasks_source_check";--> statement-breakpoint
+ALTER TABLE "recording_tasks" DROP CONSTRAINT "recording_tasks_personal_item_check";--> statement-breakpoint
+ALTER TABLE "recording_tasks" ADD CONSTRAINT "recording_tasks_personal_folder_check" CHECK ("recording_tasks"."folder_id" is null or "recording_tasks"."source" in ('personal', 'direct'));--> statement-breakpoint
+ALTER TABLE "recording_tasks" ADD CONSTRAINT "recording_tasks_source_check" CHECK ("recording_tasks"."source" in ('riffado', 'plaud', 'manual', 'personal', 'direct'));--> statement-breakpoint
+ALTER TABLE "recording_tasks" ADD CONSTRAINT "recording_tasks_personal_item_check" CHECK (("recording_tasks"."source" in ('personal', 'direct')) = ("recording_tasks"."recording_id" is null) and ("recording_tasks"."recording_id" is not null or "recording_tasks"."status" <> 'proposed') and ("recording_tasks"."source" <> 'personal' or "recording_tasks"."assignee_person_id" is null));

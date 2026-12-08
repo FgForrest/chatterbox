@@ -495,11 +495,9 @@ describe.skipIf(!url)("agenda placements (PostgreSQL)", () => {
             orgUserId: "org",
             viewer: await taskViewerById("owner"),
         });
-        expect(result.summaries.map((row) => row.itemId).sort()).toEqual([
-            "both",
-            "first",
-            "second",
-        ]);
+        expect(
+            result.draft.folderItems.map((row) => row.itemId).sort(),
+        ).toEqual(["both", "first", "second"]);
     });
     it("round-trips every owner folder placement without restoring foreign shares", async () => {
         await db.insert(recordingFolders).values({

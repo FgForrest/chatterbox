@@ -1,0 +1,1 @@
+ALTER TABLE "export_jobs" ADD COLUMN "requested_by_user_id" text;

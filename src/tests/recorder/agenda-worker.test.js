@@ -521,12 +521,17 @@ describe("reviewed agenda decisions", () => {
         if (chosen) expect(body).toHaveProperty("agendaId", null);
         else expect(body).not.toHaveProperty("agendaId");
     });
-    it("persists No agenda during capture and restores only this recording's user folder", async () => {
+    it("persists No agenda during capture and keeps the folder selected at start", async () => {
         h.local.serverDefaults.agendas = true;
         h.local.folderId = "private-default";
         h.local.folderLabel = "Private";
         await start();
-        expect(h.session.recordingState.folderId).toBe("agenda-folder");
+        const folder = {
+            folderId: "agenda-folder",
+            folderLabel: "Acme",
+            folderScope: null,
+        };
+        expect(h.session.recordingState).toMatchObject(folder);
         await message(
             { type: "select-agenda", agendaId: null, sessionId: "session-1" },
             extension,
@@ -534,15 +539,23 @@ describe("reviewed agenda decisions", () => {
         expect(h.metas.get(captureId())).toMatchObject({
             agendaId: null,
             agendaExplicit: true,
-            folderId: "private-default",
+            ...folder,
         });
+        expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(
+            7,
+            expect.objectContaining({
+                view: "recording",
+                state: expect.objectContaining(folder),
+            }),
+            { frameId: 0 },
+        );
         expect(h.local.folderId).toBe("private-default");
         getSession.mockResolvedValue({ status: "completing" });
         await finish();
-        expect(completeSession.mock.calls[0][2]).toHaveProperty(
-            "agendaId",
-            null,
-        );
+        expect(completeSession.mock.calls[0][2]).toMatchObject({
+            agendaId: null,
+            folderId: folder.folderId,
+        });
     });
     it("refreshes an agenda folder label without making it the default, while a user folder pick stays sticky", async () => {
         h.local.serverDefaults.agendas = true;
@@ -582,23 +595,71 @@ describe("reviewed agenda decisions", () => {
             folderLabel: "Chosen",
         });
     });
-    it("does not replace the saved default when an agenda folder is refused at session creation", async () => {
+    it("starts unfiled after a refused agenda folder and clears its notice when a folder is picked", async () => {
         h.local.serverDefaults.agendas = true;
         h.local.folderId = "private-default";
         h.local.folderLabel = "Private";
         h.createSession.mockRejectedValueOnce(
             Object.assign(new Error("Invalid folder"), {
+                kind: "server",
                 status: 400,
                 field: "folderId",
             }),
         );
-        await start();
+        const getMessage = vi.spyOn(chrome.i18n, "getMessage");
+        try {
+            await start();
+            expect(getMessage).toHaveBeenCalledWith(
+                "startFolderRefused",
+                "Acme",
+            );
+        } finally {
+            getMessage.mockRestore();
+        }
         expect(h.createSession).toHaveBeenCalledTimes(2);
+        expect(h.createSession.mock.calls[0][1].folderId).toBe("agenda-folder");
         expect(h.createSession.mock.calls[1][1]).not.toHaveProperty("folderId");
-        expect(h.session.recordingState.folderId).toBeNull();
+        expect(h.session.recordingState).toMatchObject({
+            folderId: null,
+            folderLabel: null,
+            folderScope: null,
+            startFolderNotice: "startFolderRefused",
+        });
+        expect(h.metas.get(captureId())).toMatchObject({
+            folderId: null,
+            folderLabel: null,
+            folderScope: null,
+            startFolderId: null,
+        });
+        expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+            7,
+            expect.objectContaining({
+                view: "recording",
+                state: expect.objectContaining({
+                    folderId: null,
+                    startFolderNotice: "startFolderRefused",
+                }),
+            }),
+            { frameId: 0 },
+        );
         expect(h.local).toMatchObject({
             folderId: "private-default",
             folderLabel: "Private",
+        });
+        expect(
+            await message(
+                {
+                    type: "set-recording-folder",
+                    captureId: captureId(),
+                    folderId: "private-default",
+                    folderLabel: "Private",
+                },
+                extension,
+            ),
+        ).toMatchObject({ ok: true });
+        expect(h.session.recordingState).toMatchObject({
+            folderId: "private-default",
+            startFolderNotice: null,
         });
     });
     it("keeps real 4xx refusals recoverable without deleting the encrypted buffer", async () => {
@@ -988,6 +1049,24 @@ describe("agenda worker integration", () => {
             tabId: 7,
         });
     });
+    it("reopens the agenda an unlinked recording shows from its pill after the match ends", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await start();
+        expect(h.session.recordingState.agendaId).toBeNull();
+        h.local.agendaBanner = true;
+        h.request.mockImplementation(async (_auth, path) =>
+            path.includes("/match?")
+                ? { json: async () => ({ data: [] }) }
+                : defaultRequest(_auth, path),
+        );
+        expect(await message({ type: "open-agenda" })).toEqual({ ok: true });
+        expect(h.session[agendaPanelKey(7)]).toMatchObject({
+            agendaIds: ["agenda-one"],
+            choose: false,
+            tabId: 7,
+        });
+    });
     it("updates agenda selection in session and durable recovery metadata during capture", async () => {
         h.local.serverDefaults.agendas = true;
         await start();
@@ -1295,6 +1374,100 @@ describe("0.9 agenda toolbar and session linking", () => {
         h.listeners.clicked(h.tabs.get(7));
         expect(chrome.sidePanel.open).toHaveBeenCalledWith({ tabId: 7 });
     });
+    it("keeps routing to the agenda an unlinked recording shows after its match ends, until the recording ends", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await start();
+        expect(h.session.recordingState.agendaId).toBeNull();
+        expect(h.session["agenda-route:7"].agendaIds).toEqual(["agenda-one"]);
+        h.session["agenda-match:7"].agendas = [];
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"].agendaIds).toEqual(["agenda-one"]);
+        h.listeners.clicked(h.tabs.get(7));
+        expect(chrome.sidePanel.open).toHaveBeenCalledWith({ tabId: 7 });
+        await settle();
+        expect(h.session[agendaPanelKey(7)].agendaIds).toEqual(["agenda-one"]);
+
+        h.session.recordingState = {
+            ...h.session.recordingState,
+            state: "idle",
+        };
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"]).toBeUndefined();
+    });
+    it("does not hold a route once the user chooses No agenda for the recording", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await start();
+        expect(
+            await message(
+                {
+                    type: "select-agenda",
+                    tabId: 7,
+                    agendaId: null,
+                    sessionId: "session-1",
+                },
+                {
+                    id: "test",
+                    url: "chrome-extension://test/agenda/agenda.html?tab=7",
+                },
+            ),
+        ).toMatchObject({ ok: true });
+        expect(h.session.recordingState).toMatchObject({
+            agendaId: null,
+            agendaExplicit: true,
+        });
+        h.session["agenda-match:7"].agendas = [];
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"]).toBeUndefined();
+    });
+    it("keeps the meeting tab's agenda route when its capture fell back to Chrome's picker", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.agendaBanner = false;
+        await arm();
+        chrome.tabCapture.getMediaStreamId.mockImplementationOnce(
+            (_options, callback) => callback(null),
+        );
+        expect(
+            await message(
+                {
+                    type: "start-recording",
+                    payload: {
+                        tabId: 7,
+                        noticeAcknowledgedAt: "2026-10-20T12:30:00Z",
+                        folderId: "chosen",
+                        folderLabel: "Private / Chosen",
+                    },
+                },
+                extension,
+            ),
+        ).toMatchObject({ ok: true, pending: true });
+        const { pickerRequestId, captureWindowId } = h.session.recordingState;
+        expect(
+            await message(
+                { type: "desktop-capture-ready", requestId: pickerRequestId },
+                {
+                    id: "test",
+                    url: `chrome-extension://test/picker/picker.html?requestId=${pickerRequestId}`,
+                    tab: { windowId: captureWindowId },
+                },
+            ),
+        ).toMatchObject({ ok: true });
+        expect(h.session.recordingState).toMatchObject({
+            state: "recording",
+            captureMode: "desktop",
+            tabId: 7,
+            agendaId: null,
+            folderId: "chosen",
+            folderLabel: "Private / Chosen",
+        });
+        expect(
+            h.createSession.mock.calls.map(([, body]) => body.folderId),
+        ).toEqual(["chosen", "chosen"]);
+        h.session["agenda-match:7"].agendas = [];
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        expect(h.session["agenda-route:7"].agendaIds).toEqual(["agenda-one"]);
+    });
     it.each([
         true,
         false,
@@ -1507,6 +1680,28 @@ describe("#386 Join bindings and visible match failures", () => {
         else await h.listeners.alarm({ name: "meeting-tab-end:8" });
         expect(h.session["meeting-tab:8"]).toBeUndefined();
         expect(chrome.sidePanel.setOptions).not.toHaveBeenCalled();
+    });
+    it("keeps the Join agenda and its route when the event ends during an unlinked recording", async () => {
+        await join();
+        h.request.mockImplementation(async (_auth, path) =>
+            path.includes("/match?")
+                ? { json: async () => ({ data: [] }) }
+                : defaultRequest(_auth, path),
+        );
+        h.session.recordingState = {
+            state: "recording",
+            tabId: 8,
+            agendaId: null,
+            meetingTarget: meetingTarget(h.tabs.get(8).url),
+        };
+        const context = structuredClone(h.session[agendaPanelKey(8)]);
+        await h.listeners.alarm({ name: "meeting-tab-end:8" });
+        expect(h.session["meeting-tab:8"]).toBeUndefined();
+        expect(h.session[agendaPanelKey(8)]).toEqual(context);
+        expect(h.session["agenda-route:8"]).toMatchObject({
+            agendaIds: ["agenda-one"],
+            agendaSource: "join",
+        });
     });
     it("returns a failure when both the side panel and its fallback window cannot open", async () => {
         h.local.serverDefaults.agendas = true;

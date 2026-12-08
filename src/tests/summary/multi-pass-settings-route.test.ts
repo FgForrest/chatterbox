@@ -9,6 +9,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+
 // `apiHandler` reaches posthog-server, which pulls the validated env and
 // demands DATABASE_URL. Out of scope for a route-shape test.
 // The route says whether automatic Learn is offered here.

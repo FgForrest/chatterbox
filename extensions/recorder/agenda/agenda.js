@@ -7,6 +7,7 @@ import {
     agendaRequest,
     canChooseRecordingAgenda,
     canMatchAgendaRoom,
+    holdsTabAgenda,
     saveAgendaEdit,
     agendaRoom,
     agendaMatchScope,
@@ -147,7 +148,11 @@ async function refreshRoom(scope, rematch = true) {
     const selected = room.data?.length === 1 ? room.data[0] : null;
     const explicitChoice = context.explicitNone ||
         (["join", "panel"].includes(context.agendaSource) && context.agendaIds?.length === 1);
-    if ((!choosing || automaticChooser) && !explicitChoice && (!currentAgendaId() || context.roomAutomatic) && !recordingAgendaId()) {
+    const held = explicitChoice || recordingAgendaId() ? null : heldAgendaId();
+    if (held) {
+        context.agendaIds = [held];
+        context.choose = false;
+    } else if ((!choosing || automaticChooser) && !explicitChoice && (!currentAgendaId() || context.roomAutomatic) && !recordingAgendaId()) {
         context.agendaIds = selected ? [selected.id] : [];
         context.agendaSource = "automatic";
         context.matchScope = matchScope;
@@ -756,6 +761,11 @@ function currentAgendaId() {
     if (recordingAgendaId()) return recordingAgendaId();
     if (context.agendaIds?.length === 1) return context.agendaIds[0];
     return !choosing && context.choose && !context.roomAutomatic ? detail?.id : null;
+}
+
+function heldAgendaId() {
+    if (choosing || !holdsTabAgenda(state, currentTab?.id, currentTab?.url)) return null;
+    return detail?.id ?? currentAgendaId();
 }
 
 function presenceAgendaId() {

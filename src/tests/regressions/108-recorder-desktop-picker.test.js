@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function setupPicker(chooseDesktopMedia) {
+function setupPicker(chooseDesktopMedia, recordingState) {
     const nodes = new Map();
     let onMessage;
     const node = (id) => {
@@ -95,6 +95,9 @@ function setupPicker(chooseDesktopMedia) {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
     vi.stubGlobal("chrome", {
         i18n: { getUILanguage: () => "en", getMessage: (key) => key },
+        storage: {
+            session: { get: vi.fn(async () => ({ recordingState })) },
+        },
         runtime: {
             sendMessage,
             onMessage: {
@@ -214,6 +217,46 @@ describe("desktop recorder extension window", () => {
                 expect.objectContaining({ streamId: "desktop-stream" }),
             ]),
         );
+    });
+
+    it("explains Chrome's refusal of direct tab capture until a source is picked", async () => {
+        const chooseDesktopMedia = vi.fn(() => 123);
+        const { node, dispatchState } = setupPicker(chooseDesktopMedia, {
+            pickerRequestId: "request-1",
+            state: "awaiting-picker",
+            captureRefusal: {
+                cause: "not-invoked",
+                message: "Extension has not been invoked for the current page.",
+            },
+        });
+
+        await import("../../../extensions/recorder/picker/picker.js");
+        await vi.waitFor(() =>
+            expect(node("picker-refusal").hidden).toBe(false),
+        );
+        expect(node("picker-refusal").textContent).toBe(
+            "captureRefused captureRefusedNotInvoked",
+        );
+
+        dispatchState({ state: "recording" });
+        expect(node("picker-refusal").hidden).toBe(true);
+    });
+
+    it("shows no refusal for a picker the user chose or another request", async () => {
+        const { node } = setupPicker(
+            vi.fn(() => 123),
+            {
+                pickerRequestId: "request-0",
+                state: "awaiting-picker",
+                captureRefusal: { cause: "other", message: "Old" },
+            },
+        );
+        node("picker-refusal").hidden = true;
+
+        await import("../../../extensions/recorder/picker/picker.js");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(node("picker-refusal").hidden).toBe(true);
+        expect(node("picker-refusal").textContent).toBe("");
     });
 
     it("leaves the window at full size while Chrome's dialog is open", async () => {

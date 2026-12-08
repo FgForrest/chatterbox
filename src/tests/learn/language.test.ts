@@ -113,7 +113,6 @@ describe("confirmed recording language", () => {
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         };
         expect(
             parseLearnOutput(

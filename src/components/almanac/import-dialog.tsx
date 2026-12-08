@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
+import { PersonNameNotice } from "@/components/people/person-name-notice";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -14,8 +15,12 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
-import { getApiErrorMessage } from "@/lib/api-errors";
-import type { ImportResult } from "@/lib/knowledge/import-list";
+import { parseApiError } from "@/lib/api-errors";
+import type {
+    ImportPersonChoice,
+    ImportResult,
+} from "@/lib/knowledge/import-list";
+import type { SuggestedEntityType } from "@/lib/knowledge/person-name-check";
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 
@@ -40,30 +45,74 @@ export function ImportDialog({
     const labels = useVocabularyLabels();
     const router = useRouter();
     const [text, setText] = useState("");
+    const textRevision = useRef(0);
     const [preview, setPreview] = useState<ImportResult | null>(null);
     const [busy, setBusy] = useState(false);
+    const [choices, setChoices] = useState<
+        Record<number, "person" | SuggestedEntityType>
+    >({});
+
+    function choose(row: number, choice: "person" | SuggestedEntityType) {
+        setChoices((current) => {
+            const next = { ...current };
+            if (current[row] === choice) delete next[row];
+            else next[row] = choice;
+            return next;
+        });
+    }
 
     async function send(dryRun: boolean): Promise<ImportResult | null> {
         setBusy(true);
         try {
+            const personChoices = preview?.rows.flatMap(
+                ({ previewKey }, row): ImportPersonChoice[] => {
+                    const choice = choices[row];
+                    if (!choice || !previewKey) return [];
+                    return choice === "person"
+                        ? [{ row, previewKey, confirmedPerson: true }]
+                        : [{ row, previewKey, entityTypeKey: choice }];
+                },
+            );
             const response = await fetch("/api/knowledge/import", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ text, dryRun }),
+                body: JSON.stringify({
+                    text,
+                    dryRun,
+                    ...(!dryRun && personChoices?.length && { personChoices }),
+                }),
             });
             if (!response.ok) {
-                toast.error(
-                    await getApiErrorMessage(
-                        response,
-                        i18n("Could not read this list"),
-                    ),
-                );
+                const error = await parseApiError(response);
+                if (
+                    !dryRun &&
+                    response.status === 409 &&
+                    error.details?.reason === "import_preview_changed"
+                ) {
+                    setPreview(null);
+                    setChoices({});
+                    toast.error(
+                        i18n(
+                            "Preview the list again before importing your choices",
+                        ),
+                    );
+                } else {
+                    toast.error(
+                        error.error || i18n("Could not read this list"),
+                    );
+                }
                 return null;
             }
             return (await response.json()) as ImportResult;
         } finally {
             setBusy(false);
         }
+    }
+
+    async function showPreview() {
+        const revision = textRevision.current;
+        const result = await send(true);
+        if (result && revision === textRevision.current) setPreview(result);
     }
 
     async function apply() {
@@ -80,6 +129,7 @@ export function ImportDialog({
         );
         setText("");
         setPreview(null);
+        setChoices({});
         onOpenChange(false);
         router.refresh();
     }
@@ -103,8 +153,12 @@ export function ImportDialog({
         }
     };
     const actionable = preview?.rows.some(
-        (row) =>
-            row.status === "create" ||
+        (row, index) =>
+            (row.status === "create" &&
+                (!row.personNameCheck ||
+                    row.personNameCheck.status === "ok" ||
+                    (row.personNameCheck.status === "warn" &&
+                        !!choices[index]))) ||
             (row.status === "exists" && row.nicknames.length > 0),
     );
     const unknownTypes = preview?.rows.some(
@@ -177,9 +231,39 @@ export function ImportDialog({
                                                         : "px-3 py-1.5 text-amber-700 dark:text-amber-400"
                                                 }
                                             >
-                                                {statusText(
-                                                    row.status,
-                                                    row.nicknames.length,
+                                                {row.personNameCheck &&
+                                                row.personNameCheck.status !==
+                                                    "ok" ? (
+                                                    <PersonNameNotice
+                                                        issue={
+                                                            row.personNameCheck
+                                                        }
+                                                        pending={
+                                                            busy ||
+                                                            !row.previewKey
+                                                        }
+                                                        selected={
+                                                            choices[index] ??
+                                                            null
+                                                        }
+                                                        onConfirm={() =>
+                                                            choose(
+                                                                index,
+                                                                "person",
+                                                            )
+                                                        }
+                                                        onAddThing={(typeKey) =>
+                                                            choose(
+                                                                index,
+                                                                typeKey,
+                                                            )
+                                                        }
+                                                    />
+                                                ) : (
+                                                    statusText(
+                                                        row.status,
+                                                        row.nicknames.length,
+                                                    )
                                                 )}
                                             </td>
                                         </tr>
@@ -214,7 +298,10 @@ export function ImportDialog({
                     <textarea
                         {...getPasswordManagerAttributes()}
                         value={text}
-                        onChange={(event) => setText(event.target.value)}
+                        onChange={(event) => {
+                            textRevision.current++;
+                            setText(event.target.value);
+                        }}
                         placeholder={EXAMPLE}
                         aria-label={i18n("List to import")}
                         className="min-h-48 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -226,7 +313,10 @@ export function ImportDialog({
                             <Button
                                 variant="outline"
                                 disabled={busy}
-                                onClick={() => setPreview(null)}
+                                onClick={() => {
+                                    setPreview(null);
+                                    setChoices({});
+                                }}
                             >
                                 {i18n("Back to the list")}
                             </Button>
@@ -248,12 +338,7 @@ export function ImportDialog({
                             </Button>
                             <Button
                                 disabled={busy || !text.trim()}
-                                onClick={() =>
-                                    void send(true).then(
-                                        (result) =>
-                                            result && setPreview(result),
-                                    )
-                                }
+                                onClick={() => void showPreview()}
                             >
                                 {i18n("Preview")}
                             </Button>

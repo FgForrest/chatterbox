@@ -20,6 +20,7 @@ export function createFolderField({
     onPick,
     variant = "field",
     saveImmediately = false,
+    keepUnavailable = false,
 }) {
     container.setAttribute("data-recorder-folder", "");
     const root = createRoot(container);
@@ -243,15 +244,16 @@ export function createFolderField({
                     if (!lookup?.ok && lookup?.status !== 404) throw new Error(t("folderSearchFailed"));
                     if (found || lookup?.status === 404) {
                         unavailable = !found;
-                        current = {
-                            folderId: found ? found.id : null,
-                            folderLabel: found
-                                ? (found.path ?? found.label ?? found.name)
-                                : null,
-                            folderScope: found?.scope ?? null,
-                        };
-                        const refreshed = current;
-                        persist(saveOnRefresh, refreshed);
+                        if (found || !keepUnavailable) {
+                            current = {
+                                folderId: found ? found.id : null,
+                                folderLabel: found
+                                    ? (found.path ?? found.label ?? found.name)
+                                    : null,
+                                folderScope: found?.scope ?? null,
+                            };
+                            persist(saveOnRefresh, current);
+                        }
                     }
                 }
             }
@@ -311,16 +313,19 @@ export function createRecordingFolder({ container, prefix, request, send, t }) {
         t,
         variant: "pill",
         saveImmediately: true,
+        keepUnavailable: true,
         save: async (folder) => {
             const response = await send({
-                type: "set-recording-folder",
+                type: current.completionFolderRefused ? "retry-completion-folder" : "set-recording-folder",
                 sessionId: current.sessionId,
+                ...(current.captureId || current.bufferId ? { captureId: current.captureId ?? current.bufferId } : {}),
                 ...folder,
             });
             if (!response?.ok)
                 throw new Error(response?.error || t("folderChangeFailed"));
         },
         saveOnRefresh: async (folder) => {
+            if (current.completionFolderRefused) return;
             const response = await send({
                 type: "set-recording-folder",
                 sessionId: current.sessionId,
@@ -334,7 +339,7 @@ export function createRecordingFolder({ container, prefix, request, send, t }) {
     return {
         render(state, { refresh = true } = {}) {
             current = state;
-            container.hidden = state.state !== "recording" || state.stopped;
+            container.hidden = !state.completionFolderRefused && (state.state !== "recording" || state.stopped);
             if (container.hidden) field.close();
             else
                 field.reset(state, {

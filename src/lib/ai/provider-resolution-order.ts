@@ -10,6 +10,7 @@ export type ResolutionStep =
     | "summary"
     | "trim"
     | "learn"
+    | "agenda"
     | "topics"
     | "title";
 
@@ -44,6 +45,7 @@ export function providerPointersFromFlags(
         isDefaultEnhancement?: boolean;
         isDefaultLearn?: boolean;
         isDefaultTopics?: boolean;
+        isDefaultAgenda?: boolean;
         isDefaultTitle?: boolean;
         isDefaultTrim?: boolean;
     }[],
@@ -54,6 +56,7 @@ export function providerPointersFromFlags(
         summary:
             credentials.find((row) => row.isDefaultEnhancement)?.id ?? null,
         learn: credentials.find((row) => row.isDefaultLearn)?.id ?? null,
+        agenda: credentials.find((row) => row.isDefaultAgenda)?.id ?? null,
         topics: credentials.find((row) => row.isDefaultTopics)?.id ?? null,
         title: credentials.find((row) => row.isDefaultTitle)?.id ?? null,
         trim: credentials.find((row) => row.isDefaultTrim)?.id ?? null,
@@ -157,6 +160,34 @@ export function defaultProviderCandidates(
             providerId: organizationRole,
         });
         return candidates;
+    }
+    if (step === "agenda") {
+        const pin = inheritedPins?.summary;
+        if (pin) {
+            return [
+                {
+                    source: "profile-pin",
+                    providerId: pin.credentialId,
+                    scope: pin.scope,
+                },
+            ];
+        }
+        return defaultProviderCandidates(
+            "summary",
+            member,
+            organization,
+            memberCredentials,
+            organizationCredentials,
+        ).map((candidate): DefaultProviderCandidate => {
+            switch (candidate.source) {
+                case "member-role":
+                    return { ...candidate, source: "member-summary" };
+                case "organization-role":
+                    return { ...candidate, source: "organization-summary" };
+                default:
+                    return candidate;
+            }
+        });
     }
     if (followsSummary && organization?.summary) {
         candidates.push({

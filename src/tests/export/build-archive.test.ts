@@ -8,7 +8,7 @@ import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 
 const { dbMock, archivedTasks, archivedMeetings, archivedReviews } = vi.hoisted(
     () => ({
-        dbMock: { select: vi.fn() },
+        dbMock: { select: vi.fn(), transaction: vi.fn() },
         archivedTasks: new Map<string, unknown[]>(),
         archivedMeetings: [] as Record<string, unknown>[],
         archivedReviews: [] as ArchivedTaskReview[],
@@ -16,7 +16,17 @@ const { dbMock, archivedTasks, archivedMeetings, archivedReviews } = vi.hoisted(
 );
 
 vi.mock("@/db", () => ({ db: dbMock }));
+vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/export/meet-identities", () => ({
+    collectMeetIdentityArchive: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/pipeline/trigger", () => ({ requestAdvanceInTx: vi.fn() }));
+vi.mock("@/lib/export/processing-projection", () => ({
+    createArchiveProcessingProjection: vi.fn(),
+}));
+vi.mock("@/lib/knowledge/vocabulary", () => ({
+    readVocabularyProposalInbox: vi.fn(),
+}));
 vi.mock("@/lib/tasks/archive", () => ({
     tasksForArchive: vi.fn(async () => archivedTasks),
     personalTasksForArchive: vi.fn(async () => []),
@@ -39,8 +49,14 @@ vi.mock("@/lib/export/trim-proposal", () => ({
 vi.mock("@/lib/export/meetings", () => ({
     collectArchivedMeetings: vi.fn(async () => archivedMeetings),
 }));
+vi.mock("@/lib/export/learn-seen-names", () => ({
+    collectSeenNameArchive: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/mail/archive", () => ({
     collectArchivedMail: vi.fn().mockResolvedValue([]),
+}));
+vi.mock("@/lib/org/config", () => ({
+    getOrgUserId: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@/lib/encryption", () => ({
     decryptBuffer: (value: Buffer) => value,
@@ -497,6 +513,7 @@ describe("buildAndUploadExportArchive", () => {
     let storage: FakeStorage;
 
     beforeEach(() => {
+        dbMock.transaction.mockImplementation((collect) => collect(dbMock));
         vi.clearAllMocks();
         storage = new FakeStorage();
         archivedMeetings.length = 0;

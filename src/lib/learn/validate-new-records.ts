@@ -10,19 +10,17 @@
  * - The name must be said where its evidence is (inflected as Czech says
  *   it), or be what a correction the answer proposes for it writes there:
  *   a record named only by a misheard form is still found.
- * - Not a common word: a person's name has a capital; a thing's has one or
- *   is said in two turns at least. Not a name on a denied topic.
  * - One record per name (and type): refs that name it again join it. A
  *   ref defined twice, differently, stands for nothing.
  * - A record a person rejected before is not proposed again, on any
  *   recording of the scope (`["new", kind, type, name]`, dismissed
  *   scope-wide), and nothing refers to it.
- * - At most `MAX_NEW_RECORDS`, anchored mishearings first, then names with
- *   the most occurrences; a person named by a first name alone is
- *   marked so, for the reviewer. None is pre-ticked.
  */
 
-import { anchorMatches } from "@/lib/knowledge/correction-anchors";
+import {
+    anchorMatches,
+    anchorsOverlap,
+} from "@/lib/knowledge/correction-anchors";
 import {
     type MatchReason,
     NameIndex,
@@ -32,10 +30,20 @@ import { stemmingLanguage, stemVariants } from "@/lib/knowledge/stemming";
 import { deniedTopicOf } from "@/lib/knowledge/vocabulary-core";
 import {
     acronymParts,
+    heardIsFirstNameOnly,
     isNameWord,
     nameParts,
     nameWords,
 } from "@/lib/learn/name-match";
+import {
+    classifyNewRecordName,
+    cleanNewPersonName,
+    hasSurname,
+    isUnusualName,
+    type NewRecordName,
+    newRecordNameIdentity,
+    personNameWords,
+} from "@/lib/learn/new-record-names";
 import { type RecordTarget, recordNameKey } from "@/lib/learn/new-refs";
 import type {
     LearnCorrection,
@@ -45,6 +53,7 @@ import type {
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
 export const MAX_NEW_RECORDS = 20;
+const MAX_KEY_THINGS = 3;
 
 /** Turns either side of an evidence turn the name may be said in. */
 const EVIDENCE_RADIUS = 1;
@@ -91,12 +100,14 @@ export type NewRecordDrop =
     | "badType"
     | "badTime"
     | "notInEvidence"
-    | "generic"
+    | "invalidName"
+    | "insufficientGrounds"
     | "ambiguousName"
     | "dismissed"
     | "budget";
 
 export interface NewRecordsFrame {
+    kind?: "audio" | "mail";
     turns: readonly TranscriptTurn[];
     people: ReadonlyMap<string, { name: string; aliases?: readonly string[] }>;
     entities: ReadonlyMap<
@@ -107,19 +118,31 @@ export interface NewRecordsFrame {
     entityTypes?: ReadonlySet<string>;
     /** The transcript's language: names are compared in their forms. */
     language?: string | null;
+    newRecordMemory?: {
+        itemId: string;
+        sightings: readonly NewRecordSighting[];
+    };
+    corrected?: readonly Pick<
+        LearnCorrection,
+        "turnIndex" | "charStart" | "charEnd"
+    >[];
 }
 
-export interface NewRecords {
-    items: NewRecordCandidate[];
-    /**
-     * What a ref of the answer stands for: a record the Almanac has, the
-     * new record it joined (by its kept ref), or nothing (dropped).
-     */
+export type NewRecordSighting = NewRecordName & { itemId: string };
+
+export interface NewRecordReferences {
+    /** A known record, the original new ref, or nothing if validation dropped it. */
     resolve: (ref: string) => RecordTarget | { newRef: string } | undefined;
     /** A kept record by its ref. */
     record: (ref: string) => NewRecordPayload | undefined;
     /** How a kept record is keyed where a node's key is (`nodeKey`). */
     keyOf: (ref: string) => string;
+}
+
+export interface NewRecords extends NewRecordReferences {
+    items: NewRecordCandidate[];
+    seenNewRecords: NewRecordName[];
+    recurrenceSightings: NewRecordSighting[];
     /** Speakers the answer said these records are, known or new. */
     speakers: {
         label: string;
@@ -176,7 +199,14 @@ export function close(a: string, b: string, shortened = true): boolean {
 }
 
 /** Whether every word of `name` is said in `texts`, inflected or not. */
-export function nameSaidIn(name: string, texts: readonly string[]): boolean {
+export function nameSaidIn(
+    name: string,
+    texts: readonly string[],
+    kind: NewRecordName["kind"] = "person",
+): boolean {
+    if (kind === "entity")
+        return !mentionPositions(name, texts.map(mentionText), kind).next()
+            .done;
     const words = texts.flatMap((text) => nameWords(text));
     const parts = nameParts(name);
     const acronyms = acronymParts(name);
@@ -195,32 +225,128 @@ export function nameSaidIn(name: string, texts: readonly string[]): boolean {
     );
 }
 
-function mentionsOf(
-    names: readonly string[],
-    wordsByTurn: readonly string[][],
-): number {
-    const forms = names
-        .map((name) => ({
-            parts: nameParts(name),
-            acronyms: acronymParts(name),
-        }))
-        .filter(({ parts }) => parts.length > 0);
-    let total = 0;
-    for (const words of wordsByTurn) {
+function significantPart(word: string) {
+    return [...word].length === 1 || /\p{N}/u.test(word);
+}
+
+function thingNameParts(name: string): string[] {
+    const parts =
+        name.normalize("NFC").match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*|[^\s]/gu) ??
+        [];
+    return parts.map((part) =>
+        part.replace(/\p{L}[\p{L}\p{M}]*/gu, (letters) =>
+            letters.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase(),
+        ),
+    );
+}
+
+function thingWordMatches(
+    word: string,
+    part: string,
+    acronym: boolean,
+    language: string | null = "cs",
+): boolean {
+    if (word === part) return true;
+    if (!language || significantPart(word) || significantPart(part))
+        return false;
+    if (language === "cs") return isNameWord(word, part, acronym);
+    const forms = stemVariants(part, language);
+    return stemVariants(word, language).some((form) => forms.includes(form));
+}
+
+/** Whether the same complete thing name is written in another word form. */
+export function sameInflectedThingName(
+    name: string,
+    previous: string,
+    language: string | null,
+): boolean {
+    if (recordNameKey(name) === recordNameKey(previous)) return true;
+    if (!language) return false;
+    const words = thingNameParts(name);
+    const previousWords = thingNameParts(previous);
+    if (words.length === 0 || words.length !== previousWords.length)
+        return false;
+    const acronyms = acronymParts(name);
+    const priorAcronyms = acronymParts(previous);
+    return words.every((word, index) => {
+        const prior = previousWords[index] ?? "";
+        return (
+            thingWordMatches(word, prior, priorAcronyms.has(prior), language) ||
+            thingWordMatches(prior, word, acronyms.has(word), language)
+        );
+    });
+}
+
+function sameSeenName(
+    name: string,
+    previous: string,
+    language: string | null,
+): boolean {
+    if (sameInflectedThingName(name, previous, language)) return true;
+    if (!language) return false;
+    const parts = thingNameParts(name);
+    const previousParts = thingNameParts(previous);
+    if (parts.length === 0 || parts.length !== previousParts.length)
+        return false;
+    return parts.every((word, index) => {
+        const previousWord = previousParts[index] ?? "";
+        return (
+            word === previousWord ||
+            (!significantPart(word) &&
+                !significantPart(previousWord) &&
+                close(word, previousWord, false) &&
+                stemVariants(word, language).some((form) =>
+                    stemVariants(previousWord, language).includes(form),
+                ))
+        );
+    });
+}
+
+function mentionText(text: string) {
+    const thingParts = thingNameParts(text);
+    return {
+        personWords: nameWords(text),
+        thingParts,
+        thingWords: thingParts.filter(isThingWord),
+    };
+}
+
+function isThingWord(part: string): boolean {
+    return /^[\p{L}\p{N}]/u.test(part);
+}
+
+function* mentionPositions(
+    name: string,
+    texts: readonly ReturnType<typeof mentionText>[],
+    kind: NewRecordName["kind"],
+    language: string | null = "cs",
+) {
+    const parts = kind === "entity" ? thingNameParts(name) : nameParts(name);
+    if (!parts.length) return;
+    const hasSymbols =
+        kind === "entity" && parts.some((part) => !isThingWord(part));
+    const acronyms = acronymParts(name);
+    const matches =
+        kind === "entity"
+            ? (word: string, part: string, acronym: boolean) =>
+                  thingWordMatches(word, part, acronym, language)
+            : isNameWord;
+    let start = 0;
+    for (const text of texts) {
+        const words =
+            kind === "person"
+                ? text.personWords
+                : hasSymbols
+                  ? text.thingParts
+                  : text.thingWords;
         for (let index = 0; index < words.length; index++) {
-            const said = forms.some(({ parts, acronyms }) =>
-                parts.every((part, offset) =>
-                    isNameWord(
-                        words[index + offset] ?? "",
-                        part,
-                        acronyms.has(part),
-                    ),
-                ),
+            const said = parts.every((part, offset) =>
+                matches(words[index + offset] ?? "", part, acronyms.has(part)),
             );
-            if (said) total++;
+            if (said) yield start + index;
         }
+        start += words.length;
     }
-    return total;
 }
 
 export function validateNewRecords(
@@ -231,12 +357,17 @@ export function validateNewRecords(
         startOf,
         dismissed,
         drop,
+        settleCorrections,
     }: {
         /** The start of the turn a clock names, or null. */
         startOf: (clock: string) => number | null;
         /** Whether a person dismissed this fingerprint (counted if so). */
         dismissed: (fingerprint: string) => boolean;
         drop: (reason: NewRecordDrop) => void;
+        settleCorrections: (refs: NewRecordReferences) => {
+            correctedRefs: ReadonlySet<string>;
+            claimedRefs: ReadonlySet<string>;
+        };
     },
 ): NewRecords {
     const turns = frame.turns;
@@ -367,94 +498,132 @@ export function validateNewRecords(
         const [only] = match;
         return match.length === 1 && only ? { maybe: { entityId: only } } : {};
     };
-    const turnsSaying = (name: string) =>
-        turns.filter((turn) => nameSaidIn(name, [turn.text])).length;
-
     const known = new Map<string, RecordTarget>();
-    const joined = new Map<string, string>();
-    const kept = new Map<string, NewRecordPayload>();
-    const identities = new Map<string, string>();
-    /** Names dismissed or over the budget: said again, dropped silently. */
-    const gone = new Set<string>();
-    const keys = new Map<string, string>();
-    const items: NewRecordCandidate[] = [];
+    const payloads = new Map<string, NewRecordPayload>();
+    type Stage = {
+        identity: string;
+        candidate: NewRecordCandidate;
+        mentioned: boolean;
+        possibleCorrection: boolean;
+        mentions: Set<number>;
+        surname: boolean;
+        sighting: NewRecordSighting | undefined;
+    };
+    const stages: Stage[] = [];
+    const discarded = new Set<string>();
     const speakers: NewRecords["speakers"] = [];
+    const texts = turns.map((turn) => mentionText(turn.text));
+    const possibleCorrects = new Map<string, LearnCorrection[]>();
+    if (frame.kind !== "mail") {
+        for (const correction of corrections) {
+            if (
+                correction.kind !== "correct" ||
+                !("newRef" in correction.target)
+            )
+                continue;
+            const ref = correction.target.newRef;
+            const held = possibleCorrects.get(ref) ?? [];
+            held.push(correction);
+            possibleCorrects.set(ref, held);
+        }
+    }
 
-    // A ref the answer defines twice, differently, stands for nothing:
-    // what refers to it could mean either.
+    const normalized = records.map((record) => ({
+        ...record,
+        name:
+            record.kind === "person"
+                ? cleanNewPersonName(record.name)
+                : record.name,
+    }));
     const definitions = new Map<string, Set<string>>();
-    for (const record of records) {
+    const originalFingerprints = new Map<string, Set<string>>();
+    for (const [index, record] of normalized.entries()) {
         const held = definitions.get(record.ref) ?? new Set<string>();
         held.add(
-            JSON.stringify([
-                record.kind,
-                record.kind === "person" ? null : record.typeKey,
-                recordNameKey(record.name),
-            ]),
+            newRecordFingerprint(record.kind, record.typeKey, record.name),
         );
         definitions.set(record.ref, held);
-    }
-    const correctionEvidence = new Map(
-        records.map((record) => [
-            record,
-            corrections.filter(
-                (correction) =>
-                    "newRef" in correction.target &&
-                    correction.target.newRef === record.ref &&
-                    correction.kind === "correct" &&
-                    correction.replacement !== null &&
-                    nameSaidIn(record.name, [correction.replacement]) &&
-                    anchorMatches(correction, turns),
+        const original = records[index] ?? record;
+        const fingerprints =
+            originalFingerprints.get(record.ref) ?? new Set<string>();
+        fingerprints.add(
+            newRecordFingerprint(
+                original.kind,
+                original.typeKey,
+                original.name,
             ),
-        ]),
-    );
-    const wordsByTurn = turns.map((turn) => nameWords(turn.text));
-    const ranked = records
-        .map((record) => {
-            const evidence = correctionEvidence.get(record) ?? [];
-            return {
-                record,
-                misheard: evidence.length > 0,
-                mentions: mentionsOf(
-                    [record.name, ...evidence.map((one) => one.heard)],
-                    wordsByTurn,
-                ),
-            };
-        })
-        .sort(
-            (a, b) =>
-                Number(b.misheard) - Number(a.misheard) ||
-                b.mentions - a.mentions,
         );
-    const seen = new Set<string>();
-    for (const { record } of ranked) {
-        // Defined again the same way: once is enough.
-        if (seen.has(record.ref)) continue;
-        seen.add(record.ref);
-        if ((definitions.get(record.ref)?.size ?? 0) > 1) {
+        originalFingerprints.set(record.ref, fingerprints);
+    }
+
+    function bindKnownThing(record: LearnNewRecord): boolean {
+        const exact = entitiesByName.get(recordNameKey(record.name)) ?? [];
+        const found = exact.length
+            ? exact
+            : [...frame.entities].flatMap(([id, entity]) =>
+                  [entity.name, ...(entity.aliases ?? [])].some((name) =>
+                      sameInflectedThingName(record.name, name, language),
+                  )
+                      ? [{ id, typeKey: entity.typeKey }]
+                      : [],
+              );
+        const sameType = found.filter((one) => one.typeKey === record.typeKey);
+        const match = sameType.length > 0 ? sameType : found;
+        if (match.length > 1) {
+            drop("ambiguousName");
+            return true;
+        }
+        if (match[0]) {
+            known.set(record.ref, { entityId: match[0].id });
+            return true;
+        }
+        return false;
+    }
+
+    const seenRefs = new Set<string>();
+    for (const original of normalized) {
+        if (seenRefs.has(original.ref)) continue;
+        seenRefs.add(original.ref);
+        if ((definitions.get(original.ref)?.size ?? 0) > 1) {
             drop("conflicting");
             continue;
         }
-        const nameKey = recordNameKey(record.name);
-
-        // Known already: that record, whatever type the answer gave.
-        if (record.kind === "person") {
-            const ids = peopleByName.get(nameKey) ?? [];
-            if (ids.length > 1) {
+        if (original.kind === "entity" && bindKnownThing(original)) continue;
+        if (original.kind === "person") {
+            const nameKey = recordNameKey(original.name);
+            const ids = new Set(peopleByName.get(nameKey) ?? []);
+            if (
+                personNameWords(original.name).length === 1 &&
+                nameKey ===
+                    recordNameKey(personNameWords(original.name)[0] ?? "")
+            ) {
+                for (const [id, person] of frame.people) {
+                    const parts = personNameWords(person.name);
+                    if (
+                        [parts[0], parts.at(-1)].some(
+                            (part) => part && recordNameKey(part) === nameKey,
+                        )
+                    ) {
+                        ids.add(id);
+                    }
+                }
+            }
+            if (ids.size > 1) {
                 drop("ambiguousName");
                 continue;
             }
-            if (ids[0]) {
-                known.set(record.ref, { personId: ids[0] });
-                if (record.speakerLabel) {
-                    const evidenceMs = record.evidence
+            const [personId] = ids;
+            if (personId) {
+                known.set(original.ref, { personId });
+                if (original.speakerLabel) {
+                    const evidenceMs = original.evidence
                         .map(startOf)
                         .filter((ms): ms is number => ms !== null);
-                    const person = frame.people.get(ids[0]);
+                    const person = frame.people.get(personId);
                     const heard = speakingAs(
-                        record.speakerLabel,
+                        original.speakerLabel,
                         [
-                            record.name,
+                            original.name,
                             ...(person
                                 ? [person.name, ...(person.aliases ?? [])]
                                 : []),
@@ -463,38 +632,38 @@ export function validateNewRecords(
                     );
                     if (heard.length > 0) {
                         speakers.push({
-                            label: record.speakerLabel,
-                            target: { personId: ids[0] },
+                            label: original.speakerLabel,
+                            target: { personId },
                             evidenceMs: heard,
-                            reason: record.reason,
+                            reason: original.reason,
                         });
                     }
                 }
                 continue;
             }
-        } else {
-            const found = entitiesByName.get(nameKey) ?? [];
-            const sameType = found.filter(
-                (one) => one.typeKey === record.typeKey,
-            );
-            const match = sameType.length > 0 ? sameType : found;
-            if (match.length > 1) {
-                drop("ambiguousName");
-                continue;
-            }
-            if (match[0]) {
-                known.set(record.ref, { entityId: match[0].id });
-                continue;
-            }
         }
-
-        // A name on a denied topic stays out of the Almanac, as the
-        // types and facts on one do.
+        const classified = classifyNewRecordName(original);
+        if (!classified) {
+            drop("invalidName");
+            continue;
+        }
+        const record = {
+            ...original,
+            ...classified,
+            speakerLabel:
+                classified.kind === "person" ? original.speakerLabel : null,
+        };
+        if (
+            original.kind === "person" &&
+            record.kind === "entity" &&
+            bindKnownThing(record)
+        )
+            continue;
         if (deniedTopicOf(record.name)) {
             drop("sensitive");
             continue;
         }
-        const typeKey = record.kind === "person" ? null : record.typeKey;
+        const { typeKey } = record;
         if (
             record.kind === "entity" &&
             (typeKey === null || !frame.entityTypes?.has(typeKey))
@@ -513,8 +682,6 @@ export function validateNewRecords(
             drop("badTime");
             continue;
         }
-        // Where it is named: its evidence, give or take a turn, and the
-        // words a correction the answer proposes for it would rewrite.
         const near = new Set<number>();
         for (const ms of evidenceMs) {
             const at = turnAt(ms);
@@ -526,85 +693,213 @@ export function validateNewRecords(
                 near.add(index);
             }
         }
-        const misheardAt = (correctionEvidence.get(record)?.length ?? 0) > 0;
-        if (
-            !misheardAt &&
-            !nameSaidIn(
-                record.name,
-                [...near].map((index) => turns[index]?.text ?? ""),
-            )
-        ) {
+        const mentioned = nameSaidIn(
+            record.name,
+            [...near].map((index) => turns[index]?.text ?? ""),
+            record.kind,
+        );
+        const possibleCorrection = (
+            possibleCorrects.get(record.ref) ?? []
+        ).some(
+            (correction) =>
+                !!correction.replacement?.trim() &&
+                correction.heard.trim() !== correction.replacement.trim() &&
+                !deniedTopicOf(correction.replacement) &&
+                (record.kind !== "person" ||
+                    !heardIsFirstNameOnly(correction.heard, record)) &&
+                nameSaidIn(
+                    record.name,
+                    [correction.replacement],
+                    record.kind,
+                ) &&
+                anchorMatches(correction, turns) &&
+                !frame.corrected?.some((other) =>
+                    anchorsOverlap(other, correction),
+                ),
+        );
+        if (!mentioned && !possibleCorrection) {
             drop("notInEvidence");
             continue;
         }
-        // A common word is no name: a capital, or a term said again.
-        const capital = /\p{Lu}/u.test(record.name);
-        if (
-            !capital &&
-            (record.kind === "person" || turnsSaying(record.name) < 2)
-        ) {
-            drop("generic");
-            continue;
-        }
-
-        const identity = JSON.stringify([record.kind, typeKey, nameKey]);
-        if (gone.has(identity)) continue;
-        const same = identities.get(identity);
-        if (same) {
-            // Named again (another window of the answer): one record.
-            joined.set(record.ref, same);
-            const held = kept.get(same);
-            if (held) {
-                held.evidenceMs = [
-                    ...new Set([...held.evidenceMs, ...evidenceMs]),
-                ].sort((a, b) => a - b);
-                if (!held.speakerLabel && record.speakerLabel) {
-                    held.speakerLabel = record.speakerLabel;
-                }
-            }
-            continue;
-        }
+        const identity = newRecordNameIdentity(classified);
+        if (discarded.has(identity)) continue;
         const fingerprint = newRecordFingerprint(
             record.kind,
             typeKey,
             record.name,
         );
-        if (dismissed(fingerprint)) {
-            gone.add(identity);
+        const fingerprints = new Set([
+            fingerprint,
+            newRecordFingerprint(
+                original.kind,
+                original.typeKey,
+                original.name,
+            ),
+            ...(originalFingerprints.get(original.ref) ?? []),
+        ]);
+        if ([...fingerprints].some(dismissed)) {
+            discarded.add(identity);
             continue;
         }
-        if (items.length >= MAX_NEW_RECORDS) {
-            gone.add(identity);
-            drop("budget");
-            continue;
-        }
+        const surname = record.kind === "person" && hasSurname(record.name);
+        const memory = frame.newRecordMemory;
+        const sighting =
+            record.kind === "entity" &&
+            isUnusualName(record.name, frame.language ?? null)
+                ? memory?.sightings.find(
+                      (hit) =>
+                          hit.itemId !== memory.itemId &&
+                          hit.kind === record.kind &&
+                          hit.typeKey === typeKey &&
+                          sameSeenName(record.name, hit.name, language),
+                  )
+                : undefined;
         const payload: NewRecordPayload = {
             ref: record.ref,
             kind: record.kind,
             typeKey,
-            name: record.name.trim().replace(/\s+/g, " "),
+            name: record.name,
             evidenceMs,
             reason: record.reason,
             ...(record.speakerLabel
                 ? { speakerLabel: record.speakerLabel }
                 : {}),
-            ...(record.kind === "person" && nameParts(record.name).length <= 1
+            ...(record.kind === "person" && !surname
                 ? { onlyFirstName: true as const }
                 : {}),
-            ...maybeOf(record.kind, typeKey, record.name),
         };
-        identities.set(identity, record.ref);
-        keys.set(record.ref, `new:${identity}`);
-        kept.set(record.ref, payload);
-        items.push({
-            kind: "new_record",
-            fingerprint,
-            preTicked: false,
-            payload,
+        stages.push({
+            identity,
+            candidate: {
+                kind: "new_record",
+                fingerprint,
+                preTicked: false,
+                payload,
+            },
+            mentioned,
+            possibleCorrection,
+            surname,
+            sighting,
+            mentions: new Set(
+                mentionPositions(record.name, texts, record.kind, language),
+            ),
         });
     }
 
-    for (const payload of kept.values()) {
+    const candidates = stages.filter(
+        ({ identity }) => !discarded.has(identity),
+    );
+    const frequencyGroups: {
+        name: string;
+        typeKey: string | null;
+        refs: string[];
+        mentions: Set<number>;
+    }[] = [];
+    for (const stage of candidates) {
+        const { kind, typeKey, name } = stage.candidate.payload;
+        if (kind !== "entity") continue;
+        let group = frequencyGroups.find(
+            (group) =>
+                group.typeKey === typeKey &&
+                sameInflectedThingName(group.name, name, language),
+        );
+        if (!group) {
+            group = { name, typeKey, refs: [], mentions: new Set() };
+            frequencyGroups.push(group);
+        }
+        group.refs.push(stage.candidate.payload.ref);
+        for (const mention of stage.mentions) group.mentions.add(mention);
+    }
+    const keyThings = new Set(
+        frequencyGroups
+            .filter(({ mentions }) => mentions.size >= 3)
+            .sort((a, b) => b.mentions.size - a.mentions.size)
+            .slice(0, MAX_KEY_THINGS)
+            .flatMap(({ refs }) => refs),
+    );
+    for (const {
+        candidate,
+        possibleCorrection,
+        surname,
+        sighting,
+    } of candidates) {
+        const { ref } = candidate.payload;
+        if (possibleCorrection || surname || sighting || keyThings.has(ref)) {
+            payloads.set(ref, candidate.payload);
+        }
+    }
+    const references: NewRecordReferences = {
+        resolve: (ref) =>
+            known.get(ref) ?? (payloads.has(ref) ? { newRef: ref } : undefined),
+        record: (ref) => payloads.get(ref),
+        keyOf: (ref) => {
+            const record = payloads.get(ref);
+            return `new:${record ? newRecordNameIdentity(record) : ref}`;
+        },
+    };
+    const rejected = new Map<string, NewRecordDrop>();
+    let settlement = settleCorrections(references);
+    while (true) {
+        const { correctedRefs, claimedRefs } = settlement;
+        candidates.sort(
+            (a, b) =>
+                Number(correctedRefs.has(b.candidate.payload.ref)) -
+                    Number(correctedRefs.has(a.candidate.payload.ref)) ||
+                b.mentions.size - a.mentions.size,
+        );
+        let kept = 0;
+        const provisionalRejections = new Map<string, NewRecordDrop>();
+        for (const { candidate, mentioned, surname, sighting } of candidates) {
+            const { ref } = candidate.payload;
+            if (rejected.has(ref)) continue;
+            const misheard = correctedRefs.has(ref);
+            const refusal =
+                !mentioned && !misheard
+                    ? "notInEvidence"
+                    : !misheard && !surname && !keyThings.has(ref) && !sighting
+                      ? "insufficientGrounds"
+                      : kept >= MAX_NEW_RECORDS
+                        ? "budget"
+                        : null;
+            if (!refusal) {
+                kept++;
+                continue;
+            }
+            provisionalRejections.set(ref, refusal);
+        }
+        const blocking = [...provisionalRejections].filter(([ref]) =>
+            claimedRefs.has(ref),
+        );
+        for (const [ref, refusal] of blocking.length
+            ? blocking
+            : provisionalRejections) {
+            rejected.set(ref, refusal);
+            payloads.delete(ref);
+        }
+        if (!blocking.length) break;
+        settlement = settleCorrections(references);
+    }
+
+    const { correctedRefs } = settlement;
+    const items: NewRecordCandidate[] = [];
+    const seenNewRecords: NewRecordName[] = [];
+    const recurrenceSightings: NewRecordSighting[] = [];
+    for (const { candidate, mentioned, surname, sighting } of candidates) {
+        const { ref, name, kind, typeKey } = candidate.payload;
+        const misheard = correctedRefs.has(ref);
+        const independent = misheard || surname || keyThings.has(ref);
+        if (mentioned || misheard) seenNewRecords.push({ name, kind, typeKey });
+        const refusal = rejected.get(ref);
+        if (refusal) {
+            drop(refusal);
+            continue;
+        }
+        if (!independent && sighting) recurrenceSightings.push(sighting);
+        Object.assign(candidate.payload, maybeOf(kind, typeKey, name));
+        items.push(candidate);
+    }
+
+    for (const { payload } of items) {
         if (payload.kind !== "person" || !payload.speakerLabel) continue;
         const heard = speakingAs(
             payload.speakerLabel,
@@ -625,15 +920,10 @@ export function validateNewRecords(
     }
 
     return {
+        ...references,
         items,
-        resolve: (ref) => {
-            const target = known.get(ref);
-            if (target) return target;
-            const into = joined.get(ref) ?? ref;
-            return keys.has(into) ? { newRef: into } : undefined;
-        },
-        record: (ref) => kept.get(ref),
-        keyOf: (ref) => keys.get(ref) ?? `new:${ref}`,
+        seenNewRecords,
+        recurrenceSightings,
         speakers,
     };
 }

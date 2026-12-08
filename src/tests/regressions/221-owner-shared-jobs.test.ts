@@ -12,23 +12,34 @@ const mocks = vi.hoisted(() => ({
     rows: new Map<unknown, unknown[]>(),
     stop: new Error("stop at profile resolution"),
 }));
-vi.mock("@/db", () => ({
-    db: {
-        select: () => {
-            let table: unknown;
-            const chain = {
-                from: (value: unknown) => {
-                    table = value;
-                    return chain;
-                },
-                innerJoin: () => chain,
-                leftJoin: () => chain,
-                where: () => chain,
-                limit: async () => mocks.rows.get(table) ?? [],
-            };
-            return chain;
+vi.mock("@/db", () => {
+    const select = () => {
+        let table: unknown;
+        const chain = {
+            from: (value: unknown) => {
+                table = value;
+                return chain;
+            },
+            innerJoin: () => chain,
+            leftJoin: () => chain,
+            where: () => chain,
+            limit: async () => mocks.rows.get(table) ?? [],
+        };
+        return chain;
+    };
+    return {
+        db: {
+            select,
+            transaction: (run: (tx: object) => Promise<unknown>) =>
+                run({ select }),
         },
-    },
+    };
+});
+vi.mock("@/db/queries/trim-state", () => ({
+    lockTrimRecording: vi.fn().mockResolvedValue({ id: "shared-item" }),
+}));
+vi.mock("@/lib/learn/correction-liveness", () => ({
+    readSummaryCorrectionBlocker: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
 vi.mock("@/lib/profiles/resolve", () => ({

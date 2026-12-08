@@ -1,11 +1,19 @@
+import type { MeetRosterCapture } from "@/lib/knowledge/meet-identities";
 import type { LearnSpeakerCandidate } from "@/lib/learn/run-fallback";
 import type { CalendarEventCandidate } from "./calendar-events";
 import { getGoogleAccessToken, getGoogleConnectionStatus } from "./connection";
 import { GOOGLE_MEET_READ_SCOPE } from "./meet-consent";
-import { getMeetParticipantContext } from "./meet-context";
-import { attendeeNameKey } from "./meeting-roster-names";
+import {
+    getMeetParticipantContext,
+    type MeetParticipantCandidate,
+} from "./meet-context";
+import { attendeeNameKey, MAX_MEET_CANDIDATES } from "./meeting-roster-names";
 
-const MAX_LEARN_CANDIDATES = 80;
+export interface MeetIdentityContext {
+    subject: string;
+    capture: MeetRosterCapture;
+    participants: MeetParticipantCandidate[];
+}
 
 /** Best-effort Meet attendees for an owner-selected Calendar event. */
 export async function getMeetSpeakerCandidates(input: {
@@ -15,6 +23,7 @@ export async function getMeetSpeakerCandidates(input: {
     recordingEndedAt: Date;
     fetchImpl?: typeof fetch;
     onGoogleError?: () => void;
+    onIdentityContext?: (context: MeetIdentityContext) => void;
 }): Promise<LearnSpeakerCandidate[]> {
     try {
         const connection = await getGoogleConnectionStatus(input.userId);
@@ -42,12 +51,31 @@ export async function getMeetSpeakerCandidates(input: {
             if (context.reason === "request_failed") input.onGoogleError?.();
             return [];
         }
+        if (context.capture && input.onIdentityContext) {
+            const self = `users/${connection.subject}`;
+            input.onIdentityContext({
+                subject: connection.subject,
+                capture: {
+                    ...context.capture,
+                    googleUserIds: context.capture.googleUserIds.filter(
+                        (id) => id !== self,
+                    ),
+                },
+                participants: context.participants.map((participant) => ({
+                    ...participant,
+                    googleUserId:
+                        participant.googleUserId === self
+                            ? null
+                            : participant.googleUserId,
+                })),
+            });
+        }
         const names = new Map<string, string>();
         for (const participant of context.participants) {
             const name = participant.displayName.slice(0, 120);
             const key = attendeeNameKey(name);
             if (!names.has(key)) names.set(key, name);
-            if (names.size >= MAX_LEARN_CANDIDATES) break;
+            if (names.size >= MAX_MEET_CANDIDATES) break;
         }
         return [...names.values()].map((name) => ({ name, source: "meet" }));
     } catch {

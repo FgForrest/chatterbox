@@ -759,6 +759,10 @@ export const recordings = pgTable(
             .notNull()
             .default("audio"),
         calendarEventId: text("calendar_event_id"),
+        meetRosterGeneration: integer("meet_roster_generation")
+            .notNull()
+            .default(0),
+        meetRosterEvent: varchar("meet_roster_event", { length: 64 }),
         calendarSeriesId: text("calendar_series_id"),
         deviceSn: varchar("device_sn", { length: 255 }).notNull(),
         // Unique ID from Plaud API, scoped per Riffado user.
@@ -1782,6 +1786,9 @@ export const transcriptSpeakers = pgTable(
             () => users.id,
             { onDelete: "set null" },
         ),
+        meetConfirmationRevision: integer("meet_confirmation_revision"),
+        meetConfirmationGeneration: integer("meet_confirmation_generation"),
+        meetRecorder: boolean("meet_recorder").notNull().default(false),
         createdAt: timestamp("created_at").notNull().defaultNow(),
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
     },
@@ -1796,6 +1803,138 @@ export const transcriptSpeakers = pgTable(
         confirmedByIdx: index("transcript_speakers_confirmed_by_user_id_idx")
             .on(table.confirmedByUserId)
             .where(sql`${table.confirmedByUserId} is not null`),
+    }),
+);
+
+export const meetRosterSnapshots = pgTable(
+    "meet_roster_snapshots",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        recordingId: text("recording_id")
+            .notNull()
+            .references(() => recordings.id, { onDelete: "cascade" }),
+        recordingOwnerId: text("recording_owner_id").notNull(),
+        generation: integer("generation").notNull(),
+        audioMd5: varchar("audio_md5", { length: 32 }).notNull(),
+        recordingStart: timestamp("recording_start").notNull(),
+        recordingEnd: timestamp("recording_end").notNull(),
+        conferenceName: text("conference_name").notNull(),
+        conferenceHash: varchar("conference_hash", { length: 64 }).notNull(),
+        conferenceEnd: timestamp("conference_end").notNull(),
+        pruned: boolean("pruned").notNull().default(false),
+        state: varchar("state", { length: 12 })
+            .$type<"valid" | "conflicting" | "erased">()
+            .notNull(),
+    },
+    (table) => ({
+        source: unique("meet_roster_scope_recording_unique").on(
+            table.userId,
+            table.recordingId,
+        ),
+        conference: index("meet_roster_conference_idx").on(
+            table.userId,
+            table.conferenceHash,
+        ),
+        time: index("meet_roster_time_idx").on(
+            table.userId,
+            table.conferenceEnd,
+        ),
+        recordingIndex: index("meet_roster_recording_idx").on(
+            table.recordingId,
+            table.recordingOwnerId,
+        ),
+    }),
+);
+
+export const meetRosterMembers = pgTable(
+    "meet_roster_members",
+    {
+        userId: text("user_id").notNull(),
+        snapshotId: text("snapshot_id")
+            .notNull()
+            .references(() => meetRosterSnapshots.id, { onDelete: "cascade" }),
+        googleIdHash: varchar("google_id_hash", { length: 64 }).notNull(),
+        googleUserId: text("google_user_id").notNull(),
+    },
+    (table) => ({
+        key: primaryKey({
+            columns: [table.snapshotId, table.userId, table.googleIdHash],
+        }),
+        reverse: index("meet_member_reverse_idx").on(
+            table.userId,
+            table.googleIdHash,
+            table.snapshotId,
+        ),
+    }),
+);
+
+export const meetSpeakerEvidence = pgTable(
+    "meet_speaker_evidence",
+    {
+        userId: text("user_id").notNull(),
+        snapshotId: text("snapshot_id")
+            .notNull()
+            .references(() => meetRosterSnapshots.id, { onDelete: "cascade" }),
+        transcriptionId: text("transcription_id").notNull(),
+        transcriptRevision: integer("transcript_revision").notNull(),
+        label: varchar("label", { length: 64 }).notNull(),
+        personId: text("person_id")
+            .notNull()
+            .references(() => people.id, { onDelete: "cascade" }),
+        recorder: boolean("recorder").notNull(),
+    },
+    (table) => ({
+        key: primaryKey({
+            columns: [table.userId, table.transcriptionId, table.label],
+        }),
+        speaker: foreignKey({
+            name: "meet_evidence_speaker_fk",
+            columns: [table.transcriptionId, table.label],
+            foreignColumns: [
+                transcriptSpeakers.transcriptionId,
+                transcriptSpeakers.label,
+            ],
+        }).onDelete("cascade"),
+        personIndex: index("meet_evidence_person_idx").on(
+            table.userId,
+            table.personId,
+            table.snapshotId,
+        ),
+        snapshotIndex: index("meet_evidence_snapshot_idx").on(
+            table.snapshotId,
+            table.userId,
+        ),
+        transcriptIndex: index("meet_evidence_transcript_idx").on(
+            table.transcriptionId,
+            table.label,
+        ),
+    }),
+);
+
+export const meetPersonUnlinks = pgTable(
+    "meet_person_unlinks",
+    {
+        userId: text("user_id").notNull(),
+        personId: text("person_id")
+            .notNull()
+            .references(() => people.id, { onDelete: "cascade" }),
+        googleIdHash: varchar("google_id_hash", { length: 64 }).notNull(),
+        googleUserId: text("google_user_id").notNull(),
+        actionId: text("action_id")
+            .notNull()
+            .unique()
+            .$defaultFn(() => nanoid()),
+        unlinkedAt: timestamp("unlinked_at").notNull().defaultNow(),
+    },
+    (table) => ({
+        key: primaryKey({
+            columns: [table.userId, table.personId, table.googleIdHash],
+        }),
     }),
 );
 
@@ -2863,6 +3002,75 @@ export const learnDismissals = pgTable(
     }),
 );
 
+export const learnSeenNames = pgTable(
+    "learn_seen_names",
+    {
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        nameHash: varchar("name_hash", { length: 64 }).notNull(),
+        wordFormHashes: varchar("word_form_hashes", { length: 64 })
+            .array()
+            .notNull(),
+        name: text("name").notNull(),
+        kind: varchar("kind", { length: 16 })
+            .$type<"person" | "entity">()
+            .notNull(),
+        typeKey: varchar("type_key", { length: 64 }).notNull(),
+        firstItemId: text("first_item_id").notNull(),
+        firstView: varchar("first_view", { length: 8 })
+            .$type<"private" | "org">()
+            .notNull(),
+        firstSeenAt: timestamp("first_seen_at").notNull(),
+        lastItemId: text("last_item_id").notNull(),
+        lastView: varchar("last_view", { length: 8 })
+            .$type<"private" | "org">()
+            .notNull(),
+        lastSeenAt: timestamp("last_seen_at").notNull(),
+        seenCount: integer("seen_count").notNull(),
+        itemSources: jsonb("item_sources")
+            .$type<
+                Record<
+                    string,
+                    Partial<
+                        Record<
+                            "private" | "org",
+                            { firstSeenAt: string; lastSeenAt: string }
+                        >
+                    >
+                >
+            >()
+            .notNull(),
+    },
+    (table) => ({
+        pk: primaryKey({
+            columns: [table.userId, table.nameHash, table.kind, table.typeKey],
+        }),
+        kindTypeCheck: check(
+            "learn_seen_names_kind_type_check",
+            sql`(${table.kind} = 'person' and ${table.typeKey} = '') or (${table.kind} = 'entity' and ${table.typeKey} <> '')`,
+        ),
+        sourceCheck: check(
+            "learn_seen_names_source_check",
+            sql`jsonb_typeof(${table.itemSources}) = 'object'
+                and ${table.firstView} in ('private', 'org')
+                and ${table.lastView} in ('private', 'org')
+                and coalesce((${table.itemSources} -> ${table.firstItemId}) ? ${table.firstView}, false)
+                and coalesce((${table.itemSources} -> ${table.lastItemId}) ? ${table.lastView}, false)
+                and ${table.firstSeenAt} <= ${table.lastSeenAt}
+                and ${table.seenCount} > 0`,
+        ),
+        wordFormsIdx: index("learn_seen_names_word_forms_idx").using(
+            "gin",
+            table.wordFormHashes,
+        ),
+        sourceIdx: index("learn_seen_names_item_sources_idx").using(
+            "gin",
+            table.itemSources,
+        ),
+    }),
+);
+
 // AI Enhancements
 export const aiEnhancements = pgTable(
     "ai_enhancements",
@@ -2987,6 +3195,7 @@ export const summaryRemarks = pgTable(
 // to task, so a task keeps its id and its recording. The rows are the
 // recording's owner's in both views, like its summary; they go when its
 // last summary does.
+// Own and direct tasks have no item, belong to their author and survive item deletion.
 export const recordingTasks = pgTable(
     "recording_tasks",
     {
@@ -2999,7 +3208,7 @@ export const recordingTasks = pgTable(
         folderId: text("folder_id").references(() => recordingFolders.id, {
             onDelete: "set null",
         }),
-        // The recording's owner.
+        // The item's owner or the item-less task's author.
         userId: text("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
@@ -3041,7 +3250,7 @@ export const recordingTasks = pgTable(
             length: 16,
         }).$type<EvidenceProvenance>(),
         source: varchar("source", { length: 16 })
-            .$type<"riffado" | "plaud" | "manual" | "personal">()
+            .$type<"riffado" | "plaud" | "manual" | "personal" | "direct">()
             .notNull(),
         // A proposal's draft: whether accepting the review keeps it.
         ticked: boolean("ticked").notNull().default(true),
@@ -3094,7 +3303,7 @@ export const recordingTasks = pgTable(
             .where(sql`${table.folderId} is not null`),
         personalFolderCheck: check(
             "recording_tasks_personal_folder_check",
-            sql`${table.folderId} is null or ${table.source} = 'personal'`,
+            sql`${table.folderId} is null or ${table.source} in ('personal', 'direct')`,
         ),
         createdByIdx: index("recording_tasks_created_by_user_id_idx").on(
             table.createdByUserId,
@@ -3117,11 +3326,11 @@ export const recordingTasks = pgTable(
         ),
         sourceCheck: check(
             "recording_tasks_source_check",
-            sql`${table.source} in ('riffado', 'plaud', 'manual', 'personal')`,
+            sql`${table.source} in ('riffado', 'plaud', 'manual', 'personal', 'direct')`,
         ),
         personalItemCheck: check(
             "recording_tasks_personal_item_check",
-            sql`(${table.source} = 'personal') = (${table.itemId} is null) and (${table.source} <> 'personal' or (${table.assigneePersonId} is null and ${table.status} <> 'proposed'))`,
+            sql`(${table.source} in ('personal', 'direct')) = (${table.itemId} is null) and (${table.itemId} is not null or ${table.status} <> 'proposed') and (${table.source} <> 'personal' or ${table.assigneePersonId} is null)`,
         ),
         noteUpdatedByIdx: index("recording_tasks_note_updated_by_idx").on(
             table.noteUpdatedByUserId,
@@ -3957,6 +4166,8 @@ export const exportJobs = pgTable(
         userId: text("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
+        // Deleting the requester must not turn a curator job into an account backup.
+        requestedByUserId: text("requested_by_user_id"),
         status: exportJobStatusEnum("status").notNull().default("pending"),
         storageKey: text("storage_key"),
         // bigint, not integer: a full-library archive (audio for every
@@ -5411,6 +5622,9 @@ export const agendaPoints = pgTable(
             itemIds: string[];
             taskIds: string[];
         }>(),
+        groupKey: varchar("group_key", { length: 16 }).$type<
+            "delivered" | "discuss"
+        >(),
         version: integer("version").notNull().default(0),
         createdAt: timestamp("created_at").notNull().defaultNow(),
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -5435,6 +5649,10 @@ export const agendaPoints = pgTable(
             "agenda_points_outcome_check",
             sql`${table.summaryOutcome} in ('covered', 'not_covered')`,
         ),
+        groupCheck: check(
+            "agenda_points_group_check",
+            sql`${table.groupKey} in ('delivered', 'discuss')`,
+        ),
     }),
 );
 
@@ -5451,10 +5669,14 @@ export const agendaTasks = pgTable(
             .notNull()
             .references(() => recordingTasks.id, { onDelete: "cascade" }),
         origin: varchar("origin", { length: 16 })
-            .$type<"last_meeting" | "older">()
+            .$type<"last_meeting" | "older" | "draft">()
             .notNull(),
         removedAt: timestamp("removed_at"),
         position: integer("position").notNull().default(0),
+        blockPointId: text("block_point_id").references(() => agendaPoints.id, {
+            onDelete: "set null",
+        }),
+        blockPosition: integer("block_position").notNull().default(0),
         note: text("note"),
         version: integer("version").notNull().default(0),
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -5465,12 +5687,15 @@ export const agendaTasks = pgTable(
     (table) => ({
         pk: primaryKey({ columns: [table.agendaId, table.taskId] }),
         taskIdx: index("agenda_tasks_task_idx").on(table.taskId),
+        blockPointIdx: index("agenda_tasks_block_point_idx").on(
+            table.blockPointId,
+        ),
         updatedByIdx: index("agenda_tasks_updated_by_idx").on(
             table.updatedByUserId,
         ),
         originCheck: check(
             "agenda_tasks_origin_check",
-            sql`${table.origin} in ('last_meeting', 'older')`,
+            sql`${table.origin} in ('last_meeting', 'older', 'draft')`,
         ),
     }),
 );
@@ -5536,9 +5761,10 @@ export const agendaSuggestions = pgTable(
             .notNull()
             .references(() => meetingAgendas.id, { onDelete: "cascade" }),
         kind: varchar("kind", { length: 16 })
-            .$type<"carry_over" | "ai">()
+            .$type<"carry_over" | "ai" | "block">()
             .notNull(),
         text: text("text").notNull(),
+        payload: jsonb("payload").$type<EncryptedJsonEnvelope>(),
         parentPointId: text("parent_point_id").references(
             () => agendaPoints.id,
             { onDelete: "set null" },
@@ -5570,7 +5796,7 @@ export const agendaSuggestions = pgTable(
         ),
         kindCheck: check(
             "agenda_suggestions_kind_check",
-            sql`${table.kind} in ('carry_over', 'ai')`,
+            sql`${table.kind} in ('carry_over', 'ai', 'block')`,
         ),
         stateCheck: check(
             "agenda_suggestions_state_check",

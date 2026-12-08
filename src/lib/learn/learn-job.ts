@@ -31,6 +31,7 @@ import { JobDeferredError } from "@/lib/jobs/retryable";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
 import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { isUntimed } from "@/lib/knowledge/correction-anchors";
+import { selectMeetEventInTx } from "@/lib/knowledge/meet-identities";
 import { vocabularyVersion } from "@/lib/knowledge/vocabulary";
 import { learnRunDead, learnRunOpen } from "@/lib/learn/learn-open";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
@@ -266,6 +267,16 @@ export async function startLearnRun(input: {
             .orderBy(desc(learnRuns.createdAt))
             .limit(1);
         if (open) return { open };
+        if (input.calendarEventId !== undefined) {
+            await selectMeetEventInTx(
+                tx,
+                {
+                    ownerId: access.ownerUserId,
+                    recordingId: access.recordingId,
+                },
+                input.calendarEventId,
+            );
+        }
         await lockProfileRevisionInTx(
             tx,
             profile.profile.ownerUserId,
@@ -633,32 +644,47 @@ async function insertMailRunInTx(
  * (buried after a crash, or never queued): nothing will finish them.
  */
 export async function settleDeadLearnRuns(recordingId: string): Promise<void> {
-    const advances = await db.transaction(async (tx) => {
-        const settled = await tx
-            .update(learnRuns)
-            .set({
-                status: "failed",
-                errorCode: ErrorCode.INTERNAL_ERROR,
-                finishedAt: new Date(),
-                updatedAt: new Date(),
-            })
-            .where(and(eq(learnRuns.itemId, recordingId), learnRunDead()))
-            .returning({ userId: learnRuns.userId, view: learnRuns.view });
-        const unique = new Map(
-            settled.map((run) => [`${run.userId}:${run.view}`, run]),
-        );
-        return Promise.all(
-            [...unique.values()].map((run) =>
-                requestAdvanceInTx(tx, {
-                    itemId: recordingId,
-                    userId: run.userId,
-                    view: run.view,
-                    reason: "learn-settled",
-                }),
-            ),
-        );
-    });
+    const advances = await db.transaction((tx) =>
+        settleDeadLearnRunsInTx(tx, recordingId),
+    );
     if (advances.some(Boolean)) nudge();
+}
+
+/** Settle dead Learn runs and request their pipeline advance in the caller's transaction. */
+export async function settleDeadLearnRunsInTx(
+    tx: Tx,
+    recordingId: string,
+    ownerUserId?: string,
+) {
+    const settled = await tx
+        .update(learnRuns)
+        .set({
+            status: "failed",
+            errorCode: ErrorCode.INTERNAL_ERROR,
+            finishedAt: new Date(),
+            updatedAt: new Date(),
+        })
+        .where(
+            and(
+                eq(learnRuns.itemId, recordingId),
+                ownerUserId ? eq(learnRuns.userId, ownerUserId) : undefined,
+                learnRunDead(),
+            ),
+        )
+        .returning({ userId: learnRuns.userId, view: learnRuns.view });
+    const unique = new Map(
+        settled.map((run) => [`${run.userId}:${run.view}`, run]),
+    );
+    return Promise.all(
+        [...unique.values()].map((run) =>
+            requestAdvanceInTx(tx, {
+                itemId: recordingId,
+                userId: run.userId,
+                view: run.view,
+                reason: "learn-settled",
+            }),
+        ),
+    );
 }
 
 /** Fail one Learn run as soon as its queue job becomes terminal. */

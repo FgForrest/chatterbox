@@ -648,6 +648,7 @@ describe("planAdvance audio", () => {
 
         const released = applyMarks(held, waiting.actions);
         released.summaryDueAt = null;
+        released.learnCorrectionInFlight = false;
         released.generation = 5;
         released.phases.learn = releasedLearn(7, 5);
         expect(actionTypes(planAdvance(released).actions)).toEqual([
@@ -667,6 +668,24 @@ describe("planAdvance audio", () => {
         expect(planAdvance(applyMarks(held, first.actions)).actions).toEqual(
             [],
         );
+    });
+
+    it("waits for correction even when there is no review hold", () => {
+        const facts = audioFacts({
+            summaryDueAt: null,
+            learnCorrectionInFlight: true,
+            phases: { learn: releasedLearn() },
+        });
+        expect(planAdvance(facts).actions).toEqual([
+            expect.objectContaining({
+                type: "markPhase",
+                phase: "learn",
+                record: expect.objectContaining({
+                    state: "running",
+                    reason: "correcting",
+                }),
+            }),
+        ]);
     });
 
     it("marks a ready held Learn run for review", () => {

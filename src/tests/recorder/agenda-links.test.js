@@ -10,6 +10,7 @@ import {
     agendaPanelKey,
     canChooseRecordingAgenda,
     canMatchAgendaRoom,
+    holdsTabAgenda,
 } from "../../../extensions/recorder/lib/agendas.js";
 import { localizeDocument, t } from "../../../extensions/recorder/lib/i18n.js";
 import { renderLinkedText } from "../../../extensions/recorder/lib/linkify.js";
@@ -180,6 +181,7 @@ async function start() {
         meetCode,
         meetingTarget,
         canMatchAgendaRoom,
+        holdsTabAgenda,
         agendaRoom: (_settings, url) => meetCode(url),
         agendaMatchScope,
         supportsAgendaRoomIds: () => false,

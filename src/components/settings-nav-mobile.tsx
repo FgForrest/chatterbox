@@ -54,6 +54,8 @@ export function SettingsNavMobile({
                 return i18n("Transcription");
             case "topics":
                 return i18n("Topics");
+            case "agenda":
+                return i18n("Agenda");
             case "learning":
                 return i18n("Learning");
             case "summary":

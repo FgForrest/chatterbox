@@ -67,15 +67,22 @@ export function summaryOutputTokens(promptLength: number): number {
 }
 
 /**
- * The actor's summary provider: their enhancement default, else any
- * configured provider that can summarize. Throws when there is none.
+ * Build a metered chat model for a summary or an agenda draft under the actor's provider settings.
  */
 export async function summaryModelFor(
     actorUserId: string,
     pin: ProviderPin | null = null,
+    agenda?: {
+        inheritedPins: {
+            title: ProviderPin | null;
+            summary: ProviderPin | null;
+        };
+    },
 ): Promise<SummaryModel> {
     const resolved = await resolveStepProvider({
-        step: "summary",
+        ...(agenda
+            ? { step: "agenda" as const, inheritedPins: agenda.inheritedPins }
+            : { step: "summary" as const }),
         pin,
         actorUserId,
     });

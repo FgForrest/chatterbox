@@ -7,7 +7,7 @@
  * matches zero rows. See `asyncJobs.claimToken` in the schema.
  */
 
-import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { readActiveCutJob } from "@/db/queries/active-cut-job";
 import { isActive } from "@/db/queries/async-job-status";
@@ -32,12 +32,15 @@ import {
     itemProcessing,
     learnRuns,
     transcriptCorrectionPasses,
+    transcriptions,
 } from "@/db/schema";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { JobDeferredError } from "@/lib/jobs/deferred";
 import type { StepOutcome } from "@/lib/pipeline/outcome";
 import type { PhaseRecord } from "@/lib/pipeline/types";
 import { trimHolds } from "@/lib/recordings/trim-proposal";
+import { isRecordingShared } from "@/lib/sharing/shared";
+import { recordingJobSubject } from "@/lib/sharing/view";
 
 export type AsyncJobStatus = "pending" | "processing" | "completed" | "failed";
 
@@ -152,6 +155,10 @@ export interface EnqueueJobInput {
     maxAttempts?: number;
     /** Delay before the job first becomes claimable. */
     delayMs?: number;
+    /** Schedule a newly inserted job before it becomes visible to workers. */
+    scheduleNew?: (
+        tx: EnqueueExecutor,
+    ) => Promise<{ delayMs?: number; payload?: Record<string, unknown> }>;
     /**
      * A job of this kind and subject queued to start later (an automatic
      * one a rate limit put off) is taken over by this one: it starts now,
@@ -311,7 +318,35 @@ export async function enqueueJob(
                 where: isActive(),
             })
             .returning();
-        if (row) return bind({ job: row as AsyncJobRow, created: true });
+        if (row) {
+            if (!input.scheduleNew)
+                return bind({ job: row as AsyncJobRow, created: true });
+            const scheduled = await input.scheduleNew(executor);
+            if (!scheduled.delayMs && !scheduled.payload)
+                return bind({ job: row as AsyncJobRow, created: true });
+            const [scheduledRow] = await executor
+                .update(asyncJobs)
+                .set({
+                    ...(scheduled.delayMs
+                        ? {
+                              nextAttemptAt: new Date(
+                                  Date.now() + scheduled.delayMs,
+                              ),
+                          }
+                        : {}),
+                    ...(scheduled.payload
+                        ? { payload: { ...row.payload, ...scheduled.payload } }
+                        : {}),
+                })
+                .where(
+                    and(
+                        eq(asyncJobs.id, row.id),
+                        eq(asyncJobs.userId, input.userId),
+                    ),
+                )
+                .returning();
+            return bind({ job: scheduledRow as AsyncJobRow, created: true });
+        }
         // Only a subject can conflict: NULLs are distinct in the index.
         if (!input.subjectId) break;
         let active = await getActiveJob(input.kind, input.subjectId, executor);
@@ -369,10 +404,15 @@ export async function enqueueJob(
             }
         }
         if (input.takeOverDelayed) {
+            const parkedForCorrection =
+                input.kind === "summary" && input.payload?.trigger === "manual"
+                    ? sql`${asyncJobs.payload} ->> 'wakeOn' = 'correction-settlement'`
+                    : undefined;
             const [taken] = await executor
                 .update(asyncJobs)
                 .set({
                     ...values,
+                    attempts: 0,
                     payload: sql`case when ${asyncJobs.payload} -> 'pipelineSteps' is null then ${JSON.stringify(values.payload)}::jsonb else ${JSON.stringify(values.payload)}::jsonb || jsonb_build_object('pipelineSteps', ${asyncJobs.payload} -> 'pipelineSteps') end`,
                     nextAttemptAt: new Date(),
                 })
@@ -382,8 +422,13 @@ export async function enqueueJob(
                         eq(asyncJobs.kind, input.kind),
                         eq(asyncJobs.subjectId, input.subjectId),
                         eq(asyncJobs.status, "pending"),
-                        eq(asyncJobs.attempts, 0),
-                        sql`${asyncJobs.nextAttemptAt} > clock_timestamp()`,
+                        or(
+                            parkedForCorrection,
+                            and(
+                                eq(asyncJobs.attempts, 0),
+                                sql`${asyncJobs.nextAttemptAt} > clock_timestamp()`,
+                            ),
+                        ),
                         ...Object.entries(
                             input.takeOverDelayed.payload ?? {},
                         ).map(
@@ -413,8 +458,9 @@ export async function enqueueJob(
 export async function countRateLimitedJobs(
     userId: string,
     kind: string,
+    executor: Pick<typeof db, "select"> = db,
 ): Promise<number> {
-    const [row] = await db
+    const [row] = await executor
         .select({ count: sql<number>`count(*)::int` })
         .from(asyncJobs)
         .where(
@@ -603,6 +649,8 @@ export async function claimDueJobs(
             heartbeat_at = now(),
             updated_at = now(),
             attempts = attempts + 1,
+            payload = case when payload ->> 'wakeOn' = 'correction-settlement'
+                           then payload - 'wakeOn' else payload end,
             claim_token = gen_random_uuid()::text
         where id in (
             select id from ${asyncJobs}
@@ -672,6 +720,7 @@ export async function heartbeatJob(
 export async function prepareClaimedPipelineJob(
     jobId: string,
     claimToken: string,
+    orgUserId: string | null = null,
 ): Promise<boolean> {
     return pipelineJobTransaction(async (tx) => {
         const [job] = await tx
@@ -709,16 +758,7 @@ export async function prepareClaimedPipelineJob(
             job.kind === "learn.correct" &&
             typeof job.payload.passId === "string"
         ) {
-            const [pass] = await tx
-                .select()
-                .from(transcriptCorrectionPasses)
-                .where(
-                    and(
-                        eq(transcriptCorrectionPasses.id, job.payload.passId),
-                        eq(transcriptCorrectionPasses.actorUserId, job.userId),
-                    ),
-                )
-                .limit(1);
+            const [pass] = await readCorrectionJobPass(tx, job);
             if (pass)
                 pipeline = {
                     itemId: pass.recordingId,
@@ -743,7 +783,7 @@ export async function prepareClaimedPipelineJob(
                 step: "summary",
             };
         const target = pipelineJobTarget(job, pipeline);
-        const bindings = jobBindings(job.payload);
+        let bindings = jobBindings(job.payload);
         const targets = bindings.length ? bindings : target ? [target] : [];
         const downstream = targets.filter(
             (entry) => entry.phase === "learn" || entry.phase === "summary",
@@ -775,8 +815,26 @@ export async function prepareClaimedPipelineJob(
             bindings.length > 0 &&
             (await currentPipelineJobBindingsInTx(tx, current)).length === 0
         ) {
-            await settleSupersededJobInTx(tx, jobId, current.userId);
-            return false;
+            const pass = await lockCorrectionJobPass(tx, current);
+            if (
+                !pass ||
+                !(await correctionInputStillCurrent(tx, pass, orgUserId))
+            ) {
+                await settleSupersededJobInTx(tx, jobId, current.userId);
+                return false;
+            }
+            bindings = [];
+            current.payload = { ...current.payload, pipelineSteps: bindings };
+            await tx
+                .update(asyncJobs)
+                .set({ payload: current.payload })
+                .where(
+                    and(
+                        eq(asyncJobs.id, jobId),
+                        eq(asyncJobs.userId, current.userId),
+                        eq(asyncJobs.claimToken, claimToken),
+                    ),
+                );
         }
         const manual =
             job.payload.trigger === "manual" || pipeline?.existingOnly === true;
@@ -886,6 +944,33 @@ export async function prepareClaimedPipelineJob(
     });
 }
 
+async function correctionInputStillCurrent(
+    tx: EnqueueExecutor,
+    pass: typeof transcriptCorrectionPasses.$inferSelect,
+    orgUserId: string | null,
+): Promise<boolean> {
+    if (!["queued", "running", "finished"].includes(pass.status)) return false;
+    const [transcript] = await tx
+        .select({ id: transcriptions.id })
+        .from(transcriptions)
+        .where(
+            and(
+                eq(transcriptions.id, pass.transcriptionId),
+                eq(transcriptions.userId, pass.userId),
+                eq(transcriptions.recordingId, pass.recordingId),
+                eq(transcriptions.revision, pass.transcriptRevision),
+            ),
+        )
+        .limit(1);
+    if (!transcript) return false;
+    const shared =
+        orgUserId !== null &&
+        (await isRecordingShared(pass.recordingId, orgUserId, tx));
+    return pass.view === "org"
+        ? shared && pass.scopeUserId === orgUserId
+        : !shared && pass.scopeUserId === pass.userId;
+}
+
 class PipelineBindingsChangedError extends Error {}
 
 /** Retry a transaction when its unlocked binding snapshot changed or PostgreSQL aborted a deadlock. */
@@ -923,6 +1008,46 @@ export async function lockClaimedPipelineJobInTx(
     );
 }
 
+function readCorrectionJobPass(
+    tx: EnqueueExecutor,
+    job: Pick<AsyncJobRow, "userId" | "payload">,
+) {
+    return tx
+        .select({
+            id: transcriptCorrectionPasses.id,
+            userId: transcriptCorrectionPasses.userId,
+            recordingId: transcriptCorrectionPasses.recordingId,
+        })
+        .from(transcriptCorrectionPasses)
+        .where(
+            and(
+                eq(transcriptCorrectionPasses.id, String(job.payload.passId)),
+                eq(transcriptCorrectionPasses.actorUserId, job.userId),
+            ),
+        )
+        .limit(1);
+}
+
+async function lockCorrectionJobPass(
+    tx: EnqueueExecutor,
+    job: Pick<AsyncJobRow, "kind" | "userId" | "payload">,
+) {
+    if (job.kind !== "learn.correct" || typeof job.payload.passId !== "string")
+        return undefined;
+    const [pass] = await tx
+        .select()
+        .from(transcriptCorrectionPasses)
+        .where(
+            and(
+                eq(transcriptCorrectionPasses.id, job.payload.passId),
+                eq(transcriptCorrectionPasses.actorUserId, job.userId),
+            ),
+        )
+        .for("update")
+        .limit(1);
+    return pass;
+}
+
 async function lockPipelineJobInTx(
     tx: EnqueueExecutor,
     jobId: string,
@@ -936,6 +1061,19 @@ async function lockPipelineJobInTx(
         .limit(1);
     if (!snapshot) return null;
     const targets = jobBindings(snapshot.payload);
+    if (
+        snapshot.kind === "learn.correct" &&
+        typeof snapshot.payload.passId === "string"
+    ) {
+        const [pass] = await readCorrectionJobPass(tx, snapshot);
+        if (pass)
+            targets.push({
+                itemId: pass.recordingId,
+                userId: pass.userId,
+                phase: "learn",
+                generation: 0,
+            });
+    }
     if (
         snapshot.kind === "pipeline.advance" &&
         typeof snapshot.payload.itemId === "string"
@@ -1118,6 +1256,41 @@ export async function settleTerminalJobInTx(
                       ),
             ),
         );
+    const [pass] =
+        job.kind === "learn.correct" && typeof job.payload.passId === "string"
+            ? await readCorrectionJobPass(tx, job)
+            : [];
+    if (pass) {
+        const status =
+            outcome.kind === "skipped"
+                ? outcome.reason === "superseded"
+                    ? "superseded"
+                    : "cancelled"
+                : input.code === "cancelled"
+                  ? "cancelled"
+                  : input.status === "failed"
+                    ? "failed"
+                    : "finished";
+        await tx
+            .update(transcriptCorrectionPasses)
+            .set({
+                status,
+                finishedAt: now,
+                updatedAt: now,
+                errorCode: input.code ?? null,
+            })
+            .where(
+                and(
+                    eq(transcriptCorrectionPasses.id, pass.id),
+                    eq(transcriptCorrectionPasses.userId, pass.userId),
+                    eq(transcriptCorrectionPasses.actorUserId, job.userId),
+                    inArray(transcriptCorrectionPasses.status, [
+                        "queued",
+                        "running",
+                    ]),
+                ),
+            );
+    }
     for (const binding of bindings) {
         const titleOutcome = input.result?.titleOutcome;
         const settled = await settlePipelineBindingInTx(
@@ -1129,9 +1302,15 @@ export async function settleTerminalJobInTx(
                 typeof titleOutcome === "object"
                 ? (titleOutcome as StepOutcome)
                 : outcome,
+            job.kind === "learn.correct",
         );
         if (!settled)
-            await wakePipelineInTx(tx, binding.itemId, binding.userId);
+            await wakePipelineInTx(
+                tx,
+                binding.itemId,
+                binding.userId,
+                Boolean(pass),
+            );
         if (
             settled &&
             input.status === "completed" &&
@@ -1141,6 +1320,32 @@ export async function settleTerminalJobInTx(
                 tx,
                 binding.itemId,
                 binding.userId,
+            );
+    }
+    if (pass) {
+        const { recordingId: itemId, userId } = pass;
+        if (
+            !bindings.some(
+                (binding) =>
+                    binding.itemId === itemId && binding.userId === userId,
+            )
+        )
+            await wakePipelineInTx(tx, itemId, userId, true);
+        await bindAvailableCorrectionInTx(tx, itemId, userId);
+        await tx
+            .update(asyncJobs)
+            .set({ nextAttemptAt: now, updatedAt: now })
+            .where(
+                and(
+                    eq(asyncJobs.userId, userId),
+                    eq(asyncJobs.kind, "summary"),
+                    inArray(asyncJobs.subjectId, [
+                        itemId,
+                        recordingJobSubject(itemId, "org"),
+                    ]),
+                    eq(asyncJobs.status, "pending"),
+                    sql`${asyncJobs.payload} ->> 'wakeOn' = 'correction-settlement'`,
+                ),
             );
     }
     if (
@@ -1463,6 +1668,7 @@ export async function deferJob(input: {
     jobId: string;
     claimToken: string;
     delayMs: number;
+    wakeOn?: JobDeferredError["wakeOn"];
 }): Promise<boolean> {
     const result = await db.execute(sql`
         update ${asyncJobs}
@@ -1470,6 +1676,9 @@ export async function deferJob(input: {
             claim_token = null,
             started_at = null,
             next_attempt_at = now() + make_interval(secs => ${input.delayMs / 1000}::double precision),
+            payload = case when ${input.wakeOn ?? null}::text is not null
+                           then payload || jsonb_build_object('wakeOn', ${input.wakeOn ?? null}::text)
+                           else payload end,
             attempts = greatest(attempts - 1, 0),
             updated_at = now()
         where id = ${input.jobId}

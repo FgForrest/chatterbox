@@ -22,6 +22,7 @@ import {
     agendaRequest,
     canChooseRecordingAgenda,
     canMatchAgendaRoom,
+    holdsTabAgenda,
     clearAgendaReminders,
     clearAgendas,
     currentAgendas,
@@ -80,6 +81,14 @@ import {
     withCapture,
     withPairingBinding,
 } from "./lib/capture-state.js";
+import {
+    captureRefusalCause,
+    forgetCaptureTab,
+    noteCaptureInvocation,
+    noteTabCaptureStopped,
+    noteTabLoaded,
+    recordCaptureRefusal,
+} from "./lib/capture-refusals.js";
 import { lowCaptureStorage } from "./lib/capture-storage.js";
 import { recordingStartPath, sealedRecipient, sealedRefusalMessage, validSessionLimit } from "./lib/sealed-recording.js";
 import { createCaptureLeases } from "./lib/capture-lease.js";
@@ -126,7 +135,7 @@ import {
     serverUnavailable,
     SERVER_CONNECTION_KEY,
 } from "./lib/server-connection.js";
-import { canPumpUploads } from "./lib/upload-state.js";
+import { canOverrideRecordingFolder, canPumpUploads, folderRefusalMessage, startRecordingFolder } from "./lib/upload-state.js";
 import { readToken } from "./lib/token-vault.js";
 import {
     anyPlatformAuto,
@@ -208,6 +217,11 @@ async function closeAgendaPanel(tabId) {
     }
 }
 
+function heldAgendaRoute(state, tab) {
+    const route = tab ? agendaTabs.get(tab.id) : null;
+    return route?.agendaIds?.length === 1 && !route.choose && holdsTabAgenda(state, tab.id, tab.url) ? route : null;
+}
+
 async function routeAgendaTab(tab, settings, state, matches) {
     await agendaRoutesLoaded;
     const target = agendaTabTarget(settings, tab.url);
@@ -227,6 +241,12 @@ async function routeAgendaTab(tab, settings, state, matches) {
     const roomState = matchesAgendaCache(room, settings, target) && (Date.now() - room.at < 60000 || await serverUnavailable(settings)) && (room.restricted || room.invitations?.length);
     return withPairingBinding(async () => {
         if (!await currentAgendaMatchSettings(settings)) return agendaTabs.has(tab.id);
+        const held = binding?.agendaId || recordingAgenda ? null : heldAgendaRoute(state, freshTab);
+        if (held) {
+            await chrome.storage.session.set({ [`agenda-route:${tab.id}`]: held });
+            await safe(chrome.action.setPopup({ tabId: tab.id, popup: "" }));
+            return true;
+        }
         if (id || rows.length || roomState) {
             const route = {
                 agendaIds: id ? [id] : rows.map((row) => row.id), choose: !id && !roomState,
@@ -472,6 +492,9 @@ const IDLE_STATE = Object.freeze({
     folderLabel: null,
     folderScope: null,
     recordingFolderOverride: false,
+    startFolderNotice: null,
+    completionFolderRefused: false,
+    folderFilingDeferred: false,
     tabId: null,
     autoStarted: false,
     chunkCount: 0,
@@ -480,6 +503,7 @@ const IDLE_STATE = Object.freeze({
     captureMode: null,
     captureWindowId: null,
     pickerRequestId: null,
+    captureRefusal: null,
     startPath: null,
     stopReason: "user",
     uploaded: [],
@@ -557,7 +581,7 @@ async function writeState(patch, owner, matches, canWrite) {
     if (["state", "tabId", "stopped"].some((key) => key in patch)) void updateNextMeetingBadge().catch(() => {});
     const bannerFields = [
         "state", "tabId", "startedAt", "stopped", "folderId", "folderLabel", "folderScope",
-        "recordingFolderOverride", "error", "agendaId", "uploadNotice", "connecting", "captureStopping",
+        "recordingFolderOverride", "startFolderNotice", "error", "agendaId", "uploadNotice", "connecting", "captureStopping",
     ];
     if (Object.keys(patch).some((key) => bannerFields.includes(key))) {
         // State writes must bypass bannerUpdates so capture never waits for a queued agenda lookup.
@@ -647,7 +671,7 @@ async function hasOffscreen() {
 }
 
 async function ensureOffscreen() {
-    if (await hasOffscreen()) return;
+    if (await hasOffscreen()) return true;
     await chrome.offscreen.createDocument({
         url: OFFSCREEN_URL,
         reasons: ["USER_MEDIA"],
@@ -683,6 +707,9 @@ async function openDesktopRecorder(input) {
         autoStarted: input.auto ?? false,
         noticeAcknowledgedAt: input.noticeAcknowledgedAt ?? null,
         withoutMicrophone: input.withoutMicrophone ?? false,
+        captureRefusal: input.refusal ?? null,
+        ...(input.popupFolder !== undefined ? { popupFolder: input.popupFolder } : {}),
+        startFolderNotice: input.startFolderNotice ?? null,
         error: null,
     });
     if (startCancelled) {
@@ -751,17 +778,24 @@ function messageDesktop(type, requestId, payload) {
     });
 }
 
-/** A media stream id for one tab's own audio output. */
+/** A media stream id for one tab's own audio output, or Chrome's reason for refusing it. */
 function getTabMediaStreamId(tabId) {
     return new Promise((resolve) => {
         try {
             chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
-                resolve(chrome.runtime.lastError || !id ? null : id);
+                const refused = chrome.runtime.lastError;
+                resolve(!refused && id ? { streamId: id } : { error: refused?.message ?? "Chrome returned no stream ID" });
             });
-        } catch {
-            resolve(null);
+        } catch (error) {
+            resolve({ error: error?.message ?? String(error) });
         }
     });
+}
+
+async function noteCaptureRefusal(tabId, message, details) {
+    console.warn("[recorder] Chrome refused direct tab capture:", message);
+    const entry = await recordCaptureRefusal({ tabId, message, ...details }).catch(() => null);
+    return { cause: entry?.cause ?? captureRefusalCause(message), message: entry?.message ?? message };
 }
 
 // ---- Start / stop ------------------------------------------------------
@@ -820,6 +854,7 @@ async function startRecordingLocked({
     withoutMicrophone = false,
     forceDesktop = false,
     fromPopup = false,
+    startedFrom = null,
     agendaId,
     folderId,
     folderLabel,
@@ -878,6 +913,7 @@ async function startRecordingLocked({
         blocked: false,
         uploadNotice: null,
         recoverablePrefix: null,
+        startFolderNotice: null,
         popupFolder: fromPopup && folderId !== undefined ? { folderId, folderLabel: folderLabel ?? null, folderScope: folderScope ?? null } : null,
         withoutMicrophone,
     });
@@ -902,6 +938,7 @@ async function startRecordingLocked({
         withoutMicrophone,
         preparedAuth: auth,
         startPath,
+        startedFrom,
     });
 }
 
@@ -917,6 +954,7 @@ async function startCapturedRecording({
     pickerRequestId = null,
     preparedAuth,
     startPath,
+    startedFrom = null,
 }) {
     const settings = await getSettings();
     startPath ??= recordingStartPath(settings);
@@ -925,7 +963,7 @@ async function startCapturedRecording({
     const selection = (await chrome.storage.session.get(AGENDA_SELECTION_KEY))[AGENDA_SELECTION_KEY];
     const selectedAgenda = supportsAgendas(settings) && selection?.serverUrl === settings.serverUrl && selection.connectionId === settings.connectionId ? selection.agenda : null;
     const agendaExplicit = supportsAgendas(settings) && selection?.serverUrl === settings.serverUrl && selection.connectionId === settings.connectionId && selection.explicit === true;
-    const popupFolder = (await getState()).popupFolder;
+    const { popupFolder, startFolderNotice: pickerFolderNotice } = await getState();
     const { recipient, legacySupported } = startPath;
     const protocol = recipient ? 2 : 1;
     const selectedFolder = popupFolder ?? (selectedAgenda ? agendaFolder(selectedAgenda) : {});
@@ -960,10 +998,11 @@ async function startCapturedRecording({
     const tab = await requireStartTab(tabId, target);
     const { folderId: _startFolder, agendaId: liveAgendaId, ...sealedIntent } = sessionBody;
     target ??= meetingTarget(tab?.url);
-    let folderId = "folderId" in selectedFolder ? selectedFolder.folderId : settings.folderId ?? null;
-    let folderLabel = "folderId" in selectedFolder ? selectedFolder.folderLabel ?? null : settings.folderLabel ?? null;
-    let folderScope = "folderScope" in selectedFolder ? selectedFolder.folderScope ?? null : settings.folderScope ?? null;
-    const folder = () => ({
+    const folderId = sessionBody.folderId ?? null;
+    const folderLabel = "folderId" in selectedFolder ? selectedFolder.folderLabel ?? null : settings.folderLabel ?? null;
+    const folderScope = "folderScope" in selectedFolder ? selectedFolder.folderScope ?? null : settings.folderScope ?? null;
+    let startFolderNotice = folderId ? null : pickerFolderNotice ?? null;
+    let folder = {
         agendaId: selectedAgenda?.id ?? null,
         agendaOwn: selectedAgenda?.own === true,
         agendaExplicit,
@@ -974,8 +1013,8 @@ async function startCapturedRecording({
         startFolderScope: folderScope,
         startFolderId: folderId,
         startFolderLabel: folderLabel,
-        recordingFolderOverride: settings.serverDefaults?.recordingFolderOverride === true,
-    });
+        recordingFolderOverride: protocol === 2 || settings.serverDefaults?.recordingFolderOverride === true,
+    };
     const source = {
         captureMode, captureWindowId, pickerRequestId,
         tabId: tabId ?? null, meetingTarget: target, platformHint: platformHint ?? null,
@@ -987,7 +1026,7 @@ async function startCapturedRecording({
         if (!sameConnection(settings, latest) ||
             (recipient && latest.serverDefaults?.accountId !== recipient.accountId)) throw new Error(t("connectFirst"));
         return createCapture({
-            ...folder(), platformHint: source.platformHint, clientRecordingId, startedAt,
+            ...folder, platformHint: source.platformHint, clientRecordingId, startedAt,
             serverUrl: settings.serverUrl, pairing: pairingFor(settings), protocol,
             ...(recipient ? { createIntent: sealedIntent, liveAgendaId, bufferedOffline: disconnected } : {}),
         });
@@ -1013,7 +1052,7 @@ async function startCapturedRecording({
     try {
         if (recipient) {
             await setState({
-                ...folder(), ...source, state: STATE.recording, sessionId: null, startedAt,
+                ...folder, ...source, state: STATE.recording, sessionId: null, startedAt,
                 agendaTitle: selectedAgenda?.title ?? null, chunkCount: 0, uploaded: [],
             }, owner);
         } else {
@@ -1024,22 +1063,22 @@ async function startCapturedRecording({
                     opened = await sendCreateIntent(captureId, auth, sessionBody, tabId, target);
                 } catch (error) {
                     if (!(folderId && error?.status === 400 && error?.field === "folderId")) throw error;
-                    folderId = null;
-                    folderLabel = null;
-                    folderScope = null;
-                    if (!selectedFolder.folderId) await saveSettings({ folderId, folderLabel, folderScope });
+                    startFolderNotice = t("startFolderRefused", folderLabel || t("savedFolder"));
+                    const unfiled = { folderId: null, folderLabel: null, folderScope: null };
+                    folder = { ...folder, ...unfiled, startFolderId: null, startFolderLabel: null, startFolderScope: null };
+                    if (!selectedFolder.folderId) await saveSettings(unfiled);
                     const fallbackBody = { ...sessionBody };
                     delete fallbackBody.folderId;
                     if (stopRequests.has(captureId)) return null;
                     opened = await sendCreateIntent(captureId, auth, fallbackBody, tabId, target);
+                    await updateLocalMeta(captureId, folder, owner);
                 }
-                await updateLocalMeta(captureId, folder(), owner);
                 if (stopRequests.has(captureId)) return null;
                 if (opened.encryption?.protocol !== 1 || !opened.encryption.key) {
                     throw new Error(t("encryptedServerRequired"));
                 }
                 await setState({
-                    ...folder(), ...source,
+                    ...folder, ...source, startFolderNotice,
                     agendaTitle: selectedAgenda?.title ?? null,
                     state: STATE.recording,
                     connecting: false,
@@ -1074,23 +1113,24 @@ async function startCapturedRecording({
 
         let response;
         if (captureMode === "tab") {
-            await ensureOffscreen();
+            const offscreenOpen = await ensureOffscreen();
             if (!canStartCapture(await getState(), owner)) {
                 await closeUnusedOffscreen();
                 return { cancelled: true };
             }
             await requireStartTab(tabId, target);
-            const streamId = await getTabMediaStreamId(tabId);
+            const { streamId, error: refusal } = await getTabMediaStreamId(tabId);
             if (!canStartCapture(await getState(), owner)) {
                 await closeUnusedOffscreen();
                 return { cancelled: true };
             }
             await requireStartTab(tabId, target);
             if (!streamId) {
+                const reason = await noteCaptureRefusal(tabId, refusal, { source: startedFrom, platform: platformHint ?? null, offscreenOpen });
                 await closeOffscreen();
                 await withCapture(captureId, () => cleanFailedStart(captureId, auth));
                 if (stopRequests.has(captureId)) return { cancelled: true };
-                return openDesktopRecorder({ tabId, target, platformHint, auto, noticeAcknowledgedAt, withoutMicrophone, startPath });
+                return openDesktopRecorder({ tabId, target, platformHint, auto, noticeAcknowledgedAt, withoutMicrophone, startPath, refusal: reason, popupFolder, startFolderNotice });
             }
             response = await messageOffscreen("start", {
                 captureId,
@@ -1184,13 +1224,10 @@ function isLiveCapture(state) {
 }
 
 const stopRequests = new Map();
+const STOP_AGENDA_TIMEOUT_MS = 1500;
 
 const roomRecorderLookup = createRoomRecorderLookup({
     authFor: recorderAuth,
-    async isIdle() {
-        const state = await getState();
-        return !starting && state.state === STATE.idle;
-    },
 });
 const captureLeases = createCaptureLeases({
     async liveCapture(captureId) {
@@ -1227,15 +1264,57 @@ async function stopRecording(reason = "user", expected = null) {
     return queueCaptureStop(state, reason);
 }
 
-function queueCaptureStop(state, reason, hostClosed = false) {
+async function stopFromControl(message, expected) {
+    const reason = message.reason ?? "user";
+    if (reason !== "user" || (message.askAgenda !== true && message.agenda === undefined)) {
+        return stopRecording(reason, expected);
+    }
+
+    const state = await getState();
+    const captureId = captureIdOf(state);
+    if (expected && ((expected.tabId !== undefined && expected.tabId !== state.tabId) || !controlMatchesCapture(state, expected))) {
+        throw new Error(t("unrecognizedSender"));
+    }
+    if (!isLiveCapture(state)) {
+        return message.agenda === undefined ? stopRecording(reason, expected) : { ok: true };
+    }
+    if (message.agenda !== undefined) {
+        if (!expected || !message.expectedAgendaId || !["attach", "none"].includes(message.agenda)) throw new Error(t("agendaFailed"));
+        return queueCaptureStop(state, reason, false, message);
+    }
+    if (state.captureStopping || stopRequests.has(captureId)) return { ok: true };
+    if (!state.agendaId || (state.protocol !== 2 && !state.agendaExplicit)) return queueCaptureStop(state, reason);
+
+    const untouched = await untouchedStopAgenda(state).catch(() => false);
+    const current = await getState();
+    if (!sameCapture(current, state) || !isLiveCapture(current) || current.captureStopping || stopRequests.has(captureId)) return { ok: true };
+    if (untouched && current.agendaId === state.agendaId) {
+        return { ok: true, agendaChoice: true, agendaId: state.agendaId };
+    }
+    return queueCaptureStop(current, reason);
+}
+
+async function untouchedStopAgenda(state) {
+    const settings = await getSettings();
+    if (!supportsAgendas(settings) || await serverUnavailable(settings)) return false;
+    const meta = await readLocalMeta(captureIdOf(state));
+    if (!meta || !capturePairingMatches(meta, settings)) return false;
+    const agenda = await agendaRequest(`/${encodeURIComponent(state.agendaId)}`, { cache: "no-store" }, {
+        timeoutMs: STOP_AGENDA_TIMEOUT_MS, observe: false,
+    }, settings);
+    return agenda.permissions?.edit === true && Array.isArray(agenda.points) &&
+        agenda.points.every(point => point?.discussedAt === null);
+}
+
+function queueCaptureStop(state, reason, hostClosed = false, choice = null) {
     const captureId = captureIdOf(state);
     const pending = stopRequests.get(captureId);
     if (pending) {
         return hostClosed
-            ? pending.catch(() => {}).then(() => queueCaptureStop(state, reason, true))
-            : pending;
+            ? pending.work.catch(() => {}).then(() => queueCaptureStop(state, reason, true))
+            : pending.work;
     }
-    captureLeases.end(captureId);
+    if (!choice) captureLeases.end(captureId);
     const stopped = withCapture(captureId, async () => {
         const current = await getState();
         if (!sameCapture(current, state) || !isLiveCapture(current)) return { ok: true };
@@ -1243,12 +1322,16 @@ function queueCaptureStop(state, reason, hostClosed = false) {
             await sealMissingHost(current, reason);
             return { ok: true };
         }
+        if (choice && !current.captureStopping) {
+            if (current.agendaId !== choice.expectedAgendaId) throw new Error(t("agendaFailed"));
+            if (choice.agenda === "none") await writeRecordingAgenda(current, await getSettings(), null, { forStop: true });
+        }
         return requestCaptureStop(current, reason);
     }).finally(() => {
         stopRequests.delete(captureId);
         void healStoppedUpload().catch(() => {});
     });
-    stopRequests.set(captureId, stopped);
+    stopRequests.set(captureId, { work: stopped, withoutAgenda: choice?.agenda === "none" });
     return stopped;
 }
 
@@ -1474,9 +1557,9 @@ async function bindForegroundSealed(state) {
     return true;
 }
 
-async function applyRecordingFolder(state, folder, remember = true, matches = sameCapture) {
+async function applyRecordingFolder(state, folder, remember) {
     if (!(await updateLocalMeta(captureIdOf(state), folder, state)) ||
-        !(await setState(folder, state, matches))) return false;
+        !(await setState({ ...folder, ...(folder.folderId ? { startFolderNotice: null } : {}) }, state))) return false;
     if (remember) await saveSettings(folder);
     return true;
 }
@@ -1494,25 +1577,67 @@ function updateRecordingFolder(message, sender) {
         if (!popup && !picker && !(await validMeetingBannerSender(sender, state))) throw new Error(t("unrecognizedSender"));
         const settings = await getSettings();
         if (!controlMatchesCapture(state, message) || state.state !== STATE.recording ||
-            !wasQueuedDuringCapture(await requestedState, state) || !state.recordingFolderOverride ||
-            settings.serverDefaults?.recordingFolderOverride !== true) {
+            !wasQueuedDuringCapture(await requestedState, state) || !canOverrideRecordingFolder(state, settings)) {
             throw new Error(t("folderChangeFailed"));
         }
-        if (message.folderId !== null && (typeof message.folderId !== "string" ||
-            !message.folderId.trim() || message.folderId.length > 255)) {
-            throw new Error(t("folderChangeFailed"));
+        const folder = recordingFolderChoice(message);
+        if (message.remember === false && folder.folderId !== state.folderId) {
+            return { ok: true };
         }
-        const folder = {
-            folderId: message.folderId,
-            folderLabel: message.folderId && typeof message.folderLabel === "string"
-                ? message.folderLabel : null,
-            folderScope: message.folderId && ["personal", "org"].includes(message.folderScope) ? message.folderScope : null,
-        };
         if (!(await applyRecordingFolder(state, folder, message.remember !== false))) throw new Error(t("folderChangeFailed"));
         return { ok: true };
     });
     recordingMetadataUpdates = update.catch(() => {});
     return update;
+}
+
+function recordingFolderChoice({ folderId, folderLabel, folderScope }) {
+    if (folderId !== null && (typeof folderId !== "string" || !folderId.trim() || folderId.length > 255)) {
+        throw new Error(t("folderChangeFailed"));
+    }
+    return {
+        folderId,
+        folderLabel: folderId && typeof folderLabel === "string" ? folderLabel : null,
+        folderScope: folderId && ["personal", "org"].includes(folderScope) ? folderScope : null,
+    };
+}
+
+async function retryCompletionFolder(message) {
+    const { captureId } = message;
+    await transitionBuffer(() => withCapture(captureId, async () => {
+        const meta = await readLocalMeta(captureId);
+        const settings = await getSettings();
+        if (!meta?.stoppedAt || meta.refusal?.field !== "folderId" || meta.discardRequested ||
+            captureDiscards.has(captureId) || !settings.dataUseAcknowledgedAt ||
+            !settings.hasApiKey || !capturePairingMatches(meta, settings)) throw new Error(t("folderChangeFailed"));
+
+        const start = startRecordingFolder(meta);
+        const folder = message.useStartFolder === true && Object.hasOwn(meta, "startFolderId")
+            ? start : recordingFolderChoice(message);
+        const override = canOverrideRecordingFolder(meta, settings);
+        if (!override && (meta.startFolderId === undefined || folder.folderId !== start.folderId)) {
+            throw new Error(t("folderFixedAtStart"));
+        }
+        const completeIntent = { ...meta.completeIntent };
+        if (override) completeIntent.folderId = folder.folderId;
+        else delete completeIntent.folderId;
+        const saved = await updateCapture(captureId, {
+            ...folder, completeIntent: meta.completeIntent ? completeIntent : null,
+            blocked: false, refusal: null, retryAttempt: 0, nextRetryAt: null,
+        }, () => !captureDiscards.has(captureId));
+        if (!saved) throw new Error(t("folderChangeFailed"));
+        const state = await getState();
+        if (captureIdOf(state) === captureId) {
+            await setUploadState(null, {
+                ...folder, completionFolderRefused: false, state: STATE.recording,
+                blocked: false, error: null, reconcilePending: true, uploadNotice: null,
+            }, state);
+        }
+        await publishPendingChange();
+        await ensureUploadRetryAlarm();
+    }));
+    void reconcileBufferedRecordings().catch(() => {});
+    return { ok: true };
 }
 
 // ---- Upload pump -------------------------------------------------------
@@ -1589,7 +1714,7 @@ async function pumpUploadsOnce(view = null) {
             if (!canPumpUploads(state)) break;
             const settings = await getSettings();
             const meta = await readLocalMeta(bufferId);
-            if (!meta || meta.cleanupPending || meta.discardRequested) break;
+            if (!meta || meta.cleanupPending || meta.discardRequested || meta.refusal?.field === "folderId") break;
             const cutoff = meta.completeIntent ? meta.completeIntent.truncatedAtChunk : meta.truncatedAtChunk ?? state.truncatedAtChunk;
             const chunkCount = meta.completeIntent?.chunkCount ?? meta.chunkCount ?? state.chunkCount;
             const auth = await captureAuth(bufferId, meta, settings);
@@ -1804,7 +1929,8 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
     const meta = await readLocalMeta(captureId);
-    if (!meta || meta.cleanupPending || meta.discardRequested || (!truncatedAtChunk && captureHasGap(meta))) return;
+    if (!meta || meta.cleanupPending || meta.discardRequested || meta.refusal?.field === "folderId" ||
+        (!truncatedAtChunk && captureHasGap(meta))) return;
 
     const attempt = await setUploadState(view, { state: STATE.finalizing, ...newFinalizationAttempt() }, ready);
     if (!attempt) return;
@@ -1818,8 +1944,17 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
         const auth = await captureAuth(captureId, meta, settings);
         const snapshot = await updateCapture(captureId, (current) => {
             const metadata = { ...ready, ...current };
-            if (current.completeIntent && (truncatedAtChunk || current.completeIntent.chunkCount === metadata.chunkCount)) return null;
+            const override = canOverrideRecordingFolder(metadata, settings);
             const stoppedAt = current.stoppedAt ?? current.stopRequestedAt ?? attempt.finalizingAt;
+            if (!override && metadata.recordingFolderOverride === true &&
+                (metadata.folderId ?? null) !== startRecordingFolder(metadata).folderId) {
+                return { stoppedAt, blocked: true, refusal: { field: "folderId" } };
+            }
+            if (current.completeIntent && (truncatedAtChunk || current.completeIntent.chunkCount === metadata.chunkCount)) {
+                if (override || !Object.hasOwn(current.completeIntent, "folderId")) return null;
+                const { folderId: _folder, ...completeIntent } = current.completeIntent;
+                return { completeIntent };
+            }
             return {
                 stoppedAt,
                 completeIntent: {
@@ -1827,17 +1962,18 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
                     ...(truncatedAtChunk ? { truncatedAtChunk } : {}),
                     endedAt: stoppedAt,
                     stopReason: metadata.stopReason,
-                    ...(meta.protocol === 2 && metadata.agendaId
-                        ? { agendaId: metadata.agendaId }
+                    ...(meta.protocol === 2 && (metadata.agendaId || metadata.agendaExplicit)
+                        ? { agendaId: metadata.agendaId ?? null }
                         : agendaCompletion(settings, metadata)),
-                    ...((meta.protocol === 2 || (settings.serverDefaults?.recordingFolderOverride === true &&
-                        metadata.recordingFolderOverride === true))
-                        ? { folderId: metadata.folderId ?? null }
-                        : {}),
+                    ...(override ? { folderId: metadata.folderId ?? null } : {}),
                 },
             };
         });
         if (!snapshot || captureDiscards.has(captureId)) return;
+        if (snapshot.refusal?.field === "folderId") {
+            await showCompletionFolderRefusal(snapshot, attempt, view);
+            return;
+        }
         const body = snapshot.completeIntent;
         let result;
         try {
@@ -1855,23 +1991,10 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
                 }
             }
             if ("folderId" in body && error?.status === 400 && error?.field === "folderId") {
-                const fallbackBody = { ...body };
-                delete fallbackBody.folderId;
-                await updateCapture(captureId, { completeIntent: fallbackBody });
-                const folder = {
-                    folderId: state.startFolderId ?? null,
-                    folderLabel: state.startFolderLabel ?? null,
-                    folderScope: state.startFolderScope ?? null,
-                };
-                if (!view) await applyRecordingFolder(attempt, folder, !ready.agendaExplicit || !ready.agendaId, sameUploadAttempt);
-                else {
-                    await updateLocalMeta(captureId, folder);
-                    await setUploadState(view, folder, attempt);
-                }
-                result = await dispatchComplete(captureId, auth, state.sessionId, fallbackBody);
-            } else {
-                throw error;
+                await blockCompletionFolder(captureId, attempt, view);
+                return;
             }
+            throw error;
         }
         if (!result || !(await ownsAttempt())) return;
         const agendaUnavailable = result.agenda?.attached === false && result.agenda.reason === "unavailable";
@@ -1906,6 +2029,24 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
         });
         else await scheduleUploadRetry(captureId, error);
     }
+}
+
+async function blockCompletionFolder(captureId, attempt, view) {
+    const meta = await updateCapture(captureId, { blocked: true, refusal: { field: "folderId" } });
+    if (meta) await showCompletionFolderRefusal(meta, attempt, view);
+}
+
+async function showCompletionFolderRefusal(meta, attempt, view) {
+    await setUploadState(view, folderRecoveryState(meta), attempt);
+    await publishPendingChange();
+    await notify(t("uploadFailedTitle"), folderRefusalMessage(meta));
+}
+
+function folderRecoveryState(meta) {
+    return {
+        state: STATE.error, stopped: true, blocked: true, reconcilePending: false,
+        completionFolderRefused: true, recoverablePrefix: null, error: folderRefusalMessage(meta),
+    };
 }
 
 async function scheduleUploadRetry(sessionId, error) {
@@ -1983,7 +2124,7 @@ async function reconcileServerSessionOnce(owner, auth, view, knownRemote) {
         const captureId = captureIdOf(state);
         captureLeases.end(captureId);
         const meta = await readLocalMeta(captureId);
-        if (captureDiscards.has(captureId) || meta?.discardRequested) return;
+        if (captureDiscards.has(captureId) || meta?.discardRequested || meta?.refusal?.field === "folderId") return;
         if (meta && (meta.cleanupPending || (!meta.completeIntent?.truncatedAtChunk && !meta.truncatedAtChunk &&
             (!Number.isInteger(meta.highestCommittedIndex) || captureHasGap(meta)) && await checkStoppedBuffer(view, state, meta, await listChunkIndices(captureId, true),
                 [...(remote.received_chunks ?? []), ...(state.uploaded ?? [])]) === null))) return;
@@ -2019,6 +2160,7 @@ async function reconcileServerSessionOnce(owner, auth, view, knownRemote) {
         const url = new URL("/dashboard", auth.serverUrl);
         url.searchParams.set("recording", remote.recording_id);
         const recordingUrl = url.href;
+        const folderFilingDeferred = state.protocol === 2 && Boolean(state.folderId) && remote.folder_id === null;
         const captureId = captureIdOf(state);
         if ((await readLocalMeta(captureId))?.discardRequested || captureDiscards.has(captureId)) return;
         const removed = await safe(removeCapture(captureId).then(() => true));
@@ -2027,12 +2169,15 @@ async function reconcileServerSessionOnce(owner, auth, view, knownRemote) {
             state: STATE.completed,
             uploadNotice: null,
             recordingUrl,
+            folderFilingDeferred,
             partial: Boolean(remote.truncated_at_chunk),
         }, state);
         const completionBody = remote.truncated_at_chunk ? t("partialRecordingSent") : t("recordingSentBody");
         await notify(
             t("recordingSent"),
-            completionBody + (state.agendaUnavailable ? `\n${t("agendaUnavailable")}` : ""),
+            [completionBody, state.agendaUnavailable && t("agendaUnavailable"),
+                folderFilingDeferred && t("folderFilingDeferred", state.folderLabel || t("savedFolder"))]
+                .filter(Boolean).join("\n"),
             { id: `${COMPLETION_PREFIX}${encodeURIComponent(recordingUrl)}` },
         );
         if (view || !displayed) return;
@@ -2340,32 +2485,14 @@ async function linkRecordingAgenda(message, settings, tab, requestedState) {
         if (!agenda.permissions?.edit) throw new Error(t("agendaFailed"));
         agenda = { ...agenda, start: agenda.plannedStart, end: agenda.plannedEnd };
     }
-    const state = await getState();
     if (message.captureId || message.sessionId) {
+        const state = await getState();
         const metadataState = state.stopped && wasQueuedDuringCapture(requestedState, state) &&
             (state.state === STATE.recording || (state.state === STATE.error && state.blocked))
             ? { ...state, state: STATE.recording, stopped: false } : state;
         if (!controlMatchesCapture(state, message) || !canChooseRecordingAgenda(metadataState)) throw new Error(t("agendaFailed"));
         if (message.type === "edit-agenda" && (message.tabId !== state.tabId || !shouldLinkEditedAgenda(metadataState, agenda))) return { agenda };
-        const patch = { agendaId: agenda?.id ?? null, agendaTitle: agenda?.title ?? null, agendaOwn: agenda?.own === true, agendaExplicit: true,
-            folderId: settings.folderId, folderLabel: settings.folderLabel, folderScope: settings.folderScope,
-            ...agendaFolder(agenda) };
-        const captureId = captureIdOf(state);
-        if (!(await updateCapture(captureId, (meta) => {
-            if (meta.completeIntent) throw new Error(t("agendaFailed"));
-            const { agendaTitle: _agendaTitle, ...durable } = patch;
-            return durable;
-        }, async () => sameUploadOwner(await getState(), state))) ||
-            !(await setState(patch, state))) throw new Error(t("agendaFailed"));
-        if (settings.serverDefaults?.sessionAgenda === true && state.sessionId && !state.stopped) {
-            announcement = recordingAgendaAnnouncements.then(async () => {
-                const current = await getState();
-                if (!sameUploadOwner(current, state) || current.stopped || current.agendaId !== patch.agendaId) return;
-                const meta = await readLocalMeta(captureId);
-                await setSessionAgenda(await captureAuth(captureId, meta, settings), state.sessionId, patch.agendaId);
-            });
-            recordingAgendaAnnouncements = announcement.catch(() => {});
-        }
+        ({ announcement } = await writeRecordingAgenda(state, settings, agenda, { requestedState }));
     } else {
         const target = agendaTabTarget(settings, tab?.url);
         await chrome.storage.session.set({ [AGENDA_SELECTION_KEY]: { serverUrl: settings.serverUrl, connectionId: settings.connectionId, target, at: Date.now(), agenda, explicit: true } });
@@ -2377,6 +2504,45 @@ async function linkRecordingAgenda(message, settings, tab, requestedState) {
     return { agenda, announcement };
 }
 
+async function writeRecordingAgenda(state, settings, agenda, { forStop = false, requestedState } = {}) {
+    const patch = {
+        agendaId: agenda?.id ?? null, agendaOwn: agenda?.own === true, agendaExplicit: true,
+        ...(agenda && canOverrideRecordingFolder(state, settings) ? {
+            folderId: settings.folderId, folderLabel: settings.folderLabel, folderScope: settings.folderScope,
+            ...agendaFolder(agenda),
+        } : {}),
+    };
+    const captureId = captureIdOf(state);
+    const matches = forStop ? sameCapture : sameUploadOwner;
+    if (!(await updateCapture(captureId, (meta) => {
+        if (meta.completeIntent) throw new Error(t("agendaFailed"));
+        if (forStop) {
+            if (meta.stoppedAt || meta.stopRequestedAt || meta.agendaId !== state.agendaId) throw new Error(t("agendaFailed"));
+        } else {
+            const stopping = state.stopped || state.captureStopping || meta.stoppedAt || meta.stopRequestedAt;
+            const clearedWhileStopping = stopping && meta.agendaId === null && meta.agendaExplicit &&
+                (requestedState?.agendaId || requestedState?.captureStopping);
+            if (stopRequests.get(captureId)?.withoutAgenda || clearedWhileStopping) throw new Error(t("agendaFailed"));
+        }
+        return patch;
+    }, async () => matches(await getState(), state))) ||
+        !(await setState({
+            ...patch, agendaTitle: agenda?.title ?? null,
+            ...(patch.folderId ? { startFolderNotice: null } : {}),
+        }, state))) throw new Error(t("agendaFailed"));
+    let announcement;
+    if (settings.serverDefaults?.sessionAgenda === true && state.sessionId && !state.stopped) {
+        announcement = recordingAgendaAnnouncements.then(async () => {
+            const current = await getState();
+            if (!sameUploadOwner(current, state) || current.stopped || current.agendaId !== patch.agendaId) return;
+            const meta = await readLocalMeta(captureId);
+            await setSessionAgenda(await captureAuth(captureId, meta, settings), state.sessionId, patch.agendaId);
+        });
+        recordingAgendaAnnouncements = announcement.catch(() => {});
+    }
+    return { announcement };
+}
+
 async function resolvePanelAgenda(message, sender, meeting, opened) {
     if (meeting && !(await validMeetingBannerSender(sender))) throw new Error(t("unrecognizedSender"));
     const settings = await getSettings();
@@ -2386,13 +2552,15 @@ async function resolvePanelAgenda(message, sender, meeting, opened) {
     const tabId = meeting ? panelTabId : message.matchTabId ?? panelTabId;
     const tab = tabId != null ? await chrome.tabs.get(tabId).catch(() => null) : null;
     const binding = await joinedMeeting(tab, settings);
-    const matches = binding?.agendaId || message.agendaId ? [] : tab ? await bannerAgendas(tab, settings, { strict: true }) : (await matchAgendaRoom(undefined, Date.now(), {}, undefined, settings)).data;
+    await agendaRoutesLoaded;
+    const held = message.choose || message.agendaId || binding?.agendaId || (state.tabId === tabId && state.agendaId) ? null : heldAgendaRoute(state, tab);
+    const matches = binding?.agendaId || message.agendaId || held ? [] : tab ? await bannerAgendas(tab, settings, { strict: true }) : (await matchAgendaRoom(undefined, Date.now(), {}, undefined, settings)).data;
     const id = message.choose ? null : message.agendaId || binding?.agendaId || (state.tabId === tabId ? state.agendaId : null) || (matches.length === 1 ? matches[0].id : null);
     const key = await opened;
     const agendaSource = id && binding?.agendaId === id ? "join" : id && state.tabId === tabId && state.agendaId === id ? "recording" : "automatic";
     await withPairingBinding(async () => {
         if (!await currentAgendaMatchSettings(settings)) throw new Error(t("agendaUnsupported"));
-        await chrome.storage.session.set({ [key]: {
+        await chrome.storage.session.set({ [key]: held ?? {
             agendaIds: id ? [id] : matches.map((row) => row.id), choose: !id, tabId,
             agendaSource, roomAutomatic: agendaSource === "automatic",
             ...(agendaSource === "join" ? { roomCode: binding.roomCode } : {}),
@@ -2705,7 +2873,8 @@ async function renderMeetingBanner(tabId, cachedOnly, isCurrent) {
             folderId: state.folderId,
             folderLabel: state.folderLabel,
             folderScope: state.folderScope ?? null,
-            recordingFolderOverride: state.recordingFolderOverride === true && settings.serverDefaults?.recordingFolderOverride === true,
+            startFolderNotice: state.startFolderNotice,
+            recordingFolderOverride: canOverrideRecordingFolder(state, settings),
             error: state.error,
             agendas: supportsAgendas(settings) && settings.agendaBanner
                 ? (state.agendaId ? [{ id: state.agendaId, title: state.agendaTitle }] : agendas) : [],
@@ -2788,18 +2957,18 @@ async function handleMeetingBannerMessage(message, sender) {
     }
     if (message.type === "stop-recording") {
         if (state.tabId !== tabId || !controlMatchesCapture(state, message)) throw new Error(t("unrecognizedSender"));
-        return stopRecording("user", { ...message, tabId, captureId: captureIdOf(state) });
+        return stopFromControl({ ...message, reason: "user" }, { ...message, tabId, captureId: captureIdOf(state) });
     }
     if (message.type === "set-recording-folder") {
         if (state.tabId !== tabId) throw new Error(t("unrecognizedSender"));
         return updateRecordingFolder(message, sender);
     }
     if (message.type === "get-folders") {
+        const settings = await getSettings();
         if (state.tabId !== tabId || state.state !== STATE.recording || state.stopped ||
-            !state.recordingFolderOverride || (await getSettings()).serverDefaults?.recordingFolderOverride !== true) {
+            !canOverrideRecordingFolder(state, settings)) {
             throw new Error(t("folderChangeFailed"));
         }
-        const settings = await getSettings();
         const auth = { serverUrl: settings.serverUrl, connectionId: settings.connectionId, apiKey: await readToken() };
         try {
             const folders = typeof message.id === "string" ? await getRecorderFolder(auth, message.id) :
@@ -3017,6 +3186,7 @@ async function reevaluateAllTabs() {
 }
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+    if (changeInfo.status === "loading") void noteTabLoaded(tabId).catch(() => {});
     if (changeInfo.url || changeInfo.status === "loading") {
         roomRecorderLookup.invalidate(tabId);
         stopPromptIcon(tabId, true);
@@ -3067,6 +3237,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
     await cleared;
     agendaTabs.delete(tabId); openPanels.delete(tabId);
     await chrome.storage.session.remove([agendaPanelKey(tabId), `agenda-match:${tabId}`, `agenda-route:${tabId}`, `agenda-open:${tabId}`]);
+    await forgetCaptureTab(tabId);
     void updateNextMeetingBadge().catch(() => {});
     await sendMeetingBanner(tabId, { view: "hidden" });
     await disarm(tabId);
@@ -3127,7 +3298,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
  * one-time policy acknowledgement; without it the options page opens so the
  * user can confirm once.
  */
-async function startFromInvocation(tab, startPath) {
+async function startFromInvocation(tab, startPath, startedFrom) {
     const state = await getState();
     if ((state.state === STATE.recording || isLiveCapture(state)) && !state.stopped && state.tabId === tab.id) {
         await stopRecording("user", { captureId: captureIdOf(state) });
@@ -3175,6 +3346,7 @@ async function startFromInvocation(tab, startPath) {
             auto: entry?.mode === "auto",
             noticeAcknowledgedAt: autoConsent || new Date().toISOString(),
             startPath: await startPath,
+            startedFrom,
         }, false, tab);
     } catch (error) {
         if (entry?.promptVisible && entry.bannerPrompt) await showMeetingBannerError(tab.id, tab.url, error);
@@ -3184,7 +3356,7 @@ async function startFromInvocation(tab, startPath) {
 
 async function handleToolbarClick(tab, startPath) {
     const entry = (await getArmed())[tab.id];
-    if (entry?.mode === "auto") await startFromInvocation(tab, startPath);
+    if (entry?.mode === "auto") await startFromInvocation(tab, startPath, "toolbar");
     else if (entry?.mode === "prompt" && chrome.action.openPopup) {
         await chrome.action.setPopup({ tabId: tab.id, popup: POPUP_URL });
         await chrome.action.openPopup({ windowId: tab.windowId });
@@ -3192,6 +3364,7 @@ async function handleToolbarClick(tab, startPath) {
 }
 
 chrome.action.onClicked.addListener((tab) => {
+    void noteCaptureInvocation(tab.id, "toolbar").catch(() => {});
     const startPath = getSettings().then(recordingStartPath).catch(() => null);
     if (!agendaRoutesReady) {
         let opened;
@@ -3237,7 +3410,9 @@ chrome.commands.onCommand.addListener(async (command) => {
         return;
     }
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab) await startFromInvocation(tab, startPath);
+    if (!tab) return;
+    await noteCaptureInvocation(tab.id, "shortcut").catch(() => {});
+    await startFromInvocation(tab, startPath, "shortcut");
 });
 
 // ---- Alarms: auto-stop and config refresh --------------------------------
@@ -3617,7 +3792,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse({ ok: false, error: t("unrecognizedSender") });
                 return false;
             }
-            startRecording({ ...message.payload, fromPopup: true, auto: false })
+            (async () => {
+                const startedFrom = isExtensionPage(sender.url, POPUP_URL) ? "popup" : "panel";
+                if (startedFrom === "popup") await noteCaptureInvocation(message.payload?.tabId, "popup").catch(() => {});
+                return startRecording({ ...message.payload, startedFrom, fromPopup: true, auto: false });
+            })()
                 .then((result) => sendResponse({ ok: true, ...result }))
                 .catch((error) =>
                     sendResponse({ ok: false, ...(isConnectionError(error) ? { connection: true } : {}), error: error?.message ?? String(error) }),
@@ -3625,7 +3804,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return true;
 
         case "stop-recording":
-            stopRecording(message.reason ?? "user", message.captureId ? { ...message, tabId: undefined } : null)
+            stopFromControl(message, message.captureId || message.sessionId ? { ...message, tabId: undefined } : null)
                 .then(sendResponse)
                 .catch((error) =>
                     sendResponse({ ok: false, error: error?.message ?? String(error) }),
@@ -3638,6 +3817,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 .catch((error) =>
                     sendResponse({ ok: false, error: error?.message ?? String(error) }),
                 );
+            return true;
+
+        case "retry-completion-folder":
+            if (sender.id !== chrome.runtime.id || ![POPUP_URL, "agenda/agenda.html", "options/options.html",
+                "picker/picker.html"].some(path => isExtensionPage(sender.url, path)) ||
+                typeof message.captureId !== "string" || !/^[\w-]+$/.test(message.captureId)) {
+                sendResponse({ ok: false, error: t("unrecognizedSender") });
+                return false;
+            }
+            retryCompletionFolder(message).then(sendResponse, (error) =>
+                sendResponse({ ok: false, error: error?.message ?? t("folderChangeFailed") }));
             return true;
 
         case "dismiss-pending-capture":
@@ -3857,6 +4047,7 @@ async function handleRecordingStopped(message, owner) {
 async function recordCaptureStopped(message, owner) {
     const state = await getState();
     if (!sameCapture(state, owner) || state.stopped) return;
+    void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     const meta = await markStopped(captureId, {
         stoppedAt: message.stoppedAt,
@@ -3920,6 +4111,7 @@ async function cleanEmptyCapture(state) {
 async function sealMissingHost(owner, reason = "browser-closed", { report = true } = {}) {
     const state = await getState();
     if (!sameCapture(state, owner) || !isLiveCapture(state)) return;
+    void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
     const previous = await readLocalMeta(captureId);
@@ -3997,7 +4189,8 @@ async function savePlayablePrefixOnce(chunkCount, expected) {
     ) {
         throw new Error("No verified playable prefix is available");
     }
-    if ((await readLocalMeta(captureIdOf(state)))?.completeIntent) throw new Error(t("recoveryUnavailable"));
+    const meta = await readLocalMeta(captureIdOf(state));
+    if (meta?.completeIntent || meta?.refusal?.field === "folderId") throw new Error(t("recoveryUnavailable"));
     await updateLocalMeta(captureIdOf(state), { truncatedAtChunk: chunkCount, blocked: false, retryAttempt: 0, nextRetryAt: null });
     await setUploadState(null, { blocked: false, truncatedAtChunk: chunkCount }, state);
 }
@@ -4007,7 +4200,7 @@ async function savePendingPlayablePrefix(captureId) {
         const state = await assertBufferRetryAllowed(captureId);
         const meta = await readLocalMeta(captureId);
         const settings = await getSettings();
-        if (!meta || !capturePairingMatches(meta, settings) || !settings.hasApiKey ||
+        if (!meta || meta.refusal?.field === "folderId" || !capturePairingMatches(meta, settings) || !settings.hasApiKey ||
             !captureHasGap(meta) || meta.verifiedPrefix < 0) throw new Error(t("recoveryUnavailable"));
         const truncatedAtChunk = meta.verifiedPrefix + 1;
         await updateCapture(captureId, { truncatedAtChunk, completeIntent: null, blocked: false, retryAttempt: 0, nextRetryAt: null });
@@ -4032,6 +4225,7 @@ async function retryUploadOnce(captureId) {
     const settings = await getSettings();
     const meta = await readLocalMeta(captureId);
     if (meta?.cleanupPending) throw new Error(t("recoveryUnavailable"));
+    if (meta?.refusal?.field === "folderId") throw new Error(folderRefusalMessage(meta));
     if (meta?.discardRequested && completeMayHaveDispatched(meta)) throw new Error(t("discardUnconfirmed"));
     const auth = await captureAuth(captureId, meta, settings, { forLookup: true });
     if (meta.protocol === 2 && !meta.serverSessionId) {
@@ -4135,6 +4329,7 @@ async function retryBufferOnce(bufferId) {
     await assertBufferRetryAllowed(bufferId);
     const meta = await readLocalMeta(bufferId);
     if (!meta || meta.cleanupPending) throw new Error(t("recoveryUnavailable"));
+    if (meta.refusal?.field === "folderId") throw new Error(folderRefusalMessage(meta));
     if (meta.discardRequested && completeMayHaveDispatched(meta)) throw new Error(t("discardUnconfirmed"));
     const settings = await getSettings();
     if (!settings.dataUseAcknowledgedAt) throw new Error(t("dataUseRequired"));
@@ -4479,13 +4674,14 @@ function recordingFolderState(meta) {
         agendaOwn: meta?.agendaOwn === true,
         agendaExplicit: meta?.agendaExplicit === true,
         agendaUnavailable: meta?.agendaUnavailable === true,
-        folderId: meta?.folderId ?? null,
-        folderLabel: meta?.folderLabel ?? null,
-        folderScope: meta?.folderScope ?? null,
-        startFolderScope: meta?.startFolderScope ?? null,
-        startFolderId: meta?.startFolderId ?? null,
-        startFolderLabel: meta?.startFolderLabel ?? null,
-        recordingFolderOverride: meta?.recordingFolderOverride === true,
+        ...(meta?.protocol !== 2 && meta?.recordingFolderOverride !== true && meta?.startFolderId !== undefined
+            ? startRecordingFolder(meta) : {
+                folderId: meta?.folderId ?? null, folderLabel: meta?.folderLabel ?? null, folderScope: meta?.folderScope ?? null,
+            }),
+        startFolderScope: meta?.startFolderScope,
+        startFolderId: meta?.startFolderId,
+        startFolderLabel: meta?.startFolderLabel,
+        recordingFolderOverride: meta?.protocol === 2 || meta?.recordingFolderOverride === true,
         truncatedAtChunk: meta?.truncatedAtChunk ?? null,
     };
 }
@@ -4619,6 +4815,24 @@ async function reconcileBufferedRecordingsOnce() {
         if (!meta || (meta.discardRequested && completeMayHaveDispatched(meta)) || !capturePairingMatches(meta, settings)) continue;
         const current = await getState();
         const ownsPanel = captureIdOf(current) === id;
+        if (meta.refusal?.field === "folderId") {
+            if (!current.completionFolderRefused || !ownsPanel) {
+                await claimBufferedUpload(current, {
+                    ...(ownsPanel ? current : IDLE_STATE), ...recordingFolderState(meta), ...folderRecoveryState(meta),
+                    captureId: meta.captureId ?? null, bufferId: id, protocol: meta.protocol ?? 1,
+                    sessionId: serverSessionFor(meta, id), startedAt: meta.startedAt, chunkCount: meta.chunkCount,
+                });
+            }
+            continue;
+        }
+        if (ownsPanel && current.completionFolderRefused && !meta.blocked) {
+            await setUploadState(null, {
+                ...recordingFolderState(meta), completionFolderRefused: false,
+                state: STATE.recording, blocked: false, error: null, reconcilePending: true,
+            }, current);
+            reconcileRequested = true;
+            continue;
+        }
         if (meta.captureId && meta.nextRetryAt && Date.parse(meta.nextRetryAt) > Date.now()) {
             await scheduleRetryAt(Date.parse(meta.nextRetryAt));
             continue;
@@ -4641,7 +4855,7 @@ async function reconcileBufferedRecordingsOnce() {
                 const { remote, ...upload } = view;
                 await withCapture(id, async () => {
                     const local = await readLocalMeta(id);
-                    if (!local || local.cleanupPending || local.discardRequested) return;
+                    if (!local || local.cleanupPending || local.discardRequested || local.refusal?.field === "folderId") return;
                     const panel = await getState();
                     const foreground = await claimBufferedUpload(panel, upload);
                     if (remote.status === "completing" && !(await readLocalMeta(id))?.completeIntent) {
@@ -4652,7 +4866,7 @@ async function reconcileBufferedRecordingsOnce() {
             } else {
                 await useUploadSlot(async () => {
                     const local = await readLocalMeta(id);
-                    if (!local || local.cleanupPending || local.discardRequested) return;
+                    if (!local || local.cleanupPending || local.discardRequested || local.refusal?.field === "folderId") return;
                     const panel = await getState();
                     const foreground = await claimBufferedUpload(panel, view);
                     await pumpUploadsOnce(foreground ? null : { state: view });
@@ -4705,7 +4919,8 @@ function hasRecordedChunks(meta) {
 
 async function prepareBufferedUpload(captureId, settings) {
     let meta = await readLocalMeta(captureId);
-    if (!meta || meta.cleanupPending || (meta.discardRequested && completeMayHaveDispatched(meta)) ||
+    if (!meta || meta.cleanupPending || meta.refusal?.field === "folderId" ||
+        (meta.discardRequested && completeMayHaveDispatched(meta)) ||
         !capturePairingMatches(meta, settings)) return null;
     let sessionId = serverSessionFor(meta, captureId);
     try {
@@ -4795,6 +5010,13 @@ chrome.runtime.onInstalled.addListener(() => {
 
 void ensureConnectionAlarm().catch(() => {});
 void resumeCaptureOnWake().then(getState).then(async (state) => {
+    if (state.stopped) {
+        const meta = await readLocalMeta(captureIdOf(state));
+        if (state.completionFolderRefused || meta?.refusal?.field === "folderId") {
+            await reconcileBufferedRecordings();
+            return;
+        }
+    }
     if (state.sessionId && isPollingFinalization(state)) await ensureUploadRetryAlarm();
     else if (state.protocol === 2 && state.stopped && !state.sessionId && !state.blocked) await reconcileBufferedRecordings();
     else if (state.reconcilePending) await resumeUploadWork();

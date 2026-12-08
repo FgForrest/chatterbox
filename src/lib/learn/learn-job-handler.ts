@@ -16,6 +16,11 @@ import type { PipelineJobResult, StepOutcome } from "@/lib/pipeline/outcome";
 import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+    listLearnNameSightings,
+    writeLearnNameMemoryInTx,
+} from "@/db/queries/learn-seen-names";
+import { recentLearnSpeakers } from "@/db/queries/learn-speaker-history";
+import {
     chatterItems,
     knowledgeAliases,
     knowledgeScopeGenerations,
@@ -35,6 +40,7 @@ import {
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { readItemContent } from "@/lib/content/read-item-content";
 import type { ContentParticipant, ContentSegment } from "@/lib/content/types";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptJsonField } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
@@ -55,7 +61,10 @@ import { findPersonByEmail } from "@/lib/knowledge/people";
 import { readableScopes } from "@/lib/knowledge/scope";
 import { learnGuessRowId } from "@/lib/knowledge/speaker-label-rules";
 import { detectLanguage } from "@/lib/knowledge/stemming/detect-language";
-import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
+import {
+    type Vocabulary,
+    vocabularyVisibleTo,
+} from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
 import { learnChatClients } from "@/lib/learn/chat-clients";
 import { queueCorrectionPassInTx } from "@/lib/learn/correction-pass-queue";
@@ -69,11 +78,18 @@ import {
     parseLearnJobPayload,
 } from "@/lib/learn/learn-job";
 import {
+    combineMailParticipantProposals,
     type MailReviewCandidate,
     mailCandidates,
+    mailParticipantDismissal,
     participantProposals,
 } from "@/lib/learn/mail-candidates";
 import { mailLearnParts } from "@/lib/learn/mail-parts";
+import {
+    type NewRecordName,
+    newRecordNameIdentity,
+} from "@/lib/learn/new-record-names";
+import { recordNameKey } from "@/lib/learn/new-refs";
 import type { LearnObject } from "@/lib/learn/output";
 import { chooseLearnPath } from "@/lib/learn/provider";
 import { finishKnownFactsOnly } from "@/lib/learn/review";
@@ -85,10 +101,10 @@ import {
 import { runBridgePass } from "@/lib/learn/run-bridge";
 import {
     type LearnEntityTypeChoice,
-    type LearnRelationChoice,
     runFallbackPass,
 } from "@/lib/learn/run-fallback";
 import { issueLearnRunToken } from "@/lib/learn/run-token";
+import { liveSpeakerCandidateIds } from "@/lib/learn/speaker-candidate-visibility";
 import { speakerPromptContext } from "@/lib/learn/speaker-prompt-context";
 import { findEntities, type LearnToolContext } from "@/lib/learn/tools";
 import {
@@ -96,9 +112,11 @@ import {
     factKey,
     heardAsKey,
     type LearnRunFrame,
+    prepareSpeakerCandidateAttachment,
     type ReviewCandidate,
     validateLearnOutput,
 } from "@/lib/learn/validate";
+import type { NewRecordSighting } from "@/lib/learn/validate-new-records";
 import { maskedContentForModel } from "@/lib/mail/redact";
 import {
     agendaLearnEvent,
@@ -119,6 +137,7 @@ import {
     contentWriterScope,
     sharingOrgUserId,
 } from "@/lib/sharing/writer";
+import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import "@/lib/learn/review-message-catalog";
 
@@ -139,6 +158,21 @@ const TOOL_BUDGET = 480;
  */
 const FENCE_ATTEMPTS = 3;
 
+class LearnFrameStale extends Error {}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function commitLearnFrame<T>(write: (tx: Tx) => Promise<T>) {
+    try {
+        return await retryOnDeadlock(() => db.transaction(write));
+    } catch (error) {
+        if (error instanceof LearnFrameStale) {
+            return { status: "stale" as const, items: 0 };
+        }
+        throw error;
+    }
+}
+
 /** How a review item's fingerprint is stored: a keyed HMAC. */
 export function learnFingerprintHmac(fingerprint: string): string {
     return domainLookupHash(FINGERPRINT_DOMAIN, fingerprint);
@@ -146,6 +180,57 @@ export function learnFingerprintHmac(fingerprint: string): string {
 
 /** Any run: on a recording, or on a mail (no transcript). */
 type AnyRun = typeof learnRuns.$inferSelect;
+
+async function newRecordMemory(
+    run: AnyRun,
+    candidates: readonly NewRecordName[],
+): Promise<LearnRunFrame["newRecordMemory"]> {
+    return {
+        itemId: run.itemId,
+        sightings: await listLearnNameSightings(
+            run.scopeUserId,
+            run.itemId,
+            run.view,
+            candidates,
+        ),
+    };
+}
+
+async function rememberNewRecordsInTx(
+    tx: Tx,
+    run: AnyRun,
+    names: readonly NewRecordName[],
+    witnesses: readonly NewRecordSighting[],
+) {
+    const time = new Date().toISOString();
+    const distinct = new Map(
+        names.map((name) => [newRecordNameIdentity(name), name]),
+    );
+    const current = await writeLearnNameMemoryInTx(
+        tx,
+        run.scopeUserId,
+        run.view,
+        [...distinct.values()].map(({ kind, typeKey, name }) => ({
+            kind,
+            typeKey,
+            name,
+            itemSources: {
+                [run.itemId]: {
+                    [run.view]: { firstSeenAt: time, lastSeenAt: time },
+                },
+            },
+        })),
+        witnesses,
+    );
+    if (!current) throw new LearnFrameStale();
+}
+
+function mailParticipantFingerprint(address: string): string {
+    return JSON.stringify([
+        "participant",
+        domainLookupHash("mail-participant", address),
+    ]);
+}
 
 /** A run on a recording: it read one of its transcripts. */
 type RunRow = AnyRun & { transcriptionId: string };
@@ -370,7 +455,7 @@ function heardFormKey(
         "personId" in target ? target.personId : target.entityId,
         fold(heard),
         fold(wrote),
-        language ?? "",
+        transcriptionLanguageKey(language),
         provider ?? "",
     ]);
 }
@@ -543,9 +628,10 @@ async function knowledgeFrame(run: AnyRun) {
         entities,
         entityTypes: new Set(newThingTypes(vocabulary).map((type) => type.key)),
         relations: new Map(
-            vocabulary.relationTypes
-                .filter((relation) => !relation.adoptedAsKey)
-                .map((relation) => [relation.key, relation]),
+            learnRelationTypes(vocabulary).map((relation) => [
+                relation.key,
+                relation,
+            ]),
         ),
         confirmedHeardAs,
         knownFacts,
@@ -630,6 +716,26 @@ async function frameFor(
             charEnd,
         })),
     };
+}
+
+const LEARN_CORE_RELATIONS = new Set([
+    "has_role",
+    "works_for",
+    "member_of",
+    "works_on",
+    "leads",
+    "contact_for",
+    "reports_to",
+    "means",
+]);
+
+function learnRelationTypes(vocabulary: Vocabulary) {
+    return vocabulary.relationTypes.filter(
+        (relation) =>
+            (relation.layer === "core" &&
+                LEARN_CORE_RELATIONS.has(relation.key)) ||
+            (relation.layer === "org" && !relation.adoptedFromShare),
+    );
 }
 
 /** The types a new thing may take: the scope's, but no adopted private one. */
@@ -841,10 +947,7 @@ async function runLearnJob({
         const vocabulary = await vocabularyVisibleTo(run.scopeUserId, {
             sharedOnly: shared,
         });
-        const relations: LearnRelationChoice[] =
-            vocabulary.relationTypes.filter(
-                (relation) => !relation.adoptedAsKey,
-            );
+        const relations = learnRelationTypes(vocabulary);
         const entityTypes = newThingTypes(vocabulary);
         const frameBefore = await frameFor(run, {
             revision: transcript.revision,
@@ -860,7 +963,10 @@ async function runLearnJob({
         const agenda = await loadRecordingAgenda(
             run.actorUserId ?? run.userId,
             run.itemId,
-            { authoredByUserId: run.userId },
+            {
+                authoredByUserId: run.userId,
+                organizationOnly: run.view === "org",
+            },
         );
         const agendaPlan = agenda
             ? agendaPlanBlock({ ...agenda, tasks: [] })
@@ -888,6 +994,7 @@ async function runLearnJob({
             itemId: run.itemId,
             shared,
             calendarEventId: selectedEventId,
+            includeLikelyPeople: true,
         });
         await db
             .update(learnRuns)
@@ -941,11 +1048,13 @@ async function runLearnJob({
                 personIds,
             );
         const { knownPeople, answeredSpeakers, knownFacts } = promptContext();
+        const inferredLanguage =
+            contentLanguage ??
+            detectLanguage(turns.map((turn) => turn.text).join("\n"));
         const reviewLocale = await resolveLearnReviewLocale(
             db,
             run,
-            contentLanguage ??
-                detectLanguage(turns.map((turn) => turn.text).join("\n")),
+            inferredLanguage,
         );
         reportProgress({ phase: "reading" });
         const pass =
@@ -993,6 +1102,18 @@ async function runLearnJob({
                       signal,
                   });
         reportProgress({ phase: "checking" });
+        const organization = run.view === "org";
+        const speakerScopes = readableScopes(
+            {
+                kind: "recording",
+                ownerUserId: run.userId,
+                shared: organization,
+            },
+            orgUserId,
+        );
+        const recentSpeakers = organization
+            ? undefined
+            : await recentLearnSpeakers(run.userId, run.itemId, run.createdAt);
 
         // Validated against the knowledge as it is now; written under the
         // recording and transcript locks, with the revision, the writer
@@ -1018,10 +1139,24 @@ async function runLearnJob({
                 language: contentLanguage,
                 provider: transcript.provider,
             });
-            const validated = validateLearnOutput(pass.output, {
+            const validationFrame = {
                 ...frame,
+                newRecordMemory: await newRecordMemory(
+                    run,
+                    pass.output.newRecords,
+                ),
                 speakerCandidates,
-            });
+                likelyRosterIds: roster?.likelyPersonIds,
+                reviewLocale,
+                inferredLanguage,
+            };
+            const validated = validateLearnOutput(
+                pass.output,
+                validationFrame,
+                {
+                    rankSpeakers: false,
+                },
+            );
             for (const [reason, count] of Object.entries(
                 roster?.dropped ?? {},
             )) {
@@ -1035,27 +1170,33 @@ async function runLearnJob({
                 transcript.detectedLanguage,
                 confirmedLanguage,
             );
-            if (
+            const showLanguage =
                 languageItem &&
                 !frame.dismissed.has(
                     learnFingerprintHmac(languageItem.fingerprint),
-                )
-            )
-                validated.items.unshift(languageItem);
-            const items: ReviewCandidate[] = lastAttempt
+                );
+            const defaults: ReviewCandidate[] = lastAttempt
                 ? validated.items.map((item) =>
-                      item.kind === "language"
+                      item.kind === "language" || item.kind === "speaker"
                           ? item
                           : { ...item, preTicked: false },
                   )
                 : validated.items;
+            const preparedItems = showLanguage
+                ? [languageItem, ...defaults]
+                : defaults;
             // Decided before the transaction: it may ask the identity
             // provider, which no transaction waits on.
             const curatesNow =
                 run.view === "org" && run.actorUserId
                     ? await userCuratesOrganizationNow(run.actorUserId)
                     : false;
-            const outcome = await db.transaction(async (tx) => {
+            const attachCandidates =
+                preparedItems.some(needsLearnReview) &&
+                preparedItems.some((item) => item.kind === "speaker")
+                    ? prepareSpeakerCandidateAttachment(validationFrame)
+                    : undefined;
+            const outcome = await commitLearnFrame(async (tx) => {
                 await lockOrgPeopleShared(tx);
                 const [currentRecording] = await tx
                     .select({
@@ -1088,33 +1229,23 @@ async function runLearnJob({
                 if (!current || still?.status !== "running") {
                     return { status: "cancelled" as const, items: 0 };
                 }
-                if (currentRecording?.confirmedLanguage) {
-                    const index = items.findIndex(
-                        (item) => item.kind === "language",
-                    );
-                    if (index >= 0) items.splice(index, 1);
-                }
-                // Coverage rows exist only when a person will review other findings.
-                if (!items.some(needsLearnReview)) {
-                    for (let index = items.length - 1; index >= 0; index--)
-                        if (isUnmentionedSpeaker(items[index]))
-                            items.splice(index, 1);
-                }
-                const stats = counts(items, {
-                    ...baseStats,
-                    ...(fenceAttempt > 1
-                        ? { fence_retries: fenceAttempt - 1 }
-                        : {}),
-                    ...Object.fromEntries(
-                        Object.entries(validated.dropped).map(([reason, n]) => [
-                            `dropped_${reason}`,
-                            n ?? 0,
-                        ]),
-                    ),
-                });
+                let items = currentRecording?.confirmedLanguage
+                    ? defaults
+                    : preparedItems;
                 const finish = async (
                     status: "ready" | "finished" | "superseded" | "cancelled",
                 ) => {
+                    const stats = counts(items, {
+                        ...baseStats,
+                        ...(fenceAttempt > 1
+                            ? { fence_retries: fenceAttempt - 1 }
+                            : {}),
+                        ...Object.fromEntries(
+                            Object.entries(validated.dropped).map(
+                                ([reason, n]) => [`dropped_${reason}`, n ?? 0],
+                            ),
+                        ),
+                    });
                     await tx
                         .update(learnRuns)
                         .set({
@@ -1135,6 +1266,7 @@ async function runLearnJob({
                         view: run.view,
                         reason: "learn-settled",
                     });
+                    return stats;
                 };
                 if (
                     validated.superseded ||
@@ -1147,12 +1279,48 @@ async function runLearnJob({
                     await finish("cancelled");
                     return { status: "cancelled" as const, items: 0 };
                 }
+                await rememberNewRecordsInTx(
+                    tx,
+                    run,
+                    validated.seenNewRecords,
+                    validated.recurrenceSightings,
+                );
                 if (
                     !lastAttempt &&
                     (await fenceOf(tx, run, orgUserId, { lock: true })) !==
                         fence
                 ) {
-                    return { status: "stale" as const, items: 0 };
+                    throw new LearnFrameStale();
+                }
+                if (!items.some(needsLearnReview)) {
+                    items = items.filter((item) => !isUnmentionedSpeaker(item));
+                } else if (attachCandidates) {
+                    const livePeople = await liveSpeakerCandidateIds(
+                        frame.people.keys(),
+                        speakerScopes,
+                        tx,
+                    );
+                    items = items.map((item) =>
+                        item.kind === "speaker" &&
+                        item.preTicked &&
+                        item.payload.personId !== null &&
+                        !livePeople.has(item.payload.personId)
+                            ? { ...item, preTicked: false }
+                            : item,
+                    );
+                    attachCandidates(
+                        items,
+                        organization
+                            ? await recentLearnSpeakers(
+                                  run.userId,
+                                  run.itemId,
+                                  run.createdAt,
+                                  run.scopeUserId,
+                                  tx,
+                              )
+                            : recentSpeakers,
+                        livePeople,
+                    );
                 }
                 await tx
                     .delete(transcriptSpeakers)
@@ -1228,7 +1396,7 @@ async function runLearnJob({
                     items.length > 0
                         ? ("ready" as const)
                         : ("finished" as const);
-                await finish(status);
+                const stats = await finish(status);
                 // Nothing to review: the transcript is read again now.
                 const correcting =
                     status === "finished" &&
@@ -1424,10 +1592,7 @@ async function runMailLearnJob(
         const vocabulary = await vocabularyVisibleTo(run.scopeUserId, {
             sharedOnly: shared,
         });
-        const relations: LearnRelationChoice[] =
-            vocabulary.relationTypes.filter(
-                (relation) => !relation.adoptedAsKey,
-            );
+        const relations = learnRelationTypes(vocabulary);
         const entityTypes = newThingTypes(vocabulary);
         const { chat, provider, model, payerUserId } = await chatFor(
             run,
@@ -1513,9 +1678,42 @@ async function runMailLearnJob(
                 recorderPersonId: null,
                 corrected: [],
             };
+            const participantDismissed = mailParticipantDismissal(
+                content.participants,
+                mailParticipantFingerprint,
+                (fingerprint) =>
+                    frame.dismissed.has(learnFingerprintHmac(fingerprint)),
+            );
+            const bodyRecords = pass?.output.newRecords ?? [];
+            const dismissedRefs = new Set(
+                bodyRecords.flatMap(({ ref, kind, name, speakerLabel }) =>
+                    kind === "person" &&
+                    participantDismissed(name, speakerLabel)
+                        ? [ref]
+                        : [],
+                ),
+            );
+            const proposedRecords = bodyRecords.filter(
+                ({ ref }) => !dismissedRefs.has(ref),
+            );
             const validated = pass
-                ? validateLearnOutput(pass.output, frame)
-                : { superseded: false, items: [], dropped: {} };
+                ? validateLearnOutput(
+                      { ...pass.output, newRecords: proposedRecords },
+                      {
+                          ...frame,
+                          newRecordMemory: await newRecordMemory(
+                              run,
+                              proposedRecords,
+                          ),
+                      },
+                  )
+                : {
+                      superseded: false,
+                      items: [],
+                      dropped: {},
+                      seenNewRecords: [],
+                      recurrenceSightings: [],
+                  };
             const fromRun = mailCandidates(
                 validated.items,
                 parts,
@@ -1525,39 +1723,40 @@ async function runMailLearnJob(
             const knownByName = new Map<string, string>();
             const ambiguous = new Set<string>();
             for (const [personId, person] of frame.people) {
-                const key = person.name.trim().toLowerCase();
-                if (knownByName.has(key)) ambiguous.add(key);
-                knownByName.set(key, personId);
+                for (const name of [person.name, ...(person.aliases ?? [])]) {
+                    const key = recordNameKey(name);
+                    const existing = knownByName.get(key);
+                    if (existing && existing !== personId) ambiguous.add(key);
+                    knownByName.set(key, personId);
+                }
             }
             for (const key of ambiguous) knownByName.delete(key);
-            const candidates = [
-                ...fromRun,
-                ...participantProposals(
-                    content.participants,
+            const headers = participantProposals(
+                content.participants,
+                knownByName,
+                mailParticipantFingerprint,
+                {
+                    knownPerson: translatedSourceMessage(
+                        reviewLocale,
+                        "Another address of a known person",
+                    ),
+                    newPerson: translatedSourceMessage(
+                        reviewLocale,
+                        "A participant of the mail",
+                    ),
+                },
+            ).filter(
+                ({ payload }) =>
+                    !participantDismissed(payload.name, payload.speakerLabel),
+            );
+            const { body, headers: fromHeaders } =
+                combineMailParticipantProposals(
                     fromRun,
-                    knownByName,
-                    (address) =>
-                        JSON.stringify([
-                            "participant",
-                            domainLookupHash("mail-participant", address),
-                        ]),
-                    {
-                        knownPerson: translatedSourceMessage(
-                            reviewLocale,
-                            "Another address of a known person",
-                        ),
-                        newPerson: translatedSourceMessage(
-                            reviewLocale,
-                            "A participant of the mail",
-                        ),
-                    },
-                ).filter(
-                    (proposal) =>
-                        !frame.dismissed.has(
-                            learnFingerprintHmac(proposal.fingerprint),
-                        ),
-                ),
-            ].map((item) =>
+                    headers,
+                    proposedRecords,
+                    content.participants,
+                );
+            const candidates = [...body, ...fromHeaders].map((item) =>
                 lastAttempt
                     ? ({ ...item, preTicked: false } as MailReviewCandidate)
                     : item,
@@ -1574,6 +1773,13 @@ async function runMailLearnJob(
                         n ?? 0,
                     ]),
                 ),
+                ...(dismissedRefs.size
+                    ? {
+                          dropped_dismissed:
+                              (validated.dropped.dismissed ?? 0) +
+                              dismissedRefs.size,
+                      }
+                    : {}),
             });
             // Decided before the transaction: it may ask the identity
             // provider, which no transaction waits on.
@@ -1581,7 +1787,7 @@ async function runMailLearnJob(
                 run.view === "org" && run.actorUserId
                     ? await userCuratesOrganizationNow(run.actorUserId)
                     : false;
-            const outcome = await db.transaction(async (tx) => {
+            const outcome = await commitLearnFrame(async (tx) => {
                 await tx
                     .select({ id: chatterItems.id })
                     .from(chatterItems)
@@ -1638,12 +1844,23 @@ async function runMailLearnJob(
                     await finish("cancelled");
                     return { status: "cancelled" as const, items: 0 };
                 }
+                await rememberNewRecordsInTx(
+                    tx,
+                    run,
+                    [
+                        ...validated.seenNewRecords,
+                        ...fromHeaders.flatMap(({ payload }) =>
+                            !payload.maybe ? [payload] : [],
+                        ),
+                    ],
+                    validated.recurrenceSightings,
+                );
                 if (
                     !lastAttempt &&
                     (await fenceOf(tx, run, orgUserId, { lock: true })) !==
                         fence
                 ) {
-                    return { status: "stale" as const, items: 0 };
+                    throw new LearnFrameStale();
                 }
                 if (candidates.length > 0) {
                     await tx.insert(learnReviewItems).values(

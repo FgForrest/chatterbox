@@ -1,7 +1,7 @@
 "use client";
 
-import { Download } from "lucide-react";
-import { useExtracted } from "next-intl";
+import { Download, Users } from "lucide-react";
+import { useExtracted, useFormatter } from "next-intl";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { useSettings } from "@/hooks/use-settings";
 import { EXPORT_FORMATS, type ExportFormat } from "@/lib/export/formats";
+import type { SerializedExportJob } from "@/lib/export/serialize-job";
 
 // Keyed by `ExportFormat`, so a format added to `EXPORT_FORMATS` without a
 // label here is a compile error rather than a blank row in the picker.
@@ -28,21 +29,6 @@ const exportFormatLabels: Record<
     srt: { label: "SRT", description: "Subtitle format" },
     vtt: { label: "VTT", description: "WebVTT subtitle format" },
 };
-
-interface ExportJobStatus {
-    id: string;
-    // "expired" is a client-facing derived status: the server reports it
-    // instead of "completed" once `expiresAt` has passed, even if the
-    // row hasn't been swept from the DB yet (the cleanup worker keeps it
-    // until the storage delete actually succeeds).
-    status: "pending" | "processing" | "completed" | "failed" | "expired";
-    createdAt: string;
-    completedAt: string | null;
-    expiresAt: string | null;
-    recordingCount: number | null;
-    fileSize: number | null;
-    errorMessage: string | null;
-}
 
 const ACTIVE_STATUSES = new Set(["pending", "processing"]);
 const POLL_INTERVAL_MS = 4000;
@@ -59,8 +45,13 @@ function formatBytes(bytes: number): string {
     return `${value.toFixed(1)} ${units[unitIndex]}`;
 }
 
-export function ExportSection() {
+export function ExportSection({
+    organizationBackupView = false,
+}: {
+    organizationBackupView?: boolean;
+}) {
     const i18n = useExtracted();
+    const format = useFormatter();
     const exportFormatOptions = EXPORT_FORMATS.map((value) => ({
         value,
         label: exportFormatLabels[value].label,
@@ -85,12 +76,28 @@ export function ExportSection() {
     const [backupFrequency, setBackupFrequency] = useState<string | null>(null);
     const [isExporting, setIsExporting] = useState(false);
     const [isStartingBackup, setIsStartingBackup] = useState(false);
-    const [backupJob, setBackupJob] = useState<ExportJobStatus | null>(null);
+    const [backupJobs, setBackupJobs] = useState<SerializedExportJob[]>([]);
+    const [linkedJob, setLinkedJob] = useState<SerializedExportJob | null>(
+        null,
+    );
+    const [isLoadingBackups, setIsLoadingBackups] = useState(true);
+    const [historyFailed, setHistoryFailed] = useState(false);
+    const [historyAttempt, setHistoryAttempt] = useState(0);
     const [backupScope, setBackupScope] = useState<"personal" | "organization">(
-        "personal",
+        organizationBackupView ? "organization" : "personal",
+    );
+    const backupEndpoint = organizationBackupView
+        ? "/api/backup?view=org"
+        : "/api/backup";
+    const displayedJobs = linkedJob
+        ? [linkedJob, ...backupJobs.filter((job) => job.id !== linkedJob.id)]
+        : backupJobs;
+    const activeJob = displayedJobs.find((job) =>
+        ACTIVE_STATUSES.has(job.status),
     );
 
     useEffect(() => {
+        if (organizationBackupView) return;
         const fetchSettings = async () => {
             try {
                 const response = await fetch("/api/settings/user");
@@ -106,27 +113,62 @@ export function ExportSection() {
             }
         };
         fetchSettings();
-    }, [setIsLoadingSettings]);
+    }, [organizationBackupView, setIsLoadingSettings]);
 
-    // Pick up the most recent job on load -- covers reopening Settings
-    // after starting a backup elsewhere, or arriving from the
-    // "export ready" email.
     useEffect(() => {
+        const controller = new AbortController();
         const fetchJobs = async () => {
+            setIsLoadingBackups(true);
+            setHistoryFailed(false);
             try {
-                const response = await fetch("/api/backup");
-                if (!response.ok) return;
-                const data = await response.json();
-                if (data.jobs?.[0]) setBackupJob(data.jobs[0]);
-                if (data.scope === "organization") {
-                    setBackupScope("organization");
-                }
+                const response = await fetch(backupEndpoint, {
+                    signal: controller.signal,
+                    cache: historyAttempt > 0 ? "reload" : undefined,
+                });
+                if (!response.ok)
+                    throw new Error("Backup history request failed");
+                const data = (await response.json()) as {
+                    jobs: SerializedExportJob[];
+                    scope: "personal" | "organization";
+                };
+                if (controller.signal.aborted) return;
+                setBackupJobs(
+                    organizationBackupView ? data.jobs : data.jobs.slice(0, 1),
+                );
+                setBackupScope(data.scope);
             } catch {
-                // Non-fatal -- the user can still start a fresh backup.
+                if (!controller.signal.aborted) setHistoryFailed(true);
+            } finally {
+                if (!controller.signal.aborted) setIsLoadingBackups(false);
             }
         };
-        fetchJobs();
-    }, []);
+        void fetchJobs();
+        return () => controller.abort();
+    }, [backupEndpoint, organizationBackupView, historyAttempt]);
+
+    useEffect(() => {
+        if (!organizationBackupView || window.location.pathname !== "/settings")
+            return;
+        const linkedJobId = new URLSearchParams(window.location.search).get(
+            "export",
+        );
+        if (!linkedJobId) return;
+
+        const controller = new AbortController();
+        void fetch(`/api/backup/${encodeURIComponent(linkedJobId)}`, {
+            signal: controller.signal,
+        })
+            .then(async (response) => {
+                if (!response.ok) return;
+                const { job } = (await response.json()) as {
+                    job: SerializedExportJob;
+                };
+                if (!controller.signal.aborted && job.publishedOnly)
+                    setLinkedJob(job);
+            })
+            .catch(() => {});
+        return () => controller.abort();
+    }, [organizationBackupView]);
 
     // Poll while a job is active. Stops itself once the job leaves
     // pending/processing, so there's no polling overhead once idle.
@@ -135,17 +177,35 @@ export function ExportSection() {
     // can't cause overlapping in-flight requests and duplicate
     // terminal-state handling (extra toasts).
     useEffect(() => {
-        if (!backupJob || !ACTIVE_STATUSES.has(backupJob.status)) return;
+        if (!activeJob) return;
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout>;
 
         const poll = async () => {
             try {
-                const response = await fetch(`/api/backup/${backupJob.id}`);
+                const response = await fetch(`/api/backup/${activeJob.id}`);
+                if (!cancelled && [401, 403, 404].includes(response.status)) {
+                    setBackupJobs((jobs) =>
+                        jobs.filter((job) => job.id !== activeJob.id),
+                    );
+                    setLinkedJob((job) =>
+                        job?.id === activeJob.id ? null : job,
+                    );
+                    return;
+                }
                 if (!cancelled && response.ok) {
-                    const data = await response.json();
+                    const data = (await response.json()) as {
+                        job: SerializedExportJob;
+                    };
                     if (!cancelled) {
-                        setBackupJob(data.job);
+                        setBackupJobs((jobs) =>
+                            jobs.map((job) =>
+                                job.id === data.job.id ? data.job : job,
+                            ),
+                        );
+                        setLinkedJob((job) =>
+                            job?.id === data.job.id ? data.job : job,
+                        );
                         if (data.job.status === "completed") {
                             toast.success(i18n("Backup ready to download"));
                         } else if (data.job.status === "failed") {
@@ -166,7 +226,7 @@ export function ExportSection() {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [backupJob, i18n]);
+    }, [activeJob, i18n]);
 
     const handleExportBackupSettingChange = async (updates: {
         defaultExportFormat?: string;
@@ -239,10 +299,32 @@ export function ExportSection() {
     const handleStartBackup = async () => {
         setIsStartingBackup(true);
         try {
-            const response = await fetch("/api/backup", { method: "POST" });
+            const response = await fetch(backupEndpoint, { method: "POST" });
+            if (response.status === 409) {
+                const body = (await response.json()) as {
+                    details?: { backupScopeConflict?: boolean };
+                };
+                if (body.details?.backupScopeConflict) {
+                    toast.error(
+                        i18n(
+                            "An Organization backup is already in progress or was created recently.",
+                        ),
+                    );
+                    return;
+                }
+            }
             if (!response.ok) throw new Error("Backup request failed");
-            const data = await response.json();
-            setBackupJob(data.job);
+            const data = (await response.json()) as {
+                job: SerializedExportJob;
+            };
+            setBackupJobs((jobs) =>
+                organizationBackupView
+                    ? [
+                          data.job,
+                          ...jobs.filter((job) => job.id !== data.job.id),
+                      ].slice(0, 10)
+                    : [data.job],
+            );
             toast.success(
                 ACTIVE_STATUSES.has(data.job.status)
                     ? i18n(
@@ -257,7 +339,7 @@ export function ExportSection() {
         }
     };
 
-    if (isLoadingSettings) {
+    if (!organizationBackupView && isLoadingSettings) {
         return (
             <div className="flex items-center justify-center py-8">
                 <div className="animate-spin size-6 border-2 border-primary border-t-transparent rounded-full" />
@@ -268,146 +350,178 @@ export function ExportSection() {
     return (
         <div className="space-y-6">
             <SettingsSectionHeader
-                title={i18n("Export & Backup")}
-                description={i18n(
-                    "Take your data with you: recordings, transcripts, and summaries.",
-                )}
-                icon={Download}
+                title={
+                    organizationBackupView ? (
+                        <span className="flex items-center gap-2">
+                            <Users
+                                className="size-4 text-organization"
+                                aria-hidden="true"
+                            />
+                            {i18n("Organization backups")}
+                        </span>
+                    ) : (
+                        i18n("Export & Backup")
+                    )
+                }
+                description={
+                    !organizationBackupView
+                        ? i18n(
+                              "Take your data with you: recordings, transcripts, and summaries.",
+                          )
+                        : undefined
+                }
+                icon={organizationBackupView ? null : Download}
             />
             <p className="text-sm text-muted-foreground">
-                {backupScope === "organization"
+                {organizationBackupView
                     ? i18n(
-                          "Exports and backups of this account hold the Organization: every shared recording with its owner, and the Organization's people and knowledge. Nobody's private recordings are included, and only this account can download them.",
+                          "This archive includes content published in open Organization folders and the Organization Almanac. Restricted folders, unpublished items, and raw mail are omitted. Current curators can download these backups for 7 days.",
                       )
-                    : i18n(
-                          "Exports and backups hold your own content only: your recordings, shared ones included, without what colleagues added to them. Only you can download them.",
-                      )}
+                    : backupScope === "organization"
+                      ? i18n(
+                            "This account's backups include its own content, published member items with their owners, and the Organization Almanac. Only this account can download its full backups.",
+                        )
+                      : i18n(
+                            "Exports and backups hold your own content only: your recordings, shared ones included, without what colleagues added to them. Only you can download them.",
+                        )}
             </p>
-            <div className="space-y-4">
-                <div className="space-y-2">
-                    <Label htmlFor="export-format">
-                        {i18n("Default export format")}
-                    </Label>
-                    <Select
-                        value={defaultExportFormat}
-                        onValueChange={(value) => {
-                            setDefaultExportFormat(value);
-                            handleExportBackupSettingChange({
-                                defaultExportFormat: value,
-                            });
-                        }}
-                        disabled={isSavingSettings}
-                    >
-                        <SelectTrigger id="export-format" className="w-full">
-                            <SelectValue>
-                                {exportFormatOptions.find(
-                                    (opt) => opt.value === defaultExportFormat,
-                                )?.label || i18n("JSON")}
-                            </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                            {exportFormatOptions.map((option) => (
-                                <SelectItem
-                                    key={option.value}
-                                    value={option.value}
-                                >
-                                    <div>
-                                        <div>{option.label}</div>
-                                        <div className="text-xs text-muted-foreground">
-                                            {option.description}
+            {!organizationBackupView && (
+                <div className="space-y-4">
+                    <div className="space-y-2">
+                        <Label htmlFor="export-format">
+                            {i18n("Default export format")}
+                        </Label>
+                        <Select
+                            value={defaultExportFormat}
+                            onValueChange={(value) => {
+                                setDefaultExportFormat(value);
+                                handleExportBackupSettingChange({
+                                    defaultExportFormat: value,
+                                });
+                            }}
+                            disabled={isSavingSettings}
+                        >
+                            <SelectTrigger
+                                id="export-format"
+                                className="w-full"
+                            >
+                                <SelectValue>
+                                    {exportFormatOptions.find(
+                                        (opt) =>
+                                            opt.value === defaultExportFormat,
+                                    )?.label || i18n("JSON")}
+                                </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                                {exportFormatOptions.map((option) => (
+                                    <SelectItem
+                                        key={option.value}
+                                        value={option.value}
+                                    >
+                                        <div>
+                                            <div>{option.label}</div>
+                                            <div className="text-xs text-muted-foreground">
+                                                {option.description}
+                                            </div>
                                         </div>
-                                    </div>
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
 
-                <div className="space-y-2">
-                    <Label htmlFor="backup-frequency">
-                        {i18n("Backup frequency")}
-                    </Label>
-                    <p className="text-sm text-muted-foreground">
-                        {i18n(
-                            "Build a full archive — audio, transcripts and summaries — on a schedule, without having to remember. Each one stays downloadable for 7 days and is then deleted.",
-                        )}
-                    </p>
-                    <Select
-                        value={backupFrequency || "never"}
-                        onValueChange={(value) => {
-                            const frequency = value === "never" ? null : value;
-                            setBackupFrequency(frequency);
-                            handleExportBackupSettingChange({
-                                backupFrequency: frequency,
-                            });
-                        }}
-                        disabled={isLoadingSettings || isSavingSettings}
-                    >
-                        <SelectTrigger id="backup-frequency" className="w-full">
-                            <SelectValue>
-                                {backupFrequencyOptions.find(
-                                    (opt) =>
-                                        opt.value ===
-                                        (backupFrequency || "never"),
-                                )?.label || i18n("Never")}
-                            </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                            {backupFrequencyOptions.map((option) => (
-                                <SelectItem
-                                    key={option.value}
-                                    value={option.value}
-                                >
-                                    {option.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">
-                        {i18n(
-                            "Archives are written wherever the instance's BACKUP_STORAGE_PATH points; without it they land beside your recordings, on the same disk.",
-                        )}
-                    </p>
+                    <div className="space-y-2">
+                        <Label htmlFor="backup-frequency">
+                            {i18n("Backup frequency")}
+                        </Label>
+                        <p className="text-sm text-muted-foreground">
+                            {i18n(
+                                "Build a full archive — audio, transcripts and summaries — on a schedule, without having to remember. Each one stays downloadable for 7 days and is then deleted.",
+                            )}
+                        </p>
+                        <Select
+                            value={backupFrequency || "never"}
+                            onValueChange={(value) => {
+                                const frequency =
+                                    value === "never" ? null : value;
+                                setBackupFrequency(frequency);
+                                handleExportBackupSettingChange({
+                                    backupFrequency: frequency,
+                                });
+                            }}
+                            disabled={isLoadingSettings || isSavingSettings}
+                        >
+                            <SelectTrigger
+                                id="backup-frequency"
+                                className="w-full"
+                            >
+                                <SelectValue>
+                                    {backupFrequencyOptions.find(
+                                        (opt) =>
+                                            opt.value ===
+                                            (backupFrequency || "never"),
+                                    )?.label || i18n("Never")}
+                                </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                                {backupFrequencyOptions.map((option) => (
+                                    <SelectItem
+                                        key={option.value}
+                                        value={option.value}
+                                    >
+                                        {option.label}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">
+                            {i18n(
+                                "Archives are written wherever the instance's BACKUP_STORAGE_PATH points; without it they land beside your recordings, on the same disk.",
+                            )}
+                        </p>
+                    </div>
                 </div>
-            </div>
+            )}
 
             <div className="pt-4 border-t space-y-3">
                 <div className="space-y-2">
-                    <Label className="text-base">
-                        {i18n("Manual Actions")}
-                    </Label>
+                    {!organizationBackupView && (
+                        <Label className="text-base">
+                            {i18n("Manual Actions")}
+                        </Label>
+                    )}
                     <div className="flex gap-2 pt-2">
-                        <Button
-                            onClick={handleExport}
-                            disabled={isExporting}
-                            variant="outline"
-                            className="flex-1"
-                        >
-                            {isExporting ? (
-                                <>
-                                    <div className="animate-spin size-4 mr-2 border-2 border-primary border-t-transparent rounded-full" />{" "}
-                                    {i18n("Exporting…")}
-                                </>
-                            ) : (
-                                <>
-                                    <Download className="size-4 mr-2" />{" "}
-                                    {i18n("Export text")}
-                                </>
-                            )}
-                        </Button>
+                        {!organizationBackupView && (
+                            <Button
+                                onClick={handleExport}
+                                disabled={isExporting}
+                                variant="outline"
+                                className="flex-1"
+                            >
+                                {isExporting ? (
+                                    <>
+                                        <div className="animate-spin size-4 mr-2 border-2 border-primary border-t-transparent rounded-full" />{" "}
+                                        {i18n("Exporting…")}
+                                    </>
+                                ) : (
+                                    <>
+                                        <Download className="size-4 mr-2" />{" "}
+                                        {i18n("Export text")}
+                                    </>
+                                )}
+                            </Button>
+                        )}
                         <Button
                             onClick={handleStartBackup}
                             disabled={
                                 isStartingBackup ||
-                                (backupJob !== null &&
-                                    ACTIVE_STATUSES.has(backupJob.status))
+                                isLoadingBackups ||
+                                Boolean(activeJob)
                             }
                             variant="outline"
                             className="flex-1"
                         >
-                            {isStartingBackup ||
-                            (backupJob !== null &&
-                                ACTIVE_STATUSES.has(backupJob.status)) ? (
+                            {isStartingBackup || activeJob ? (
                                 <>
                                     <div className="animate-spin size-4 mr-2 border-2 border-primary border-t-transparent rounded-full" />{" "}
                                     {i18n("Building archive…")}
@@ -415,18 +529,61 @@ export function ExportSection() {
                             ) : (
                                 <>
                                     <Download className="size-4 mr-2" />{" "}
-                                    {i18n("Create full backup")}
+                                    {organizationBackupView
+                                        ? i18n("Create Organization backup")
+                                        : i18n("Create full backup")}
                                 </>
                             )}
                         </Button>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                        {i18n(
-                            '"Export text" downloads transcripts + summaries instantly. "Create full backup" also bundles the original audio into a zip archive; large libraries take a few minutes to build in the background, and you\'ll get an email when it\'s ready.',
-                        )}
-                    </p>
-                    {backupJob && (
-                        <div className="rounded-md border p-3 text-sm space-y-1">
+                    {!organizationBackupView && (
+                        <p className="text-xs text-muted-foreground">
+                            {i18n(
+                                '"Export text" downloads transcripts + summaries instantly. "Create full backup" also bundles the original audio into a zip archive; large libraries take a few minutes to build in the background, and you\'ll get an email when it\'s ready.',
+                            )}
+                        </p>
+                    )}
+                    {organizationBackupView && historyFailed && (
+                        <div className="flex items-center justify-between gap-2 text-sm">
+                            <output>
+                                {i18n("Could not load recent backups.")}
+                            </output>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                    setHistoryAttempt((attempt) => attempt + 1)
+                                }
+                            >
+                                {i18n("Retry")}
+                            </Button>
+                        </div>
+                    )}
+                    {displayedJobs.map((backupJob) => (
+                        <div
+                            key={backupJob.id}
+                            className="rounded-md border p-3 text-sm space-y-1"
+                        >
+                            {organizationBackupView && (
+                                <time
+                                    className="text-xs text-muted-foreground"
+                                    dateTime={backupJob.createdAt}
+                                >
+                                    {format.dateTime(
+                                        new Date(backupJob.createdAt),
+                                        {
+                                            dateStyle: "medium",
+                                            timeStyle: "short",
+                                        },
+                                    )}
+                                </time>
+                            )}
+                            {!organizationBackupView &&
+                                backupJob.publishedOnly && (
+                                    <p className="text-xs text-muted-foreground">
+                                        {i18n("Published Organization content")}
+                                    </p>
+                                )}
                             {backupJob.status === "completed" && (
                                 <div className="flex items-center justify-between gap-2">
                                     <span>
@@ -476,7 +633,7 @@ export function ExportSection() {
                                 </span>
                             )}
                         </div>
-                    )}
+                    ))}
                 </div>
             </div>
         </div>

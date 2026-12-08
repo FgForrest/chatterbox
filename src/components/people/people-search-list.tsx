@@ -56,7 +56,7 @@ export interface PeopleSearchListProps<T extends PeopleListPerson> {
         | { ids: readonly string[]; onToggle: (person: T) => void };
     pinnedIds?: readonly string[];
     excludedIds?: readonly string[];
-    context?: { ids: readonly string[]; heading: string };
+    context?: { ids: readonly string[]; heading: string; first?: boolean };
     peopleHeading?: string;
     leadingEntries?: readonly PeopleListEntry[];
     trailingEntries?: readonly PeopleListEntry[];
@@ -64,6 +64,7 @@ export interface PeopleSearchListProps<T extends PeopleListPerson> {
     create?: {
         label: (name: string) => string;
         onSelect: (name: string) => void;
+        hidden?: boolean;
     };
     personDetail?: (person: T) => ReactNode;
     personDisabled?: (person: T) => boolean;
@@ -187,14 +188,16 @@ export function PeopleSearchList<T extends PeopleListPerson>({
     const pinned = [];
     const contextPeople = new Map<string, T>();
     const others = [];
+    const pinnedIdSet = new Set<string>();
     const contextIds = new Set(context?.ids);
     for (const person of matches) {
-        if (pinnedIds?.includes(person.id) ?? person.self) pinned.push(person);
-        else if (contextIds.has(person.id))
+        const pin = pinnedIds?.includes(person.id) ?? person.self;
+        if (pin) pinnedIdSet.add(person.id);
+        if (contextIds.has(person.id) && (context?.first || !pin))
             contextPeople.set(person.id, person);
+        else if (pin) pinned.push(person);
         else others.push(person);
     }
-    const pinnedIdSet = new Set(pinned.map((person) => person.id));
     const contextual = Array.from(contextIds).flatMap((id) => {
         const person = contextPeople.get(id);
         return person ? [person] : [];
@@ -202,12 +205,16 @@ export function PeopleSearchList<T extends PeopleListPerson>({
 
     const personValue = (id: string) => `person:${id}`;
     const entryValue = (id: string) => `entry:${id}`;
-    const availablePeople = [...pinned, ...contextual, ...others].filter(
+    const orderedPeople = context?.first
+        ? [...contextual, ...pinned, ...others]
+        : [...pinned, ...contextual, ...others];
+    const availablePeople = orderedPeople.filter(
         (person) => !personDisabled?.(person),
     );
     const enabledLeading = leadingEntries.filter((entry) => !entry.disabled);
     const enabledTrailing = trailingEntries.filter((entry) => !entry.disabled);
     const offerCreate = Boolean(create && trimmedQuery);
+    const selectableCreate = offerCreate && !create?.hidden;
     const preferredValue =
         preferredEntry && !preferredEntry.disabled
             ? entryValue(preferredEntry.id)
@@ -219,7 +226,7 @@ export function PeopleSearchList<T extends PeopleListPerson>({
               ...enabledLeading.map((entry) => entryValue(entry.id)),
               ...availablePeople.map((person) => personValue(person.id)),
               ...enabledTrailing.map((entry) => entryValue(entry.id)),
-              ...(offerCreate ? ["create"] : []),
+              ...(selectableCreate ? ["create"] : []),
           ];
     const [active, setActive] = useState("");
     const navigatedQuery = useRef<string | null>(null);
@@ -229,7 +236,7 @@ export function PeopleSearchList<T extends PeopleListPerson>({
           ? preferredValue
           : trimmedQuery
             ? ((availablePeople[0] && personValue(availablePeople[0].id)) ??
-              (offerCreate
+              (selectableCreate
                   ? "create"
                   : enabledTrailing[0] && entryValue(enabledTrailing[0].id)) ??
               "")
@@ -410,11 +417,12 @@ export function PeopleSearchList<T extends PeopleListPerson>({
                 className={cn(
                     "min-h-0 overflow-y-auto overscroll-contain",
                     framed ? "max-h-56 p-1" : "max-h-[60vh]",
+                    framed && context?.first && "h-56",
                 )}
             >
                 {preferredEntry && renderEntry(preferredEntry)}
                 {leadingEntries.map(renderEntry)}
-                {pinned.map(renderPerson)}
+                {!context?.first && pinned.map(renderPerson)}
                 {context && contextual.length > 0 && (
                     <Command.Group
                         heading={context.heading}
@@ -423,6 +431,7 @@ export function PeopleSearchList<T extends PeopleListPerson>({
                         {contextual.map(renderPerson)}
                     </Command.Group>
                 )}
+                {context?.first && pinned.map(renderPerson)}
                 {peopleHeading && others.length > 0 ? (
                     <Command.Group
                         heading={peopleHeading}
@@ -442,9 +451,10 @@ export function PeopleSearchList<T extends PeopleListPerson>({
                                 ? activeOptionRef
                                 : undefined
                         }
-                        disabled={disabled}
+                        disabled={disabled || create.hidden}
+                        aria-hidden={create.hidden || undefined}
                         onSelect={() => create.onSelect(trimmedQuery)}
-                        className={rowClass}
+                        className={cn(rowClass, create.hidden && "invisible")}
                     >
                         <UserPlus className="size-4 shrink-0" aria-hidden />
                         {create.label(trimmedQuery)}

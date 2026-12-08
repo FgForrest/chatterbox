@@ -4,6 +4,7 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>Chatterbox Meeting Recorder</title>
+        <link rel="stylesheet" href="../generated/folders.css" />
         <link rel="stylesheet" href="options.css" />
     </head>
     <body>
@@ -205,6 +206,17 @@
                     <option value="mixed" data-i18n="mixed">Mixed (natural, recommended)</option>
                     <option value="split" data-i18n="split">Split (you left, others right)</option>
                 </select>
+            </section>
+
+            <section id="capture-refusals" hidden aria-labelledby="capture-refusals-title">
+                <h2 id="capture-refusals-title" data-i18n="captureRefusalsTitle"></h2>
+                <p id="capture-refusals-hint" class="hint" data-i18n="captureRefusalsHint"></p>
+                <ul id="capture-refusal-list" aria-describedby="capture-refusals-hint"></ul>
+                <div class="row">
+                    <button id="copy-capture-refusals" type="button" data-i18n="captureRefusalsCopy"></button>
+                    <button id="clear-capture-refusals" type="button" data-i18n="captureRefusalsClear"></button>
+                </div>
+                <p id="capture-refusals-status" class="status" role="status"></p>
             </section>
 
             <section>

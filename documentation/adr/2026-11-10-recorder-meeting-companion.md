@@ -1,14 +1,14 @@
 ---
 title: The recorder panel accompanies a meeting while preparation stays in the web app, and Join binds the tab before matching
 date: 2026-11-10
-updated: 2026-11-11 20:42
+updated: 2026-12-04 14:04
 status: superseded
 kind: fix
 issues: [386]
 prs: []
 areas: [extensions/recorder, src/lib/integrations/google/meet-code.ts, src/app/meetings/[id]/route.ts, src/app/api/v1/recorder/agendas]
 supersedes: [2026-10-27-meeting-agendas, 2026-11-08-recorder-live-agendas]
-superseded-by: [2026-11-11-recorder-panel-recording-block]
+superseded-by: [2026-11-11-recorder-panel-recording-block, 2026-12-04-recorder-capture-holds-agenda]
 relates: []
 ---
 
@@ -24,6 +24,11 @@ puts the complete popup recording block first, retains Record this tab away from
 chooser/Back navigation with inline rows and Cancel, and keeps colleague presence inside the complete
 block, and adds room discovery, short-lived open-panel presence and owner-only sharing. Preparation,
 notes, permissions, live updates and Join tab binding rules still hold.
+
+**Superseded in part:** [Recording holds its agenda](2026-12-04-recorder-capture-holds-agenda.md)
+keeps the tab's panel context and route at the event-end alarm and on leaving the room while the
+tab records, linked to the agenda or not. The binding itself still expires, and closing the tab
+still clears the context.
 
 ## Why
 

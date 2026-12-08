@@ -238,6 +238,7 @@ describeWithDatabase("Organization curators manage the Almanac", () => {
                     "PATCH",
                     {
                         displayName: "Karel",
+                        confirmedPerson: true,
                         primaryEmail: "karel@example.test",
                     },
                     { id: keep.id },
@@ -286,6 +287,30 @@ describeWithDatabase("Organization curators manage the Almanac", () => {
         expect(
             (await db().select().from(recordingTasks))[0]?.assigneePersonId,
         ).toBeNull();
+    });
+
+    it("saves a thing suggested during an Organization rename in the curator's own scope", async () => {
+        const person = await createPerson({
+            userId: "org",
+            displayName: "Mira Vale",
+        });
+        const response = await call(
+            renamePerson,
+            "curator",
+            "PATCH",
+            { displayName: "Acme Platform", entityTypeKey: "product" },
+            { id: person.id },
+        );
+        expect(response.status).toBe(201);
+        const { entity } = await response.json();
+        expect(entity).toMatchObject({
+            name: "Acme Platform",
+            scope: "personal",
+        });
+        expect(await getEntity("org", entity.id)).toBeNull();
+        expect(await getPerson("org", person.id)).toMatchObject({
+            displayName: "Mira Vale",
+        });
     });
 
     it("refuses members and other people's private entries, preserving private merge rules", async () => {
@@ -743,9 +768,19 @@ describeWithDatabase("Organization curators manage the Almanac", () => {
         });
         expect(preview.status).toBe(200);
         expect(await db().select().from(people)).toEqual([]);
+        const { rows } = (await preview.json()) as {
+            rows: { previewKey: string }[];
+        };
         const imported = await call(importNames, "curator", "POST", {
             text: "person: Jana (Janička)\nproject: Orion",
             dryRun: false,
+            personChoices: [
+                {
+                    row: 0,
+                    previewKey: rows[0].previewKey,
+                    confirmedPerson: true,
+                },
+            ],
         });
         expect(imported.status).toBe(200);
         expect((await db().select().from(people))[0]).toMatchObject({
@@ -762,6 +797,7 @@ describeWithDatabase("Organization curators manage the Almanac", () => {
         });
         const added = await call(addPerson, "curator", "POST", {
             displayName: "Petr",
+            confirmedPerson: true,
             primaryEmail: "petr@example.test",
             notes: "Private contact",
         });
@@ -875,7 +911,7 @@ describeWithDatabase("Organization curators manage the Almanac", () => {
                     renamePerson,
                     "org",
                     "PATCH",
-                    { displayName: "Changed" },
+                    { displayName: "Changed", confirmedPerson: true },
                     { id: person.id },
                 )
             ).status,

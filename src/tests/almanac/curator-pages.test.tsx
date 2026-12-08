@@ -60,6 +60,10 @@ vi.mock("@/db", () => ({
     },
 }));
 vi.mock("@/lib/knowledge/people", () => ({
+    personMeetAccountStatus: vi.fn(async () => ({
+        linked: true,
+        undos: [],
+    })),
     getPerson: async () => ({
         id: "person",
         displayName: "Karel Kratochvíl",
@@ -159,6 +163,7 @@ describe("curator Almanac pages", () => {
     });
     afterEach(() => {
         cleanup();
+        vi.unstubAllGlobals();
         vi.clearAllMocks();
     });
 
@@ -170,12 +175,53 @@ describe("curator Almanac pages", () => {
         expect(userCuratesOrganizationNow).toHaveBeenCalledWith("curator");
     });
 
+    it("lets a curator unlink and re-enable a Meet account", async () => {
+        const request = vi
+            .fn()
+            .mockResolvedValueOnce(
+                Response.json({
+                    linked: false,
+                    undos: [
+                        { id: "fixture-action", at: "2026-12-08T10:00:00Z" },
+                    ],
+                }),
+            )
+            .mockResolvedValueOnce(Response.json({ linked: true, undos: [] }));
+        vi.stubGlobal("fetch", request);
+        render(await PersonPage({ params: Promise.resolve({ id: "person" }) }));
+        expect(screen.getByText("Google Meet account linked")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+        const undo = await screen.findByRole("button", {
+            name: "Undo Meet unlink",
+        });
+        await vi.waitFor(() =>
+            expect((undo as HTMLButtonElement).disabled).toBe(false),
+        );
+        fireEvent.click(undo);
+        expect(
+            await screen.findByText("Google Meet account linked"),
+        ).toBeTruthy();
+        expect(
+            request.mock.calls.map(([url, init]) => [
+                url,
+                JSON.parse(init.body),
+            ]),
+        ).toEqual([
+            ["/api/people/person/meet-account", { action: "unlink" }],
+            [
+                "/api/people/person/meet-account",
+                { action: "undo", id: "fixture-action" },
+            ],
+        ]);
+    });
+
     it("hides person management from a member", async () => {
         vi.mocked(userCuratesOrganizationNow).mockResolvedValue(false);
         render(await PersonPage({ params: Promise.resolve({ id: "person" }) }));
         for (const name of ["Merge into…", "Rename", "Erase", "This is me"]) {
             expect(screen.queryByRole("button", { name })).toBeNull();
         }
+        expect(screen.queryByText("Google Meet account linked")).toBeNull();
     });
 
     it("shows Organization thing management to a curator", async () => {

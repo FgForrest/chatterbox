@@ -28,6 +28,16 @@ export interface AutomaticTranscriptionRetryRow
     reason: string;
 }
 
+/** Set PostgreSQL's lock wait limit for the caller's transaction only. */
+export async function setLocalLockTimeoutInTx(
+    tx: Tx,
+    timeoutMs: number,
+): Promise<void> {
+    await tx.execute(
+        sql`select set_config('lock_timeout', ${`${timeoutMs}ms`}, true)`,
+    );
+}
+
 /** Increment one owner-scoped processing request, creating its row if needed. */
 export async function incrementProcessingRequestInTx(
     tx: Tx,
@@ -63,26 +73,6 @@ export async function incrementProcessingRequestInTx(
         returning requested_generation as "requestedGeneration"
     `);
     return rows[0]?.requestedGeneration ?? null;
-}
-
-/** Bring one owner-scoped pending pipeline driver out of deferred backoff. */
-export async function wakePendingPipelineAdvanceInTx(
-    tx: Tx,
-    userId: string,
-    subjectId: string,
-): Promise<boolean> {
-    const rows = await tx.execute<{ updated: number }>(sql`
-        update async_jobs
-        set next_attempt_at = now(),
-            updated_at = now()
-        where user_id = ${userId}
-          and kind = 'pipeline.advance'
-          and subject_id = ${subjectId}
-          and status = 'pending'
-          and next_attempt_at > now()
-        returning 1 as updated
-    `);
-    return rows.length > 0;
 }
 
 /** Read one owner-scoped processing row. */

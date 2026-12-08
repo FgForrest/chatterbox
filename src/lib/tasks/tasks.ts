@@ -7,6 +7,7 @@ import {
     gt,
     gte,
     inArray,
+    isNotNull,
     isNull,
     lt,
     lte,
@@ -19,19 +20,38 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
+import {
+    AgendaTaskSourcesChanged,
+    agendaTaskLinkReferences,
+    agendaTaskReferences,
+    assertTaskSourceAgendasLocked,
+    readTaskSourceAgendas,
+} from "@/db/queries/agenda-source-locks";
+import { moveAgendaTaskSourcesInTx } from "@/db/queries/agenda-task-sources";
+import { queryItemFolderAudience } from "@/db/queries/item-folder-audience";
 import { receivedItemSinceCondition } from "@/db/queries/item-shares";
 import { lockPipelineTargetsInTx } from "@/db/queries/pipeline-jobs";
-import { lockPrivateFolderTree } from "@/db/queries/private-folder-tree";
+import { activeShareRecipientCondition } from "@/db/queries/share-recipients";
 import { taskTabConditions } from "@/db/queries/task-list";
-import { taskNoteHasMailSource } from "@/db/queries/task-visibility";
+import {
+    authoredItemlessTask,
+    directTaskAssignee,
+    directTaskAuthor,
+    taskAutomaticallyFollowed,
+    taskNoteHasMailSource,
+} from "@/db/queries/task-visibility";
 import { reviewableTaskTargetCondition } from "@/db/queries/tasks";
 import {
     chatterItems,
     type EvidenceProvenance,
+    itemShares,
     people,
+    recordingFolderAssignments,
+    recordingFolders,
     recordings,
     recordingTaskRejections,
     recordingTasks,
+    restrictedFolderMembers,
     type TaskUpdateProposalKind,
     taskFollowers,
     taskMentions,
@@ -55,7 +75,10 @@ import { descendantFolderIds } from "@/lib/folders/hierarchy";
 import { privateTreeFolders } from "@/lib/folders/private-tree";
 import { nudge } from "@/lib/jobs/nudge";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
-import { recordingSharedCondition } from "@/lib/knowledge/org-people";
+import {
+    lockOrgPeopleShared,
+    recordingSharedCondition,
+} from "@/lib/knowledge/org-people";
 import { assertOrgScopeWritable } from "@/lib/org/config";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import { hasAudio } from "@/lib/recordings/audio-availability";
@@ -65,7 +88,6 @@ import {
     ANY_TASK_ITEM,
     assignedToViewer,
     lockFollowableTask,
-    mayMergeTaskOwners,
     personalTask,
     type TaskViewer,
     taskClosable,
@@ -77,9 +99,11 @@ import {
     taskRecordingShared,
     taskVisible,
 } from "@/lib/tasks/access";
+import { taskAssigneeAccounts } from "@/lib/tasks/assignee-accounts";
 import { fieldProposalIsLater } from "@/lib/tasks/chronology";
 import {
     loadTaskFolders,
+    lockTaskFolderTrees,
     requireTaskFolder,
     type TaskFolder,
 } from "@/lib/tasks/folders";
@@ -88,6 +112,17 @@ import {
     loadVisibleTaskMentions,
     lockItemTaskGraphInTx,
 } from "@/lib/tasks/mentions";
+import {
+    cleanText,
+    MAX_TASK_TEXT,
+    type MergeTaskInput,
+    type MergeTaskOptions,
+    mergeRule,
+    prepareTaskMerge,
+    privateProposalMayDisclose,
+    type TaskMergeLoss,
+    type TaskMergePreview,
+} from "@/lib/tasks/merge-rules";
 import { taskFingerprint } from "@/lib/tasks/proposals";
 import {
     clearTaskReviewInTx,
@@ -112,9 +147,10 @@ import {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+export type { TaskMergePreview } from "@/lib/tasks/merge-rules";
+
 export type TaskStatus = "proposed" | "open" | "done" | "dropped";
 
-const MAX_TEXT = 2000;
 const LIST_LIMIT = 200;
 
 /** A task or proposal as the client gets it. */
@@ -145,7 +181,7 @@ export interface TaskView {
      * not found in a mail with quoted parts.
      */
     evidenceProvenance: EvidenceProvenance | null;
-    source: "riffado" | "plaud" | "manual" | "personal";
+    source: (typeof recordingTasks.$inferSelect)["source"];
     own: boolean;
     folder?: TaskFolder | null;
     note: string | null;
@@ -167,6 +203,7 @@ export interface TaskView {
     /** This row is linked from the current item and that link may be undone. */
     canUndoMatch: boolean;
     receivedOwnerName?: string;
+    assignedBy?: string;
 }
 
 /** A follow-up heard on a recording, about a task of another. */
@@ -193,8 +230,8 @@ export interface TaskUpdateView {
     version: number;
     task: {
         id: string;
-        recordingId: string;
-        recordingTitle: string;
+        recordingId: string | null;
+        recordingTitle: string | null;
         text: string;
         dueDate: string | null;
         duePhrase: string | null;
@@ -228,7 +265,7 @@ export interface TaskMatchView {
             kind: "audio" | "mail";
             title: string;
             audioAvailable: boolean;
-        };
+        } | null;
         quote: string | null;
         evidenceStartMs: number | null;
         evidenceText: {
@@ -364,7 +401,10 @@ function toView(
 ): TaskView {
     const taskId = row.id as string;
     const mention = mentions?.latest.get(taskId);
-    const legacy = !mentions?.taskIdsWithMentions.has(taskId);
+    const legacy =
+        row.recordingId === null
+            ? row.canEdit && !mention
+            : !mentions?.taskIdsWithMentions.has(taskId);
     return {
         id: taskId,
         recordingId: row.recordingId,
@@ -391,7 +431,10 @@ function toView(
         assigneeHint: decryptOptional(row.assigneeHint),
         assigneeCheck: row.assigneeCheck === true,
         dueDate: row.dueDate,
-        duePhrase: decryptOptional(row.duePhrase),
+        duePhrase:
+            row.recordingId !== null || row.canEdit
+                ? decryptOptional(row.duePhrase)
+                : null,
         quote: mention?.quote ?? (legacy ? decryptOptional(row.quote) : null),
         evidenceStartMs:
             mention?.evidenceStartMs ?? (legacy ? row.evidenceStartMs : null),
@@ -417,7 +460,7 @@ function toView(
         source: row.source as TaskView["source"],
         own: row.source === "personal",
         folder:
-            row.source === "personal" && row.folderId
+            row.recordingId === null && row.folderId
                 ? (folders.get(row.folderId) ?? null)
                 : null,
         note: decryptOptional(row.note),
@@ -435,6 +478,7 @@ function toView(
         acceptedAt: iso(row.acceptedAt),
         statusChangedAt: iso(row.statusChangedAt),
         ...(row.received ? { receivedOwnerName: row.ownerName ?? "" } : {}),
+        ...(row.source === "direct" ? { assignedBy: row.ownerName ?? "" } : {}),
         canEdit: row.canEdit,
         canClose: row.canClose,
         canUndoMatch: undoableTaskIds.has(taskId),
@@ -452,11 +496,11 @@ function noteAuthorJoin() {
 
 function taskViewerColumns(viewer: TaskViewer) {
     return {
-        canEdit: sql<boolean>`${taskContentEditable(viewer, ANY_TASK_ITEM, true)}`,
+        canEdit: sql<boolean>`coalesce(${taskContentEditable(viewer, ANY_TASK_ITEM, true)}, false)`,
         canClose: sql<boolean>`${taskClosable(viewer, ANY_TASK_ITEM, true)}`,
         following: sql<boolean>`coalesce(${taskFollowed(viewer)}, false)`,
-        automaticFollow: sql<boolean>`coalesce(${chatterItems.userId} = ${viewer.userId} and not (${assignedToViewer(viewer)}), false)`,
-        canMerge: sql<boolean>`${taskMergeable(viewer)}`,
+        automaticFollow: sql<boolean>`coalesce(${taskAutomaticallyFollowed(viewer)}, false)`,
+        canMerge: sql<boolean>`coalesce(${taskMergeable(viewer)}, false)`,
         canFollow: sql<boolean>`${!viewer.isOrg}`,
         received: sql<boolean>`${taskReceived(viewer, ANY_TASK_ITEM)}`,
         ownerName: sql<string>`coalesce(nullif(${users.name}, ''), ${users.email})`,
@@ -545,7 +589,7 @@ export async function listRecordingTasks(
     const rows = await db
         .select({ ...taskColumns, ...taskViewerColumns(viewer) })
         .from(recordingTasks)
-        .innerJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
         .leftJoin(
             taskAudio,
             and(
@@ -565,7 +609,7 @@ export async function listRecordingTasks(
                         : undefined,
                 ),
                 // Again here: the recording may be withdrawn meanwhile.
-                taskVisible(viewer, ANY_TASK_ITEM),
+                taskVisible(viewer, ANY_TASK_ITEM, true),
                 or(
                     ne(recordingTasks.status, "proposed"),
                     eq(recordingTasks.userId, viewer.userId),
@@ -788,7 +832,7 @@ async function listSuggestedMatches(
         })
         .from(taskMentions)
         .innerJoin(recordingTasks, eq(recordingTasks.id, taskMentions.taskId))
-        .innerJoin(
+        .leftJoin(
             matchCandidateHome,
             eq(matchCandidateHome.id, recordingTasks.itemId),
         )
@@ -804,77 +848,89 @@ async function listSuggestedMatches(
             and(
                 eq(taskMentions.itemId, itemId),
                 eq(taskMentions.userId, ownerUserId),
-                eq(taskMentions.view, view),
+                or(eq(taskMentions.view, view), isNull(recordingTasks.itemId)),
                 eq(taskMentions.matchDecision, "suggested"),
-                inArray(matchCandidateHome.kind, ["audio", "mail"]),
+                or(
+                    isNull(recordingTasks.itemId),
+                    inArray(matchCandidateHome.kind, ["audio", "mail"]),
+                ),
                 reviewableTaskTargetCondition(
                     taskMentions.taskId,
                     viewer.userId,
                     viewer.isOrg,
+                    viewer,
                 ),
             ),
         )
         .orderBy(asc(taskMentions.createdAt));
-    const matches = rows
-        .filter((row) => hasContentKind(row, "homeItemKind"))
-        .map(
-            (row): TaskMatchView => ({
-                id: row.id,
-                ticked: row.ticked,
-                version: row.taskVersion,
-                ambiguous: false,
-                quote: decryptOptional(row.quote),
-                evidenceStartMs: row.evidenceStartMs,
-                evidenceText:
-                    row.evidenceSegmentIndex !== null &&
-                    row.evidenceCharStart !== null &&
-                    row.evidenceCharEnd !== null
+    const matches = rows.map(
+        (row): TaskMatchView => ({
+            id: row.id,
+            ticked: row.ticked,
+            version: row.taskVersion,
+            ambiguous: false,
+            quote: decryptOptional(row.quote),
+            evidenceStartMs: row.evidenceStartMs,
+            evidenceText:
+                row.evidenceSegmentIndex !== null &&
+                row.evidenceCharStart !== null &&
+                row.evidenceCharEnd !== null
+                    ? {
+                          segmentIndex: row.evidenceSegmentIndex,
+                          charStart: row.evidenceCharStart,
+                          charEnd: row.evidenceCharEnd,
+                      }
+                    : null,
+            evidenceProvenance: row.evidenceProvenance ?? null,
+            candidate: {
+                id: row.taskId,
+                status: row.taskStatus,
+                text: decryptText(row.taskText),
+                assignee:
+                    row.assigneePersonId && row.assigneeName
                         ? {
-                              segmentIndex: row.evidenceSegmentIndex,
-                              charStart: row.evidenceCharStart,
-                              charEnd: row.evidenceCharEnd,
+                              personId: row.assigneePersonId,
+                              name: decryptText(row.assigneeName),
                           }
                         : null,
-                evidenceProvenance: row.evidenceProvenance ?? null,
-                candidate: {
-                    id: row.taskId,
-                    status: row.taskStatus,
-                    text: decryptText(row.taskText),
-                    assignee:
-                        row.assigneePersonId && row.assigneeName
-                            ? {
-                                  personId: row.assigneePersonId,
-                                  name: decryptText(row.assigneeName),
-                              }
-                            : null,
-                    dueDate: row.dueDate,
-                    duePhrase: decryptOptional(row.duePhrase),
-                    homeItem: {
-                        id: row.homeItemId,
-                        kind: row.homeItemKind,
-                        title: decryptText(row.homeItemTitle),
-                        audioAvailable: hasAudio({
-                            kind: row.homeItemKind,
-                            audioId: row.homeAudioId,
-                            audioReapedAt: row.homeAudioReapedAt,
-                            audioDeletedAt: row.homeAudioDeletedAt,
-                        }),
-                    },
-                    quote: decryptOptional(row.candidateQuote),
-                    evidenceStartMs: row.candidateStartMs,
-                    evidenceText:
-                        row.candidateSegmentIndex !== null &&
-                        row.candidateCharStart !== null &&
-                        row.candidateCharEnd !== null
-                            ? {
-                                  segmentIndex: row.candidateSegmentIndex,
-                                  charStart: row.candidateCharStart,
-                                  charEnd: row.candidateCharEnd,
-                              }
-                            : null,
-                },
-            }),
-        );
+                dueDate: row.dueDate,
+                duePhrase: row.homeItemId
+                    ? decryptOptional(row.duePhrase)
+                    : null,
+                homeItem:
+                    row.homeItemId &&
+                    row.homeItemKind &&
+                    row.homeItemTitle !== null
+                        ? {
+                              id: row.homeItemId,
+                              kind: row.homeItemKind,
+                              title: decryptText(row.homeItemTitle),
+                              audioAvailable: hasAudio({
+                                  kind: row.homeItemKind,
+                                  audioId: row.homeAudioId,
+                                  audioReapedAt: row.homeAudioReapedAt,
+                                  audioDeletedAt: row.homeAudioDeletedAt,
+                              }),
+                          }
+                        : null,
+                quote: row.homeItemId
+                    ? decryptOptional(row.candidateQuote)
+                    : null,
+                evidenceStartMs: row.homeItemId ? row.candidateStartMs : null,
+                evidenceText:
+                    row.homeItemId &&
+                    row.candidateSegmentIndex !== null &&
+                    row.candidateCharStart !== null &&
+                    row.candidateCharEnd !== null
+                        ? {
+                              segmentIndex: row.candidateSegmentIndex,
+                              charStart: row.candidateCharStart,
+                              charEnd: row.candidateCharEnd,
+                          }
+                        : null,
+            },
+        }),
+    );
     const counts = new Map<string, number>();
     for (const match of matches) {
         const key = evidenceKey(match);
@@ -939,7 +995,7 @@ async function listUpdateProposals(
             recordingTasks,
             eq(recordingTasks.id, taskUpdateProposals.taskId),
         )
-        .innerJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
         .innerJoin(users, eq(users.id, recordingTasks.userId))
         .leftJoin(people, assigneeJoin())
         .leftJoin(
@@ -968,6 +1024,7 @@ async function listUpdateProposals(
                     taskUpdateProposals.taskId,
                     viewer.userId,
                     viewer.isOrg,
+                    viewer,
                 ),
             ),
         )
@@ -1016,10 +1073,12 @@ async function listUpdateProposals(
             task: {
                 id: row.taskId,
                 recordingId: row.taskRecordingId,
-                recordingTitle: decryptText(row.recordingTitle),
+                recordingTitle: decryptOptional(row.recordingTitle),
                 text: decryptText(row.taskText),
                 dueDate: row.taskDueDate,
-                duePhrase: decryptOptional(row.taskDuePhrase),
+                duePhrase: row.taskRecordingId
+                    ? decryptOptional(row.taskDuePhrase)
+                    : null,
                 assigneeName: decryptOptional(row.assigneeName),
             },
         };
@@ -1046,27 +1105,42 @@ async function lockTask(
     tx: Tx,
     viewer: TaskViewer,
     taskId: string,
+    lockAgendas?: () => Promise<void>,
 ): Promise<LockedTask> {
-    const [own] = await tx
-        .select()
+    const itemlessQuery = tx
+        .select({
+            id: recordingTasks.id,
+            userId: recordingTasks.userId,
+            status: recordingTasks.status,
+            text: recordingTasks.text,
+            version: recordingTasks.version,
+        })
         .from(recordingTasks)
-        .where(and(eq(recordingTasks.id, taskId), personalTask(viewer)))
-        .for("update")
+        .where(
+            and(
+                eq(recordingTasks.id, taskId),
+                or(authoredItemlessTask(viewer), directTaskAssignee(viewer)),
+            ),
+        )
         .limit(1);
-    if (own)
+    if (lockAgendas && (await itemlessQuery).length) await lockAgendas();
+    const [itemless] = await itemlessQuery.for("update");
+    if (itemless)
         return {
-            id: own.id,
+            id: itemless.id,
             recordingId: null,
-            ownerUserId: own.userId,
-            status: own.status,
-            text: decryptText(own.text),
-            version: own.version,
-            canEdit: true,
+            ownerUserId: itemless.userId,
+            status: itemless.status,
+            text: decryptText(itemless.text),
+            version: itemless.version,
+            canEdit: itemless.userId === viewer.userId,
             canClose: true,
             shared: false,
         };
     if ((await taskItemKind(tx, taskId)) === "mail") {
-        return lockMailTask(tx, viewer, taskId);
+        const task = await lockMailTask(tx, viewer, taskId);
+        await lockAgendas?.();
+        return task;
     }
     const [row] = await tx
         .select({
@@ -1091,6 +1165,7 @@ async function lockTask(
     // A proposal is its reviewer's alone.
     if (row.status === "proposed" && row.ownerUserId !== viewer.userId)
         throw notFound();
+    await lockAgendas?.();
     return { ...row, text: decryptText(row.text) };
 }
 
@@ -1214,62 +1289,89 @@ async function lockRecordingForEdit(
  * survivor of a merge, of the owner's Almanac or the Organization's (on a
  * shared recording the Organization's only, so nothing private surfaces).
  */
-async function assignablePerson(
+async function findAssignmentPerson(
     tx: Tx,
     personId: string,
     { ownerUserId, shared }: { ownerUserId: string; shared: boolean },
     orgUserId: string | null,
-): Promise<string> {
-    const [row] = await tx
+    lock = false,
+): Promise<{ id: string; emailHash: string | null } | null> {
+    const query = tx
         .select({
             id: people.id,
             userId: people.userId,
             mergedIntoId: people.mergedIntoId,
+            emailHash: people.primaryEmailHash,
         })
         .from(people)
-        .where(eq(people.id, personId))
+        .where(
+            and(
+                eq(people.id, personId),
+                or(
+                    eq(people.userId, ownerUserId),
+                    orgUserId ? eq(people.userId, orgUserId) : undefined,
+                ),
+            ),
+        )
         .limit(1);
-    if (row?.mergedIntoId) {
-        return assignablePerson(
+    const [row] = await (lock ? query.for("share") : query);
+    if (row?.mergedIntoId)
+        return findAssignmentPerson(
             tx,
             row.mergedIntoId,
             { ownerUserId, shared },
             orgUserId,
+            lock,
         );
-    }
-    const allowed =
-        row &&
-        ((orgUserId !== null && row.userId === orgUserId) ||
-            (!shared && row.userId === ownerUserId));
-    if (!allowed) {
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            "That person cannot be assigned here",
-            400,
-            { field: "assigneePersonId" },
-        );
-    }
-    return row.id;
+    if (!row || (shared && row.userId !== orgUserId)) return null;
+    return row;
 }
 
-function cleanText(text: string): string {
-    const trimmed = text.trim();
-    if (trimmed.length > MAX_TEXT)
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            "Task text must be at most 2000 characters",
-            400,
-            { field: "text" },
-        );
-    if (!trimmed) {
-        throw new AppError(
-            ErrorCode.MISSING_REQUIRED_FIELD,
-            "A task needs a text",
-            400,
-            { field: "text" },
-        );
-    }
-    return trimmed;
+function invalidAssignee(): AppError {
+    return new AppError(
+        ErrorCode.INVALID_INPUT,
+        "That person cannot be assigned here",
+        400,
+        { field: "assigneePersonId" },
+    );
+}
+
+async function assignablePerson(
+    tx: Tx,
+    personId: string,
+    scope: { ownerUserId: string; shared: boolean },
+    orgUserId: string | null,
+): Promise<string> {
+    const person = await findAssignmentPerson(tx, personId, scope, orgUserId);
+    if (!person) throw invalidAssignee();
+    return person.id;
+}
+
+/** Resolve and lock a current Organization assignee, following merged identities. */
+export async function findDirectAssigneeInTx(
+    tx: Tx,
+    viewer: TaskViewer,
+    personId: string,
+): Promise<{ id: string; emailHash: string | null } | null> {
+    if (!viewer.orgUserId || viewer.isOrg) return null;
+    return findAssignmentPerson(
+        tx,
+        personId,
+        { ownerUserId: viewer.userId, shared: true },
+        viewer.orgUserId,
+        true,
+    );
+}
+
+async function directAssignee(
+    tx: Tx,
+    viewer: TaskViewer,
+    personId: string | null | undefined,
+): Promise<string | null> {
+    if (personId == null) return null;
+    const person = await findDirectAssigneeInTx(tx, viewer, personId);
+    if (!person) throw invalidAssignee();
+    return person.emailHash === viewer.emailHash ? null : person.id;
 }
 
 function cleanDue(value: string | null): string | null {
@@ -1407,200 +1509,251 @@ export async function updateTask(
     change: TaskChange,
     origin?: string,
 ): Promise<TaskView> {
-    const { task, advanced } = await retryOnDeadlock(() =>
-        db.transaction(async (tx) => {
-            if (change.folderId !== undefined)
-                await lockPrivateFolderTree(tx, viewer.userId);
-            const task = await lockTask(tx, viewer, taskId);
-            if (task.version !== change.version) throw versionConflict();
-
-            if (change.folderId !== undefined && task.recordingId)
-                throw forbidden();
-
-            if (change.note !== undefined && !task.canClose) throw forbidden();
-            if (change.note && change.note.trim().length > MAX_TEXT)
-                throw new AppError(
-                    ErrorCode.INVALID_INPUT,
-                    "Note must be at most 2000 characters",
-                    400,
-                    { field: "note" },
+    const { task, advanced } = await retryOnDeadlock(
+        () =>
+            db.transaction(async (tx) => {
+                if (change.folderId !== undefined)
+                    await lockTaskFolderTrees(tx, viewer);
+                if (viewer.orgUserId && change.assigneePersonId != null)
+                    await lockOrgPeopleShared(tx);
+                const condition = agendaTaskLinkReferences(tx, [taskId]);
+                let statusAgendas: Awaited<
+                    ReturnType<typeof readTaskSourceAgendas>
+                > = [];
+                const task = await lockTask(
+                    tx,
+                    viewer,
+                    taskId,
+                    change.status === undefined
+                        ? undefined
+                        : async () => {
+                              statusAgendas = await readTaskSourceAgendas(
+                                  tx,
+                                  condition,
+                                  true,
+                              );
+                          },
                 );
-            if (!task.recordingId && change.assigneePersonId !== undefined)
-                throw forbidden();
-            const editing =
-                change.text !== undefined ||
-                change.folderId !== undefined ||
-                change.assigneePersonId !== undefined ||
-                change.dueDate !== undefined ||
-                change.ticked !== undefined ||
-                change.status === "dropped" ||
-                (change.status !== undefined && task.status === "dropped");
-            if (editing && !task.canEdit) throw forbidden();
-            if (change.status !== undefined) {
-                if (task.status === "proposed") {
+                if (task.version !== change.version) throw versionConflict();
+
+                if (change.folderId !== undefined && task.recordingId)
+                    throw forbidden();
+
+                if (change.note !== undefined && !task.canClose)
+                    throw forbidden();
+                if (change.note && change.note.trim().length > MAX_TASK_TEXT)
                     throw new AppError(
                         ErrorCode.INVALID_INPUT,
-                        "Accept the review first",
+                        "Note must be at most 2000 characters",
                         400,
-                        { field: "status" },
+                        { field: "note" },
+                    );
+                const editing =
+                    change.text !== undefined ||
+                    change.folderId !== undefined ||
+                    change.assigneePersonId !== undefined ||
+                    change.dueDate !== undefined ||
+                    change.ticked !== undefined ||
+                    change.status === "dropped" ||
+                    (change.status !== undefined && task.status === "dropped");
+                if (editing && !task.canEdit) throw forbidden();
+                if (change.status !== undefined) {
+                    if (task.status === "proposed") {
+                        throw new AppError(
+                            ErrorCode.INVALID_INPUT,
+                            "Accept the review first",
+                            400,
+                            { field: "status" },
+                        );
+                    }
+                    if (!task.canEdit && !task.canClose) throw forbidden();
+                }
+                if (change.ticked !== undefined && task.status !== "proposed") {
+                    throw new AppError(
+                        ErrorCode.INVALID_INPUT,
+                        "Only a proposal is ticked",
+                        400,
+                        { field: "ticked" },
                     );
                 }
-                if (!task.canEdit && !task.canClose) throw forbidden();
-            }
-            if (change.ticked !== undefined && task.status !== "proposed") {
-                throw new AppError(
-                    ErrorCode.INVALID_INPUT,
-                    "Only a proposal is ticked",
-                    400,
-                    { field: "ticked" },
-                );
-            }
 
-            if (task.status === "proposed" && task.recordingId)
-                await markTaskReviewInTx(
-                    tx,
-                    {
-                        itemId: task.recordingId,
-                        userId: task.ownerUserId,
-                        view: task.shared ? "org" : "private",
-                    },
-                    "changed",
-                );
-            const nextStatus =
-                change.status !== task.status ? change.status : undefined;
-            const affectedShares =
-                task.status === "open" &&
-                task.recordingId &&
-                (nextStatus ||
-                    change.dueDate !== undefined ||
-                    change.assigneePersonId !== undefined)
-                    ? await intendedSharesReviewingTask(
-                          tx,
-                          taskId,
-                          task.ownerUserId,
-                      )
-                    : [];
-            await lockPipelineTargetsInTx(tx, affectedShares, true);
-            const now = new Date();
-            const set: Partial<typeof recordingTasks.$inferInsert> = {
-                version: task.version + 1,
-                updatedAt: now,
-                updatedByUserId: viewer.userId,
-            };
-            if (change.folderId !== undefined) {
-                set.folderId =
-                    change.folderId === null
-                        ? null
-                        : await requireTaskFolder(
-                              viewer.userId,
-                              change.folderId,
+                if (task.status === "proposed" && task.recordingId)
+                    await markTaskReviewInTx(
+                        tx,
+                        {
+                            itemId: task.recordingId,
+                            userId: task.ownerUserId,
+                            view: task.shared ? "org" : "private",
+                        },
+                        "changed",
+                    );
+                const nextStatus =
+                    change.status !== task.status ? change.status : undefined;
+                const affectedShares =
+                    task.status === "open" &&
+                    task.recordingId &&
+                    (nextStatus ||
+                        change.dueDate !== undefined ||
+                        change.assigneePersonId !== undefined)
+                        ? await intendedSharesReviewingTask(
                               tx,
-                          );
-            }
-            if (change.note !== undefined) {
-                set.note = change.note?.trim()
-                    ? encryptText(change.note.trim())
-                    : null;
-                set.noteUpdatedAt = now;
-                set.noteUpdatedByUserId = viewer.userId;
-            }
-            if (change.text !== undefined) {
-                const text = cleanText(change.text);
-                set.text = encryptText(text);
-                // The summary would say it in its old words again.
-                if (text !== task.text) {
-                    await rejectInTx(tx, task, [task.text]);
+                              taskId,
+                              task.ownerUserId,
+                          )
+                        : [];
+                await lockPipelineTargetsInTx(tx, affectedShares, true);
+                const now = new Date();
+                const set: Partial<typeof recordingTasks.$inferInsert> = {
+                    version: task.version + 1,
+                    updatedAt: now,
+                    updatedByUserId: viewer.userId,
+                };
+                if (change.folderId !== undefined) {
+                    set.folderId =
+                        change.folderId === null
+                            ? null
+                            : await requireTaskFolder(
+                                  viewer,
+                                  change.folderId,
+                                  tx,
+                              );
                 }
-            }
-            if (change.assigneePersonId !== undefined) {
-                set.assigneePersonId = change.assigneePersonId
-                    ? await assignablePerson(
-                          tx,
-                          change.assigneePersonId,
-                          task,
-                          viewer.orgUserId,
-                      )
-                    : null;
-                set.assigneeHint = null;
-                set.assigneeCheck = false;
-                set.assigneeEffectiveAt = now;
-                // A task, not a proposal: news for whoever it names now.
-                if (task.status !== "proposed" && set.assigneePersonId) {
-                    set.assignedAt = now;
+                if (change.note !== undefined) {
+                    set.note = change.note?.trim()
+                        ? encryptText(change.note.trim())
+                        : null;
+                    set.noteUpdatedAt = now;
+                    set.noteUpdatedByUserId = viewer.userId;
                 }
-            }
-            if (change.dueDate !== undefined) {
-                set.dueDate = cleanDue(change.dueDate);
-                set.dueEffectiveAt = now;
-            }
-            if (change.ticked !== undefined) set.ticked = change.ticked;
-            if (nextStatus) {
-                set.status = nextStatus;
-                set.statusChangedAt = now;
-                set.statusChangedByUserId = viewer.userId;
-                set.statusEffectiveAt = now;
-            }
-            const updated = await tx
-                .update(recordingTasks)
-                .set(set)
-                .where(
-                    and(
-                        eq(recordingTasks.id, taskId),
-                        eq(recordingTasks.userId, task.ownerUserId),
-                        eq(recordingTasks.version, change.version),
+                if (change.text !== undefined) {
+                    const text = cleanText(change.text);
+                    set.text = encryptText(text);
+                    // The summary would say it in its old words again.
+                    if (text !== task.text) {
+                        await rejectInTx(tx, task, [task.text]);
+                    }
+                }
+                if (change.assigneePersonId !== undefined) {
+                    if (task.recordingId) {
+                        set.assigneePersonId = change.assigneePersonId
+                            ? await assignablePerson(
+                                  tx,
+                                  change.assigneePersonId,
+                                  task,
+                                  viewer.orgUserId,
+                              )
+                            : null;
+                    } else {
+                        set.assigneePersonId = await directAssignee(
+                            tx,
+                            viewer,
+                            change.assigneePersonId,
+                        );
+                        set.source = set.assigneePersonId
+                            ? "direct"
+                            : "personal";
+                        if (!set.assigneePersonId) set.assignedAt = null;
+                    }
+                    set.assigneeHint = null;
+                    set.assigneeCheck = false;
+                    set.assigneeEffectiveAt = now;
+                    // A task, not a proposal: news for whoever it names now.
+                    if (task.status !== "proposed" && set.assigneePersonId) {
+                        set.assignedAt = now;
+                    }
+                }
+                if (change.dueDate !== undefined) {
+                    set.dueDate = cleanDue(change.dueDate);
+                    set.dueEffectiveAt = now;
+                }
+                if (change.ticked !== undefined) set.ticked = change.ticked;
+                if (nextStatus) {
+                    set.status = nextStatus;
+                    set.statusChangedAt = now;
+                    set.statusChangedByUserId = viewer.userId;
+                    set.statusEffectiveAt = now;
+                }
+                if (nextStatus && task.recordingId)
+                    await tx
+                        .select({ id: recordingTasks.id })
+                        .from(recordingTasks)
+                        .where(
+                            and(
+                                eq(recordingTasks.id, taskId),
+                                eq(recordingTasks.userId, task.ownerUserId),
+                            ),
+                        )
+                        .for("update");
+                const updated = await tx
+                    .update(recordingTasks)
+                    .set(set)
+                    .where(
+                        and(
+                            eq(recordingTasks.id, taskId),
+                            eq(recordingTasks.userId, task.ownerUserId),
+                            eq(recordingTasks.version, change.version),
+                        ),
+                    )
+                    .returning({ id: recordingTasks.id });
+                if (!updated.length) throw versionConflict();
+                if (nextStatus) {
+                    assertTaskSourceAgendasLocked(
+                        await readTaskSourceAgendas(tx, condition, false),
+                        statusAgendas,
+                    );
+                    await logTaskStatusInTx(
+                        tx,
+                        taskId,
+                        viewer.userId,
+                        task.status,
+                        nextStatus,
+                        now,
+                    );
+                    await settleEarlierTaskProposalsInTx(tx, {
+                        taskId,
+                        ownerUserId: task.ownerUserId,
+                        kinds: ["done", "drop"],
+                        effectiveAt: now,
+                    });
+                }
+                if (change.dueDate !== undefined) {
+                    await settleEarlierTaskProposalsInTx(tx, {
+                        taskId,
+                        ownerUserId: task.ownerUserId,
+                        kinds: ["due", "due_phrase"],
+                        effectiveAt: now,
+                    });
+                }
+                if (change.assigneePersonId !== undefined) {
+                    await settleEarlierTaskProposalsInTx(tx, {
+                        taskId,
+                        ownerUserId: task.ownerUserId,
+                        kinds: ["assignee"],
+                        effectiveAt: now,
+                    });
+                }
+                let advanced = false;
+                const waiting = await Promise.all(
+                    affectedShares.map(({ itemId, userId }) =>
+                        waitingTaskDecisions(tx, itemId, userId, "private"),
                     ),
-                )
-                .returning({ id: recordingTasks.id });
-            if (!updated.length) throw versionConflict();
-            if (nextStatus) {
-                await logTaskStatusInTx(
-                    tx,
-                    taskId,
-                    viewer.userId,
-                    task.status,
-                    nextStatus,
-                    now,
                 );
-                await settleEarlierTaskProposalsInTx(tx, {
-                    taskId,
-                    ownerUserId: task.ownerUserId,
-                    kinds: ["done", "drop"],
-                    effectiveAt: now,
-                });
-            }
-            if (change.dueDate !== undefined) {
-                await settleEarlierTaskProposalsInTx(tx, {
-                    taskId,
-                    ownerUserId: task.ownerUserId,
-                    kinds: ["due", "due_phrase"],
-                    effectiveAt: now,
-                });
-            }
-            if (change.assigneePersonId !== undefined) {
-                await settleEarlierTaskProposalsInTx(tx, {
-                    taskId,
-                    ownerUserId: task.ownerUserId,
-                    kinds: ["assignee"],
-                    effectiveAt: now,
-                });
-            }
-            let advanced = false;
-            for (const { itemId, userId } of affectedShares) {
-                if (
-                    (await waitingTaskDecisions(tx, itemId, userId, "private"))
-                        .total
-                )
-                    continue;
-                const request = await requestAdvanceInTx(tx, {
-                    itemId,
-                    userId,
-                    view: "private",
-                    reason: "task-review",
-                });
-                if (request) advanced = true;
-            }
-            return { task, advanced };
-        }),
+                for (const [
+                    index,
+                    { itemId, userId },
+                ] of affectedShares.entries()) {
+                    if (waiting[index].total) continue;
+                    const request = await requestAdvanceInTx(tx, {
+                        itemId,
+                        userId,
+                        view: "private",
+                        reason: "task-review",
+                    });
+                    if (request) advanced = true;
+                }
+                return { task, advanced };
+            }),
+        { retrySerialization: true },
     );
     if (advanced) nudge();
     await tasksChanged(task.ownerUserId, task.recordingId, origin);
@@ -1628,25 +1781,14 @@ async function rejectInTx(
         .onConflictDoNothing();
 }
 
-interface MergeTaskRow {
-    id: string;
-    itemId: string | null;
-    ownerUserId: string;
-    status: TaskStatus;
-    version: number;
-    dueDate: string | null;
+interface MergeTaskRow extends MergeTaskInput {
+    assigneePersonId: string | null;
     duePhrase: string | null;
     statusEffectiveAt: Date | null;
     dueEffectiveAt: Date | null;
     occurredAt: Date;
-    text: string;
-    note: string | null;
     noteUpdatedAt: Date | null;
     noteUpdatedByUserId: string | null;
-    assigned: boolean;
-    visible: boolean;
-    shared: boolean;
-    received: boolean;
 }
 
 interface MergeMentionRow {
@@ -1673,16 +1815,12 @@ interface MergeMentionRow {
     shared: boolean;
 }
 
-function mergeRule(message: string): AppError {
-    return new AppError(ErrorCode.FORBIDDEN, `Merge rule: ${message}`, 403);
-}
-
 async function lockMergeTasks(
     tx: Tx,
     viewer: TaskViewer,
     sourceTaskId: string,
     targetTaskId: string,
-): Promise<{ source: MergeTaskRow; target: MergeTaskRow }> {
+) {
     const ids = [sourceTaskId, targetTaskId].sort();
     const taskRefs = await tx
         .select({
@@ -1731,85 +1869,44 @@ async function lockMergeTasks(
                 inArray(chatterItems.kind, ["audio", "mail"]),
             ),
         );
-    let itemRefs: { itemId: string; kind: "audio" | "mail" }[] = [
+    const itemRefs: { itemId: string; kind: "audio" | "mail" }[] = [
         ...new Map(
             refs
                 .filter((row) => hasContentKind(row, "kind"))
                 .map((row) => [row.itemId, row]),
         ).values(),
     ].sort((left, right) => left.itemId.localeCompare(right.itemId));
-    const lockItems = async (
-        pending: readonly { itemId: string; kind: "audio" | "mail" }[],
-    ) => {
-        for (const ref of [...pending].sort((left, right) =>
-            left.itemId.localeCompare(right.itemId),
-        )) {
-            if (ref.kind === "audio") {
-                await tx
-                    .select({ id: recordings.id })
-                    .from(recordings)
-                    .where(eq(recordings.id, ref.itemId))
-                    .for("update");
-            } else {
-                await tx
-                    .select({ id: chatterItems.id })
-                    .from(chatterItems)
-                    .where(eq(chatterItems.id, ref.itemId))
-                    .for("update");
-            }
-        }
-    };
-    await lockItems(itemRefs);
-    const readTasks = () => readMergeTaskRows(tx, viewer, ids, true);
-    let rows = await readTasks();
-    if (rows.length !== 2) throw notFound();
-    const lockedItemIds = new Set(itemRefs.map((ref) => ref.itemId));
-    const driftedItemIds = [
-        ...new Set(
-            rows
-                .map((row) => row.itemId)
-                .filter(
-                    (itemId): itemId is string =>
-                        itemId !== null && !lockedItemIds.has(itemId),
-                ),
-        ),
-    ];
-    if (driftedItemIds.length > 0) {
-        const driftedRows = await tx
-            .select({
-                itemId: chatterItems.id,
-                kind: contentKindColumn(chatterItems.kind),
-            })
-            .from(chatterItems)
-            .where(
-                and(
-                    inArray(chatterItems.id, driftedItemIds),
-                    inArray(chatterItems.kind, ["audio", "mail"]),
-                ),
-            )
-            .orderBy(asc(chatterItems.id));
-        const driftedRefs = driftedRows.filter((row) =>
-            hasContentKind(row, "kind"),
-        );
-        await lockItems(driftedRefs);
-        itemRefs = [...itemRefs, ...driftedRefs];
-        rows = await readTasks();
-        if (rows.length !== 2) throw notFound();
-        const relockedItemIds = new Set(itemRefs.map((ref) => ref.itemId));
-        if (
-            rows.some(
-                (row) =>
-                    row.itemId !== null && !relockedItemIds.has(row.itemId),
-            )
-        ) {
-            throw new AppError(
-                ErrorCode.CONFLICT,
-                "A task home changed meanwhile; retry the merge",
-                409,
-            );
+    for (const ref of itemRefs) {
+        if (ref.kind === "audio") {
+            await tx
+                .select({ id: recordings.id })
+                .from(recordings)
+                .where(eq(recordings.id, ref.itemId))
+                .for("update");
+        } else {
+            await tx
+                .select({ id: chatterItems.id })
+                .from(chatterItems)
+                .where(eq(chatterItems.id, ref.itemId))
+                .for("update");
         }
     }
-    return mergeTaskPair(rows, sourceTaskId, targetTaskId);
+    const agendaCondition = agendaTaskReferences(tx, ids);
+    const agendas = await readTaskSourceAgendas(tx, agendaCondition, true);
+    const rows = await readMergeTaskRows(tx, viewer, ids, true);
+    if (rows.length !== 2) throw notFound();
+    const lockedItemIds = new Set(itemRefs.map((ref) => ref.itemId));
+    if (
+        rows.some(
+            (row) => row.itemId !== null && !lockedItemIds.has(row.itemId),
+        )
+    )
+        throw new AgendaTaskSourcesChanged();
+    assertTaskSourceAgendasLocked(
+        await readTaskSourceAgendas(tx, agendaCondition, false),
+        agendas,
+    );
+    return { pair: mergeTaskPair(rows, sourceTaskId, targetTaskId), agendas };
 }
 
 async function readMergeTaskRows(
@@ -1823,7 +1920,9 @@ async function readMergeTaskRows(
             id: recordingTasks.id,
             itemId: recordingTasks.itemId,
             ownerUserId: recordingTasks.userId,
+            assigneePersonId: recordingTasks.assigneePersonId,
             status: recordingTasks.status,
+            source: recordingTasks.source,
             text: recordingTasks.text,
             note: recordingTasks.note,
             noteUpdatedAt: recordingTasks.noteUpdatedAt,
@@ -1971,7 +2070,10 @@ function mergeDifferences(
         null;
     const sourceRef = source.itemId
         ? { itemId: source.itemId, userId: source.ownerUserId }
-        : { itemId: target.itemId as string, userId: target.ownerUserId };
+        : target.itemId
+          ? { itemId: target.itemId, userId: target.ownerUserId }
+          : home && { itemId: home.itemId, userId: home.userId };
+    if (!sourceRef) return [];
     const baseStatementAt =
         source.statusEffectiveAt ??
         source.dueEffectiveAt ??
@@ -2047,91 +2149,6 @@ function mergeDifferences(
     return differences;
 }
 
-interface MergeTaskOptions {
-    reviewItemId?: string;
-    sourceVersion?: number;
-    targetVersion?: number;
-    confirmPrivateToShared?: boolean;
-}
-
-function prepareTaskMerge(
-    viewer: TaskViewer,
-    pair: { source: MergeTaskRow; target: MergeTaskRow },
-    options: MergeTaskOptions = {},
-) {
-    let { source, target } = pair;
-    if (source.received || target.received) throw forbidden();
-    if (
-        (options.sourceVersion !== undefined &&
-            source.version !== options.sourceVersion) ||
-        (options.targetVersion !== undefined &&
-            target.version !== options.targetVersion)
-    )
-        throw versionConflict();
-    if (source.shared && !target.shared) [source, target] = [target, source];
-    if (!source.visible || !target.visible) {
-        throw mergeRule("both tasks must be visible to the person merging");
-    }
-    if (target.status !== "open") {
-        throw mergeRule("the target must be an open task");
-    }
-    const proposal = source.status === "proposed";
-    if (!proposal && source.status !== "open")
-        throw mergeRule("both tasks must be open");
-    if (proposal) {
-        if (options.reviewItemId !== source.itemId) {
-            throw mergeRule(
-                "a proposal may be merged only from its item's review",
-            );
-        }
-        if (source.ownerUserId !== viewer.userId) {
-            throw mergeRule("only the item's owner may accept its match");
-        }
-    } else if (
-        !(source.assigned && target.assigned) &&
-        !mayMergeTaskOwners(viewer, source.ownerUserId, target.ownerUserId)
-    ) {
-        if (target.ownerUserId === viewer.userId) {
-            throw mergeRule(
-                "merging someone else's task into your own requires a curator",
-            );
-        }
-        if (source.ownerUserId === target.ownerUserId) {
-            throw mergeRule(
-                "only the home owner or a curator may merge that owner's tasks",
-            );
-        }
-        throw mergeRule(
-            "only the merged task's home owner may attach it to someone else's task",
-        );
-    }
-    const privateToShared = !source.shared && target.shared;
-    const resultText = proposal
-        ? target.text
-        : cleanText(`${target.text}\n${source.text}`);
-    const resultNote = proposal
-        ? target.note
-        : [target.note, source.note].filter(Boolean).join("\n") || null;
-    if (resultNote && resultNote.length > MAX_TEXT)
-        throw mergeRule("the merged note exceeds 2000 characters");
-
-    const preview: TaskMergePreview = {
-        keepId: target.id,
-        mergeId: source.id,
-        keepVersion: target.version,
-        mergeVersion: source.version,
-        text: resultText,
-        note: resultNote,
-        dueDate: proposal
-            ? target.dueDate
-            : ([target.dueDate, source.dueDate]
-                  .filter((date): date is string => date !== null)
-                  .sort()[0] ?? null),
-        privateToShared,
-    };
-    return { source, target, proposal, preview };
-}
-
 function mergedNoteAuthorship(
     source: MergeTaskRow,
     target: MergeTaskRow,
@@ -2150,6 +2167,171 @@ function mergedNoteAuthorship(
     };
 }
 
+async function mergeTaskAudience(
+    executor: Pick<typeof db, "select" | "execute">,
+    viewer: TaskViewer,
+    task: MergeTaskRow,
+) {
+    const assigneeOwners =
+        task.source === "direct"
+            ? viewer.orgUserId
+                ? [viewer.orgUserId]
+                : []
+            : [
+                  task.ownerUserId,
+                  ...(viewer.orgUserId ? [viewer.orgUserId] : []),
+              ];
+    const assignees = taskAssigneeAccounts(
+        executor,
+        task.assigneePersonId,
+        assigneeOwners,
+    );
+    const itemId = task.itemId;
+    if (!itemId || task.shared) {
+        const people = await assignees;
+        return {
+            assignees: people,
+            personShares: [],
+            restricted: [],
+            viewers: new Set([task.ownerUserId, ...people.map(({ id }) => id)]),
+        };
+    }
+    const [accounts, direct, folders, restricted] = await Promise.all([
+        assignees,
+        executor
+            .select({ userId: itemShares.receiverUserId })
+            .from(itemShares)
+            .innerJoin(users, eq(users.id, itemShares.receiverUserId))
+            .where(
+                and(
+                    eq(itemShares.itemId, itemId),
+                    eq(itemShares.userId, task.ownerUserId),
+                    eq(itemShares.state, "accepted"),
+                    activeShareRecipientCondition(),
+                ),
+            ),
+        queryItemFolderAudience(executor, task.ownerUserId, itemId),
+        viewer.orgUserId
+            ? executor
+                  .select({ userId: restrictedFolderMembers.userId })
+                  .from(recordingFolderAssignments)
+                  .innerJoin(
+                      recordingFolders,
+                      eq(
+                          recordingFolders.id,
+                          recordingFolderAssignments.folderId,
+                      ),
+                  )
+                  .innerJoin(
+                      restrictedFolderMembers,
+                      eq(restrictedFolderMembers.folderId, recordingFolders.id),
+                  )
+                  .innerJoin(
+                      users,
+                      eq(users.id, restrictedFolderMembers.userId),
+                  )
+                  .where(
+                      and(
+                          eq(recordingFolderAssignments.itemId, itemId),
+                          eq(
+                              recordingFolderAssignments.userId,
+                              task.ownerUserId,
+                          ),
+                          eq(recordingFolders.userId, viewer.orgUserId),
+                          or(
+                              eq(recordingFolderAssignments.withheld, true),
+                              isNotNull(recordingFolders.restrictedAt),
+                          ),
+                          activeShareRecipientCondition(),
+                      ),
+                  )
+            : [],
+    ]);
+    const personShares = [
+        ...direct.map(({ userId }) => userId),
+        ...folders
+            .filter((row) => row.state === "accepted")
+            .map((row) => row.receiver_user_id),
+    ];
+    const restrictedMembers = restricted.map(({ userId }) => userId);
+    const viewers = new Set([
+        task.ownerUserId,
+        ...personShares,
+        ...restrictedMembers,
+    ]);
+    return {
+        assignees: accounts.filter(({ id }) => viewers.has(id)),
+        personShares,
+        restricted: restrictedMembers,
+        viewers,
+    };
+}
+
+async function mergeDisclosure(
+    executor: Pick<typeof db, "select" | "execute">,
+    viewer: TaskViewer,
+    source: MergeTaskRow,
+    target: MergeTaskRow,
+): Promise<{
+    audience?: TaskMergePreview["audience"];
+    losses: TaskMergeLoss[];
+}> {
+    if (source.shared && target.shared) return { losses: [] };
+    const [before, after] = await Promise.all([
+        mergeTaskAudience(executor, viewer, source),
+        mergeTaskAudience(executor, viewer, target),
+    ]);
+    const losses: TaskMergeLoss[] = [];
+    if (!target.shared) {
+        for (const { id, name } of before.assignees)
+            if (!after.viewers.has(id)) losses.push({ kind: "person", name });
+        if (before.personShares.some((id) => !after.viewers.has(id)))
+            losses.push({ kind: "itemShares" });
+        if (before.restricted.some((id) => !after.viewers.has(id)))
+            losses.push({ kind: "restrictedFolders" });
+        if (
+            !after.viewers.has(source.ownerUserId) &&
+            !before.assignees.some(({ id }) => id === source.ownerUserId)
+        ) {
+            const owner = await mergeAudienceOwner(
+                executor,
+                source.ownerUserId,
+            );
+            if (owner) losses.push({ kind: "person", name: owner.name });
+        }
+    }
+    let audience: TaskMergePreview["audience"];
+    if (target.shared) audience = { kind: "organization" };
+    else if (
+        target.itemId &&
+        [...after.viewers].some((id) => !before.viewers.has(id))
+    )
+        audience = { kind: "item" };
+    else if (!before.viewers.has(target.ownerUserId)) {
+        const owner = await mergeAudienceOwner(executor, target.ownerUserId);
+        if (owner) audience = { kind: "person", name: owner.name };
+    } else {
+        const assignee = after.assignees.find(
+            ({ id }) => !before.viewers.has(id),
+        );
+        if (assignee) audience = { kind: "person", name: assignee.name };
+    }
+    return { audience, losses };
+}
+
+async function mergeAudienceOwner(
+    executor: Pick<typeof db, "select">,
+    userId: string,
+) {
+    const [owner] = await executor
+        .select({
+            name: sql<string>`coalesce(nullif(${users.name}, ''), ${users.email})`,
+        })
+        .from(users)
+        .where(eq(users.id, userId));
+    return owner;
+}
+
 /** Compute a merge preview from visible rows without locks or writes. */
 export async function previewTaskMerge(
     viewer: TaskViewer,
@@ -2163,10 +2345,14 @@ export async function previewTaskMerge(
         targetTaskId,
     ]);
     if (rows.length !== 2 || rows.some((row) => !row.visible)) throw notFound();
-    return prepareTaskMerge(
+    const { source, target, proposal, preview } = prepareTaskMerge(
         viewer,
         mergeTaskPair(rows, sourceTaskId, targetTaskId),
-    ).preview;
+    );
+    const { audience, losses } = proposal
+        ? { audience: undefined, losses: [] }
+        : await mergeDisclosure(db, viewer, source, target);
+    return { ...preview, privateToShared: Boolean(audience), audience, losses };
 }
 
 /** Merge one task or reviewed proposal into an open target task. */
@@ -2196,210 +2382,258 @@ export async function mergeTaskIntoTask(
     if (visible.length !== 2 || visible.some((task) => !task.visible)) {
         throw notFound();
     }
-    const changed = await retryOnDeadlock(() =>
-        db.transaction(async (tx) => {
-            const { source, target, proposal, preview } = prepareTaskMerge(
-                viewer,
-                await lockMergeTasks(tx, viewer, sourceTaskId, targetTaskId),
-                options,
-            );
-            const {
-                text: resultText,
-                note: resultNote,
-                privateToShared,
-            } = preview;
-            if (privateToShared && !options.confirmPrivateToShared)
-                throw mergeRule(
-                    "confirm that private text becomes visible to the Organization",
+    const changed = await retryOnDeadlock(
+        () =>
+            db.transaction(async (tx) => {
+                if (viewer.orgUserId) await lockOrgPeopleShared(tx);
+                const { pair, agendas } = await lockMergeTasks(
+                    tx,
+                    viewer,
+                    sourceTaskId,
+                    targetTaskId,
                 );
-            if (viewer.isCurator && (source.shared || target.shared)) {
-                assertOrgScopeWritable();
-            }
-            const mentions = await tx
-                .select({
-                    id: taskMentions.id,
-                    taskId: taskMentions.taskId,
-                    itemId: taskMentions.itemId,
-                    userId: taskMentions.userId,
-                    view: taskMentions.view,
-                    quote: taskMentions.quote,
-                    evidenceStartMs: taskMentions.evidenceStartMs,
-                    evidenceSegmentIndex: taskMentions.evidenceSegmentIndex,
-                    evidenceCharStart: taskMentions.evidenceCharStart,
-                    evidenceCharEnd: taskMentions.evidenceCharEnd,
-                    evidenceProvenance: taskMentions.provenance,
-                    statementAt: taskMentions.statementAt,
-                    matchDecision: taskMentions.matchDecision,
-                    ticked: taskMentions.ticked,
-                    shared: sql<boolean>`${recordingSharedCondition(
-                        taskMentions.itemId,
-                    )}`,
-                })
-                .from(taskMentions)
-                .where(inArray(taskMentions.taskId, [source.id, target.id]))
-                .orderBy(desc(taskMentions.statementAt), asc(taskMentions.id));
-            const sourceMentions = mentions.filter(
-                (mention) => mention.taskId === source.id,
-            );
-            const now = new Date();
-            if (!proposal)
-                await tx
-                    .update(recordingTasks)
-                    .set({ version: target.version + 1 })
-                    .where(
-                        and(
-                            eq(recordingTasks.id, target.id),
-                            eq(recordingTasks.userId, target.ownerUserId),
-                        ),
+                const { source, target, proposal, preview } = prepareTaskMerge(
+                    viewer,
+                    pair,
+                    options,
+                );
+                const { text: resultText, note: resultNote } = preview;
+                if (!proposal && !options.confirmPrivateToShared) {
+                    const { audience, losses } = await mergeDisclosure(
+                        tx,
+                        viewer,
+                        source,
+                        target,
                     );
-            await movePendingTaskProposalsInTx(tx, {
-                viewer,
-                sourceTaskId: source.id,
-                targetTaskId: target.id,
-            });
-            if (source.ownerUserId !== target.ownerUserId) {
+                    if (audience || losses.length)
+                        throw mergeRule(
+                            audience?.kind === "organization"
+                                ? "confirm that private text becomes visible to the Organization"
+                                : "confirm the change in who can see the task",
+                            "confirmPrivateToShared",
+                        );
+                }
+                if (
+                    proposal &&
+                    source.itemId &&
+                    !source.shared &&
+                    target.shared &&
+                    !options.confirmProposalDisclosure &&
+                    (await privateProposalMayDisclose(
+                        tx,
+                        source.itemId,
+                        source.ownerUserId,
+                    ))
+                ) {
+                    throw mergeRule(
+                        "confirm that the private proposal's source may become visible",
+                        "confirmProposalDisclosure",
+                    );
+                }
+                const mentions = await tx
+                    .select({
+                        id: taskMentions.id,
+                        taskId: taskMentions.taskId,
+                        itemId: taskMentions.itemId,
+                        userId: taskMentions.userId,
+                        view: taskMentions.view,
+                        quote: taskMentions.quote,
+                        evidenceStartMs: taskMentions.evidenceStartMs,
+                        evidenceSegmentIndex: taskMentions.evidenceSegmentIndex,
+                        evidenceCharStart: taskMentions.evidenceCharStart,
+                        evidenceCharEnd: taskMentions.evidenceCharEnd,
+                        evidenceProvenance: taskMentions.provenance,
+                        statementAt: taskMentions.statementAt,
+                        matchDecision: taskMentions.matchDecision,
+                        ticked: taskMentions.ticked,
+                        shared: sql<boolean>`${recordingSharedCondition(
+                            taskMentions.itemId,
+                        )}`,
+                    })
+                    .from(taskMentions)
+                    .where(inArray(taskMentions.taskId, [source.id, target.id]))
+                    .orderBy(
+                        desc(taskMentions.statementAt),
+                        asc(taskMentions.id),
+                    );
+                const sourceMentions = mentions.filter(
+                    (mention) => mention.taskId === source.id,
+                );
+                const now = new Date();
+                if (!proposal)
+                    await tx
+                        .update(recordingTasks)
+                        .set({ version: target.version + 1 })
+                        .where(
+                            and(
+                                eq(recordingTasks.id, target.id),
+                                eq(recordingTasks.userId, target.ownerUserId),
+                            ),
+                        );
+                await movePendingTaskProposalsInTx(tx, {
+                    viewer,
+                    sourceTaskId: source.id,
+                    targetTaskId: target.id,
+                });
+                const differences =
+                    source.ownerUserId === target.ownerUserId
+                        ? []
+                        : mergeDifferences(source, target, sourceMentions);
                 await createRoutedMergeProposalsInTx(tx, {
                     viewer,
                     targetTaskId: target.id,
-                    differences: mergeDifferences(
-                        source,
-                        target,
-                        sourceMentions,
-                    ),
+                    differences,
                 });
-            }
-            await collapseMergedMentions(tx, {
-                sourceTaskId: source.id,
-                targetTaskId: target.id,
-                viewerUserId: viewer.userId,
-                mentions,
-                now,
-            });
-            if (!proposal) {
-                await tx
-                    .update(recordingTasks)
-                    .set({
-                        text: encryptText(resultText),
-                        note: resultNote ? encryptText(resultNote) : null,
-                        ...mergedNoteAuthorship(
-                            source,
-                            target,
-                            resultNote,
-                            viewer.userId,
-                            now,
-                        ),
-                        dueDate: preview.dueDate,
-                        dueEffectiveAt:
-                            source.dueDate &&
-                            (!target.dueDate || source.dueDate < target.dueDate)
-                                ? source.dueEffectiveAt
-                                : target.dueEffectiveAt,
-                        updatedAt: now,
-                        updatedByUserId: viewer.userId,
-                        version: target.version + 1,
-                    })
-                    .where(
-                        and(
-                            eq(recordingTasks.id, target.id),
-                            eq(recordingTasks.userId, target.ownerUserId),
-                        ),
-                    );
-            }
-            const followers = await tx
-                .select({ userId: taskFollowers.userId })
-                .from(taskFollowers)
-                .where(eq(taskFollowers.taskId, source.id));
-            if (source.itemId && source.ownerUserId !== viewer.orgUserId) {
-                const [owner] = await tx
-                    .select({ email: users.email })
-                    .from(users)
-                    .where(eq(users.id, source.ownerUserId));
-                if (owner) {
-                    const [follow] = await tx
-                        .select({
-                            following: sql<boolean>`${taskFollowed({
-                                ...viewer,
-                                userId: source.ownerUserId,
-                                emailHash: lookupHash(owner.email),
-                                isOrg: false,
-                                isCurator: false,
-                            })}`,
+                await collapseMergedMentions(tx, {
+                    sourceTaskId: source.id,
+                    targetTaskId: target.id,
+                    viewerUserId: viewer.userId,
+                    mentions,
+                    now,
+                });
+                if (!proposal) {
+                    await tx
+                        .update(recordingTasks)
+                        .set({
+                            text: encryptText(resultText),
+                            note: resultNote ? encryptText(resultNote) : null,
+                            ...mergedNoteAuthorship(
+                                source,
+                                target,
+                                resultNote,
+                                viewer.userId,
+                                now,
+                            ),
+                            dueDate: preview.dueDate,
+                            dueEffectiveAt:
+                                source.dueDate &&
+                                (!target.dueDate ||
+                                    source.dueDate < target.dueDate)
+                                    ? source.dueEffectiveAt
+                                    : target.dueEffectiveAt,
+                            updatedAt: now,
+                            updatedByUserId: viewer.userId,
+                            version: target.version + 1,
                         })
-                        .from(recordingTasks)
-                        .leftJoin(
-                            chatterItems,
-                            eq(chatterItems.id, recordingTasks.itemId),
-                        )
                         .where(
                             and(
-                                eq(recordingTasks.id, source.id),
-                                eq(recordingTasks.userId, source.ownerUserId),
+                                eq(recordingTasks.id, target.id),
+                                eq(recordingTasks.userId, target.ownerUserId),
                             ),
                         );
-                    if (
-                        follow?.following &&
-                        !followers.some((f) => f.userId === source.ownerUserId)
-                    )
-                        followers.push({ userId: source.ownerUserId });
                 }
-            }
-            if (followers.length) {
-                await tx
-                    .insert(taskFollowers)
-                    .values(
-                        followers.map(({ userId }) => ({
-                            taskId: target.id,
-                            userId,
-                        })),
-                    )
-                    .onConflictDoNothing();
-                await tx.delete(taskUnfollows).where(
-                    and(
-                        eq(taskUnfollows.taskId, target.id),
-                        inArray(
-                            taskUnfollows.userId,
-                            followers.map((f) => f.userId),
+                const followers = await tx
+                    .select({ userId: taskFollowers.userId })
+                    .from(taskFollowers)
+                    .where(eq(taskFollowers.taskId, source.id));
+                if (source.ownerUserId !== viewer.orgUserId) {
+                    const [owner] = await tx
+                        .select({ email: users.email })
+                        .from(users)
+                        .where(eq(users.id, source.ownerUserId));
+                    if (owner) {
+                        const [follow] = await tx
+                            .select({
+                                following: sql<boolean>`${taskFollowed({
+                                    ...viewer,
+                                    userId: source.ownerUserId,
+                                    emailHash: lookupHash(owner.email),
+                                    isOrg: false,
+                                    isCurator: false,
+                                })}`,
+                            })
+                            .from(recordingTasks)
+                            .leftJoin(
+                                chatterItems,
+                                eq(chatterItems.id, recordingTasks.itemId),
+                            )
+                            .where(
+                                and(
+                                    eq(recordingTasks.id, source.id),
+                                    eq(
+                                        recordingTasks.userId,
+                                        source.ownerUserId,
+                                    ),
+                                ),
+                            );
+                        if (
+                            follow?.following &&
+                            !followers.some(
+                                (f) => f.userId === source.ownerUserId,
+                            )
+                        )
+                            followers.push({ userId: source.ownerUserId });
+                    }
+                }
+                if (followers.length) {
+                    await tx
+                        .insert(taskFollowers)
+                        .values(
+                            followers.map(({ userId }) => ({
+                                taskId: target.id,
+                                userId,
+                            })),
+                        )
+                        .onConflictDoNothing();
+                    await tx.delete(taskUnfollows).where(
+                        and(
+                            eq(taskUnfollows.taskId, target.id),
+                            inArray(
+                                taskUnfollows.userId,
+                                followers.map((f) => f.userId),
+                            ),
                         ),
-                    ),
-                );
-            }
-            await tx
-                .delete(recordingTasks)
-                .where(
-                    and(
-                        eq(recordingTasks.id, source.id),
-                        eq(recordingTasks.userId, source.ownerUserId),
-                    ),
-                );
-            if (proposal && options.reviewItemId) {
-                await markTaskReviewInTx(
-                    tx,
-                    {
+                    );
+                }
+                if (!proposal)
+                    await moveAgendaTaskSourcesInTx(
+                        tx,
+                        source.id,
+                        target.id,
+                        agendas,
+                    );
+                await tx
+                    .delete(recordingTasks)
+                    .where(
+                        and(
+                            eq(recordingTasks.id, source.id),
+                            eq(recordingTasks.userId, source.ownerUserId),
+                        ),
+                    );
+                if (proposal && options.reviewItemId) {
+                    await markTaskReviewInTx(
+                        tx,
+                        {
+                            itemId: options.reviewItemId,
+                            userId: source.ownerUserId,
+                            view: source.shared ? "org" : "private",
+                        },
+                        "changed",
+                    );
+                    await requestAdvanceInTx(tx, {
                         itemId: options.reviewItemId,
                         userId: source.ownerUserId,
                         view: source.shared ? "org" : "private",
-                    },
-                    "changed",
-                );
-                await requestAdvanceInTx(tx, {
-                    itemId: options.reviewItemId,
-                    userId: source.ownerUserId,
-                    view: source.shared ? "org" : "private",
-                    reason: "task-review",
-                });
-            }
-            return {
-                sourceItemId: source.itemId,
-                sourceOwnerUserId: source.ownerUserId,
-                targetItemId: target.itemId,
-                targetOwnerUserId: target.ownerUserId,
-                keepId: target.id,
-            };
-        }),
+                        reason: "task-review",
+                    });
+                }
+                return {
+                    sourceItemId: source.itemId,
+                    sourceOwnerUserId: source.ownerUserId,
+                    targetItemId: target.itemId,
+                    targetOwnerUserId: target.ownerUserId,
+                    keepId: target.id,
+                    mergeOwnerNotified: differences.length > 0,
+                };
+            }),
+        { retrySerialization: true },
     );
     if (options.reviewItemId) nudge();
     await tasksChanged(changed.sourceOwnerUserId, changed.sourceItemId, origin);
-    if (changed.targetItemId !== changed.sourceItemId) {
+    if (
+        changed.targetItemId !== changed.sourceItemId ||
+        changed.targetOwnerUserId !== changed.sourceOwnerUserId
+    ) {
         await tasksChanged(
             changed.targetOwnerUserId,
             changed.targetItemId,
@@ -2408,8 +2642,7 @@ export async function mergeTaskIntoTask(
     }
     return {
         ...(await requireTaskView(viewer, changed.keepId)),
-        mergeOwnerNotified:
-            changed.sourceOwnerUserId !== changed.targetOwnerUserId,
+        mergeOwnerNotified: changed.mergeOwnerNotified,
     };
 }
 
@@ -2592,17 +2825,21 @@ function tickUpdateProposalOnce(
                 id: taskMentions.id,
                 targetVersion: recordingTasks.version,
                 targetStatus: recordingTasks.status,
-                visible: sql<boolean>`${taskVisible(viewer, {
-                    id: matchCandidateHome.id,
-                    userId: matchCandidateHome.userId,
-                })}`,
+                visible: sql<boolean>`${taskVisible(
+                    viewer,
+                    {
+                        id: matchCandidateHome.id,
+                        userId: matchCandidateHome.userId,
+                    },
+                    true,
+                )}`,
             })
             .from(taskMentions)
             .innerJoin(
                 recordingTasks,
                 eq(recordingTasks.id, taskMentions.taskId),
             )
-            .innerJoin(
+            .leftJoin(
                 matchCandidateHome,
                 eq(matchCandidateHome.id, recordingTasks.itemId),
             )
@@ -2611,7 +2848,13 @@ function tickUpdateProposalOnce(
                     eq(taskMentions.id, updateId),
                     eq(taskMentions.itemId, recordingId),
                     eq(taskMentions.userId, recording.ownerUserId),
-                    eq(taskMentions.view, recording.shared ? "org" : "private"),
+                    or(
+                        eq(
+                            taskMentions.view,
+                            recording.shared ? "org" : "private",
+                        ),
+                        isNull(recordingTasks.itemId),
+                    ),
                     eq(taskMentions.matchDecision, "suggested"),
                     isNull(matchCandidateHome.deletedAt),
                 ),
@@ -2681,6 +2924,7 @@ export async function acceptReview(
     if (!authorizedSource) throw notFound();
     const result = await retryOnDeadlock(() =>
         db.transaction(async (tx) => {
+            if (viewer.orgUserId) await lockOrgPeopleShared(tx);
             await lockItemTaskGraphInTx(tx, {
                 itemId: recordingId,
                 ownerUserId: authorizedSource.ownerUserId,
@@ -2729,6 +2973,7 @@ export async function acceptReview(
                         taskUpdateProposals.taskId,
                         viewer.userId,
                         viewer.isOrg,
+                        viewer,
                     )}`,
                 })
                 .from(taskUpdateProposals)
@@ -2811,16 +3056,24 @@ export async function acceptReview(
                         taskMentions.taskId,
                         viewer.userId,
                         viewer.isOrg,
+                        viewer,
                     )}`,
                 })
                 .from(taskMentions)
+                .innerJoin(
+                    recordingTasks,
+                    eq(recordingTasks.id, taskMentions.taskId),
+                )
                 .where(
                     and(
                         eq(taskMentions.itemId, recordingId),
                         eq(taskMentions.userId, recording.ownerUserId),
-                        eq(
-                            taskMentions.view,
-                            recording.shared ? "org" : "private",
+                        or(
+                            eq(
+                                taskMentions.view,
+                                recording.shared ? "org" : "private",
+                            ),
+                            isNull(recordingTasks.itemId),
                         ),
                         eq(taskMentions.matchDecision, "suggested"),
                     ),
@@ -2992,10 +3245,11 @@ export async function acceptReview(
                         visible: sql<boolean>`${taskVisible(
                             viewer,
                             ANY_TASK_ITEM,
+                            true,
                         )}`,
                     })
                     .from(recordingTasks)
-                    .innerJoin(
+                    .leftJoin(
                         chatterItems,
                         eq(chatterItems.id, recordingTasks.itemId),
                     )
@@ -3044,10 +3298,6 @@ export async function acceptReview(
                             inArray(taskMentions.id, acceptedMentionIds),
                             eq(taskMentions.itemId, recordingId),
                             eq(taskMentions.userId, recording.ownerUserId),
-                            eq(
-                                taskMentions.view,
-                                recording.shared ? "org" : "private",
-                            ),
                             eq(taskMentions.matchDecision, "suggested"),
                         ),
                     );
@@ -3070,10 +3320,6 @@ export async function acceptReview(
                             inArray(taskMentions.id, rejectedMentionIds),
                             eq(taskMentions.itemId, recordingId),
                             eq(taskMentions.userId, recording.ownerUserId),
-                            eq(
-                                taskMentions.view,
-                                recording.shared ? "org" : "private",
-                            ),
                             eq(taskMentions.matchDecision, "suggested"),
                         ),
                     );
@@ -3149,8 +3395,8 @@ async function requireTaskView(
     if (!row) throw notFound();
     const [mentions, folders] = await Promise.all([
         loadVisibleTaskMentions(viewer, [taskId]),
-        row.source === "personal" && row.folderId
-            ? loadTaskFolders(viewer.userId)
+        row.recordingId === null && row.folderId
+            ? loadTaskFolders(viewer)
             : new Map<string, TaskFolder>(),
     ]);
     return toView(row, mentions, undefined, folders);
@@ -3195,6 +3441,7 @@ export async function recordingsAwaitingTaskReview(viewer: TaskViewer): Promise<
                         taskUpdateProposals.taskId,
                         viewer.userId,
                         viewer.isOrg,
+                        viewer,
                     ),
                 ),
             ),
@@ -3216,6 +3463,7 @@ export async function recordingsAwaitingTaskReview(viewer: TaskViewer): Promise<
                         taskMentions.taskId,
                         viewer.userId,
                         viewer.isOrg,
+                        viewer,
                     ),
                     notExists(
                         db
@@ -3376,7 +3624,7 @@ export async function listTrackedAssignees(
             self: sql<boolean>`coalesce(${people.primaryEmailHash} = ${viewer.emailHash}, false)`,
         })
         .from(recordingTasks)
-        .innerJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
+        .leftJoin(chatterItems, eq(chatterItems.id, recordingTasks.itemId))
         .innerJoin(people, assigneeJoin())
         .where(and(...conditions));
     return rows.map((row) => ({ ...row, name: decryptText(row.name) }));
@@ -3565,6 +3813,7 @@ export async function getVisibleTask(
 export async function getVisibleTasks(
     viewer: TaskViewer,
     taskIds: readonly string[],
+    includePersonal = true,
 ): Promise<TaskListItem[]> {
     if (!taskIds.length) return [];
     return loadTaskListItems(
@@ -3573,7 +3822,7 @@ export async function getVisibleTasks(
             ne(recordingTasks.status, "proposed"),
             isNull(chatterItems.deletedAt),
             sql`(${chatterItems.id} is null or ${chatterItems.kind} in ('audio', 'mail'))`,
-            taskVisible(viewer, ANY_TASK_ITEM, true),
+            taskVisible(viewer, ANY_TASK_ITEM, includePersonal),
             inArray(recordingTasks.id, [...new Set(taskIds)]),
         ],
         [],
@@ -3628,8 +3877,8 @@ async function loadTaskListItems(
             viewer,
             rows.map((row) => row.id),
         ),
-        rows.some((row) => row.source === "personal" && row.folderId)
-            ? loadTaskFolders(viewer.userId)
+        rows.some((row) => row.recordingId === null && row.folderId)
+            ? loadTaskFolders(viewer)
             : new Map<string, TaskFolder>(),
     ]);
     return rows.map((row) => {
@@ -3639,7 +3888,8 @@ async function loadTaskListItems(
             noteMailSourced: row.noteMailSourced,
             visibleMentionQuotes:
                 mentions.quotes.get(row.id) ??
-                (mentions.taskIdsWithMentions.has(row.id)
+                ((row.recordingId === null && !row.canEdit) ||
+                mentions.taskIdsWithMentions.has(row.id)
                     ? []
                     : [decryptOptional(row.quote)]
                           .filter((quote): quote is string => quote !== null)
@@ -3713,7 +3963,7 @@ export async function countNewTasks(viewer: TaskViewer): Promise<number> {
             : db
                   .select({ count: sql<number>`count(*)::int` })
                   .from(recordingTasks)
-                  .innerJoin(
+                  .leftJoin(
                       chatterItems,
                       eq(chatterItems.id, recordingTasks.itemId),
                   )
@@ -3723,9 +3973,16 @@ export async function countNewTasks(viewer: TaskViewer): Promise<number> {
                           isNull(chatterItems.deletedAt),
                           sql`(${chatterItems.id} is null or ${chatterItems.kind} in ('audio', 'mail'))`,
                           assignedToViewer(viewer),
-                          taskVisible(viewer, ANY_TASK_ITEM),
-                          // Their own recording's tasks are not news to them.
-                          ne(chatterItems.userId, viewer.userId),
+                          or(
+                              and(
+                                  directTaskAssignee(viewer),
+                                  isNotNull(recordingTasks.assignedAt),
+                              ),
+                              and(
+                                  taskVisible(viewer, ANY_TASK_ITEM),
+                                  ne(chatterItems.userId, viewer.userId),
+                              ),
+                          ),
                           settings?.seen
                               ? or(
                                     gt(
@@ -3762,58 +4019,63 @@ export async function markTasksSeen(viewer: TaskViewer): Promise<void> {
         });
 }
 
-export interface TaskMergePreview {
-    keepId: string;
-    mergeId: string;
-    keepVersion: number;
-    mergeVersion: number;
-    text: string;
-    note: string | null;
-    dueDate: string | null;
-    privateToShared: boolean;
-}
-
-/** Create a private task, owned and implicitly assigned to the caller. */
+/** Create an own task or assign a direct task to an Organization person. */
 export async function createPersonalTask(
     viewer: TaskViewer,
-    input: { text: string; dueDate?: string | null; folderId?: string | null },
+    input: {
+        text: string;
+        dueDate?: string | null;
+        folderId?: string | null;
+        assigneePersonId?: string | null;
+    },
 ): Promise<TaskView> {
     if (viewer.isOrg) throw forbidden();
     const text = cleanText(input.text);
     const dueDate = cleanDue(input.dueDate ?? null);
     const now = new Date();
-    const row = await db.transaction(async (tx) => {
-        await lockPrivateFolderTree(tx, viewer.userId);
-        const folderId =
-            input.folderId == null
-                ? null
-                : await requireTaskFolder(viewer.userId, input.folderId, tx);
-        const [created] = await tx
-            .insert(recordingTasks)
-            .values({
-                itemId: null,
-                folderId,
-                userId: viewer.userId,
-                status: "open",
-                source: "personal",
-                text: encryptText(text),
-                dueDate,
-                createdByUserId: viewer.userId,
-                acceptedAt: now,
-                acceptedByUserId: viewer.userId,
-                updatedByUserId: viewer.userId,
-            })
-            .returning({ id: recordingTasks.id });
-        await logTaskStatusInTx(
-            tx,
-            created.id,
-            viewer.userId,
-            null,
-            "open",
-            now,
-        );
-        return created;
-    });
+    const row = await retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            if (input.folderId != null) await lockTaskFolderTrees(tx, viewer);
+            if (viewer.orgUserId && input.assigneePersonId != null)
+                await lockOrgPeopleShared(tx);
+            const folderId =
+                input.folderId == null
+                    ? null
+                    : await requireTaskFolder(viewer, input.folderId, tx);
+            const assigneePersonId = await directAssignee(
+                tx,
+                viewer,
+                input.assigneePersonId,
+            );
+            const [created] = await tx
+                .insert(recordingTasks)
+                .values({
+                    itemId: null,
+                    folderId,
+                    userId: viewer.userId,
+                    status: "open",
+                    source: assigneePersonId ? "direct" : "personal",
+                    assigneePersonId,
+                    assignedAt: assigneePersonId ? now : null,
+                    text: encryptText(text),
+                    dueDate,
+                    createdByUserId: viewer.userId,
+                    acceptedAt: now,
+                    acceptedByUserId: viewer.userId,
+                    updatedByUserId: viewer.userId,
+                })
+                .returning({ id: recordingTasks.id });
+            await logTaskStatusInTx(
+                tx,
+                created.id,
+                viewer.userId,
+                null,
+                "open",
+                now,
+            );
+            return created;
+        }),
+    );
     return requireTaskView(viewer, row.id);
 }
 
@@ -3830,21 +4092,43 @@ async function taskFolderCondition(
         ANY_TASK_ITEM,
         viewer.isCurator,
     );
-    const folder = privateTreeFolders(folders).find(
-        (entry) => entry.id === folderId,
+    const privateFolders = privateTreeFolders(folders);
+    const folder = privateFolders.find((entry) => entry.id === folderId);
+    const orgFolders = folders.filter(
+        (entry) => entry.scope === "org" && entry.access !== false,
     );
+    const organization = orgFolders.some((entry) => entry.id === folderId);
     const own =
-        includeOwn && folder && !viewer.isOrg
+        folder && !viewer.isOrg
             ? and(
-                  personalTask(viewer),
+                  or(
+                      includeOwn ? personalTask(viewer) : undefined,
+                      directTaskAuthor(viewer),
+                  ),
                   folder.kind === "private"
-                      ? undefined
+                      ? or(
+                            isNull(recordingTasks.folderId),
+                            inArray(
+                                recordingTasks.folderId,
+                                privateFolders.map((entry) => entry.id),
+                            ),
+                        )
                       : inArray(recordingTasks.folderId, [
                             ...descendantFolderIds(folders, folderId),
                         ]),
               )
             : undefined;
-    return or(items ?? sql`false`, own) ?? sql`false`;
+    return (
+        or(
+            items ?? sql`false`,
+            own,
+            organization && !viewer.isOrg
+                ? inArray(recordingTasks.folderId, [
+                      ...descendantFolderIds(orgFolders, folderId),
+                  ])
+                : undefined,
+        ) ?? sql`false`
+    );
 }
 
 /** Set an explicit follow or an unfollow override without changing task versions. */

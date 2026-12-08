@@ -3,14 +3,15 @@
 import { useExtracted } from "next-intl";
 import { useLocale } from "use-intl/react";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
+import { useRestrictedFolders } from "@/components/sharing/restricted-folder-context";
 import { useFolderLabel } from "@/hooks/use-folder-label";
 import { folderDisplayPath } from "@/lib/folders/labels";
 import { matchFolders } from "@/lib/folders/navigation";
-import { privateTreeFolders } from "@/lib/folders/private-tree";
+import { taskFilingFolders } from "@/lib/folders/private-tree";
 import type { TaskFolder } from "@/lib/tasks/folders";
 import type { RecordingFolder } from "@/types/folder";
 
-/** Own-task filing uses the shared folder search, limited to the Private tree. */
+/** Task filing uses the shared folder search across the writable trees. */
 export function TaskFolderPicker({
     folders,
     value,
@@ -29,13 +30,14 @@ export function TaskFolderPicker({
     const i18n = useExtracted();
     const locale = useLocale();
     const label = useFolderLabel();
-    const privateFolders = privateTreeFolders(folders);
-    const byId = new Map(privateFolders.map((folder) => [folder.id, folder]));
+    const { userId, writable } = useRestrictedFolders();
+    const filingFolders = taskFilingFolders(folders, !userId || writable);
+    const byId = new Map(filingFolders.map((folder) => [folder.id, folder]));
     const emptyLabel = row ? i18n("File in a folder") : i18n("No folder");
     return (
         <FolderCombobox
             entries={matchFolders(
-                privateFolders.filter(
+                filingFolders.filter(
                     (folder) =>
                         folder.kind !== "private" && !folder.receivedFolder,
                 ),
@@ -61,6 +63,9 @@ export function TaskFolderPicker({
                         ? {
                               id,
                               name: folder.name,
+                              scope: folder.scope,
+                              restricted:
+                                  folder.restricted || folder.restricting,
                               path: folderDisplayPath(
                                   folder,
                                   byId,

@@ -11,7 +11,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskRow } from "@/components/tasks/task-row";
 import type { AppLocale } from "@/lib/i18n/config";
-import { translatedSourceMessage } from "@/lib/i18n/messages";
+import {
+    messagesForLocale,
+    translatedSourceMessage,
+} from "@/lib/i18n/messages";
 import type { TaskView } from "@/lib/tasks/tasks";
 
 const { toastError, locale } = vi.hoisted(() => ({
@@ -21,8 +24,20 @@ const { toastError, locale } = vi.hoisted(() => ({
 
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
 vi.mock("next-intl", () => ({
-    useExtracted: () => (text: string, values?: Record<string, string>) =>
-        translatedSourceMessage(locale.current, text, values),
+    useExtracted:
+        () =>
+        (
+            text: string | { id: string; message: string },
+            values?: Record<string, string>,
+        ) =>
+            typeof text === "string"
+                ? translatedSourceMessage(locale.current, text, values)
+                : ((
+                      messagesForLocale(locale.current) as Record<
+                          string,
+                          string
+                      >
+                  )[text.id] ?? text.message),
     useFormatter: () => ({
         dateTime: (value: Date) => value.toISOString().slice(0, 10),
     }),
@@ -154,7 +169,7 @@ describe.each([
         expect(checkbox).toBeNull();
         if (!mark) throw new Error("Missing status mark");
         expect(mark.getAttribute("aria-label")).toBe(
-            language === "en" ? "Open" : "Otevřené",
+            language === "en" ? "Open" : "Otevřený",
         );
         expect(mark.querySelector(".lucide-circle")).toBeTruthy();
         fireEvent.pointerMove(mark, { pointerType: "mouse" });

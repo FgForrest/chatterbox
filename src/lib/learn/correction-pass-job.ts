@@ -17,7 +17,9 @@ import type { PipelineJobResult } from "@/lib/pipeline/outcome";
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { lockClaimedPipelineJobInTx } from "@/db/queries/async-jobs";
 import {
+    asyncJobs,
     learnRuns,
     transcriptCorrectionPasses,
     transcriptCorrections,
@@ -31,7 +33,11 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import { itemScopeAlmanacUsage } from "@/lib/folders/item-scope";
 import { resolveMeetingRoster } from "@/lib/integrations/google/meeting-roster";
 import { nudge } from "@/lib/jobs/nudge";
-import { isRetryableError } from "@/lib/jobs/retryable";
+import {
+    isRetryableError,
+    JobAbortedError,
+    JobTimeoutError,
+} from "@/lib/jobs/retryable";
 import {
     InvalidJobPayloadError,
     type JobHandler,
@@ -47,6 +53,7 @@ import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { lockTranscriptForChange } from "@/lib/knowledge/transcript-lock";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
 import { learnChatClients } from "@/lib/learn/chat-clients";
+import { LEARN_CORRECT_TIMEOUT_MS } from "@/lib/learn/correction-liveness";
 import {
     almanacRecordsFor,
     planFixes,
@@ -74,12 +81,36 @@ import {
 } from "@/lib/profiles/resolve";
 import { readConfirmedLanguage } from "@/lib/recordings/read-language";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
+import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 
 const HEARD_DOMAIN = "correction-heard";
 
 type PassRow = typeof transcriptCorrectionPasses.$inferSelect;
 type PassStatus = PassRow["status"];
+type PassContext = Parameters<JobHandler<CorrectionPassPayload>["run"]>[0];
+type PassClaim = Pick<
+    PassContext,
+    "jobId" | "claimToken" | "userId" | "payload"
+>;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function currentPassClaim(tx: Tx, context: PassClaim) {
+    if (!context.claimToken) return undefined;
+    const job = await lockClaimedPipelineJobInTx(
+        tx,
+        context.jobId,
+        context.claimToken,
+    );
+    if (
+        !job ||
+        job.kind !== LEARN_CORRECT_JOB_KIND ||
+        job.userId !== context.userId ||
+        job.payload.passId !== context.payload.passId
+    )
+        throw new JobAbortedError("Correction claim was replaced");
+    return job;
+}
 
 export interface CorrectionPassPayload {
     passId: string;
@@ -87,53 +118,111 @@ export interface CorrectionPassPayload {
 
 /** Leave the pass this attempt claimed, only while it is still `running`. */
 async function setStatus(
-    passId: string,
+    context: PassClaim,
     status: PassStatus,
     extra: Partial<typeof transcriptCorrectionPasses.$inferInsert> = {},
-): Promise<void> {
-    const advance = await db.transaction(async (tx) => {
-        const [updated] = await tx
-            .update(transcriptCorrectionPasses)
-            .set({ status, updatedAt: new Date(), ...extra })
-            .where(
-                and(
-                    eq(transcriptCorrectionPasses.id, passId),
-                    eq(transcriptCorrectionPasses.status, "running"),
-                ),
-            )
-            .returning({
-                recordingId: transcriptCorrectionPasses.recordingId,
-                userId: transcriptCorrectionPasses.userId,
-                view: transcriptCorrectionPasses.view,
+): Promise<boolean> {
+    const result = await db
+        .transaction(async (tx) => {
+            await currentPassClaim(tx, context);
+            const [updated] = await tx
+                .update(transcriptCorrectionPasses)
+                .set({ status, updatedAt: new Date(), ...extra })
+                .where(
+                    and(
+                        eq(
+                            transcriptCorrectionPasses.id,
+                            context.payload.passId,
+                        ),
+                        eq(
+                            transcriptCorrectionPasses.actorUserId,
+                            context.userId,
+                        ),
+                        eq(transcriptCorrectionPasses.status, "running"),
+                    ),
+                )
+                .returning({
+                    recordingId: transcriptCorrectionPasses.recordingId,
+                    userId: transcriptCorrectionPasses.userId,
+                    view: transcriptCorrectionPasses.view,
+                });
+            if (!updated) return false;
+            if (status === "queued" || status === "running") return true;
+            await requestAdvanceInTx(tx, {
+                itemId: updated.recordingId,
+                userId: updated.userId,
+                view: updated.view,
+                reason: "correction-finished",
             });
-        if (!updated || status === "queued" || status === "running") {
-            return null;
-        }
-        return requestAdvanceInTx(tx, {
-            itemId: updated.recordingId,
-            userId: updated.userId,
-            view: updated.view,
-            reason: "correction-finished",
+            return true;
+        })
+        .catch((error: unknown) => {
+            if (error instanceof JobAbortedError) return false;
+            throw error;
         });
-    });
-    if (advance) nudge();
+    if (result && status !== "queued" && status !== "running") nudge();
+    return result;
 }
 
-async function runPass({
-    payload,
-    signal,
-    reportProgress,
-}: Parameters<JobHandler<CorrectionPassPayload>["run"]>[0]): Promise<
-    JobResult & { written: number; pass: PassRow | null }
-> {
+async function runPass(
+    context: PassContext,
+): Promise<JobResult & { written: number; pass: PassRow | null }> {
+    const { payload, reportProgress } = context;
     const [pass] = await db
         .select()
         .from(transcriptCorrectionPasses)
-        .where(eq(transcriptCorrectionPasses.id, payload.passId));
+        .where(
+            and(
+                eq(transcriptCorrectionPasses.id, payload.passId),
+                eq(transcriptCorrectionPasses.actorUserId, context.userId),
+            ),
+        );
     if (!pass) return { skipped: "gone", written: 0, pass: null };
+    if (pass.status === "finished")
+        return { status: "finished", written: 0, pass };
     if (pass.status !== "queued" && pass.status !== "running") {
         return { skipped: pass.status, written: 0, pass };
     }
+    const attempt = await db.transaction(async (tx) => {
+        const claim = await currentPassClaim(tx, context);
+        const startedAt = new Date();
+        const deadline =
+            (claim?.startedAt ?? startedAt).getTime() +
+            LEARN_CORRECT_TIMEOUT_MS;
+        if (deadline <= Date.now())
+            throw new JobTimeoutError(
+                LEARN_CORRECT_JOB_KIND,
+                LEARN_CORRECT_TIMEOUT_MS,
+            );
+        const [claimed] = await tx
+            .update(transcriptCorrectionPasses)
+            .set({
+                status: "running",
+                startedAt: sql`greatest(${startedAt.toISOString()}::timestamp, date_trunc('milliseconds', ${transcriptCorrectionPasses.startedAt}) + interval '1 millisecond')`,
+                updatedAt: new Date(),
+                stats: sql`coalesce(${transcriptCorrectionPasses.stats}, '{}'::jsonb) - 'tool_calls'`,
+            })
+            .where(
+                and(
+                    eq(transcriptCorrectionPasses.id, pass.id),
+                    eq(transcriptCorrectionPasses.actorUserId, context.userId),
+                    inArray(transcriptCorrectionPasses.status, [
+                        "queued",
+                        "running",
+                    ]),
+                ),
+            )
+            .returning({ startedAt: transcriptCorrectionPasses.startedAt });
+        return claimed?.startedAt
+            ? { deadline, startedAt: claimed.startedAt }
+            : null;
+    });
+    if (!attempt) return { skipped: "claimed", written: 0, pass: null };
+    const signal = AbortSignal.any([
+        context.signal,
+        AbortSignal.timeout(Math.max(0, attempt.deadline - Date.now())),
+    ]);
+
     if (!pass.learnRunId) {
         throw new AppError(ErrorCode.NOT_FOUND, "Learn run not found", 404);
     }
@@ -169,39 +258,22 @@ async function runPass({
               pass.userId,
               actorUserId,
           );
-    const claimed = await db
-        .update(transcriptCorrectionPasses)
-        .set({
-            status: "running",
-            startedAt: new Date(),
-            updatedAt: new Date(),
-            // Each attempt looks things up afresh.
-            stats: sql`coalesce(${transcriptCorrectionPasses.stats}, '{}'::jsonb) - 'tool_calls'`,
-        })
-        .where(
-            and(
-                eq(transcriptCorrectionPasses.id, pass.id),
-                inArray(transcriptCorrectionPasses.status, [
-                    "queued",
-                    "running",
-                ]),
-            ),
-        )
-        .returning({ id: transcriptCorrectionPasses.id });
-    if (claimed.length === 0) return { skipped: "claimed", written: 0, pass };
-
     try {
         const [transcript] = await db
             .select()
             .from(transcriptions)
             .where(eq(transcriptions.id, pass.transcriptionId));
         if (!transcript) {
-            await setStatus(pass.id, "cancelled");
-            return { skipped: "gone", written: 0, pass };
+            const settled = await setStatus(context, "cancelled");
+            return { skipped: "gone", written: 0, pass: settled ? pass : null };
         }
         if (transcript.revision !== pass.transcriptRevision) {
-            await setStatus(pass.id, "superseded");
-            return { skipped: "superseded", written: 0, pass };
+            const settled = await setStatus(context, "superseded");
+            return {
+                skipped: "superseded",
+                written: 0,
+                pass: settled ? pass : null,
+            };
         }
         const orgUserId = await sharingOrgUserId();
         if (
@@ -210,13 +282,21 @@ async function runPass({
                 orgUserId,
             ))
         ) {
-            await setStatus(pass.id, "cancelled");
-            return { skipped: "not allowed", written: 0, pass };
+            const settled = await setStatus(context, "cancelled");
+            return {
+                skipped: "not allowed",
+                written: 0,
+                pass: settled ? pass : null,
+            };
         }
         const turns = readTranscriptTurns(transcript);
         if (!turns?.length) {
-            await setStatus(pass.id, "cancelled");
-            return { skipped: "untimed", written: 0, pass };
+            const settled = await setStatus(context, "cancelled");
+            return {
+                skipped: "untimed",
+                written: 0,
+                pass: settled ? pass : null,
+            };
         }
         const shared = pass.view === "org";
         const view = await knowledgeView({
@@ -286,6 +366,7 @@ async function runPass({
             pass,
             contentLanguage,
         );
+        signal.throwIfAborted();
         reportProgress({ phase: "reading" });
         const roster = await resolveMeetingRoster({
             ownerUserId: pass.userId,
@@ -299,12 +380,20 @@ async function runPass({
                     ? learnRun.inputs.calendarEventId
                     : undefined,
         });
-        const agenda = await loadRecordingAgenda(actorUserId, pass.recordingId);
+        const agenda = await loadRecordingAgenda(
+            actorUserId,
+            pass.recordingId,
+            { organizationOnly: shared },
+        );
+        signal.throwIfAborted();
         const result = await runCorrectionPass({
             path,
             bridge,
             chat,
-            token: issueCorrectionPassToken(pass.id),
+            token: issueCorrectionPassToken(
+                pass.id,
+                attempt.startedAt.getTime(),
+            ),
             turns,
             language: contentLanguage,
             reviewLocale,
@@ -329,7 +418,14 @@ async function runPass({
                 status: "finished" | "superseded" | "cancelled",
                 stats: Record<string, number>,
             ) => {
-                await tx
+                await currentPassClaim(tx, context);
+                signal.throwIfAborted();
+                if (Date.now() >= attempt.deadline)
+                    throw new JobTimeoutError(
+                        LEARN_CORRECT_JOB_KIND,
+                        LEARN_CORRECT_TIMEOUT_MS,
+                    );
+                const [updated] = await tx
                     .update(transcriptCorrectionPasses)
                     .set({
                         status,
@@ -342,13 +438,34 @@ async function runPass({
                         finishedAt: new Date(),
                         updatedAt: new Date(),
                     })
-                    .where(eq(transcriptCorrectionPasses.id, pass.id));
+                    .where(
+                        and(
+                            eq(transcriptCorrectionPasses.id, pass.id),
+                            eq(
+                                transcriptCorrectionPasses.actorUserId,
+                                context.userId,
+                            ),
+                            eq(transcriptCorrectionPasses.status, "running"),
+                        ),
+                    )
+                    .returning({ id: transcriptCorrectionPasses.id });
+                if (!updated)
+                    throw new JobAbortedError("Correction pass was settled");
+                const preferred =
+                    (stats.written ?? 0) > 0
+                        ? await readPreferredTranscriptInput(
+                              pass.recordingId,
+                              pass.userId,
+                              tx,
+                          )
+                        : null;
                 await requestAdvanceInTx(tx, {
                     itemId: pass.recordingId,
                     userId: pass.userId,
                     view: pass.view,
                     reason:
-                        (stats.written ?? 0) > 0
+                        preferred?.contentId === pass.transcriptionId &&
+                        preferred.contentRevision === pass.transcriptRevision
                             ? "summary-input-changed"
                             : "correction-finished",
                 });
@@ -387,9 +504,20 @@ async function runPass({
             const [still] = await tx
                 .select({ status: transcriptCorrectionPasses.status })
                 .from(transcriptCorrectionPasses)
-                .where(eq(transcriptCorrectionPasses.id, pass.id))
-                .for("update");
+                .where(
+                    and(
+                        eq(transcriptCorrectionPasses.id, pass.id),
+                        eq(
+                            transcriptCorrectionPasses.actorUserId,
+                            context.userId,
+                        ),
+                    ),
+                );
             if (still?.status !== "running") {
+                return { status: "cancelled" as const, written: 0 };
+            }
+            if (locked.scopeUserId !== pass.scopeUserId) {
+                await finish("cancelled", baseStats);
                 return { status: "cancelled" as const, written: 0 };
             }
             if (locked.revision !== pass.transcriptRevision || !locked.turns) {
@@ -489,7 +617,7 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
     // One at a time: it goes to the same providers as Learn and summaries.
     concurrency: 1,
     maxAttempts: LEARN_CORRECT_MAX_ATTEMPTS,
-    timeoutMs: 20 * 60 * 1000,
+    timeoutMs: LEARN_CORRECT_TIMEOUT_MS,
     backoff: { baseMs: 30_000, maxMs: 10 * 60_000, jitter: 0.3 },
     parsePayload(raw) {
         if (typeof raw.passId !== "string" || !raw.passId) {
@@ -498,15 +626,23 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
         return { passId: raw.passId };
     },
 
-    async onTerminalFailure({
-        payload,
-        userId,
-        jobId,
-        errorCode,
-    }): Promise<void> {
+    async onTerminalFailure({ payload, userId, jobId }): Promise<void> {
         const [pass] = await db
             .select()
             .from(transcriptCorrectionPasses)
+            .innerJoin(
+                asyncJobs,
+                and(
+                    eq(asyncJobs.id, jobId),
+                    eq(asyncJobs.userId, userId),
+                    eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND),
+                    eq(asyncJobs.status, "failed"),
+                    eq(
+                        transcriptCorrectionPasses.id,
+                        sql`${asyncJobs.payload} ->> 'passId'`,
+                    ),
+                ),
+            )
             .where(
                 and(
                     eq(transcriptCorrectionPasses.id, payload.passId),
@@ -515,11 +651,7 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
             )
             .limit(1);
         if (!pass) return;
-        await setStatus(pass.id, "failed", {
-            errorCode,
-            finishedAt: new Date(),
-        });
-        await afterPass(pass, 0, jobId);
+        await afterPass(pass.transcript_correction_passes, 0);
     },
 
     async run(context): Promise<PipelineJobResult> {
@@ -538,14 +670,15 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
                         : result.status !== "finished" &&
                             result.status !== "ready"
                           ? { kind: "skipped", reason: String(result.status) }
-                          : { kind: "done", reason: "released" },
+                          : { kind: "done", reason: "correction_finished" },
             };
         } catch (caught) {
+            if (caught instanceof JobAbortedError) throw caught;
             const retrying =
                 context.attempt < context.maxAttempts &&
                 isRetryableError(caught);
-            await setStatus(
-                context.payload.passId,
+            const settled = await setStatus(
+                context,
                 retrying ? "queued" : "failed",
                 retrying
                     ? {}
@@ -556,15 +689,21 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
                                   : ErrorCode.INTERNAL_ERROR,
                           finishedAt: new Date(),
                       },
-            ).catch(() => undefined);
-            if (!retrying) {
+            ).catch(() => false);
+            if (settled && !retrying) {
                 const [pass] = await db
                     .select()
                     .from(transcriptCorrectionPasses)
                     .where(
-                        eq(
-                            transcriptCorrectionPasses.id,
-                            context.payload.passId,
+                        and(
+                            eq(
+                                transcriptCorrectionPasses.id,
+                                context.payload.passId,
+                            ),
+                            eq(
+                                transcriptCorrectionPasses.actorUserId,
+                                context.userId,
+                            ),
                         ),
                     )
                     .catch(() => []);
@@ -572,7 +711,7 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
             }
             throw caught;
         } finally {
-            if (ended) await afterPass(ended, written, context.jobId);
+            if (ended) await afterPass(ended, written);
         }
     },
 };
@@ -582,23 +721,23 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
  * back (made then from the corrected transcript), else make again a
  * summary its fixes made stale.
  */
-async function afterPass(
-    pass: PassRow,
-    written: number,
-    jobId: string,
-): Promise<void> {
+async function afterPass(pass: PassRow, written: number): Promise<void> {
     try {
-        const released =
-            pass.view === "private"
-                ? await releaseAutoLearnHold(pass.recordingId, {
-                      exceptJobId: jobId,
-                  })
-                : false;
+        const released = await releaseAutoLearnHold(pass.recordingId, {
+            reviewed: {
+                transcriptionId: pass.transcriptionId,
+                revision: pass.transcriptRevision,
+            },
+        });
         if (!released && written > 0) {
             await refreshSummaryAfterCorrections({
                 ownerUserId: pass.userId,
                 recordingId: pass.recordingId,
                 view: pass.view,
+                correctedInput: {
+                    contentId: pass.transcriptionId,
+                    contentRevision: pass.transcriptRevision,
+                },
             });
         }
     } catch (error) {

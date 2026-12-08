@@ -1,7 +1,7 @@
 ---
 title: Recorder agendas use scoped Meet join links, PostgreSQL live invalidations and encrypted CRDT text with materialized archive fields
 date: 2026-11-08
-updated: 2026-11-28 06:24
+updated: 2026-12-04 18:59
 status: superseded
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [356]
 areas: [src/lib/meetings, src/db/queries/agenda-events.ts, src/db/schema.ts, src/lib/recording-sessions, src/app/api/v1/recorder, src/components/meetings, extensions/recorder]
 supersedes: [2026-10-27-meeting-agendas, 2026-10-22-meeting-recorder-banner]
 superseded-by: [2026-11-10-recorder-meeting-companion, 2026-11-28-recorder-room-names]
-relates: [2026-11-11-recorder-panel-recording-block]
+relates: [2026-11-11-recorder-panel-recording-block, 2026-12-04-recorder-agenda-choice-at-stop]
 ---
 
 # Recorder agendas use scoped Meet join links, PostgreSQL live invalidations and encrypted CRDT text with materialized archive fields
@@ -145,6 +145,8 @@ recording, notification clicks and the fallback window. The Chrome Web Store rel
 
 ## Related work
 
+- [Agenda choice at Stop](2026-12-04-recorder-agenda-choice-at-stop.md) uses explicit null completion
+  metadata to keep an untouched agenda available for the next recording.
 - [Recorder panel recording block](2026-11-11-recorder-panel-recording-block.md) keeps these
   capability, presence and selection boundaries while restoring the complete recording surface
   above an inline Agenda section.

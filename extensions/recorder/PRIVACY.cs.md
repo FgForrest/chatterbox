@@ -1,6 +1,6 @@
 # Zásady ochrany soukromí rozšíření Klepna – nahrávání schůzek
 
-Aktualizováno: 28. listopadu 2026 (verze 0.10.0)
+Aktualizováno: 4. prosince 2026 (verze 0.10.1)
 
 Tyto zásady popisují **rozšíření prohlížeče Klepna – nahrávání schůzek**. Nenahrazují zásady ochrany soukromí serveru Klepny ani jiných služeb, které si zvolíte.
 
@@ -11,6 +11,7 @@ Při nastavení rozšíření požádá o přístup k mikrofonu a krátce otevř
 - Když spustíte nahrávání, rozšíření zachytává zvuk mikrofonu a zvuk vybrané karty se schůzkou nebo systémový zvuk zvolený v dialogu Chromu. Obraz obrazovky neukládá.
 - Pokud zapnete rozpoznávání schůzek, kontroluje adresy a stav zvuku karet prohlížeče, aby rozpoznalo podporované služby a nabídlo nahrávání. Historii prohlížení ani adresy karet neodesílá.
 - Do úložiště rozšíření ukládá adresu serveru, nastavení, náhodný identifikátor instalace a stav nahrávání. Identifikátor instalace sdílí po souhlasu s nakládáním s daty pouze s právě nastavovaným nebo propojeným serverem, mimo jiné pro zneplatnění starších klíčů této instalace; stránky pro místní vývoj na localhostu mohou používat také deklarovaný přímý kanál pro nastavení. Nejde o otisk zařízení ani o tajný údaj. Klíč pro nahrávání může vytvářet nahrávky a vyhledávat názvy složek pro jejich zařazení, a na podporovaných serverech číst a upravovat viditelné agendy, ale nemůže číst nahrávky. Před uložením do `chrome.storage.local` ho šifruje. Neexportovatelný klíč Web Crypto ukládá do IndexedDB rozšíření. Toto opatření brání běžnému čtení místního úložiště, ale kód spuštěný v rozšíření nebo osoba s kopií celého profilu prohlížeče může klíč stále použít.
+- Když Chrome odmítne nahrát kartu přímo a rozšíření místo toho otevře výběr zdroje v Chromu, uchová v `chrome.storage.local` posledních deset odmítnutí: čas, text chyby od Chromu, zda nahrávání spustilo okno rozšíření, boční panel, ikona nebo zkratka, jak dlouho před odmítnutím jste na té kartě použili ikonu, zkratku nebo okno rozšíření, zda se stránka mezitím znovu načetla nebo skončilo nahrávání té karty, a verzi Chromu a rozšíření. Pro výpočet těchto časů si do zavření karty drží časové údaje karty v dočasném úložišti relace rozšíření. Odmítnutí neobsahují adresu stránky, název, místnost, server ani účet, nikam se neodesílají a zůstanou, dokud je v Možnostech nevymažete nebo rozšíření neodeberete. Možnosti je umí zkopírovat do hlášení problému.
 - Každou přibližně pětisekundovou zvukovou část šifruje před zápisem do soukromého souborového systému Chromu. Aktualizovaný server poskytuje veřejný klíč pro váš účet. Každou nahrávku při tomto propojení rozšíření zašifruje tak, aby ji mohl dešifrovat jen váš server, i když je nedostupný. Starší servery vydávají klíč při spuštění nahrávání. Šifrované části odesílá na zvolený server přes HTTPS. Server je dešifruje pro běžné uložení, přepis a export. Metadata pro obnovení obsahují čas začátku a konce nahrávky, vybranou složku a identifikátor vybrané agendy. Název agendy zůstává jen v úložišti relace prohlížeče. Pokud server poskytne neprůhledný identifikátor účtu, rozšíření jej uloží s metadaty, aby části zůstaly přiřazené k vašemu účtu. Šifrované části zabírají místo v prohlížeči, dokud server nepotvrdí dokončení nebo je výslovně nezahodíte. Při zahození neodeslané nahrávky může rozšíření požádat server o zrušení relace, aniž by odeslalo zvuk. Rozšíření je po uplynutí času nemaže. V Možnostech vidíte, kolik místa zabírají. Pád prohlížeče či plný disk může nahrávání přerušit; obnovitelný může být jen ověřený začátek. Samotný prohlížeč může při práci se zvukem dočasně ukládat data mimo šifrované úložiště rozšíření.
 - Přehratelná místní kopie se automaticky nestahuje. Po dokončení záznamu na serveru ji můžete stáhnout na stránce nahrávky po přihlášení do Klepny. Stažený soubor zůstane v počítači, dokud jej nesmažete.
 
@@ -106,9 +107,10 @@ se základní podporou agend.
 Když na podporovaném vlastním serveru Klepny s Organizací nahráváte kartu se
 schůzkou, rozšíření každých 20 sekund hlásí propojenému serveru, že nahrávání
 probíhá a ve které místnosti. Posílá identifikátor místnosti odvozený z adresy
-karty. Server jej ukládá jako jednosměrný otisk s tajným klíčem. Když má jiný
-člen Organizace otevřenou stejnou adresu schůzky a otevře okno nebo boční panel
-rozšíření, jeho rozšíření pošle identifikátor místnosti a zjistí, kdo nahrává.
+karty. Server jej ukládá jako jednosměrný otisk s tajným klíčem. Když jiný člen
+Organizace otevře okno nebo boční panel rozšíření na aktivní kartě s touto
+schůzkou, jeho rozšíření pošle identifikátor místnosti a zjistí, kdo nahrává.
+Platí to i během jeho vlastního nahrávání.
 Po dobu nahrávání mu upozornění ukáže pouze vaše zobrazované jméno. Výsledek
 si rozšíření pamatuje nejvýše 30 sekund. Dobu dotazu započítá do nejkratší zbývající
 platnosti oznámení, kterou uvedl server. Pokud hlášení přestanou přicházet,

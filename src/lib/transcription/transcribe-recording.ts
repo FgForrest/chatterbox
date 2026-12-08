@@ -740,6 +740,7 @@ async function transcribeRecordingInner(
             const agenda = await loadRecordingAgenda(
                 ctx.actorUserId,
                 recordingId,
+                { organizationOnly: orgView },
             ).catch(() => {
                 console.warn(
                     "[transcription] Agenda spelling hints unavailable",

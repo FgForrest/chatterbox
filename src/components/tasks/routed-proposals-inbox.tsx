@@ -5,7 +5,10 @@ import { useExtracted } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { announceTasksChanged } from "@/components/tasks/task-api";
-import { TaskEvidenceLink } from "@/components/tasks/task-evidence-link";
+import {
+    REVIEW_EVIDENCE_LEAD_IN_MS,
+    TaskEvidenceLink,
+} from "@/components/tasks/task-evidence-link";
 import { Button } from "@/components/ui/button";
 import type {
     ObsoleteProposalReason,
@@ -67,14 +70,12 @@ export function RoutedProposalsInbox() {
     ) => {
         setBusy(row.id);
         try {
-            const response = await fetch(
-                `/api/recordings/${encodeURIComponent(row.sourceItemId)}/tasks/updates/${encodeURIComponent(row.id)}`,
-                {
-                    method: "PATCH",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify({ decision }),
-                },
-            );
+            const endpoint = `/api/tasks/proposals/${encodeURIComponent(row.id)}`;
+            const response = await fetch(endpoint, {
+                method: "PATCH",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ decision }),
+            });
             if (!response.ok) throw new Error();
             const result = (await response.json()) as RoutedProposalDecision;
             setResults((current) => new Map(current).set(row.id, result));
@@ -134,7 +135,11 @@ export function RoutedProposalsInbox() {
                                         </span>
                                         : {row.taskText}
                                         <span className="block text-xs text-muted-foreground">
-                                            {i18n("Open")} → {i18n("Done")}
+                                            {i18n({
+                                                id: "task-status-open",
+                                                message: "Open",
+                                            })}{" "}
+                                            → {i18n("Done")}
                                         </span>
                                     </span>
                                 ) : row.kind === "drop" ? (
@@ -146,8 +151,11 @@ export function RoutedProposalsInbox() {
                                             </span>
                                             : {row.taskText}
                                             <span className="block text-xs text-muted-foreground">
-                                                {i18n("Open")} →{" "}
-                                                {i18n("No longer needed")}
+                                                {i18n({
+                                                    id: "task-status-open",
+                                                    message: "Open",
+                                                })}{" "}
+                                                → {i18n("No longer needed")}
                                             </span>
                                         </span>
                                     </>
@@ -225,6 +233,7 @@ export function RoutedProposalsInbox() {
                                             text: row.evidenceText,
                                         }}
                                         quote={row.quote}
+                                        leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
                                     />
                                 )}
                                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-foreground">

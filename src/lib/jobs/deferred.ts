@@ -6,6 +6,7 @@ export class JobDeferredError extends Error {
     constructor(
         readonly delayMs: number,
         message = "Job put off",
+        readonly wakeOn?: "correction-settlement",
     ) {
         super(message);
         this.name = "JobDeferredError";

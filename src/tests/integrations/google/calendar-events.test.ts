@@ -126,7 +126,9 @@ describe("Calendar event candidates", () => {
                 recurringEventId: "series",
                 start: "2026-10-07T09:45:00.000Z",
                 end: "2026-10-07T11:15:00.000Z",
-                attendees: [{ name: "Alex", email: "alex@example.com" }],
+                attendees: [
+                    { name: "Alex", email: "alex@example.com", accepted: true },
+                ],
             },
         ]);
         const [url, init] = fetchImpl.mock.calls[0] as unknown as [

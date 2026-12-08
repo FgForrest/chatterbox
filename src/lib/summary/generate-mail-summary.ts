@@ -8,6 +8,7 @@ import {
     MAIL_SUMMARY_PROMPT,
     MAIL_SUMMARY_SYSTEM,
     MAIL_TASKS_DIRECTIVE,
+    MAIL_TASKS_MERGE_DIRECTIVE,
 } from "@/lib/ai/mail-summary-prompts";
 import { isPresetId, resolveTemplate } from "@/lib/ai/prompt-templates";
 import {
@@ -48,7 +49,6 @@ import {
     writerRefusalError,
 } from "@/lib/sharing/writer";
 import { taskViewerById } from "@/lib/tasks/access";
-import { SUMMARY_TASKS_MERGE_DIRECTIVE } from "@/lib/tasks/directive";
 import {
     loadTasksPromptContext,
     resolveTaskProposals,
@@ -192,7 +192,7 @@ export async function generateMailSummary(
               ),
               noun: "mail",
               participants: content.participants,
-              itemText: mailText,
+              rankingContent: { content: stored, title },
           }).catch(async (error: unknown) => {
               console.error("[summary] task context unavailable:", error);
               return {
@@ -322,6 +322,7 @@ export async function generateMailSummary(
         settings: userSettingsRow,
         trigger: opts.trigger,
     });
+    await opts.admit?.();
     const { payload, multiPass } = await runSummary({
         model: summaryModel,
         usage: {
@@ -339,7 +340,7 @@ export async function generateMailSummary(
                 CONTENT_IS_DATA_DIRECTIVE,
                 SUMMARY_MARKDOWN_DIRECTIVE,
                 MAIL_PARTICIPANT_DIRECTIVE,
-                tasksEnabled ? SUMMARY_TASKS_MERGE_DIRECTIVE : "",
+                tasksEnabled ? MAIL_TASKS_MERGE_DIRECTIVE : "",
                 mergeLanguageDirective,
             ]
                 .filter(Boolean)

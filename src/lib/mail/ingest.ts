@@ -34,8 +34,12 @@ import {
     resolveLocalPart,
 } from "@/lib/mail/addresses";
 import { isMailEnabled, mailDomain } from "@/lib/mail/config";
-import { authenticateMessage, logDkimRefusal } from "@/lib/mail/dkim";
-import { parseMessage } from "@/lib/mail/parse";
+import {
+    authenticateMessage,
+    bindDkimToAuthor,
+    logDkimRefusal,
+} from "@/lib/mail/dkim";
+import { type ParsedMessage, parseMessage } from "@/lib/mail/parse";
 import {
     evaluateRecipient,
     type MailUser,
@@ -313,7 +317,7 @@ export async function ingestMail(input: IngestInput): Promise<IngestResult> {
     );
     if (!isMailEnabled()) return { outcomes, overQuota: false };
     const now = input.receivedAt;
-    const facts = await authenticateMessage(input.raw, {
+    let facts = await authenticateMessage(input.raw, {
         resolver: input.resolver,
         now,
     });
@@ -322,9 +326,15 @@ export async function ingestMail(input: IngestInput): Promise<IngestResult> {
     const byOwner = new Map<string, OwnerDelivery>();
     const outcomeOf = new Map<string, RecipientOutcome>();
     const refusalReasons = new Set<RefusalReason>();
+    let parsed: ParsedMessage | undefined;
     for (const recipient of ourRecipients(input.recipients)) {
         const resolved = await resolveRecipient(recipient, now);
-        const verdict = verdictFor(resolved, facts, senderUser);
+        let verdict = verdictFor(resolved, facts, senderUser);
+        if (verdict.accept && !parsed) {
+            parsed = await parseMessage(input.raw);
+            facts = bindDkimToAuthor(facts, parsed.from);
+            verdict = verdictFor(resolved, facts, senderUser);
+        }
         if (!verdict.accept) {
             outcomeOf.set(recipient, "refused");
             refusalReasons.add(verdict.reason);
@@ -371,8 +381,7 @@ export async function ingestMail(input: IngestInput): Promise<IngestResult> {
 
     let overQuota = false;
     const failures: unknown[] = [];
-    if (byOwner.size > 0) {
-        const parsed = await parseMessage(input.raw);
+    if (parsed) {
         for (const delivery of byOwner.values()) {
             try {
                 if (

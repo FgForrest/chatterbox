@@ -9,6 +9,7 @@ import {
     reconcileJoinedMeetings,
 } from "../../../extensions/recorder/lib/join-meeting.js";
 import { joinMeetingFromPage } from "../../../extensions/recorder/lib/join-meeting-page.js";
+import { meetingTarget } from "../../../extensions/recorder/lib/meeting-target.js";
 
 let stored;
 let local;
@@ -295,12 +296,14 @@ it("clears the closed tab or end alarm's binding without affecting another meeti
 });
 
 it.each([
-    ["recording", false],
-    ["recording", true],
-    ["finalizing", true],
-])("keeps the recording panel when the meeting ends (%s, stopped=%s)", async (state, stopped) => {
+    ["recording", false, "agenda"],
+    ["recording", true, "agenda"],
+    ["finalizing", true, "agenda"],
+    ["recording", false, null],
+    ["finalizing", true, null],
+])("keeps the recording panel when the meeting ends (%s, stopped=%s, linked agenda=%s)", async (state, stopped, agendaId) => {
     await joinMeeting(async () => meeting);
-    stored.recordingState = { state, stopped, tabId: 8, agendaId: "agenda" };
+    stored.recordingState = { state, stopped, tabId: 8, agendaId };
     const context = structuredClone(stored[agendaPanelKey(8)]);
     await clearJoinedMeeting(8);
     expect(stored["meeting-tab:8"]).toBeUndefined();
@@ -309,12 +312,15 @@ it.each([
     expect(chrome.alarms.clear).toHaveBeenCalledWith(`${MEETING_END_PREFIX}8`);
 });
 
-it("keeps the recording panel when worker wake discovers an expired meeting", async () => {
+it.each([
+    "agenda",
+    null,
+])("keeps the recording panel when worker wake discovers an expired meeting (linked agenda=%s)", async (agendaId) => {
     await joinMeeting(async () => meeting);
     stored.recordingState = {
         state: "recording",
         tabId: 8,
-        agendaId: "agenda",
+        agendaId,
     };
     stored["meeting-tab:8"].end = new Date(Date.now() - 1).toISOString();
     const context = structuredClone(stored[agendaPanelKey(8)]);
@@ -325,11 +331,28 @@ it("keeps the recording panel when worker wake discovers an expired meeting", as
 });
 
 it.each([
+    "agenda",
+    null,
+])("keeps the recording tab's panel context when it leaves the Join room (linked agenda=%s)", async (agendaId) => {
+    await joinMeeting(async () => meeting);
+    stored.recordingState = {
+        state: "recording",
+        tabId: 8,
+        agendaId,
+        meetingTarget: meetingTarget(meeting.joinUrl),
+    };
+    const context = structuredClone(stored[agendaPanelKey(8)]);
+    tabs.get(8).url = "https://meet.google.com/xyz-abcd-efg";
+    expect(await joinedMeeting(tabs.get(8), settings())).toBeNull();
+    expect(stored["meeting-tab:8"]).toBeUndefined();
+    expect(stored[agendaPanelKey(8)]).toEqual(context);
+});
+
+it.each([
     { state: "recording", tabId: 9, agendaId: "agenda" },
     { state: "idle", tabId: 8, agendaId: "agenda" },
     { state: "completed", tabId: 8, agendaId: "agenda" },
-    { state: "recording", tabId: 8, agendaId: null },
-])("clears expired panel context without an active agenda recording: %j", async (state) => {
+])("clears expired panel context without an active recording of the tab: %j", async (state) => {
     await joinMeeting(async () => meeting);
     stored.recordingState = state;
     await clearJoinedMeeting(8);

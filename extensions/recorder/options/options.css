@@ -453,7 +453,10 @@ input[role="switch"]:disabled {
 @media (prefers-color-scheme: dark) {
     :root { --local: #e5b567; }
 }
-#pending-buffer-list { list-style: none; padding: 0; }
-#pending-buffer-list li { padding-block: 12px; border-bottom: 1px solid var(--border); }
-#pending-buffer-list p { margin-block: 4px 8px; }
+#pending-buffer-list,
+#capture-refusal-list { list-style: none; padding: 0; }
+#pending-buffer-list li,
+#capture-refusal-list li { padding-block: 12px; border-bottom: 1px solid var(--border); }
+#pending-buffer-list p,
+#capture-refusal-list p { margin-block: 4px 8px; overflow-wrap: anywhere; }
 #pending-buffer-list .pending-local { color: var(--local); }

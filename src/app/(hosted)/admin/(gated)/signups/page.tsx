@@ -1,9 +1,11 @@
 import { signupsByDay } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { formatNumber } from "../_components/metrics";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminSignupsPage() {
+    await requireAdminPage();
     const rows = await signupsByDay(90);
     const max = rows.reduce((acc, r) => Math.max(acc, r.n), 0);
     const total = rows.reduce((acc, r) => acc + r.n, 0);

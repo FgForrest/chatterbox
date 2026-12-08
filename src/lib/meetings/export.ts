@@ -8,6 +8,7 @@ import { GOOGLE_CALENDAR_EVENTS_WRITE_SCOPE } from "@/lib/integrations/google/co
 import { getGoogleConnectionStatus } from "@/lib/integrations/google/connection";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { inviteeNames } from "@/lib/meetings/invitee-names";
+import { pointSiblings } from "@/lib/meetings/point-order";
 import { getMeeting } from "@/lib/meetings/service";
 
 type Detail = Exclude<
@@ -20,7 +21,7 @@ const escapeMarkdown = (value: string) =>
         .replace(/-{3,}/gu, (run) => run.replaceAll("-", "\\-"))
         .replace(/[\r\n]/gu, " ");
 
-/** Export only shared agenda content; assignee task notes and live notes are deliberately omitted. */
+/** Render the visible agenda without notes. Calendar invitations omit item-less tasks and points derived from them. */
 export function meetingMarkdown(
     detail: Detail,
     includeTasks = true,
@@ -54,12 +55,19 @@ export function meetingMarkdown(
     if (includeTasks) {
         lines.push(`## 1. ${cs ? "Kontrola úkolů" : "Task review"}`, "");
         for (const group of detail.taskGroups) {
-            if (!group.tasks.length) continue;
+            const tasks = calendar
+                ? group.tasks.filter(
+                      (task) =>
+                          task.source !== "personal" &&
+                          task.source !== "direct",
+                  )
+                : group.tasks;
+            if (!tasks.length) continue;
             if (!calendar)
                 lines.push(
                     `### ${escapeMarkdown(group.name ?? (cs ? "Bez řešitele" : "No assignee"))}${group.name && !group.invited ? (cs ? " (není mezi pozvanými)" : " (not invited)") : ""}`,
                 );
-            for (const task of group.tasks)
+            for (const task of tasks)
                 lines.push(
                     `- [${task.status === "done" ? "x" : " "}] ${escapeMarkdown(task.text)}${task.dueDate ? ` (${cs ? "termín" : "due"} ${task.dueDate})` : ""}${task.status === "dropped" ? (cs ? " (zrušeno)" : " (dropped)") : ""}`,
                 );
@@ -70,12 +78,15 @@ export function meetingMarkdown(
         `## ${includeTasks ? "2. " : ""}${cs ? "Body k projednání" : "Discussion points"}`,
         "",
     );
+    function shownChildren(parentId: string | null): Detail["points"] {
+        return pointSiblings(detail.points, parentId).flatMap((point) =>
+            calendar && point.hasItemlessTaskSource
+                ? shownChildren(point.id)
+                : [point],
+        );
+    }
     function append(parentId: string | null, depth: number) {
-        for (const point of detail.points
-            .filter((entry) => entry.parentId === parentId)
-            .sort(
-                (a, b) => a.position - b.position || a.id.localeCompare(b.id),
-            )) {
+        for (const point of shownChildren(parentId)) {
             lines.push(`${"  ".repeat(depth)}- ${escapeMarkdown(point.text)}`);
             if (depth < 2) append(point.id, depth + 1);
         }

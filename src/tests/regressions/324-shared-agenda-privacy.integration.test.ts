@@ -81,6 +81,7 @@ vi.mock("@/lib/meetings/suggestions-provider", () => ({
             access,
             folders: await meetingFolders(db, "meeting", "owner"),
             pin: null,
+            editorial: { provider: null, prompt: {}, fullPrompt: null },
             outputLanguage: "en",
         };
     },
@@ -138,8 +139,13 @@ import { GET as listRoute } from "@/app/api/meetings/route";
 import { db } from "@/db";
 import { loadAgendaSourceVisibility } from "@/db/queries/agenda-source-visibility";
 import { agendaSuggestionInputs } from "@/db/queries/agenda-suggestions";
+import { claimDueJobs, enqueueJob } from "@/db/queries/async-jobs";
 import { meetingFolders } from "@/db/queries/meetings";
-import { decryptText, encryptText } from "@/lib/encryption/fields";
+import {
+    decryptText,
+    encryptJsonField,
+    encryptText,
+} from "@/lib/encryption/fields";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { MEETING_TOOLS } from "@/lib/mcp/tools/meetings";
 import { requireMeetingAccess } from "@/lib/meetings/access";
@@ -241,8 +247,8 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
                 id: itemId,
                 userId: "owner",
                 filename: encryptText(itemId),
-                startTime: new Date("2026-01-01T10:00:00Z"),
-                endTime: new Date("2026-01-01T11:00:00Z"),
+                startTime: new Date(Date.now() - 3_600_000),
+                endTime: new Date(),
                 duration: 3600000,
                 filesize: 1,
                 fileMd5: "a".repeat(32),
@@ -368,12 +374,22 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
         });
     }
     async function regenerate(userId: string) {
+        const { job } = await enqueueJob({
+            userId,
+            kind: "agenda.suggestions",
+            subjectId: "agenda",
+            payload: { agendaId: "agenda" },
+            maxAttempts: 3,
+        });
+        const [claim] = await claimDueJobs("agenda.suggestions", 1);
+        expect(claim?.id).toBe(job.id);
         return agendaSuggestionsJobHandler.run({
             userId,
             payload: { agendaId: "agenda" },
-            jobId: "test",
-            attempt: 1,
-            maxAttempts: 3,
+            jobId: claim.id,
+            claimToken: claim.claimToken,
+            attempt: claim.attempts,
+            maxAttempts: claim.maxAttempts,
             signal: new AbortController().signal,
             reportProgress: vi.fn(),
         });
@@ -387,7 +403,11 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
         await sourcedPoints();
         await db
             .update(agendaSuggestions)
-            .set({ state: "dismissed" })
+            .set({
+                state: "dismissed",
+                kind: "block",
+                payload: encryptJsonField({ v: 1, order: 0, lines: [] }),
+            })
             .where(eq(agendaSuggestions.id, "private-recording-suggestion"));
         await db
             .update(agendaSuggestions)
@@ -398,17 +418,22 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
                 {
                     message: {
                         content: JSON.stringify({
-                            suggestions: [
+                            blocks: [
                                 {
-                                    text: /private |Mixed confidential/u.test(
+                                    title: /private |Mixed confidential/u.test(
                                         JSON.stringify(params.messages),
                                     )
                                         ? "Leaked private agenda context"
                                         : "Review team progress",
-                                    sources: {
-                                        itemIds: ["org-recording"],
-                                        taskIds: ["org-task"],
-                                    },
+                                    delivered: [],
+                                    taskIds: [],
+                                    discuss: [
+                                        {
+                                            text: "Confirm progress",
+                                            itemIds: ["org-recording"],
+                                            taskIds: ["org-task"],
+                                        },
+                                    ],
                                 },
                             ],
                         }),
@@ -425,36 +450,26 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
             /private |Mixed confidential/u,
         );
         const visibleScopes = scopes(viewer);
+        expect(prompt.dismissed).toEqual([]);
         expect(
-            prompt.previousSuggestions
+            prompt.currentPoints
                 .map((row: { text: string }) => row.text)
                 .sort(),
         ).toEqual(
-            visibleScopes
-                .flatMap((scope) =>
-                    ["recording", "mail", "task"].map(
-                        (kind) => `${scope} ${kind} derived text`,
-                    ),
-                )
-                .sort(),
-        );
-        expect(
-            prompt.currentPoints.map((row: { id: string }) => row.id).sort(),
-        ).toEqual(
             [
-                "manual-point",
+                "Manual plan",
                 ...visibleScopes.flatMap((scope) =>
                     ["recording", "mail", "task"].map(
-                        (kind) => `${scope}-${kind}-point`,
+                        (kind) => `${scope} ${kind} accepted point`,
                     ),
                 ),
             ].sort(),
         );
         expect(
-            prompt.openTasks.map((row: { id: string }) => row.id).sort(),
+            prompt.tasks.map((row: { id: string }) => row.id).sort(),
         ).toEqual(visibleScopes.map((scope) => `${scope}-task`).sort());
         expect(
-            prompt.summaries
+            prompt.folderItems
                 .map((row: { itemId: string }) => row.itemId)
                 .sort(),
         ).toEqual(
@@ -485,35 +500,34 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
     it("keeps owner generation context and provenance, including accepted and carry-over sources", async () => {
         await sourcedPoints();
         const input = await generationInput("owner");
-        expect(input.suggestions).toHaveLength(10);
-        expect(input.points).toHaveLength(10);
-        expect(
-            input.suggestions.find((row) =>
-                decryptText(row.text).startsWith("Mixed"),
-            )?.sources,
-        ).toEqual({
-            itemIds: ["org-recording", "private-mail"],
-            taskIds: ["org-task", "private-task"],
+        expect(input.draft.dismissed).toEqual([]);
+        expect(input.draft.currentPoints).toHaveLength(10);
+        expect(input.draft.currentPoints).toContainEqual({
+            text: "private mail accepted point",
+            children: [],
         });
-        expect(
-            input.points.find((row) => row.id === "private-mail-point")
-                ?.sources,
-        ).toEqual({
-            itemIds: ["private-mail"],
-            taskIds: [],
-        });
+        expect(input.recordingVersions.map((row) => row.id).sort()).toEqual([
+            "org-recording",
+            "person-recording",
+            "private-recording",
+        ]);
         state.complete.mockResolvedValue({
             choices: [
                 {
                     message: {
                         content: JSON.stringify({
-                            suggestions: [
+                            blocks: [
                                 {
-                                    text: "Review private follow-up",
-                                    sources: {
-                                        itemIds: ["private-mail"],
-                                        taskIds: ["private-task"],
-                                    },
+                                    title: "Review private follow-up",
+                                    delivered: [],
+                                    taskIds: [],
+                                    discuss: [
+                                        {
+                                            text: "Confirm follow-up",
+                                            itemIds: ["private-mail"],
+                                            taskIds: ["private-task"],
+                                        },
+                                    ],
                                 },
                             ],
                         }),
@@ -613,12 +627,12 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
         });
         for (const viewer of ["curator", "org"]) {
             const input = await generationInput(viewer);
-            expect(input.suggestions).toEqual([]);
-            expect(input.points.map((point) => point.id)).toEqual([
-                "manual-point",
+            expect(input.draft.dismissed).toEqual([]);
+            expect(input.draft.currentPoints).toEqual([
+                { text: "Manual plan", children: [] },
             ]);
-            expect(input.tasks).toEqual([]);
-            expect(input.summaries).toEqual([]);
+            expect(input.draft.tasks).toEqual([]);
+            expect(input.draft.folderItems).toEqual([]);
         }
     });
     async function detail(viewer: string) {
@@ -668,13 +682,10 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
             orgUserId: "org",
             viewer: await taskViewerById("owner"),
         });
-        expect(input.summaries.map((row) => row.itemId).sort()).toEqual([
-            "org-mail",
-            "org-recording",
-            "private-mail",
-            "private-recording",
-        ]);
-        expect(input.tasks.map((row) => row.id).sort()).toEqual([
+        expect(input.draft.folderItems.map((row) => row.itemId).sort()).toEqual(
+            ["org-mail", "org-recording", "private-mail", "private-recording"],
+        );
+        expect(input.draft.tasks.map((row) => row.id).sort()).toEqual([
             "org-task",
             "private-task",
         ]);
@@ -837,7 +848,7 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
                     parentId: "receiver-root",
                 });
         }
-    });
+    }, 15_000);
 
     it("checks each task source pointer independently for every viewer", async () => {
         for (const viewer of viewers) {

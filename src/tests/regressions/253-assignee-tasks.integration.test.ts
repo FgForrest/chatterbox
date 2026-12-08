@@ -12,6 +12,10 @@ import {
 } from "vitest";
 import { z } from "zod";
 import { DELETE as deleteSummary } from "@/app/api/recordings/[id]/summary/route";
+import {
+    GET as reviewMergeGet,
+    POST as reviewMergePost,
+} from "@/app/api/recordings/[id]/tasks/merge/route";
 import { GET as mergeGet } from "@/app/api/tasks/[taskId]/merge/route";
 import { POST as restorePost } from "@/app/api/tasks/restore/route";
 import { deleteMailSummaries } from "@/db/queries/mail-retention";
@@ -54,6 +58,7 @@ import {
     searchAssignedMergeCandidates,
 } from "@/lib/tasks/proposals";
 import { restoreTaskArchive } from "@/lib/tasks/restore";
+import { requireTaskViewer } from "@/lib/tasks/route-helpers";
 import {
     addTask,
     countNewTasks,
@@ -144,10 +149,11 @@ vi.mock("@/lib/auth-server", () => ({
     }),
 }));
 vi.mock("@/lib/tasks/route-helpers", () => ({
-    requireTaskViewer: async () => viewer("author"),
+    requireTaskViewer: vi.fn(async () => viewer("author")),
     enforceTaskWriteRateLimit: vi.fn(),
     enforceTaskMergeSearchRateLimit: vi.fn(),
     invalid: (message: string) => new Error(message),
+    readTaskBody: (request: Request) => request.json(),
 }));
 vi.mock("@/lib/storage/factory", () => ({
     createUserStorageProvider: async () => ({ deleteFile: vi.fn() }),
@@ -316,7 +322,7 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
         "erase audio",
         "erase mail summary",
         "item deletion",
-    ])("preserves own tasks, notes and follows after %s removes merged evidence", async (cleanup) => {
+    ])("preserves historical own tasks, notes and follows after %s removes merged evidence", async (cleanup) => {
         const mail =
             cleanup === "mail retention" || cleanup === "erase mail summary";
         if (!mail) await audioItem();
@@ -596,40 +602,234 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
         ).toMatchObject({ note: "Outcome", noteBy: { id: expected } });
     });
 
-    it("bounds merge candidate scans to the newest tasks and keeps similarity ranking", async () => {
+    it("caps the newest outside candidates and retains an older folder candidate", async () => {
         const source = await createPersonalTask(viewer("author"), {
             text: "Budget report",
         });
         const stamp = new Date("2026-10-01T00:00:00Z").getTime();
         await db()
+            .insert(recordingFolders)
+            .values([
+                {
+                    id: "private-root",
+                    userId: "author",
+                    name: encryptText("Private"),
+                    nameHash: "private-root",
+                    kind: "private",
+                },
+                {
+                    id: "budget-folder",
+                    userId: "author",
+                    name: encryptText("Budget"),
+                    nameHash: "budget-folder",
+                    kind: "custom",
+                    parentId: "private-root",
+                },
+            ]);
+        await db()
             .insert(recordingTasks)
             .values(
                 Array.from(
-                    { length: MERGE_CANDIDATE_SCAN_LIMIT + 1 },
+                    { length: MERGE_CANDIDATE_SCAN_LIMIT + 2 },
                     (_, index) => ({
                         id: `candidate-${index}`,
+                        folderId: index === 0 ? "budget-folder" : null,
                         userId: "author",
                         source: "personal" as const,
                         status: "open" as const,
                         text: encryptText(
-                            index === 0 || index === 1
+                            index <= 2
                                 ? "Budget report"
                                 : "Miscellaneous reminder",
                         ),
                         createdAt: new Date(stamp + index),
+                        updatedAt: new Date(stamp + index),
                     }),
                 ),
             );
-        const page = await searchAssignedMergeCandidates(
+        const query = {
+            text: "",
+            offset: 0,
+            limit: MERGE_CANDIDATE_SCAN_LIMIT + 2,
+        };
+        const unfiled = await searchAssignedMergeCandidates(
             viewer("author"),
             source.id,
-            { text: "", offset: 0, limit: MERGE_CANDIDATE_SCAN_LIMIT + 1 },
+            query,
         );
-        expect(page?.candidates).toHaveLength(MERGE_CANDIDATE_SCAN_LIMIT);
-        expect(page?.candidates[0].id).toBe("candidate-1");
-        expect(page?.candidates.some((row) => row.id === "candidate-0")).toBe(
+        expect(unfiled?.hasFolderScope).toBe(false);
+        expect(unfiled?.candidates).toHaveLength(MERGE_CANDIDATE_SCAN_LIMIT);
+        expect(unfiled?.candidates[0]?.id).toBe("candidate-2");
+        await db()
+            .update(recordingTasks)
+            .set({ folderId: "budget-folder" })
+            .where(eq(recordingTasks.id, source.id));
+        const filed = await searchAssignedMergeCandidates(
+            viewer("author"),
+            source.id,
+            query,
+        );
+        expect(filed?.candidates).toHaveLength(MERGE_CANDIDATE_SCAN_LIMIT + 1);
+        expect(
+            filed?.candidates.slice(0, 2).map(({ id, group }) => [id, group]),
+        ).toEqual([
+            ["candidate-0", "folder"],
+            ["candidate-2", "other"],
+        ]);
+        expect(filed?.candidates.some(({ id }) => id === "candidate-1")).toBe(
             false,
         );
+    });
+
+    it.each([
+        "assignee",
+        "curator",
+    ])("keeps an older outside target eligible for the %s behind newer tasks", async (userId) => {
+        const source = await itemTask("shared", "Budget review");
+        const eligible = await itemTask("other", "Budget follow-up");
+        const own = await createPersonalTask(viewer(userId), {
+            text: "Budget notes",
+        });
+        const ineligibleOwner = userId === "curator" ? "member" : "author";
+        await db()
+            .insert(chatterItems)
+            .values({
+                id: "outside-library",
+                userId: ineligibleOwner,
+                kind: "mail",
+                title: encryptText("Planning"),
+                occurredAt: new Date("2026-10-01T10:00:00Z"),
+            });
+        await db().insert(recordingFolderAssignments).values({
+            itemId: "outside-library",
+            userId: ineligibleOwner,
+            folderId: "team",
+        });
+        const old = new Date("2026-10-01T10:00:00Z");
+        await db()
+            .update(recordingTasks)
+            .set({ updatedAt: old })
+            .where(eq(recordingTasks.id, eligible.id));
+        const text = "budget";
+        const search = (text: string) =>
+            searchAssignedMergeCandidates(viewer(userId), source.id, {
+                text,
+                offset: 0,
+                limit: 20,
+            });
+        const matchingIds = (page: Awaited<ReturnType<typeof search>>) =>
+            page?.candidates.map(({ id }) => id).sort();
+        const expected = [eligible.id, own.id].sort();
+        expect(matchingIds(await search(text))).toEqual(expected);
+
+        const noise = Array.from(
+            { length: MERGE_CANDIDATE_SCAN_LIMIT },
+            (_, index) => ({
+                id: `newer-ineligible-${index}`,
+                itemId: "outside-library",
+                userId: ineligibleOwner,
+                status: "open" as const,
+                source: "manual" as const,
+                text: encryptText("Budget reminder"),
+                updatedAt: new Date(old.getTime() + 1_000 + index),
+            }),
+        );
+        for (let offset = 0; offset < noise.length; offset += 500)
+            await db()
+                .insert(recordingTasks)
+                .values(noise.slice(offset, offset + 500));
+
+        expect(matchingIds(await search(text))).toEqual(expected);
+        expect(matchingIds(await search(""))).toEqual(expected);
+    });
+
+    it("rechecks visibility, status and merge rights for ordered ids on both GET routes", async () => {
+        const source = await itemTask("shared", "Budget review");
+        const eligible = await itemTask("other", "Budget follow-up");
+        const secret = await itemTask("private", "Private budget");
+        const done = await itemTask("other", "Finished budget");
+        await updateTask(viewer("author"), done.id, {
+            status: "done",
+            version: done.version,
+        });
+        const unassigned = await addTask(viewer("author"), "other", {
+            text: "Unassigned budget",
+            status: "open",
+        });
+        const params = new URLSearchParams({
+            offset: "20",
+            sourceTaskId: source.id,
+        });
+        for (const id of [
+            secret.id,
+            done.id,
+            source.id,
+            unassigned.id,
+            eligible.id,
+            eligible.id,
+            "unknown-task",
+        ]) {
+            params.append("id", id);
+        }
+        vi.mocked(requireTaskViewer)
+            .mockResolvedValueOnce(viewer("assignee"))
+            .mockResolvedValueOnce(viewer("assignee"));
+        const taskRequest = new Request(
+            `https://example.test/api/tasks/${source.id}/merge?${params}`,
+        );
+        const reviewRequest = new Request(
+            `https://example.test/api/recordings/shared/tasks/merge?${params}`,
+        );
+        const taskPage = await mergeGet(taskRequest, {
+            params: Promise.resolve({ taskId: source.id }),
+        });
+        const reviewPage = await reviewMergeGet(reviewRequest, {
+            params: Promise.resolve({ id: "shared" }),
+        });
+        for (const page of [taskPage, reviewPage]) {
+            expect(page.status).toBe(200);
+            expect(await page.json()).toMatchObject({
+                candidates: [expect.objectContaining({ id: eligible.id })],
+            });
+        }
+    });
+
+    it("requires and forwards existing-task disclosure confirmation on the review route", async () => {
+        const source = await itemTask("private", "Private budget");
+        const target = await itemTask("shared", "Review budget");
+        const url = "https://example.test/api/recordings/private/tasks/merge";
+        const context = { params: Promise.resolve({ id: "private" }) };
+        const page = await reviewMergeGet(
+            new Request(`${url}?sourceTaskId=${source.id}&q=budget`),
+            context,
+        );
+        expect(page.status).toBe(200);
+        expect(await page.json()).toMatchObject({
+            candidates: [expect.objectContaining({ id: target.id })],
+        });
+        const submit = (confirmPrivateToShared: boolean) =>
+            reviewMergePost(
+                new Request(url, {
+                    method: "POST",
+                    body: JSON.stringify({
+                        sourceTaskId: source.id,
+                        targetTaskId: target.id,
+                        confirmPrivateToShared,
+                    }),
+                }),
+                context,
+            );
+        const refused = await submit(false);
+        expect(refused.status).toBe(403);
+        expect(await refused.json()).toMatchObject({
+            details: { field: "confirmPrivateToShared" },
+        });
+        const accepted = await submit(true);
+        expect(accepted.status).toBe(200);
+        expect(await accepted.json()).toMatchObject({
+            id: target.id,
+            text: "Review budget\nPrivate budget",
+        });
     });
 
     it("previews through GET in a read-only transaction and matches the committed merge", async () => {
@@ -832,12 +1032,11 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
             status: "open",
             canMerge: true,
         });
-        await expect(
-            updateTask(viewer("author"), own.id, {
-                version: own.version,
-                assigneePersonId: null,
-            }),
-        ).rejects.toMatchObject({ statusCode: 403 });
+        own = await updateTask(viewer("author"), own.id, {
+            version: own.version,
+            assigneePersonId: null,
+        });
+        expect(own).toMatchObject({ source: "personal", assignee: null });
         const linked = await itemTask("private", "Private source");
         await mergeTaskIntoTask(viewer("author"), linked.id, own.id);
         await db().transaction((tx) =>
@@ -1563,7 +1762,6 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
                 merge: own.id,
                 keep_version: 1,
                 merge_version: 1,
-                confirm_private_to_shared: true,
             },
             true,
         );

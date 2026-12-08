@@ -742,6 +742,7 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
             "[id]/suggestions/route.ts:POST": "edit",
             "[id]/suggestions/route.ts:PATCH": "edit",
             "[id]/suggestions/[sid]/route.ts:PATCH": "edit",
+            "[id]/suggestions/accept-all/route.ts:POST": "edit",
             "[id]/tasks/route.ts:POST": "visible_task",
             "[id]/tasks/route.ts:PATCH": "edit",
             "[id]/tasks/[taskId]/route.ts:PATCH": "visible_task",

@@ -44,7 +44,6 @@ import {
 import { getOrgUserId } from "@/lib/org/config";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import type { RecordingView } from "@/lib/sharing/view";
-import { sharingOrgUserId } from "@/lib/sharing/writer";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
@@ -101,6 +100,7 @@ export async function correctionOverlay(
         sharedAs,
         ownerAuthoredOnly = false,
         executor = db,
+        orgUserId: resolvedOrgUserId,
     }: {
         pending?: boolean;
         /**
@@ -124,9 +124,13 @@ export async function correctionOverlay(
          */
         ownerAuthoredOnly?: boolean;
         executor?: Pick<typeof db, "select">;
+        orgUserId?: string | null;
     } = {},
 ): Promise<OverlayCorrection[]> {
-    const orgUserId = await sharingOrgUserId();
+    const orgUserId =
+        resolvedOrgUserId === undefined
+            ? await getOrgUserId(executor)
+            : resolvedOrgUserId;
     const { shared, confirmed } =
         sharedAs === undefined
             ? await (async () => {
@@ -516,14 +520,18 @@ export async function llmRendering(
  * once one does. With the fingerprint of the corrected turns, null for a
  * transcript without turns (nothing can correct it).
  */
-export async function modelInput(transcript: {
-    id: string;
-    userId: string;
-    recordingId: string;
-    revision: number;
-    text: string;
-    turns: unknown;
-}): Promise<{
+export async function modelInput(
+    transcript: {
+        id: string;
+        userId: string;
+        recordingId: string;
+        revision: number;
+        text: string;
+        turns: unknown;
+    },
+    executor: Pick<typeof db, "select"> = db,
+    orgUserId?: string | null,
+): Promise<{
     text: string;
     turns: TranscriptTurn[] | null;
     fingerprint: string | null;
@@ -533,7 +541,11 @@ export async function modelInput(transcript: {
     const stored = decryptText(transcript.text) ?? "";
     const turns = readTranscriptTurns(transcript);
     if (!turns?.length) return { text: stored, turns: null, fingerprint: null };
-    const overlay = await correctionOverlay(transcript, { turns });
+    const overlay = await correctionOverlay(transcript, {
+        turns,
+        executor,
+        orgUserId,
+    });
     const rendered = renderTurnsForLlm(turns, overlay);
     const corrected = rendered.some(
         (turn, index) => turn.text !== turns[index]?.text,

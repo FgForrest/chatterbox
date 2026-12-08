@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { storageHistogram, topStorageUsers } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import { formatBytes, formatNumber } from "../_components/metrics";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminStoragePage() {
+    await requireAdminPage();
     const [hist, top] = await Promise.all([
         storageHistogram(),
         topStorageUsers(50),

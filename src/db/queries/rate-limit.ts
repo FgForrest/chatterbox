@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { apiRateLimitBuckets } from "@/db/schema";
 
@@ -14,17 +14,20 @@ export interface UpsertRateLimitBucketInput {
     now: Date;
     /** When the *new* window would expire if this row is a fresh start. */
     resetAt: Date;
+    /** When set, deny hits on a full window without incrementing its counter. */
+    maxCount?: number;
 }
 
 export interface UpsertRateLimitBucketRow {
     count: number;
     resetAt: Date;
+    denied?: true;
 }
 
 /**
  * Atomic fixed-window counter increment. Inserts a fresh bucket on first
  * hit; on conflict, rolls the window over when the existing bucket has
- * expired and otherwise increments the counter.
+ * expired and otherwise increments the counter if permitted.
  *
  * Returns the post-write `(count, resetAt)`. Allowed/remaining math is
  * the caller's responsibility.
@@ -37,15 +40,21 @@ export interface UpsertRateLimitBucketRow {
  * postgres-js receives a string parameter and Postgres handles the
  * timestamp conversion.
  */
-export async function upsertRateLimitBucket({
-    key,
-    now,
-    resetAt,
-}: UpsertRateLimitBucketInput): Promise<UpsertRateLimitBucketRow | undefined> {
+export async function upsertRateLimitBucket(
+    { key, now, resetAt, maxCount }: UpsertRateLimitBucketInput,
+    executor?: Pick<typeof db, "insert" | "select">,
+): Promise<UpsertRateLimitBucketRow | undefined> {
+    if (maxCount !== undefined && !executor) {
+        return db.transaction((tx) =>
+            upsertRateLimitBucket({ key, now, resetAt, maxCount }, tx),
+        );
+    }
+
+    const store = executor ?? db;
     const nowIso = now.toISOString();
     const resetAtIso = resetAt.toISOString();
 
-    const [bucket] = await db
+    const [bucket] = await store
         .insert(apiRateLimitBuckets)
         .values({
             key,
@@ -61,13 +70,26 @@ export async function upsertRateLimitBucket({
                 resetAt: sql<Date>`case when ${apiRateLimitBuckets.resetAt} <= ${nowIso}::timestamp then ${resetAtIso}::timestamp else ${apiRateLimitBuckets.resetAt} end`,
                 updatedAt: now,
             },
+            setWhere:
+                maxCount === undefined
+                    ? undefined
+                    : sql`(${apiRateLimitBuckets.resetAt} <= ${nowIso}::timestamp or ${apiRateLimitBuckets.count} < ${maxCount})`,
         })
         .returning({
             count: apiRateLimitBuckets.count,
             resetAt: apiRateLimitBuckets.resetAt,
         });
 
-    return bucket;
+    if (bucket || maxCount === undefined) return bucket;
+    const [full] = await store
+        .select({
+            count: apiRateLimitBuckets.count,
+            resetAt: apiRateLimitBuckets.resetAt,
+        })
+        .from(apiRateLimitBuckets)
+        .where(eq(apiRateLimitBuckets.key, key))
+        .limit(1);
+    return full && { ...full, denied: true };
 }
 
 /**

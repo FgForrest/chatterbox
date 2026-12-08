@@ -28,6 +28,8 @@ import { decryptText } from "@/lib/encryption/fields";
 import {
     type ArchiveScope,
     archivedItemCondition,
+    archiveIdsCondition,
+    isPublishedArchive,
 } from "@/lib/export/archive-scope";
 import {
     archivedTaskMentionVisible,
@@ -44,6 +46,7 @@ export interface ArchivedTask {
     noteUpdatedByUserId?: string | null;
     version?: number;
     folderId?: string | null;
+    assignedAt?: string | null;
     assignee: { personId: string; name: string } | null;
     assigneeHint: string | null;
     dueDate: string | null;
@@ -163,6 +166,18 @@ export type ArchivedTaskMention =
           updatedAt: string;
       };
 
+type PublishedTaskMention = Pick<
+    Extract<ArchivedTaskMention, { external: false }>,
+    | "id"
+    | "taskId"
+    | "itemId"
+    | "evidenceStartMs"
+    | "evidenceText"
+    | "quote"
+    | "provenance"
+    | "statementAt"
+>;
+
 /** One audited change of an archived task's home item. */
 export interface ArchivedTaskHomeMove {
     id: string;
@@ -194,7 +209,12 @@ export function archivedTaskCondition(
     scope: TaskArchiveScope,
 ): SQL | undefined {
     if (scope.kind === "organization") {
-        return archivedItemCondition(scope);
+        return and(
+            archivedItemCondition(scope),
+            scope.publishedOnly
+                ? ne(recordingTasks.status, "proposed")
+                : undefined,
+        );
     }
     if (scope.kind === "owner") return eq(recordingTasks.userId, scope.userId);
     return and(
@@ -218,10 +238,11 @@ export async function tasksForArchive(
         proposals = false,
         personal = false,
     }: { proposals?: boolean; personal?: boolean } = {},
+    executor: Pick<typeof db, "select"> = db,
 ): Promise<Map<string, ArchivedTask[]>> {
     const byRecording = new Map<string, ArchivedTask[]>();
     if (recordingIds.length === 0 && !personal) return byRecording;
-    const rows = await db
+    const rows = await executor
         .select({
             id: recordingTasks.id,
             recordingId: recordingTasks.itemId,
@@ -248,6 +269,7 @@ export async function tasksForArchive(
             ticked: recordingTasks.ticked,
             createdAt: recordingTasks.createdAt,
             acceptedAt: recordingTasks.acceptedAt,
+            assignedAt: recordingTasks.assignedAt,
             statusChangedAt: recordingTasks.statusChangedAt,
         })
         .from(recordingTasks)
@@ -264,14 +286,19 @@ export async function tasksForArchive(
                 archivedTaskCondition(scope),
                 personal
                     ? isNull(recordingTasks.itemId)
-                    : inArray(recordingTasks.itemId, [...recordingIds]),
+                    : archiveIdsCondition(
+                          recordingTasks.itemId,
+                          recordingIds,
+                          scope.kind === "organization" &&
+                              isPublishedArchive(scope),
+                      ),
                 proposals ? undefined : ne(recordingTasks.status, "proposed"),
             ),
         )
         .orderBy(recordingTasks.position, recordingTasks.createdAt);
     const transitions =
         proposals && rows.length
-            ? await db
+            ? await executor
                   .select({
                       taskId: taskStatusTransitions.taskId,
                       id: taskStatusTransitions.id,
@@ -315,6 +342,7 @@ export async function tasksForArchive(
     const mentions = await loadArchivedTaskMentions(
         scope,
         rows.map((row) => row.id),
+        executor,
     );
     for (const row of rows) {
         const mention = mentions.latest.get(row.id);
@@ -339,7 +367,7 @@ export async function tasksForArchive(
             noteUpdatedAt: row.noteUpdatedAt?.toISOString() ?? null,
             noteUpdatedByUserId: row.noteUpdatedByUserId,
             version: row.version,
-            ...(row.source === "personal" ? { folderId: row.folderId } : {}),
+            ...(row.recordingId === null ? { folderId: row.folderId } : {}),
             assignee:
                 row.assigneePersonId && row.assigneeName
                     ? {
@@ -365,13 +393,17 @@ export async function tasksForArchive(
                 : {}),
             ...(provenance ? { evidenceProvenance: provenance } : {}),
             source: row.source,
+            ...(row.source === "direct"
+                ? { assignedAt: row.assignedAt?.toISOString() ?? null }
+                : {}),
             createdAt: row.createdAt.toISOString(),
             acceptedAt: row.acceptedAt?.toISOString() ?? null,
             statusChangedAt: row.statusChangedAt?.toISOString() ?? null,
             ...(proposals
                 ? { statusTransitions: history.get(row.id) ?? [] }
                 : {}),
-            ...(status === "proposed" || row.assigneeCheck
+            ...((scope.kind !== "organization" || !scope.publishedOnly) &&
+            (status === "proposed" || row.assigneeCheck)
                 ? {
                       review: {
                           ticked: row.ticked,
@@ -511,14 +543,15 @@ export async function taskMentionsForArchive(
     scope: ArchiveScope,
     archivedTaskIds: ReadonlySet<string>,
     containedItemIds: ReadonlySet<string>,
-): Promise<ArchivedTaskMention[]> {
+    executor: Pick<typeof db, "select"> = db,
+): Promise<(ArchivedTaskMention | PublishedTaskMention)[]> {
     if (
         archivedTaskIds.size === 0 &&
         (scope.kind !== "personal" || containedItemIds.size === 0)
     ) {
         return [];
     }
-    const rows = await db
+    const rows = await executor
         .select({
             id: taskMentions.id,
             taskId: taskMentions.taskId,
@@ -565,6 +598,7 @@ export async function taskMentionsForArchive(
                           containedItemIds.size > 0
                               ? and(
                                     eq(taskMentions.userId, scope.userId),
+                                    isNotNull(recordingTasks.itemId),
                                     inArray(taskMentions.itemId, [
                                         ...containedItemIds,
                                     ]),
@@ -572,7 +606,11 @@ export async function taskMentionsForArchive(
                               : undefined,
                       )
                     : and(
-                          inArray(taskMentions.taskId, [...archivedTaskIds]),
+                          archiveIdsCondition(
+                              taskMentions.taskId,
+                              [...archivedTaskIds],
+                              scope.publishedOnly === true,
+                          ),
                           archivedTaskMentionVisible(scope),
                       ),
             ),
@@ -583,53 +621,61 @@ export async function taskMentionsForArchive(
             taskMentions.id,
         );
 
-    return rows.map((row) => {
-        const dates = {
-            statementAt: row.statementAt.toISOString(),
-            decidedAt: row.decidedAt?.toISOString() ?? null,
-            createdAt: row.createdAt.toISOString(),
-            updatedAt: row.updatedAt.toISOString(),
-        };
-        if (!containedItemIds.has(row.itemId)) {
-            return {
+    const publishedOnly = isPublishedArchive(scope);
+    return rows
+        .filter((row) => !publishedOnly || containedItemIds.has(row.itemId))
+        .map((row) => {
+            const dates = {
+                statementAt: row.statementAt.toISOString(),
+                decidedAt: row.decidedAt?.toISOString() ?? null,
+                createdAt: row.createdAt.toISOString(),
+                updatedAt: row.updatedAt.toISOString(),
+            };
+            if (!containedItemIds.has(row.itemId)) {
+                return {
+                    taskId: row.taskId,
+                    itemId: row.itemId,
+                    external: true as const,
+                    taskExternal: !archivedTaskIds.has(row.taskId),
+                    ...dates,
+                    matchDecision: row.matchDecision,
+                };
+            }
+            const evidence = {
+                id: row.id,
                 taskId: row.taskId,
                 itemId: row.itemId,
-                external: true as const,
+                evidenceStartMs: row.evidenceStartMs,
+                ...(row.evidenceSegmentIndex !== null &&
+                row.evidenceCharStart !== null &&
+                row.evidenceCharEnd !== null
+                    ? {
+                          evidenceText: {
+                              segmentIndex: row.evidenceSegmentIndex,
+                              charStart: row.evidenceCharStart,
+                              charEnd: row.evidenceCharEnd,
+                          },
+                      }
+                    : {}),
+                quote: optional(row.quote),
+                provenance: row.provenance,
+                statementAt: dates.statementAt,
+            };
+            if (publishedOnly) return evidence;
+            return {
+                ...evidence,
+                userId: row.userId,
+                view: row.view,
+                external: false as const,
                 taskExternal: !archivedTaskIds.has(row.taskId),
+                contentSourceId: row.contentSourceId,
+                contentRevision: row.contentRevision,
                 ...dates,
                 matchDecision: row.matchDecision,
+                ticked: row.ticked,
+                decidedByUserId: row.decidedByUserId,
             };
-        }
-        return {
-            id: row.id,
-            taskId: row.taskId,
-            itemId: row.itemId,
-            userId: row.userId,
-            view: row.view,
-            external: false as const,
-            taskExternal: !archivedTaskIds.has(row.taskId),
-            evidenceStartMs: row.evidenceStartMs,
-            ...(row.evidenceSegmentIndex !== null &&
-            row.evidenceCharStart !== null &&
-            row.evidenceCharEnd !== null
-                ? {
-                      evidenceText: {
-                          segmentIndex: row.evidenceSegmentIndex,
-                          charStart: row.evidenceCharStart,
-                          charEnd: row.evidenceCharEnd,
-                      },
-                  }
-                : {}),
-            quote: optional(row.quote),
-            provenance: row.provenance,
-            contentSourceId: row.contentSourceId,
-            contentRevision: row.contentRevision,
-            ...dates,
-            matchDecision: row.matchDecision,
-            ticked: row.ticked,
-            decidedByUserId: row.decidedByUserId,
-        };
-    });
+        });
 }
 
 /** Home-move history for archived tasks, marking item references outside the archive. */
@@ -669,14 +715,24 @@ export async function taskHomeMovesForArchive(
             ),
         )
         .orderBy(taskHomeMoves.createdAt, taskHomeMoves.id);
-    return rows.map((row) => ({
-        ...row,
-        fromItemExternal:
-            row.fromItemId !== null && !containedItemIds.has(row.fromItemId),
-        toItemExternal:
-            row.toItemId !== null && !containedItemIds.has(row.toItemId),
-        createdAt: row.createdAt.toISOString(),
-    }));
+    return rows
+        .filter(
+            (row) =>
+                !isPublishedArchive(scope) ||
+                ((row.fromItemId === null ||
+                    containedItemIds.has(row.fromItemId)) &&
+                    (row.toItemId === null ||
+                        containedItemIds.has(row.toItemId))),
+        )
+        .map((row) => ({
+            ...row,
+            fromItemExternal:
+                row.fromItemId !== null &&
+                !containedItemIds.has(row.fromItemId),
+            toItemExternal:
+                row.toItemId !== null && !containedItemIds.has(row.toItemId),
+            createdAt: row.createdAt.toISOString(),
+        }));
 }
 
 /** The people the archived tasks are assigned to. */
@@ -698,7 +754,7 @@ export interface ArchivedTaskFollow {
     createdAt: string;
 }
 
-/** Own tasks belong only to their author's personal archive. */
+/** Own and direct tasks belong only to their author's personal archive. */
 export async function personalTasksForArchive(
     scope: ArchiveScope,
 ): Promise<ArchivedTask[]> {

@@ -82,8 +82,6 @@ import {
     type GroupToggle,
 } from "@/components/ui/group-checkbox";
 import { HeadingCount } from "@/components/ui/heading-count";
-import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
 import { useDeferredReviewCommit } from "@/hooks/use-deferred-review-commit";
 import { useItemPartReadRevision } from "@/hooks/use-item-part-fetch";
 import { useSkipFailedLearn } from "@/hooks/use-skip-failed-learn";
@@ -99,12 +97,12 @@ import {
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 import type {
     MailNewRecordPayload,
-    MailPhrasePayload,
     MailTextAnchor,
 } from "@/lib/learn/mail-candidates";
 import { refsIn } from "@/lib/learn/new-refs";
 import type { SpeakerProposalContext } from "@/lib/learn/output";
 import { needsLearnReview } from "@/lib/learn/review-policy";
+import type { SpeakerCandidate } from "@/lib/learn/speaker-candidates";
 import type { MailDetail } from "@/lib/mail/detail";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import type { WorkflowWidgetFrame } from "@/lib/pipeline/workflow-widgets";
@@ -129,6 +127,7 @@ type Target =
 type Side = Target | { speakerLabel: string } | { literal: string };
 
 interface SpeakerPayload extends SpeakerProposalContext {
+    candidates?: readonly SpeakerCandidate[];
     label: string;
     personId: string | null;
     newRef?: string;
@@ -152,8 +151,7 @@ interface ItemView {
         | "speaker"
         | "correction"
         | "known_fact"
-        | "fact"
-        | "relation_phrase";
+        | "fact";
     preTicked: boolean;
     decision: "accepted" | "rejected" | null;
     choice: Record<string, unknown> | null;
@@ -184,7 +182,6 @@ interface ReviewState {
     /** A finished run that found nothing: what it had to go on. */
     known?: { people: number; things: number };
     names: Record<string, string>;
-    types: Record<string, string>;
     relations: Record<string, string>;
     /** The types a new thing may take. */
     entityTypes?: { key: string; label: string }[];
@@ -636,7 +633,7 @@ export function LearnWidget({
         acceptedRecords = new Set<string>(),
     ): Promise<void> => {
         const changes: Promise<void>[] = [];
-        if (decision === "accepted" && item.kind !== "relation_phrase") {
+        if (decision === "accepted") {
             const needed = requiredRecords({ ...item, choice });
             if (
                 needed.some(
@@ -667,7 +664,6 @@ export function LearnWidget({
             const ref = String(item.payload.ref);
             for (const other of state?.items ?? []) {
                 if (
-                    other.kind !== "relation_phrase" &&
                     (ticked(other) || queues.current.has(other.id)) &&
                     requiredRecords(other).some(
                         (record) => record?.payload.ref === ref,
@@ -939,8 +935,6 @@ export function LearnWidget({
                 return speakerLabel(String(payload.label));
             case "correction":
                 return `"${String(payload.heard)}"`;
-            case "relation_phrase":
-                return `"${String(payload.phrase)}"`;
             default: {
                 const key = String(payload.relationKey);
                 return `${nameOf(payload.subject as Side)} — ${labels.relation(key, state?.relations[key])} — ${nameOf(payload.object as Side)}`;
@@ -1039,7 +1033,6 @@ export function LearnWidget({
                 ),
             corrections: items.filter((item) => item.kind === "correction"),
             facts: items.filter((item) => item.kind === "fact"),
-            phrases: items.filter((item) => item.kind === "relation_phrase"),
         };
     }, [state, stats]);
     const speakerItems = useMemo(
@@ -1167,9 +1160,6 @@ export function LearnWidget({
             case "known_fact":
             case "fact":
                 return waitsForSpeaker(item) || unavailableRecords(item);
-            default:
-                // Relation phrases are decided by their buttons.
-                return true;
         }
     };
 
@@ -1198,7 +1188,16 @@ export function LearnWidget({
             onToggle: () => {
                 const acceptedRecords = new Set<string>();
                 for (const item of open) {
-                    if (selected(item) !== all) continue;
+                    const defaultSpeaker =
+                        item.kind === "speaker" &&
+                        item.preTicked &&
+                        item.decision === null;
+                    if (
+                        all
+                            ? !selected(item)
+                            : selected(item) && !defaultSpeaker
+                    )
+                        continue;
                     void decide(
                         item,
                         all ? untickedAs(item) : "accepted",
@@ -1290,11 +1289,6 @@ export function LearnWidget({
                             "<record>{name}</record> is rejected. Turn off “Never propose it” for that record, or leave this item unticked.",
                             values,
                         );
-                    } else if (item.kind === "relation_phrase") {
-                        note = i18n.rich(
-                            "its first fact waits for <record>{name}</record> to be added",
-                            values,
-                        );
                     } else {
                         note = i18n.rich(
                             "also adds <record>{name}</record>",
@@ -1311,8 +1305,8 @@ export function LearnWidget({
         (item) =>
             item.kind !== "known_fact" &&
             ticked(item) &&
-            (item.kind === "relation_phrase" ||
-                (!blockedItem(item) && waitingFor(item).length === 0)),
+            !blockedItem(item) &&
+            waitingFor(item).length === 0,
     ).length;
     const finishFooter = useLearnFinishFooter({
         selected,
@@ -1440,19 +1434,19 @@ export function LearnWidget({
                       "Skips the rest of Learn, starts the summary now and skips its task proposals; you will find them under the summary.",
                   )
                 : i18n(
-                      "Uses the speakers you confirm below and the corrections you confirmed before. Skips the rest of Learn, starts the summary now and skips its task proposals; you will find them under the summary.",
+                      "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner. Skipped task proposals remain available under the summary.",
                   )
             : kind === "mail"
               ? i18n("Skips the rest of Learn and starts the summary now.")
               : i18n(
-                    "Uses the speakers you confirm below and the corrections you confirmed before. Skips the rest of Learn and starts the summary now.",
+                    "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner.",
                 )
         : kind === "mail"
           ? i18n(
                 "Skips the rest of Learn without rejecting its suggestions. You can run Learn again later.",
             )
           : i18n(
-                "Uses the speakers you confirm below and the corrections you confirmed before. Skips the rest of Learn without rejecting its suggestions. You can run Learn again later.",
+                "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. Learn checks the transcript again if transcript correction is enabled. Skipped suggestions can return when you run Learn again.",
             );
     if (
         deferred.hidden ||
@@ -1678,11 +1672,6 @@ export function LearnWidget({
             items: kind === "audio" ? groups.corrections : [],
         },
         { key: "facts", title: i18n("New facts"), items: groups.facts },
-        {
-            key: "phrases",
-            title: i18n("New kind of relation"),
-            items: groups.phrases,
-        },
     ].filter(
         (section) =>
             section.items.length > 0 ||
@@ -1704,14 +1693,11 @@ export function LearnWidget({
             selected: items.filter(
                 (item) =>
                     ticked(item) &&
-                    (item.kind === "relation_phrase" ||
-                        (!blockedItem(item) && waitingFor(item).length === 0)),
+                    !blockedItem(item) &&
+                    waitingFor(item).length === 0,
             ).length,
             sticky: frame === "dialog",
-            toggle:
-                key === "phrases" || key === "language"
-                    ? undefined
-                    : groupToggle(items, title),
+            toggle: key === "language" ? undefined : groupToggle(items, title),
         };
     };
     const audioWords = (ms: number | undefined) =>
@@ -2401,62 +2387,6 @@ export function LearnWidget({
                                         </ReviewSection>
                                     ),
                             )}
-                            {groups.phrases.length > 0 && (
-                                <ReviewSection {...sectionProps("phrases")}>
-                                    {groups.phrases.map((item) => (
-                                        <PhraseItem
-                                            key={item.id}
-                                            item={item}
-                                            recordType={(ref) => {
-                                                const record = records.get(ref);
-                                                if (!record) return null;
-                                                const payload =
-                                                    newRecordView(record);
-                                                return payload.kind === "person"
-                                                    ? "person"
-                                                    : newRecordAs(
-                                                          payload,
-                                                          record.choice,
-                                                      ).typeKey;
-                                            }}
-                                            waits={waitsNote(item)}
-                                            organization={view === "org"}
-                                            types={state?.types ?? {}}
-                                            describe={nameOf}
-                                            evidence={
-                                                kind === "mail" ? (
-                                                    <LearnEvidence
-                                                        quote={mailWords(
-                                                            (
-                                                                item.payload as unknown as MailPhrasePayload
-                                                            ).text,
-                                                        )}
-                                                        provenance={mailProvenance(
-                                                            (
-                                                                item.payload as unknown as MailPhrasePayload
-                                                            ).provenance,
-                                                        )}
-                                                    />
-                                                ) : (
-                                                    <LearnEvidence>
-                                                        <div className="text-xs text-muted-foreground">
-                                                            {typeof item.payload
-                                                                .startMs ===
-                                                                "number" &&
-                                                                playAt(
-                                                                    item.payload
-                                                                        .startMs,
-                                                                )}
-                                                        </div>
-                                                    </LearnEvidence>
-                                                )
-                                            }
-                                            onDecide={decide}
-                                            onTouch={touchNonSpeaker}
-                                        />
-                                    ))}
-                                </ReviewSection>
-                            )}
                         </>
                     )}
                 </WorkflowWidget>
@@ -2483,9 +2413,8 @@ export function LearnWidget({
             )}
             {picking && (
                 <SpeakerPicker
-                    label={speakerLabel(
-                        (picking.payload as { label: string }).label,
-                    )}
+                    label={speakerLabel(speakerPayload(picking).label)}
+                    candidates={speakerPayload(picking).candidates}
                     organizationOnly={view === "org"}
                     onPick={async (chosen) => {
                         await decide(picking, "accepted", chosen);
@@ -2571,152 +2500,5 @@ function ReviewSection({
             </div>
             {children}
         </section>
-    );
-}
-
-/** A relation phrase: create it as the reviewer's own, suggest it, or dismiss it. */
-function PhraseItem({
-    item,
-    recordType,
-    waits,
-    organization,
-    types,
-    describe,
-    evidence,
-    onDecide,
-    onTouch,
-}: {
-    onTouch: () => void;
-    item: ItemView;
-    /** The type of a new record the review proposes, by its ref. */
-    recordType: (ref: string) => string | null;
-    /** What it waits for, when a new record holds it up. */
-    waits: ReactNode;
-    /**
-     * On the Organization view: the relation is created as the
-     * Organization's, and there is nobody to suggest it to.
-     */
-    organization: boolean;
-    types: Record<string, string>;
-    describe: (side: Side | undefined) => string;
-    evidence?: ReactNode;
-    onDecide: (
-        item: ItemView,
-        decision: "accepted" | "rejected",
-        choice?: Record<string, unknown> | null,
-    ) => Promise<void>;
-}) {
-    const i18n = useExtracted();
-    const payload = item.payload as {
-        phrase: string;
-        subject: Side;
-        /** Absent where it related to text, which is not kept. */
-        object?: Side;
-        objectKind: "entity" | "literal";
-        count: number;
-    };
-    const [label, setLabel] = useState(payload.phrase);
-    // One value at a time (a new one replaces it: "works for"), or many.
-    const [cardinality, setCardinality] = useState<"one" | "many">("many");
-    const typeOf = (side: Side): string | null => {
-        if ("literal" in side) return null;
-        if ("speakerLabel" in side) return "person";
-        if ("newRef" in side) return recordType(side.newRef);
-        return (
-            types["personId" in side ? side.personId : side.entityId] ?? null
-        );
-    };
-    const subjectType = typeOf(payload.subject);
-    const objectType = payload.object ? typeOf(payload.object) : null;
-    const chosen =
-        item.decision === "accepted"
-            ? (item.choice?.action as string | undefined)
-            : item.decision === "rejected"
-              ? "dismiss"
-              : undefined;
-    return (
-        <LearnReviewRow kind="relation_phrase">
-            <div className="space-y-1">
-                <div>
-                    "{payload.phrase}" ({payload.count}×):{" "}
-                    {describe(payload.subject)} →{" "}
-                    {payload.object ? describe(payload.object) : i18n("a text")}
-                    {waits}
-                    {evidence}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                        className="h-8 w-56"
-                        value={label}
-                        aria-label={i18n("Name of the relation")}
-                        onChange={(event) => {
-                            onTouch();
-                            setLabel(event.target.value);
-                        }}
-                    />
-                    <NativeSelect
-                        className="h-8"
-                        aria-label={i18n("How many values")}
-                        value={cardinality}
-                        onChange={(event) => {
-                            onTouch();
-                            setCardinality(
-                                event.target.value === "one" ? "one" : "many",
-                            );
-                        }}
-                    >
-                        <option value="many">{i18n("Many values")}</option>
-                        <option value="one">
-                            {i18n("One value at a time")}
-                        </option>
-                    </NativeSelect>
-                    <Button
-                        size="sm"
-                        variant={chosen === "create" ? "default" : "outline"}
-                        disabled={!subjectType || !label.trim()}
-                        onClick={() =>
-                            void onDecide(item, "accepted", {
-                                action: "create",
-                                spec: {
-                                    label: label.trim(),
-                                    subjectTypes: [subjectType],
-                                    objectTypes: objectType ? [objectType] : [],
-                                    objectKind: objectType
-                                        ? "entity"
-                                        : "literal",
-                                    cardinality,
-                                },
-                            })
-                        }
-                    >
-                        {organization
-                            ? i18n("Create as an Organization relation")
-                            : i18n("Create as my relation")}
-                    </Button>
-                    {!organization && (
-                        <Button
-                            size="sm"
-                            variant={
-                                chosen === "suggest" ? "default" : "outline"
-                            }
-                            onClick={() =>
-                                void onDecide(item, "accepted", {
-                                    action: "suggest",
-                                })
-                            }
-                        >
-                            {i18n("Suggest to Organization")}
-                        </Button>
-                    )}
-                    <Button
-                        size="sm"
-                        variant={chosen === "dismiss" ? "default" : "outline"}
-                        onClick={() => void onDecide(item, "rejected", null)}
-                    >
-                        {i18n("Dismiss")}
-                    </Button>
-                </div>
-            </div>
-        </LearnReviewRow>
     );
 }

@@ -13,12 +13,15 @@ import type {
     TaskView,
 } from "@/lib/tasks/tasks";
 
+type MergeConfirmation = "confirmPrivateToShared" | "confirmProposalDisclosure";
+
 /** A refused task request: its message, and whether it lost a race. */
 export class TaskRequestError extends Error {
     constructor(
         message: string,
         readonly conflict: boolean,
         readonly status: number,
+        readonly requiredMergeConfirmation?: MergeConfirmation,
     ) {
         super(message);
     }
@@ -44,6 +47,11 @@ async function send<T>(
             body.error,
             response.status === 409,
             response.status,
+            response.status === 403 &&
+                (body.details?.field === "confirmPrivateToShared" ||
+                    body.details?.field === "confirmProposalDisclosure")
+                ? body.details.field
+                : undefined,
         );
     }
     if (response.status === 204) return undefined as T;
@@ -137,10 +145,11 @@ export function mergeProposalIntoTarget(
     recordingId: string,
     sourceTaskId: string,
     targetTaskId: string,
+    options?: TaskMergeOptions,
 ): Promise<TaskView & { mergeOwnerNotified?: boolean }> {
     return send(recordingUrl(recordingId, "/merge"), {
         method: "POST",
-        json: { sourceTaskId, targetTaskId },
+        json: { sourceTaskId, targetTaskId, ...options },
     });
 }
 
@@ -167,9 +176,10 @@ export function onTasksChanged(listener: () => void): () => void {
 }
 
 export interface TaskMergeOptions {
-    sourceVersion: number;
-    targetVersion: number;
+    sourceVersion?: number;
+    targetVersion?: number;
     confirmPrivateToShared?: boolean;
+    confirmProposalDisclosure?: boolean;
 }
 
 export function previewTaskMerge(
@@ -191,14 +201,15 @@ export function setTaskFollow(
     });
 }
 
-export function addOwnTask(
+export function addItemlessTask(
     text: string,
     dueDate: string | null,
     folderId: string | null = null,
+    assigneePersonId?: string,
 ): Promise<TaskListItem> {
     return send("/api/tasks", {
         method: "POST",
-        json: { text, dueDate, folderId },
+        json: { text, dueDate, folderId, assigneePersonId },
     }).then((task) => ({
         ...(task as TaskView),
         recording: null,

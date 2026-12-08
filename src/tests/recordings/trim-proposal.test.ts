@@ -186,7 +186,11 @@ describe("trim profile defaults and inheritance", () => {
         expect(defaultProfileSettings("mail").steps).not.toHaveProperty("trim");
     });
     it("parses old V2 revisions as on without mutating them", () => {
-        const { trim: _trim, ...steps } = defaultProfileSettings("audio").steps;
+        const {
+            trim: _trim,
+            agenda: _agenda,
+            ...steps
+        } = defaultProfileSettings("audio").steps;
         const old = { schemaVersion: 2, steps };
         expect(parseProfileSettings("audio", old).steps.trim.automatic).toBe(
             true,
@@ -194,7 +198,11 @@ describe("trim profile defaults and inheritance", () => {
         expect(old.steps).not.toHaveProperty("trim");
     });
     it("parses V1 revisions as on and preserves saved opt out", () => {
-        const { trim: _trim, ...steps } = defaultProfileSettings("audio").steps;
+        const {
+            trim: _trim,
+            agenda: _agenda,
+            ...steps
+        } = defaultProfileSettings("audio").steps;
         const old = {
             schemaVersion: 1,
             steps: Object.fromEntries(

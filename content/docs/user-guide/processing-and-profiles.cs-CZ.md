@@ -29,7 +29,9 @@ Profil zpracování je recept pro jeden druh položky. Profily zobrazíte a upra
 
 ![Seznam profilů zpracování](images/profiles.png)
 
-Každý profil obsahuje kroky pro daný druh položky. Profily nahrávek mohou přepisovat, navrhovat ořez okrajů, spouštět Učení, vytvářet název, psát shrnutí, hledat témata a úkoly. Profily pošty začínají Učením a kroky shrnutí. Každý placený krok má vlastní přepínač **Spouštět automaticky**. Automatický název se vytvoří jen jednou, z prvního dokončeného shrnutí. Opakované shrnutí či přepis, oprava pomocí Učení, změna profilu ani volba **Zpracovat znovu** jej nenahradí. Vypnutý krok lze stále spustit ručně.
+Každý profil obsahuje kroky pro daný druh položky. Profily nahrávek mohou přepisovat, navrhovat ořez okrajů, spouštět Učení, vytvářet název, psát shrnutí, hledat témata a úkoly. Profily pošty začínají Učením a kroky shrnutí. Kroky zpracování můžete spustit ručně nebo u nich zapnout volbu **Spouštět automaticky**, pokud ji nabízejí. Automatický název se vytvoří jen jednou, z prvního dokončeného shrnutí. Opakované shrnutí či přepis, oprava pomocí Učení, změna profilu ani volba **Zpracovat znovu** jej nenahradí.
+
+Krok **Agenda** v pokročilém nastavení profilu nahrávek se spustí kliknutím na **Navrhnout agendu**. Připněte poskytovatele nebo použijte [výchozí volbu pro agendu](settings.md#agenda). Předem připravené zadání se otevře v jazyce aplikace. Můžete ho upravit nebo obnovit výchozí znění pro každý jazyk zvlášť, případně zadat úplné zadání pro oba jazyky. Klepna vždy doplní formát odpovědi a pravidla pro práci se zdroji.
 
 Profil obsahuje také volby pro danou práci: poskytovatele a model, jazyk přepisu, instrukce shrnutí, jazyk a formát výstupu a nastavení funkce **Vícenásobné shrnování**. **Automaticky (podle obsahu)** zachová jazyk položky. Úprava profilu vytvoří novou revizi; rozpracované položky si ponechají revizi, se kterou začaly.
 

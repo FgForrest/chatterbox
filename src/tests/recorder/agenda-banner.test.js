@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../../extensions/recorder/lib/recording-levels.js";
+import "../../../extensions/recorder/lib/recording-stop.js";
 
 const source = readFileSync("extensions/recorder/content-meeting.js", "utf8");
 let root;

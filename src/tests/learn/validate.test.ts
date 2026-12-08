@@ -93,7 +93,6 @@ function output(overrides: Partial<LearnOutput> = {}): LearnOutput {
         speakers: [],
         corrections: [],
         facts: [],
-        relationPhrases: [],
         ...overrides,
     };
 }
@@ -148,6 +147,19 @@ describe("validateLearnOutput", () => {
                         personId: "p-jan",
                         evidenceMs: [18_000],
                         reason: "introduces himself as Jan",
+                        candidates: [
+                            {
+                                personId: "p-jan",
+                                reasons: ["mentioned"],
+                                score: 1,
+                            },
+                            {
+                                personId: "p-alice",
+                                reasons: ["mentioned"],
+                                score: 1,
+                                alreadyAnswered: true,
+                            },
+                        ],
                         // "Jan" alone, near the evidence: no surname.
                         onlyFirstName: true,
                     },
@@ -293,7 +305,7 @@ describe("validateLearnOutput", () => {
             expect(items).toEqual([
                 expect.objectContaining({
                     kind: "speaker",
-                    preTicked: false,
+                    preTicked: true,
                     payload: expect.objectContaining({
                         label: "speaker_1",
                         personId: "p-jan",
@@ -771,7 +783,7 @@ describe("validateLearnOutput", () => {
             });
         });
 
-        it("makes an unknown relation a phrase to review, never a fact", () => {
+        it("drops a relation outside the run's allowed set", () => {
             const { items } = validateLearnProposals(
                 output({
                     facts: [
@@ -784,14 +796,61 @@ describe("validateLearnOutput", () => {
                 }),
                 frame(),
             );
-            expect(items).toEqual([
-                expect.objectContaining({
-                    kind: "relation_phrase",
-                    preTicked: false,
-                    payload: expect.objectContaining({
-                        phrase: "is account manager for",
-                    }),
+            expect(items).toEqual([]);
+        });
+
+        it("requires a person on the relation, except for term definitions", () => {
+            const knowledge = frame();
+            const { items } = validateLearnProposals(
+                output({
+                    facts: [
+                        {
+                            ...janLeadsOrion,
+                            subject: { entityId: "e-tavesi" },
+                            relationKey: "works_on",
+                            speakerLabel: null,
+                        },
+                        { ...janLeadsOrion, relationKey: "works_on" },
+                        {
+                            ...janLeadsOrion,
+                            subject: { entityId: "e-term" },
+                            relationKey: "means",
+                            object: { literal: "A sample definition" },
+                            speakerLabel: null,
+                        },
+                    ],
                 }),
+                frame({
+                    entities: new Map([
+                        ...knowledge.entities,
+                        ["e-term", { typeKey: "term", name: "Example term" }],
+                    ]),
+                    relations: new Map([
+                        ...knowledge.relations,
+                        [
+                            "works_on",
+                            {
+                                subjectTypes: ["person", "organization"],
+                                objectTypes: ["project"],
+                                objectKind: "entity",
+                            },
+                        ],
+                        [
+                            "means",
+                            {
+                                subjectTypes: ["term"],
+                                objectTypes: [],
+                                objectKind: "literal",
+                            },
+                        ],
+                    ]),
+                }),
+            );
+            expect(items.map((item) => item.payload)).toEqual([
+                expect.objectContaining({
+                    subject: { speakerLabel: "speaker_1" },
+                }),
+                expect.objectContaining({ relationKey: "means" }),
             ]);
         });
 
@@ -816,37 +875,6 @@ describe("validateLearnOutput", () => {
             );
             expect(items).toEqual([]);
             expect(dropped.badTime).toBe(1);
-        });
-    });
-
-    describe("relation phrases", () => {
-        it("offers a phrase once, with who and what it relates", () => {
-            const phrase = {
-                phrase: "is account manager for",
-                subject: { personId: "p-jan" },
-                object: { entityId: "e-tavesi" },
-                start: "00:18",
-                end: "00:18",
-                sensitivity: "none" as const,
-            };
-            const { items } = validateLearnProposals(
-                output({
-                    relationPhrases: [
-                        phrase,
-                        { ...phrase, phrase: "  Is account manager FOR " },
-                    ],
-                }),
-                frame(),
-            );
-            expect(items).toEqual([
-                expect.objectContaining({
-                    kind: "relation_phrase",
-                    payload: expect.objectContaining({
-                        phrase: "is account manager for",
-                        count: 2,
-                    }),
-                }),
-            ]);
         });
     });
 
@@ -1011,27 +1039,9 @@ describe("validateLearnOutput", () => {
             });
         });
 
-        it("screens relation phrases and keeps no text they relate to", () => {
-            const phrase = {
-                phrase: "is being treated for",
-                subject: { personId: "p-jan" },
-                object: { literal: "severe depression" },
-                start: "00:18",
-                end: "00:18",
-                sensitivity: "health" as const,
-            };
+        it("screens fact values even when the model marks them as safe", () => {
             const { items, dropped } = validateLearnProposals(
                 output({
-                    relationPhrases: [
-                        phrase,
-                        { ...phrase, sensitivity: "none" as const },
-                        {
-                            ...phrase,
-                            phrase: "mentors",
-                            object: { literal: "the new hires" },
-                            sensitivity: "none" as const,
-                        },
-                    ],
                     facts: [
                         {
                             ...janLeadsOrion,
@@ -1042,20 +1052,8 @@ describe("validateLearnOutput", () => {
                 }),
                 frame(),
             );
-            // The model's "none" is not the last word: the deny list is a floor.
-            expect(dropped.sensitive).toBe(3);
-            expect(items).toEqual([
-                expect.objectContaining({
-                    kind: "relation_phrase",
-                    payload: expect.not.objectContaining({
-                        object: expect.anything(),
-                    }),
-                }),
-            ]);
-            expect(items[0]?.payload).toMatchObject({
-                phrase: "mentors",
-                objectKind: "literal",
-            });
+            expect(dropped.sensitive).toBe(1);
+            expect(items).toEqual([]);
         });
 
         it("keeps a dismissed correction from claiming its words", () => {
@@ -1241,4 +1239,15 @@ describe("occurrences", () => {
         expect(occurrences("Tavesy", turnOf("Tavesy\u0301 dnes"))).toEqual([]);
         expect(occurrences("Tavesy", turnOf("e\u0301Tavesy dnes"))).toEqual([]);
     });
+});
+
+it("round 1 keeps opaque full language tags and distinguishes null and auto", () => {
+    const key = (language: string | null) =>
+        heardAsKey({ entityId: "e-acme" }, "Ackme", language, "provider");
+    expect(key("x-custom-a")).not.toBe(key("x-custom-b"));
+    expect(key("x-custom-a")).not.toBe(key("x"));
+    expect(JSON.parse(key(null))[2]).toBe("");
+    expect(JSON.parse(key("auto"))[2]).toBe("auto");
+    expect(key(null)).not.toBe(key("auto"));
+    expect(key("ces")).toBe(key("cs"));
 });

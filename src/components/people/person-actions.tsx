@@ -7,6 +7,10 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { mergeLikelihoods } from "@/components/almanac/merge-likelihoods";
 import { MergeTargetPicker } from "@/components/almanac/merge-target-picker";
+import {
+    PersonNameNotice,
+    personNameIssueFromApi,
+} from "@/components/people/person-name-notice";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -18,6 +22,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { getApiErrorMessage, parseApiError } from "@/lib/api-errors";
+import type {
+    PersonNameIssue,
+    SuggestedEntityType,
+} from "@/lib/knowledge/person-name-check";
 
 interface MergeCandidate {
     id: string;
@@ -64,6 +72,7 @@ export function PersonActions({
     const [candidates, setCandidates] = useState<MergeCandidate[]>([]);
     const [targetId, setTargetId] = useState("");
     const [saving, setSaving] = useState(false);
+    const [nameIssue, setNameIssue] = useState<PersonNameIssue | null>(null);
 
     useEffect(() => {
         if (!merging) return;
@@ -113,16 +122,41 @@ export function PersonActions({
     async function rename(
         primaryEmail: string | null = email.trim() || null,
         displayName = name,
+        choice?: "person" | SuggestedEntityType,
     ) {
         setSaving(true);
         try {
             const response = await fetch(`/api/people/${person.id}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ displayName, primaryEmail }),
+                body: JSON.stringify(
+                    choice && choice !== "person"
+                        ? { displayName, entityTypeKey: choice }
+                        : {
+                              displayName,
+                              primaryEmail,
+                              ...(choice === "person" && {
+                                  confirmedPerson: true,
+                              }),
+                          },
+                ),
             });
             if (!response.ok) {
                 const error = await parseApiError(response);
+                const issue = personNameIssueFromApi(error);
+                if (issue) {
+                    setNameIssue(issue);
+                    return;
+                }
+                if (
+                    response.status === 409 &&
+                    error.details?.reason === "name_conflict"
+                ) {
+                    toast.error(
+                        i18n("An entity of that type already has that name"),
+                    );
+                    return;
+                }
                 toast.error(
                     error.details?.reason === "internal_mail_address"
                         ? i18n(
@@ -131,6 +165,17 @@ export function PersonActions({
                         : error.error || i18n("Could not save this person"),
                 );
                 return;
+            }
+            if (choice && choice !== "person") {
+                toast.success(
+                    i18n("{name} added", { name: displayName.trim() }),
+                );
+                if (primaryEmail !== person.primaryEmail) {
+                    setName(person.displayName);
+                    setNameIssue(null);
+                    router.refresh();
+                    return;
+                }
             }
             setRenaming(false);
             router.refresh();
@@ -187,9 +232,11 @@ export function PersonActions({
                 size="sm"
                 variant="outline"
                 className="shrink-0"
+                disabled={saving}
                 onClick={() => {
                     setName(person.displayName);
                     setEmail(person.primaryEmail ?? "");
+                    setNameIssue(null);
                     setRenaming(true);
                 }}
             >
@@ -224,17 +271,34 @@ export function PersonActions({
                     <div className="space-y-2">
                         <Input
                             value={name}
-                            onChange={(event) => setName(event.target.value)}
+                            disabled={saving}
+                            onChange={(event) => {
+                                setName(event.target.value);
+                                setNameIssue(null);
+                            }}
                             maxLength={200}
                             aria-label={i18n("Name")}
                         />
                         <Input
                             value={email}
+                            disabled={saving}
                             onChange={(event) => setEmail(event.target.value)}
                             maxLength={320}
                             type="email"
                             placeholder={i18n("Email (optional)")}
                             aria-label={i18n("Email")}
+                        />
+                    </div>
+                    <div className="min-h-32 sm:min-h-28">
+                        <PersonNameNotice
+                            issue={nameIssue}
+                            pending={saving}
+                            onConfirm={() =>
+                                void rename(undefined, name, "person")
+                            }
+                            onAddThing={(typeKey) =>
+                                void rename(undefined, name, typeKey)
+                            }
                         />
                     </div>
                     <DialogFooter>
@@ -246,7 +310,7 @@ export function PersonActions({
                             {i18n("Cancel")}
                         </Button>
                         <Button
-                            disabled={saving || !name.trim()}
+                            disabled={saving || !name.trim() || !!nameIssue}
                             onClick={() => void rename()}
                         >
                             {i18n("Save")}

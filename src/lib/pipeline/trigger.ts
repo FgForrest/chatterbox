@@ -1,10 +1,8 @@
 import { db } from "@/db";
 import { enqueueJobInTx } from "@/db/queries/async-jobs";
 import { notifyFolderReceiversInTx } from "@/db/queries/item-shares";
-import {
-    incrementProcessingRequestInTx,
-    wakePendingPipelineAdvanceInTx,
-} from "@/db/queries/pipeline";
+import { incrementProcessingRequestInTx } from "@/db/queries/pipeline";
+import { wakePendingPipelineAdvanceInTx } from "@/db/queries/pipeline-jobs";
 import { nudge } from "@/lib/jobs/nudge";
 import { pipelineDriver } from "@/lib/pipeline/driver";
 import type { PipelineView } from "@/lib/pipeline/types";

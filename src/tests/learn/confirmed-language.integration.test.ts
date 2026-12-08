@@ -269,7 +269,6 @@ suite("confirmed language with PostgreSQL", () => {
                 speakers: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             });
         });
         return learnJobHandler.run({

@@ -71,12 +71,25 @@
         .level { display:flex; align-items:center; gap:2px; }
         .level svg { width:12px; height:12px; flex:none; }
         .level-bars { display:flex; align-items:flex-end; gap:2px; height:14px; }
-        .level-fill { width:2.5px; height:2px; border-radius:1px; background:var(--meeting); }
+        /* Whole-pixel bars without rounded corners: a 2.5px width or a radius blurs them at 100% and fractional zoom. */
+        .level-fill { width:2px; height:2px; background:var(--meeting); }
         @media(prefers-reduced-motion:no-preference) { .level-fill { transition:height 100ms linear; } }
         .pill > .error:empty { display:none; }
-        .pill.has-connection-notice { flex-wrap:wrap; }
+        .pill.has-connection-notice,.pill:not(.collapsed):has(> .error:not(:empty)) { flex-wrap:wrap; }
+        .pill:not(.collapsed) > .error { order:2; flex:0 0 100%; contain:inline-size; padding:0 12px 2px; text-align:center; font-size:12px; line-height:1.4; }
         .connection-notice { flex:0 0 100%; width:100%; max-width:480px; padding:8px; font-size:12px; }
         .connection-notice p { margin-bottom:4px; }
+        .pill .connection-notice { order:3; flex:0 0 calc(100% + 12px); contain:inline-size; display:flex; align-items:center; gap:8px; width:auto; max-width:none; margin:0 -6px -6px; padding:6px 7px 6px 16px; border-top:1px solid var(--border); border-radius:0 0 23px 23px; background:var(--muted); color:var(--foreground); line-height:1.4; }
+        .pill.offline .connection-notice { border-top-color:color-mix(in oklab,var(--local) 35%,transparent); background:color-mix(in oklab,var(--local) 10%,var(--surface)); }
+        .pill .connection-notice svg { flex:none; width:15px; height:15px; color:var(--local); }
+        .pill .connection-notice [role="status"] { flex:1; min-width:0; }
+        .pill .connection-notice strong { font-weight:450; }
+        .pill .connection-notice p { margin:0; color:var(--muted-foreground); }
+        .pill .connection-notice button { flex:none; padding:3px 12px; background:transparent; }
+        .pill.offline .connection-notice button { border-color:color-mix(in oklab,var(--local) 45%,var(--border)); }
+        .pill.offline .connection-notice button:hover { border-color:var(--local); }
+        .pill.collapsed .connection-notice { display:none; }
+        .pill.collapsed.offline .dot-button { box-shadow:inset 0 0 0 1.5px var(--local); }
         .folder-target { display:inline-flex; flex:0 1 auto; min-width:0; max-width:180px; height:28px; align-items:center; border:1px solid var(--border); border-radius:calc(infinity * 1px); overflow:hidden; font-size:12px; line-height:16px; }
         .folder-chip { min-width:69px; --folder-color:var(--primary); border-color:color-mix(in oklab,var(--folder-color) 20%,transparent); background:color-mix(in oklab,var(--folder-color) 5%,transparent); }
         .folder-chip.organization { --folder-color:var(--organization); }
@@ -94,8 +107,12 @@
         .folder-add .folder-button:hover { color:var(--foreground); }
         .folder-target button:disabled { cursor:default; opacity:1; }
         .folder-readonly { flex-wrap:wrap; }
-        .folder-fixed { flex:0 0 100%; order:1; max-width:100%; padding:0 8px 4px; text-align:center; font-size:11px; }
+        .folder-fixed { flex:0 0 100%; order:1; max-width:100%; contain:inline-size; padding:0 8px 4px; text-align:center; font-size:11px; }
         .stop { background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); font-weight:600; }
+        .pill-row:has(.stop-agenda-choice) { flex-wrap:wrap; justify-content:center; }
+        .stop-agenda-choice { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px; min-width:0; max-width:100%; }
+        .stop-agenda-choice .hint { flex-basis:100%; text-align:center; }
+        .stop-agenda-choice button { white-space:normal; padding:4px 8px; }
         .field { position:absolute; top:calc(100% + 8px); right:0; width:min(360px,calc(100vw - 32px)); background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:12px; box-shadow:0 8px 24px rgb(20 30 45 / .2); display:grid; gap:6px; }
         .field label,.hint { font-size:12px; }
         .hint { color:var(--muted-foreground); }
@@ -130,6 +147,7 @@
     let collapsed = false;
     let folderOpen = false;
     let recordingFolder;
+    let recordingStop;
     let levelPort;
     let levelTimer;
     let levelRetryTimer;
@@ -157,6 +175,7 @@
         clearTimeout(hideTimer);
         cancelBlinkCopyTimer();
         closeLevels();
+        recordingStop?.destroy();
         host.remove();
         currentView = "hidden";
     }
@@ -322,6 +341,17 @@
         }
     }
 
+    function cloudOffIcon() {
+        return svgNode("svg", {
+            viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2,
+            "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: "lucide lucide-cloud-off",
+        }, [
+            svgNode("path", { d: "m2 2 20 20" }),
+            svgNode("path", { d: "M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193" }),
+            svgNode("path", { d: "M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07" }),
+        ]);
+    }
+
     function renderConnection(copy, parent, isPrompt) {
         surface.classList.toggle("has-connection-notice", Boolean(copy));
         const existing = el("meeting-connection");
@@ -329,12 +359,15 @@
             existing?.remove();
             return;
         }
-        if (existing?.dataset.copy === JSON.stringify(copy)) return;
+        const offline = surface.classList.contains("offline");
+        const key = JSON.stringify({ copy, offline });
+        if (existing?.dataset.copy === key) return;
         existing?.remove();
         const box = node("div", { id: "meeting-connection", class: "connection-notice" }, [
+            ...(offline ? [cloudOffIcon()] : []),
             node("div", { role: "status" }, [
                 node("strong", {}, [copy.message]),
-                node("p", {}, [copy.detail]),
+                ...(copy.detail ? [node("p", {}, [copy.detail])] : []),
                 ...(copy.context ? [node("p", {}, [copy.context])] : []),
             ]),
         ]);
@@ -351,7 +384,7 @@
             });
             box.append(retry);
         }
-        box.dataset.copy = JSON.stringify(copy);
+        box.dataset.copy = key;
         parent.append(box);
     }
 
@@ -422,7 +455,7 @@
 
     function canSubscribeToLevels() {
         return currentView === "recording" && host.isConnected && !collapsed && !document.hidden &&
-            !currentState.captureStopping && !el("stop").disabled && Boolean(chrome.runtime?.id);
+            !currentState.captureStopping && Boolean(chrome.runtime?.id);
     }
 
     function retryLevels() {
@@ -468,8 +501,10 @@
     }
 
     function updateCollapsed() {
+        surface.classList.toggle("collapsed", collapsed);
         el("pill-details").hidden = collapsed;
         el("folder-fixed").hidden = collapsed || currentState.recordingFolderOverride === true;
+        el("start-folder-notice").hidden = collapsed || !currentState.startFolderNotice;
         el("dot-toggle").setAttribute(
             "aria-label",
             t(collapsed ? "meetingPromptExpand" : "meetingPromptCollapse"),
@@ -507,6 +542,7 @@
                 ]),
                 node("span", { id: "folder-fixed", class: "hint folder-fixed", hidden: "" }),
                 node("div", { id: "pill-folder", class: "field", hidden: "" }),
+                node("p", { id: "start-folder-notice", class: "error", role: "status", hidden: "" }),
                 node("p", { id: "action-error", class: "error", role: "status" }),
             );
             text("recording-label", t("meetingPromptRecording", t("appName")));
@@ -555,30 +591,19 @@
             el("pill-agenda").addEventListener("click", () => {
                 void send({ type: "open-agenda" }).catch(showError);
             });
-            el("stop").addEventListener("click", async () => {
-                el("stop").disabled = true;
-                closeLevels();
-                try {
-                    const response = await send({
-                        type: "stop-recording",
-                        sessionId: currentState.sessionId,
-                        ...(currentState.captureId ? { captureId: currentState.captureId } : {}),
-                    });
-                    if (!response?.ok)
-                        throw new Error(response?.error || t("somethingWrong"));
-                } catch (error) {
-                    if (currentView === "recording") {
-                        showError(error);
-                        el("stop").disabled = false;
-                        updateLevels();
-                    }
-                }
+            recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(el("stop"), {
+                t, send, onError: showError, primaryClass: "stop",
             });
         }
+        recordingStop.update(state, true);
         el("pill-agenda").hidden = !state.agendas?.length;
         el("offline-badge").hidden = !state.offline;
+        surface.classList.toggle("offline", Boolean(state.offline));
         renderFolderTarget(state);
         recordingFolder.render({ ...state, state: "recording" }, { refresh: !connection });
+        const folderNotice = el("start-folder-notice");
+        const notice = state.startFolderNotice ?? "";
+        if (folderNotice.textContent !== notice) folderNotice.textContent = notice;
         text("action-error", state.uploadNotice || state.error || "");
         updateCollapsed();
         const tick = () => {
@@ -625,6 +650,7 @@
         if (message.view !== "recording") {
             clearInterval(timer);
             closeLevels();
+            recordingStop?.destroy();
         }
         if (message.view === "prompt") renderPrompt(message);
         else if (message.view === "recording") renderRecording(message.state, message.connection);

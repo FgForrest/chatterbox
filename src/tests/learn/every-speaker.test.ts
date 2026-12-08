@@ -35,12 +35,13 @@ const empty: LearnOutput = {
     speakers: [],
     corrections: [],
     facts: [],
-    relationPhrases: [],
 };
 
 describe("every speaker in Learn", () => {
     it("adds exactly one optional row per unmentioned, unanswered label", () => {
-        const result = validateLearnOutput(empty, frame);
+        const result = validateLearnOutput(empty, frame, {
+            rankSpeakers: true,
+        });
         expect(result.items).toHaveLength(2);
         expect(result.items.map((item) => item.payload)).toEqual(
             [2, 3].map((n) => ({
@@ -49,6 +50,14 @@ describe("every speaker in Learn", () => {
                 evidenceMs: [],
                 reason: "",
                 unmentioned: true,
+                candidates: [
+                    {
+                        personId: "p1",
+                        reasons: ["mentioned"],
+                        score: 1,
+                        alreadyAnswered: true,
+                    },
+                ],
             })),
         );
         expect(

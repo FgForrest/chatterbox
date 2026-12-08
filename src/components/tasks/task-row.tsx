@@ -15,6 +15,7 @@ import {
     RotateCcw,
     Trash2,
     Unlink,
+    Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useExtracted, useFormatter } from "next-intl";
@@ -28,6 +29,11 @@ import {
 import { toast } from "sonner";
 import { PlayAtButton } from "@/components/playback/play-at-button";
 import {
+    folderMarkKind,
+    SharedFolderIcon,
+} from "@/components/sharing/shared-folder-icon";
+import {
+    type AssigneeChoice,
     AssigneePicker,
     type SpeakerChoice,
 } from "@/components/tasks/assignee-picker";
@@ -74,6 +80,7 @@ export function TaskRow({
     readOnlyCheckbox = false,
     pending = false,
     notesReadOnly = false,
+    completionNote,
     actions,
     badges,
     leading,
@@ -91,6 +98,7 @@ export function TaskRow({
     onUndoMatch,
     onFollow,
     folders = [],
+    hideFolderControl = false,
 }: {
     task: TaskView;
     readOnly?: boolean;
@@ -99,6 +107,7 @@ export function TaskRow({
     /** A save is in flight: fields lock, the done checkbox stays in place, disabled. */
     pending?: boolean;
     notesReadOnly?: boolean;
+    completionNote?: { open: boolean; onOpenChange: (open: boolean) => void };
     actions?: ReactNode;
     badges?: ReactNode;
     leading?: ReactNode;
@@ -122,6 +131,7 @@ export function TaskRow({
     onUndoMatch?: () => void;
     onFollow?: () => void;
     folders?: RecordingFolder[];
+    hideFolderControl?: boolean;
 }) {
     const task =
         readOnly || pending
@@ -139,6 +149,8 @@ export function TaskRow({
     const [assignmentWarning, setAssignmentWarning] =
         useState<RestrictedTaskAssignment | null>(null);
     const assignmentRevision = useRef(0);
+    const [directAssignment, setDirectAssignment] =
+        useState<AssigneeChoice | null>(null);
     const saveAssignee = (
         person: { personId: string; name: string } | null,
     ) => {
@@ -148,7 +160,9 @@ export function TaskRow({
             { assignee: person, assigneeHint: null, assigneeCheck: false },
         );
     };
-    const [noteOpen, setNoteOpen] = useState(false);
+    const [localNoteOpen, setLocalNoteOpen] = useState(false);
+    const noteOpen = completionNote?.open ?? localNoteOpen;
+    const setNoteOpen = completionNote?.onOpenChange ?? setLocalNoteOpen;
     // The permission, not the pending-adjusted copy: ticking done opens the editor while that save is in flight.
     const canNote = suppliedTask.canClose && !readOnly && !notesReadOnly;
     const [reasonOpen, setReasonOpen] = useState(false);
@@ -173,7 +187,43 @@ export function TaskRow({
     useEffect(() => setFollowing(task.following), [task.following]);
     useEffect(() => setNoteDraft(task.note ?? ""), [task.note]);
     const own = task.source === "personal";
-    const pageRow = recording !== undefined || evidence !== undefined || own;
+    const direct = task.source === "direct";
+    const itemless = own || direct;
+    const showFolderPicker = itemless && task.canEdit && !hideFolderControl;
+    const folder = task.folder
+        ? {
+              ...task.folder,
+              parentId: null,
+              kind: "custom" as const,
+              scope:
+                  task.folder.scope ??
+                  (suppliedTask.canEdit
+                      ? ("personal" as const)
+                      : ("org" as const)),
+          }
+        : null;
+    const folderMark = folder ? folderMarkKind(folder) : undefined;
+    const VisibilityIcon =
+        direct && task.assignee && task.assigneeHasEmail ? Users : Lock;
+    const saveItemlessAssignee = (person: AssigneeChoice | null) => {
+        setDirectAssignment(null);
+        onChange(
+            { assigneePersonId: person?.personId ?? null },
+            {
+                source: person ? "direct" : "personal",
+                own: !person,
+                assignee: person
+                    ? { personId: person.personId, name: person.name }
+                    : null,
+                assigneeHasEmail: person?.hasEmail ?? false,
+                following: person ? own || task.following : false,
+                automaticFollow: Boolean(person),
+                canMerge: task.status === "open",
+            },
+        );
+    };
+    const pageRow =
+        recording !== undefined || evidence !== undefined || itemless;
     const done = task.status === "done";
     const dropped = task.status === "dropped";
     const editable = task.canEdit && !dropped;
@@ -188,7 +238,13 @@ export function TaskRow({
         closeReason = i18n("Only {owner} can edit this task.", {
             owner: task.receivedOwnerName,
         });
-    } else if (!readOnly && !pending && !task.canClose && !dropped) {
+    } else if (
+        !itemless &&
+        !readOnly &&
+        !pending &&
+        !task.canClose &&
+        !dropped
+    ) {
         if (!task.assignee) {
             closeReason = i18n(
                 "Nobody is assigned yet. Only the recording's owner or a curator can mark it done.",
@@ -230,7 +286,7 @@ export function TaskRow({
                         ? i18n("Dropped")
                         : done
                           ? i18n("Done")
-                          : i18n("Open")
+                          : i18n({ id: "task-status-open", message: "Open" })
                 }
                 tabIndex={closeReason ? 0 : undefined}
                 className="mt-1 inline-flex size-4 shrink-0 rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
@@ -344,24 +400,45 @@ export function TaskRow({
                                 )}
                             </>
                         )}
-                        {own && task.canEdit && (
-                            <>
-                                <span aria-hidden>·</span>
-                                <TaskFolderPicker
-                                    folders={folders}
-                                    value={task.folder?.id ?? null}
-                                    fallbackName={task.folder?.name}
-                                    row
-                                    onChange={(folder) =>
-                                        onChange(
-                                            { folderId: folder?.id ?? null },
-                                            { folder },
-                                        )
-                                    }
-                                />
-                            </>
+                        {direct && !suppliedTask.canEdit && task.assignedBy && (
+                            <span>
+                                {i18n("From {name}", { name: task.assignedBy })}
+                            </span>
                         )}
-                        {task.automaticFollow && (
+                        {showFolderPicker && (
+                            <TaskFolderPicker
+                                folders={folders}
+                                value={task.folder?.id ?? null}
+                                fallbackName={task.folder?.name}
+                                row
+                                onChange={(folder) =>
+                                    onChange(
+                                        { folderId: folder?.id ?? null },
+                                        { folder },
+                                    )
+                                }
+                            />
+                        )}
+                        {itemless && !showFolderPicker && folder && (
+                            <span
+                                title={folder.path}
+                                className={cn(
+                                    "inline-flex items-center gap-1",
+                                    folderMark === "organization" &&
+                                        "text-organization",
+                                    folderMark === "private" && "text-primary",
+                                    folderMark === "restricted" &&
+                                        "text-restricted",
+                                )}
+                            >
+                                <SharedFolderIcon
+                                    folder={folder}
+                                    className="size-3"
+                                />
+                                {folder.name}
+                            </span>
+                        )}
+                        {!itemless && task.automaticFollow && (
                             <span>{i18n("from your recording")}</span>
                         )}
                     </div>
@@ -431,13 +508,78 @@ export function TaskRow({
                         }}
                     />
                 )}
+                {directAssignment && (
+                    <div
+                        className="space-y-2 rounded-md border p-3"
+                        role="alert"
+                    >
+                        <p>
+                            {directAssignment.hasEmail
+                                ? i18n(
+                                      "{name} will see this task, its due date and its note.",
+                                      { name: directAssignment.name },
+                                  )
+                                : i18n(
+                                      "{name} has no email, so only you will see this task.",
+                                      { name: directAssignment.name },
+                                  )}
+                        </p>
+                        {direct && task.assignee && task.assigneeHasEmail && (
+                            <p>
+                                {i18n("{name} will no longer see this task.", {
+                                    name: task.assignee.name,
+                                })}
+                            </p>
+                        )}
+                        <div className="flex gap-2">
+                            <Button
+                                size="sm"
+                                onClick={() =>
+                                    saveItemlessAssignee(directAssignment)
+                                }
+                            >
+                                {i18n("Assign")}
+                            </Button>
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setDirectAssignment(null)}
+                            >
+                                {i18n("Cancel")}
+                            </Button>
+                        </div>
+                    </div>
+                )}
                 {extraNotes}
                 <div className="task-row-pills flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    {own ? (
+                    {itemless && (
                         <span className="inline-flex items-center gap-1 rounded-md border bg-muted px-2 py-1">
-                            <Lock className="size-3" />
-                            {i18n("Only you")}
+                            <VisibilityIcon className="size-3" />
+                            {direct && task.assignee && task.assigneeHasEmail
+                                ? i18n("You and {name}", {
+                                      name: suppliedTask.canEdit
+                                          ? task.assignee.name
+                                          : (task.assignedBy ??
+                                            task.assignee.name),
+                                  })
+                                : i18n("Only you")}
                         </span>
+                    )}
+                    {itemless ? (
+                        suppliedTask.canEdit ? (
+                            <AssigneePicker
+                                itemless
+                                unassigned={direct && !task.assignee}
+                                value={task.assignee}
+                                speakers={[]}
+                                organizationOnly
+                                disabled={!editable}
+                                onChange={(person) => {
+                                    if (person) setDirectAssignment(person);
+                                    else saveItemlessAssignee(person);
+                                }}
+                            />
+                        ) : null
                     ) : (
                         showAssignee && (
                             <AssigneePicker
@@ -559,7 +701,7 @@ export function TaskRow({
                                         </InlineEditorTrigger>
                                     </ActionTooltip>
                                 )}
-                                {(task.canMerge || task.canEdit) &&
+                                {(task.canMerge || (!direct && task.canEdit)) &&
                                     task.status === "open" &&
                                     onMerge && (
                                         <MergeTaskPicker

@@ -22,6 +22,17 @@ on production secrets.
 | `APP_URL`                   | URL      | Public origin (e.g. `https://chatterbox.example.com`)                   |
 | `ENCRYPTION_KEY`            | hex(64)  | Exactly 64 hex chars (32 bytes); see [Encryption](../reference/encryption-at-rest)|
 
+Generate `BETTER_AUTH_SECRET` with `openssl rand -hex 32`. The app refuses to
+start with a shipped placeholder. Rotation signs everyone out, interrupts
+in-progress SSO and invalidates admin elevation cookies and outstanding
+email verification, email-change and unsubscribe links.
+
+To keep API keys, recorder keys and stored lookup hashes working, keep the same
+effective HMAC secret. If `API_TOKEN_HASH_SECRET` was unset, pass the previous
+`BETTER_AUTH_SECRET` as `API_TOKEN_HASH_SECRET` in the app's environment.
+Changing the HMAC secret also resets rate limits and invalidates Learn
+tokens and fingerprints.
+
 ## Optional knobs
 
 | Variable                            | Default                            | Effect                                                                                                              |
@@ -39,7 +50,7 @@ on production secrets.
 | `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`   | `false`                            | When `true`, webhook URLs must be HTTPS and resolve to public IPs. Useful when your instance is exposed to others.  |
 | `RATE_LIMIT_TRUST_PROXY_HEADERS`    | `false`                            | When `true`, trust `X-Forwarded-For` for rate-limit buckets. Only safe behind a reverse proxy that overwrites the header. |
 | `RATE_LIMIT_CLIENT_IP_HEADER` | unset | Read only this header for IP rate limits (requires `RATE_LIMIT_TRUST_PROXY_HEADERS=true`) and the admin IP allowlist. For `x-forwarded-for`, use the last entry. No fallback to another header. |
-| `API_TOKEN_HASH_SECRET`             | falls back to `BETTER_AUTH_SECRET` | At least 32 chars. HMAC key for personal API token hashing and stored lookup hashes. Set independently if you want token-hash rotation without rotating session secrets. Docker Compose does not pass it: setting it on an existing install invalidates every API key, recorder key and stored lookup hash, so add it under the app's `environment:` only on a new install. |
+| `API_TOKEN_HASH_SECRET`             | falls back to `BETTER_AUTH_SECRET` | HMAC key of at least 32 chars for API and recorder keys and stored lookup hashes. To use it with the bundled Compose file, add it to the app service's `environment:`. |
 
 Setting `RATE_LIMIT_TRUST_PROXY_HEADERS=true` without a proxy that
 overwrites forwarding headers lets clients forge their own IPs and

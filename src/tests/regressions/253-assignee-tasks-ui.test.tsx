@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppNav } from "@/components/app-nav";
+import { RestrictedFolderProvider } from "@/components/sharing/restricted-folder-context";
 import { MergeTaskPicker } from "@/components/tasks/merge-task-picker";
 import { RecordingTasks } from "@/components/tasks/recording-tasks";
 import { TaskDetail } from "@/components/tasks/task-detail";
@@ -27,8 +28,14 @@ const { navigation, translate } = vi.hoisted(() => ({
         push: vi.fn(),
         replace: vi.fn(),
     },
-    translate: (text: string | { message: string }) =>
-        typeof text === "string" ? text : text.message,
+    translate: (
+        text: string | { message: string },
+        values?: Record<string, string>,
+    ) =>
+        (typeof text === "string" ? text : text.message).replace(
+            /\{(\w+)\}/g,
+            (token, key: string) => values?.[key] ?? token,
+        ),
 }));
 vi.mock("next/navigation", () => ({
     useRouter: () => navigation,
@@ -112,6 +119,36 @@ beforeEach(() => {
             );
         if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
         if (url === "/api/folders") return Response.json({ folders });
+        if (url === "/api/people")
+            return Response.json({
+                people: [
+                    {
+                        id: "colleague",
+                        displayName: "Jitka Dvořáková",
+                        primaryEmail: null,
+                        scope: "org",
+                    },
+                    {
+                        id: "next-colleague",
+                        displayName: "Anna Veselá",
+                        primaryEmail: "anna@example.com",
+                        scope: "org",
+                    },
+                    {
+                        id: "viewer",
+                        displayName: "Vilém Novák",
+                        primaryEmail: "viewer@example.com",
+                        scope: "org",
+                        self: true,
+                    },
+                    {
+                        id: "private-person",
+                        displayName: "Private contact",
+                        primaryEmail: null,
+                        scope: "personal",
+                    },
+                ],
+            });
         if (url === "/api/tasks/pending") return Response.json({});
         if (url.endsWith("/follow"))
             return Response.json(task({ following: true }));
@@ -472,6 +509,8 @@ describe("#253 task desk UI", () => {
                     candidates: [
                         {
                             id: "target",
+                            group: "folder",
+                            version: 8,
                             text: "Kept task",
                             homeItem: null,
                             assignee: null,
@@ -611,7 +650,13 @@ describe("#253 task desk UI", () => {
             expect(
                 screen.getByRole("combobox", { name: "Task folder" })
                     .textContent,
-            ).toContain(selected === "drafts" ? "Drafts" : "No folder"),
+            ).toContain(
+                selected === "drafts"
+                    ? "Drafts"
+                    : selected === "team"
+                      ? "Organization"
+                      : "No folder",
+            ),
         );
         fireEvent.change(screen.getByRole("textbox", { name: "Task text" }), {
             target: { value: "Prepare the plan" },
@@ -624,13 +669,34 @@ describe("#253 task desk UI", () => {
                     body: JSON.stringify({
                         text: "Prepare the plan",
                         dueDate: null,
-                        folderId: selected === "drafts" ? "drafts" : null,
+                        folderId:
+                            selected === "drafts" || selected === "team"
+                                ? selected
+                                : null,
                     }),
                 }),
             ),
         );
     });
-    it("offers only the private tree in the add pill, searches folders and clears with No folder", async () => {
+    it("keeps a read-only Organization filter out of the add form filing choices", async () => {
+        folders = folderTree();
+        navigation.params.set("folder", "team");
+        navigation.params.set("add", "new");
+        render(
+            <RestrictedFolderProvider userId="author" writable={false}>
+                <TaskList organization={false} />
+            </RestrictedFolderProvider>,
+        );
+        await act(async () => {});
+        const pill = screen.getByRole("combobox", { name: "Task folder" });
+        expect(pill.textContent).toContain("No folder");
+        fireEvent.click(pill);
+        expect(
+            screen.queryByRole("option", { name: /Organization/ }),
+        ).toBeNull();
+        expect(screen.getByRole("option", { name: /Drafts/ })).toBeTruthy();
+    });
+    it("offers the Private and Organization trees in the add pill, searches folders and clears with No folder", async () => {
         folders = folderTree();
         navigation.params.set("add", "new");
         render(<TaskList organization={false} />);
@@ -639,8 +705,9 @@ describe("#253 task desk UI", () => {
         expect(pill.parentElement?.textContent).toContain("Only you");
         fireEvent.click(pill);
         expect(
-            screen.queryByRole("option", { name: /Team|Public|Private/ }),
-        ).toBeNull();
+            screen.getByRole("option", { name: /Organization/ }),
+        ).toBeTruthy();
+        expect(screen.queryByRole("option", { name: /Public/ })).toBeNull();
         const search = screen.getByRole("combobox", {
             name: "Choose a folder",
         });
@@ -692,7 +759,13 @@ describe("#253 task desk UI", () => {
         fireEvent.click(screen.getByRole("option", { name: /Later/ }));
         expect(change).toHaveBeenCalledWith(
             { folderId: "later" },
-            { folder: { id: "later", name: "Later", path: "Private / Later" } },
+            {
+                folder: expect.objectContaining({
+                    id: "later",
+                    name: "Later",
+                    path: "Private / Later",
+                }),
+            },
         );
         fireEvent.click(pill);
         fireEvent.click(screen.getByRole("option", { name: "No folder" }));
@@ -909,10 +982,10 @@ describe("#253 task desk UI", () => {
             return Response.json({});
         });
         render(<TaskList organization={false} />);
-        await screen.findByText("Only you");
+        await screen.findByRole("combobox", { name: "Assigned to Me" });
         expect(
             Boolean(
-                screen.queryByRole("combobox", { name: "Assigned to {name}" }),
+                screen.queryByRole("combobox", { name: "Assigned to Caller" }),
             ),
         ).toBe(tab === "followed" || canEdit);
     });
@@ -960,15 +1033,13 @@ describe("#253 task desk UI", () => {
         expect(rows[1]).toContain("Older one");
         expect(rows[2]).toContain("Older two");
     });
-    it.each([
-        ["Followed", false],
-        ["the Organization view", true],
-    ] as const)("offers no Add task in %s", async (_view, organization) => {
-        if (!organization) navigation.params.set("tab", "followed");
-        render(<TaskList organization={organization} />);
+    it("offers Add task in Followed and keeps it out of the Organization view", async () => {
+        navigation.params.set("tab", "followed");
+        const view = render(<TaskList organization={false} />);
         await act(async () => {});
+        expect(screen.getByRole("button", { name: "Add task" })).toBeTruthy();
+        view.rerender(<TaskList organization />);
         expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
-        expect(screen.queryByRole("textbox", { name: "Task text" })).toBeNull();
     });
     it("offers Add task at the top right of Mine and opens the form as the first row", async () => {
         render(<TaskList organization={false} />);
@@ -1126,10 +1197,490 @@ describe("#253 task desk UI", () => {
                 onChange={vi.fn()}
             />,
         );
-        expect(screen.getByText("Only you")).toBeTruthy();
+        expect(
+            screen.getByRole("combobox", { name: "Assigned to Me" }),
+        ).toBeTruthy();
         expect(screen.getByText(/Own task/)).toBeTruthy();
         expect(screen.queryByRole("button", { name: "Follow" })).toBeNull();
     });
+    it("shows a direct assignee the author and only the permitted edits", () => {
+        render(
+            <TaskRow
+                task={task({
+                    source: "direct",
+                    recordingId: null,
+                    evidenceItemId: null,
+                    assignedBy: "Jitka Dvořáková",
+                    assignee: { personId: "assignee", name: "Vilém Novák" },
+                    assigneeHasEmail: true,
+                    folder: {
+                        id: "team-project",
+                        name: "Planning",
+                        path: "Organization / Planning",
+                    },
+                    canEdit: false,
+                    canMerge: false,
+                })}
+                recording={null}
+                organizationOnly={false}
+                onChange={vi.fn()}
+            />,
+        );
+        expect(screen.getByText("From Jitka Dvořáková")).toBeTruthy();
+        expect(screen.getByText("You and Jitka Dvořáková")).toBeTruthy();
+        expect(screen.getByTitle("Organization / Planning").textContent).toBe(
+            "Planning",
+        );
+        expect(screen.getByRole("checkbox", { name: "Done" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Note" })).toBeTruthy();
+        expect(screen.queryByRole("combobox")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Drop" })).toBeNull();
+    });
+
+    it("keeps the author's visibility name and private folder color on a locked row", () => {
+        render(
+            <TaskRow
+                task={task({
+                    source: "direct",
+                    recordingId: null,
+                    assignedBy: "Vilém Novák",
+                    assignee: {
+                        personId: "colleague",
+                        name: "Jitka Dvořáková",
+                    },
+                    assigneeHasEmail: true,
+                    folder: {
+                        id: "drafts",
+                        name: "Drafts",
+                        path: "Private / Drafts",
+                    },
+                })}
+                recording={null}
+                organizationOnly={false}
+                onChange={vi.fn()}
+                pending
+            />,
+        );
+        expect(screen.getByText("You and Jitka Dvořáková")).toBeTruthy();
+        expect(
+            screen
+                .getByTitle("Private / Drafts")
+                .classList.contains("text-primary"),
+        ).toBe(true);
+    });
+
+    it("shows a restricted folder in its own color on locked rows", () => {
+        const folder = {
+            id: "team",
+            name: "Restricted",
+            path: "Organization / Restricted",
+            scope: "org" as const,
+            restricted: true as const,
+        };
+        render(
+            <TaskRow
+                task={task({
+                    source: "direct",
+                    recordingId: null,
+                    folder,
+                    canEdit: false,
+                })}
+                recording={null}
+                organizationOnly={false}
+                onChange={vi.fn()}
+            />,
+        );
+        expect(
+            screen
+                .getByTitle(folder.path)
+                .classList.contains("text-restricted"),
+        ).toBe(true);
+        expect(
+            screen.getByTitle(folder.path).querySelector(".lucide-folder-lock"),
+        ).toBeTruthy();
+    });
+
+    it("renders the direct author merge button and uses the Users visibility icon", () => {
+        render(
+            <TaskRow
+                task={task({
+                    source: "direct",
+                    recordingId: null,
+                    assigneeHasEmail: true,
+                    assignee: {
+                        name: "Jitka Dvořáková",
+                        personId: "colleague",
+                    },
+                })}
+                recording={null}
+                organizationOnly={false}
+                onChange={vi.fn()}
+                onMerge={vi.fn()}
+            />,
+        );
+        expect(screen.getByRole("button", { name: /Merge into/ })).toBeTruthy();
+        expect(
+            screen
+                .getByText("You and Jitka Dvořáková")
+                .querySelector(".lucide-users"),
+        ).toBeTruthy();
+        expect(screen.queryByText("·")).toBeNull();
+    });
+
+    it("ignores a stale Organization scope on Mine and removes it when leaving Followed", async () => {
+        navigation.params = new URLSearchParams("tab=mine&organization=true");
+        const ui = render(<TaskList organization={false} canCurate />);
+        expect(screen.getByRole("button", { name: "Add task" })).toBeTruthy();
+        navigation.params.set("tab", "followed");
+        ui.rerender(<TaskList organization={false} canCurate />);
+        fireEvent.click(screen.getByRole("button", { name: "Mine" }));
+        expect(navigation.replace).toHaveBeenCalledWith("/tasks", {
+            scroll: false,
+        });
+        await act(async () => {});
+    });
+
+    it("shows where a task for Me goes when added from Followed", async () => {
+        navigation.params.set("tab", "followed");
+        render(<TaskList organization={false} />);
+        fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+        fireEvent.change(screen.getByRole("textbox", { name: "Task text" }), {
+            target: { value: "Prepare the follow-up" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Add" }));
+        await waitFor(() =>
+            expect(toast.success).toHaveBeenCalledWith(
+                "Task added to Mine",
+                expect.objectContaining({
+                    action: expect.objectContaining({ label: "Mine" }),
+                }),
+            ),
+        );
+    });
+
+    it("reports a move to Followed after an own task is assigned from Mine", async () => {
+        const own = task({
+            id: "own",
+            own: true,
+            source: "personal",
+            recordingId: null,
+        });
+        const fallback = fetchMock.getMockImplementation();
+        fetchMock.mockImplementation(async (url, init) => {
+            if (url.startsWith("/api/tasks?"))
+                return Response.json({ tasks: [own] });
+            if (url === "/api/tasks/own" && init?.method === "PATCH")
+                return Response.json({
+                    ...own,
+                    source: "direct",
+                    own: false,
+                    version: 4,
+                });
+            if (!fallback) throw new Error("Missing fetch mock");
+            return fallback(url, init);
+        });
+        render(<TaskList organization={false} />);
+        fireEvent.click(
+            await screen.findByRole("combobox", { name: "Assigned to Me" }),
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Anna Veselá/ }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+        await waitFor(() =>
+            expect(toast.success).toHaveBeenCalledWith(
+                "Task moved to Followed",
+            ),
+        );
+    });
+
+    it("reports a move to Mine after a direct task is reassigned to Me from Followed", async () => {
+        navigation.params.set("tab", "followed");
+        const assigned = task({
+            id: "direct",
+            own: false,
+            source: "direct",
+            recordingId: null,
+            assignee: { personId: "next-colleague", name: "Anna Veselá" },
+            assigneeHasEmail: true,
+        });
+        const fallback = fetchMock.getMockImplementation();
+        fetchMock.mockImplementation(async (url, init) => {
+            if (url.startsWith("/api/tasks?"))
+                return Response.json({ tasks: [assigned] });
+            if (url === "/api/tasks/direct" && init?.method === "PATCH")
+                return Response.json({
+                    ...assigned,
+                    source: "personal",
+                    own: true,
+                    assignee: null,
+                    version: 4,
+                });
+            if (!fallback) throw new Error("Missing fetch mock");
+            return fallback(url, init);
+        });
+        render(<TaskList organization={false} />);
+        fireEvent.click(
+            await screen.findByRole("combobox", {
+                name: "Assigned to Anna Veselá",
+            }),
+        );
+        fireEvent.click(await screen.findByRole("option", { name: "Me" }));
+        await waitFor(() =>
+            expect(toast.success).toHaveBeenCalledWith("Task moved to Mine"),
+        );
+    });
+
+    it("uses sentence case for the Czech no-email warning", () => {
+        const messages = JSON.parse(
+            readFileSync("messages/cs-CZ.json", "utf8"),
+        );
+        expect(messages.HyWjjg).toContain("jen vy");
+    });
+
+    it("offers an assignee beside the visibility pill on the add form", async () => {
+        render(<TaskList organization={false} />);
+        fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+        expect(screen.getByText("Only you")).toBeTruthy();
+        expect(
+            screen.getByRole("combobox", { name: "Assigned to Me" }),
+        ).toBeTruthy();
+        await act(async () => {});
+    });
+    it.each([
+        "mine",
+        "followed",
+    ] as const)("adds a colleague from %s and links the toast to Followed", async (tab) => {
+        navigation.params.set("tab", tab);
+        const save = Promise.withResolvers<Response>();
+        const fallback = fetchMock.getMockImplementation();
+        fetchMock.mockImplementation((url, init) => {
+            if (url === "/api/tasks" && init?.method === "POST")
+                return save.promise;
+            if (!fallback) throw new Error("Missing fetch mock");
+            return fallback(url, init);
+        });
+        render(<TaskList organization={false} />);
+        fireEvent.click(screen.getByRole("button", { name: "Add task" }));
+        fireEvent.click(
+            screen.getByRole("combobox", { name: "Assigned to Me" }),
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Jitka Dvořáková/ }),
+        );
+        expect(
+            screen.getByText("Only you").querySelector(".lucide-lock"),
+        ).toBeTruthy();
+        expect(screen.queryByText("You and Jitka Dvořáková")).toBeNull();
+        expect(
+            screen.getByText(
+                "Jitka Dvořáková has no email, so only you will see this task.",
+            ),
+        ).toBeTruthy();
+        fireEvent.change(screen.getByRole("textbox", { name: "Task text" }), {
+            target: { value: "Prepare the follow-up" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Add" }));
+        expect(Boolean(screen.queryByText("Prepare the follow-up"))).toBe(
+            tab === "followed",
+        );
+        await act(async () =>
+            save.resolve(
+                Response.json(
+                    task({
+                        id: "saved",
+                        text: "Prepare the follow-up",
+                        source: "direct",
+                        recordingId: null,
+                    }),
+                ),
+            ),
+        );
+        expect(Boolean(screen.queryByText("Prepare the follow-up"))).toBe(
+            tab === "followed",
+        );
+        expect(toast.success).toHaveBeenCalledWith(
+            "Task added for Jitka Dvořáková",
+            expect.objectContaining({
+                action: expect.objectContaining({ label: "Followed" }),
+            }),
+        );
+        const action = vi.mocked(toast.success).mock.lastCall?.[1]?.action;
+        if (!action || typeof action !== "object" || !("onClick" in action))
+            throw new Error("No Followed action");
+        render(
+            <button type="button" onClick={action.onClick}>
+                Open Followed
+            </button>,
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Open Followed" }));
+        expect(navigation.push).toHaveBeenCalledWith("/tasks?tab=followed");
+    });
+
+    it("confirms disclosure from an own row and lets a direct task author choose Me", async () => {
+        const onChange = vi.fn();
+        const own = task({
+            source: "personal",
+            own: true,
+            recordingId: null,
+            evidenceItemId: null,
+        });
+        const view = render(
+            <TaskRow
+                task={own}
+                recording={null}
+                organizationOnly={false}
+                onChange={onChange}
+            />,
+        );
+        fireEvent.click(
+            screen.getByRole("combobox", { name: "Assigned to Me" }),
+        );
+        expect(
+            screen.queryByRole("option", { name: /Private contact/ }),
+        ).toBeNull();
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Jitka Dvořáková/ }),
+        );
+        expect(
+            screen.getByText(
+                "Jitka Dvořáková has no email, so only you will see this task.",
+            ),
+        ).toBeTruthy();
+        expect(onChange).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(onChange).not.toHaveBeenCalled();
+        fireEvent.click(
+            screen.getByRole("combobox", { name: "Assigned to Me" }),
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Jitka Dvořáková/ }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+        expect(onChange).toHaveBeenLastCalledWith(
+            { assigneePersonId: "colleague" },
+            expect.objectContaining({ source: "direct" }),
+        );
+        view.rerender(
+            <TaskRow
+                task={{
+                    ...own,
+                    source: "direct",
+                    own: false,
+                    assignee: {
+                        personId: "colleague",
+                        name: "Jitka Dvořáková",
+                    },
+                    canMerge: false,
+                }}
+                recording={null}
+                organizationOnly={false}
+                onChange={onChange}
+            />,
+        );
+        fireEvent.click(
+            screen.getByRole("combobox", {
+                name: "Assigned to Jitka Dvořáková",
+            }),
+        );
+        fireEvent.click(await screen.findByRole("option", { name: "Me" }));
+        expect(onChange).toHaveBeenLastCalledWith(
+            { assigneePersonId: null },
+            expect.objectContaining({ source: "personal" }),
+        );
+    });
+
+    it("confirms a new direct assignee and keeps the current assignee on cancel", async () => {
+        navigation.params.set("tab", "followed");
+        const row = {
+            ...task({
+                source: "direct",
+                recordingId: null,
+                evidenceItemId: null,
+                assignee: { personId: "colleague", name: "Jitka Dvořáková" },
+                assigneeHasEmail: true,
+                canMerge: false,
+            }),
+            recording: null,
+            evidence: null,
+            visibleMentionQuotes: [],
+        };
+        const fallback = fetchMock.getMockImplementation();
+        fetchMock.mockImplementation(async (url, init) => {
+            if (url.startsWith("/api/tasks?"))
+                return Response.json({ tasks: [row] });
+            if (url === "/api/tasks/task" && init?.method === "PATCH")
+                return Response.json({
+                    ...row,
+                    assignee: {
+                        personId: "next-colleague",
+                        name: "Anna Veselá",
+                    },
+                    assigneeHasEmail: true,
+                    version: 4,
+                });
+            if (!fallback) throw new Error("Missing fetch mock");
+            return fallback(url, init);
+        });
+        render(<TaskList organization={false} />);
+
+        const assignee = await screen.findByRole("combobox", {
+            name: "Assigned to Jitka Dvořáková",
+        });
+        const disclosure =
+            "Anna Veselá will see this task, its due date and its note.";
+        fireEvent.click(assignee);
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Jitka Dvořáková/ }),
+        );
+        expect(screen.queryByText(/will see this task/)).toBeNull();
+
+        fireEvent.click(assignee);
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Anna Veselá/ }),
+        );
+        expect(screen.getByText(disclosure)).toBeTruthy();
+        expect(
+            screen.getByText("Jitka Dvořáková will no longer see this task."),
+        ).toBeTruthy();
+        expect(assignee.textContent).toContain("Jitka Dvořáková");
+        expect(fetchMock).not.toHaveBeenCalledWith(
+            "/api/tasks/task",
+            expect.objectContaining({ method: "PATCH" }),
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByText(disclosure)).toBeNull();
+        expect(
+            screen.getByRole("combobox", {
+                name: "Assigned to Jitka Dvořáková",
+            }),
+        ).toBeTruthy();
+        expect(fetchMock).not.toHaveBeenCalledWith(
+            "/api/tasks/task",
+            expect.objectContaining({ method: "PATCH" }),
+        );
+
+        fireEvent.click(assignee);
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Anna Veselá/ }),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+        await screen.findByRole("combobox", {
+            name: "Assigned to Anna Veselá",
+        });
+        expect(fetchMock).toHaveBeenCalledWith(
+            "/api/tasks/task",
+            expect.objectContaining({
+                method: "PATCH",
+                body: JSON.stringify({
+                    assigneePersonId: "next-colleague",
+                    version: 3,
+                }),
+            }),
+        );
+    });
+
     it("hides actions only on hover-capable fine pointers and preserves following state and focus", () => {
         const css = readFileSync("src/components/tasks/task-row.css", "utf8");
         expect(css).toContain("@media (hover: hover) and (pointer: fine)");
@@ -1137,6 +1688,99 @@ describe("#253 task desk UI", () => {
         expect(css).toContain(".task-row:focus-within");
         expect(css).not.toContain("display: none");
     });
+    it("keeps the list picker open when the merge needs disclosure after preview", async () => {
+        const row = {
+            ...task(),
+            recording: null,
+            evidence: null,
+            visibleMentionQuotes: [],
+        };
+        const target = {
+            id: "kept",
+            text: "Kept task",
+            group: "other",
+            version: 8,
+            homeItem: null,
+            assignee: null,
+            dueDate: null,
+            duePhrase: null,
+        };
+        const confirmations: boolean[] = [];
+        fetchMock.mockImplementation(
+            async (url: string, init?: RequestInit) => {
+                if (url === "/api/folders")
+                    return Response.json({ folders: [] });
+                if (url.startsWith("/api/tasks?"))
+                    return Response.json({
+                        tasks: confirmations.length === 2 ? [] : [row],
+                    });
+                if (url === "/api/tasks/pending") return Response.json({});
+                if (init?.method === "POST") {
+                    const body = JSON.parse(String(init.body)) as {
+                        confirmPrivateToShared: boolean;
+                    };
+                    confirmations.push(body.confirmPrivateToShared);
+                    return body.confirmPrivateToShared
+                        ? Response.json({
+                              ...row,
+                              id: target.id,
+                              version: 9,
+                              mergeOwnerNotified: false,
+                          })
+                        : Response.json(
+                              {
+                                  error: "Confirm private disclosure",
+                                  code: "FORBIDDEN",
+                                  details: { field: "confirmPrivateToShared" },
+                              },
+                              { status: 403 },
+                          );
+                }
+                if (url.includes("target="))
+                    return Response.json({
+                        keepId: target.id,
+                        mergeId: row.id,
+                        keepVersion: target.version,
+                        mergeVersion: row.version,
+                        text: "Combined tasks",
+                        note: null,
+                        dueDate: null,
+                        privateToShared: confirmations.length > 0,
+                        audience:
+                            confirmations.length > 0
+                                ? { kind: "organization" }
+                                : undefined,
+                    });
+                return Response.json({
+                    candidates: [target],
+                    nextOffset: null,
+                    hasFolderScope: false,
+                });
+            },
+        );
+        render(<TaskList organization={false} />);
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: "Merge into another task",
+            }),
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Kept task/u }),
+        );
+        await screen.findByText("Combined tasks");
+        fireEvent.click(screen.getByRole("button", { name: "Merge task" }));
+        fireEvent.click(
+            await screen.findByRole("checkbox", {
+                name: /private text and note/u,
+            }),
+        );
+        const submit = screen.getByRole("button", { name: "Merge task" });
+        await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+        fireEvent.click(submit);
+        await waitFor(() => expect(confirmations).toEqual([false, true]));
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+
     it("renders a server preview and requires private disclosure confirmation before merging", async () => {
         const merge = vi.fn(async () => true);
         fetchMock.mockImplementation(async (url: string) =>
@@ -1150,11 +1794,14 @@ describe("#253 task desk UI", () => {
                       note: "Combined note",
                       dueDate: "2026-10-25",
                       privateToShared: true,
+                      audience: { kind: "person", name: "Jitka Dvořáková" },
                   })
                 : Response.json({
                       candidates: [
                           {
                               id: "target",
+                              group: "folder",
+                              version: 8,
                               text: "Kept text",
                               homeItem: null,
                               assignee: null,
@@ -1186,7 +1833,7 @@ describe("#253 task desk UI", () => {
         await screen.findByText("Kept text Private text", { exact: false });
         const confirm = screen.getByRole("checkbox");
         expect(confirm.closest("label")?.textContent).toContain(
-            "private text and note",
+            "Jitka Dvořáková will see the moved text and note",
         );
         expect(
             screen.getByRole("button", { name: "Merge task" }),

@@ -1041,7 +1041,8 @@ const turns = [
             )[0].status,
         ).toBe("finished");
     });
-    it("quick finish applies confirmed speakers and preselected corrections and language, skips everything else without rejection, and releases the hold", async () => {
+    it("quick finish applies confirmed speakers and preselected corrections and language, skips everything else without rejection, and releases the hold when correction is off", async () => {
+        await correctAfterLearn(false);
         await db()
             .insert(people)
             .values([

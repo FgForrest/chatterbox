@@ -1,14 +1,14 @@
 ---
 title: Recorder panels keep capture first and share agendas through short-lived room presence
 date: 2026-11-11
-updated: 2026-11-28 06:24
+updated: 2026-12-04 14:04
 status: superseded
 kind: fix
 issues: [403]
 prs: [406]
 areas: [extensions/recorder, src/lib/meetings/rooms.ts, src/db/queries/recorder-rooms.ts, src/lib/recording-sessions, src/app/api/v1/recorder, src/db/schema.ts]
 supersedes: [2026-11-10-recorder-meeting-companion]
-superseded-by: [2026-11-28-recorder-room-names]
+superseded-by: [2026-11-28-recorder-room-names, 2026-12-04-recorder-capture-holds-agenda]
 relates: [2026-11-08-recorder-live-agendas, 2026-10-27-meeting-agendas, 2026-11-08-meeting-agendas-shared-with-people]
 ---
 
@@ -22,6 +22,10 @@ content, and let the author invite eligible people whose panels are open in that
 
 **Superseded in part for live recorder names.** [Recorder room names](2026-11-28-recorder-room-names.md)
 defines their room-based audience. This record governs panel layout, agenda visibility and invitations.
+
+**Superseded in part for recorded tabs.** [Recording holds its agenda](2026-12-04-recorder-capture-holds-agenda.md)
+ranks the agenda a recording of the tab shows after explicit Join and the linked agenda and before
+automatic room matching. Outside a recording, panels still follow automatic matches as recorded here.
 
 ## Why
 

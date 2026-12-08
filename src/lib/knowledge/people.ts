@@ -2,8 +2,15 @@ import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
+    dropMeetPersonInTx,
+    type MeetScope,
+    readMeetBindings,
+} from "@/db/queries/meet-identities";
+import { countPersonUsage, type PersonUsage } from "@/db/queries/person-usage";
+import {
     knowledgeAliases,
     mailParticipants,
+    meetPersonUnlinks,
     people,
     personEmails,
     personNotes,
@@ -15,17 +22,24 @@ import {
     users,
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
+import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
+import { type Entity, getEntity } from "@/lib/knowledge/entities";
 import { deleteFactsNamingInTx } from "@/lib/knowledge/fact-chains";
 import { moveFactsInTx } from "@/lib/knowledge/fact-merge";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
+import {
+    eraseMeetPersonInTx,
+    mergeMeetPersonInTx,
+} from "@/lib/knowledge/meet-identities";
 import {
     finishMergeChoices,
     type MergeChoices,
     prepareMergeChoices,
 } from "@/lib/knowledge/merge-choices";
 import { planSpeakerMerge } from "@/lib/knowledge/merge-plan";
+import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 import {
     lockOrgPeople,
     lockOrgPeopleShared,
@@ -34,13 +48,17 @@ import {
     visibleOwnerCondition,
 } from "@/lib/knowledge/org-people";
 import {
+    assertPersonName,
+    createSuggestedEntityInTx,
+} from "@/lib/knowledge/person-name-write";
+import {
     bumpScopeInTx,
     scopesNamingInTx,
 } from "@/lib/knowledge/scope-generation";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
 
 /** The bound on `people.displayName`, shared by every route that writes it. */
-export const MAX_DISPLAY_NAME_LENGTH = 200;
+export const MAX_DISPLAY_NAME_LENGTH = MAX_ALMANAC_NAME_LENGTH;
 
 /**
  * `personal` people belong to one account. `org` people are the
@@ -363,6 +381,29 @@ async function requireManageable(
     return row;
 }
 
+/** Preview the impact of erasure with the same authorization as erasure itself. */
+export async function getPersonUsage(
+    actorId: string,
+    personId: string,
+): Promise<PersonUsage> {
+    const [person] = await db
+        .select({ userId: people.userId })
+        .from(people)
+        .where(
+            and(
+                eq(people.id, personId),
+                peopleVisibleTo(actorId),
+                isNull(people.mergedIntoId),
+            ),
+        );
+    if (!person) throw personNotFound();
+
+    await assertAlmanacOwner(actorId, person.userId, personNotFound());
+    const usage = await countPersonUsage(personId, person.userId);
+    if (!usage) throw personNotFound();
+    return usage;
+}
+
 /**
  * Rename a person or change their email.
  *
@@ -374,12 +415,13 @@ export async function updatePerson(
     actorId: string,
     personId: string,
     changes: { displayName?: string; primaryEmail?: string | null },
+    manual?: { confirmedPerson: boolean },
 ): Promise<Person> {
     await db.transaction(async (tx) => {
         // Under the promotion lock: a promotion checks email uniqueness
         // against the Organization's people and must not race an edit of it.
         await lockOrgPeople(tx);
-        await updatePersonInTx(tx, actorId, personId, changes);
+        await updatePersonInTx(tx, actorId, personId, changes, manual);
         // A new name reads differently everywhere the person is named.
         await bumpScopeInTx(
             tx,
@@ -396,6 +438,7 @@ async function updatePersonInTx(
     actorId: string,
     personId: string,
     changes: { displayName?: string; primaryEmail?: string | null },
+    manual?: { confirmedPerson: boolean },
 ): Promise<void> {
     const row = await requireManageable(tx, actorId, personId);
     if (row.mergedIntoId) throw personNotFound();
@@ -410,6 +453,9 @@ async function updatePersonInTx(
                 400,
                 { field: "displayName" },
             );
+        }
+        if (manual && name !== decryptText(row.displayName)) {
+            await assertPersonName(tx, actorId, name, manual.confirmedPerson);
         }
         set.displayName = encryptText(name);
     }
@@ -435,6 +481,39 @@ async function updatePersonInTx(
         .update(people)
         .set(set)
         .where(and(eq(people.id, personId), eq(people.userId, row.userId)));
+}
+
+/** Adds a thing suggested while renaming a person the actor may edit. */
+export async function addThingFromPersonRename(
+    actorId: string,
+    personId: string,
+    name: string,
+    typeKey: string,
+): Promise<Entity> {
+    const id = await db.transaction(async (tx) => {
+        await lockOrgPeople(tx);
+        const row = await requireManageable(tx, actorId, personId);
+        if (row.mergedIntoId) throw personNotFound();
+        if (name === decryptText(row.displayName)) {
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                "Enter a new name",
+                400,
+            );
+        }
+        const created = await createSuggestedEntityInTx(
+            tx,
+            actorId,
+            name,
+            typeKey,
+        );
+        await bumpScopeInTx(tx, [actorId]);
+        return created;
+    });
+    const entity = await getEntity(actorId, id);
+    if (!entity)
+        throw new AppError(ErrorCode.NOT_FOUND, "Entity not found", 404);
+    return entity;
 }
 
 /**
@@ -483,6 +562,18 @@ async function mergeInTx(
             .update(transcriptSpeakers)
             .set({ personId: winnerId, updatedAt: new Date() })
             .where(inArray(transcriptSpeakers.id, plan.repointLoserIds));
+    }
+
+    if (!env.IS_HOSTED) {
+        const [from] = await tx
+            .select({ id: people.id, userId: people.userId })
+            .from(people)
+            .where(eq(people.id, loserId));
+        const [to] = await tx
+            .select({ id: people.id, userId: people.userId })
+            .from(people)
+            .where(eq(people.id, winnerId));
+        if (from && to) await mergeMeetPersonInTx(tx, from, to);
     }
 
     // "Not this person" said about the loser is said about the same human.
@@ -787,6 +878,36 @@ export async function mergePeople(
                 loserId,
                 prepared,
             );
+        } else if (loser.ownerRole === "org" && loser.primaryEmail) {
+            const email = decryptText(loser.primaryEmail);
+            if (!isInternalMailAddress(email)) {
+                const primaryEmailHash = lookupHash(email);
+                const [updated] = await tx
+                    .update(people)
+                    .set({
+                        primaryEmail: loser.primaryEmail,
+                        primaryEmailHash,
+                        updatedAt: new Date(),
+                    })
+                    .where(
+                        and(
+                            eq(people.id, winnerId),
+                            eq(people.userId, loser.userId),
+                            isNull(people.primaryEmail),
+                        ),
+                    )
+                    .returning({ id: people.id });
+                if (updated)
+                    await tx
+                        .delete(personEmails)
+                        .where(
+                            and(
+                                eq(personEmails.userId, loser.userId),
+                                eq(personEmails.personId, winnerId),
+                                eq(personEmails.emailHash, primaryEmailHash),
+                            ),
+                        );
+            }
         }
         if (loser.ownerRole !== "org" && keep.ownerRole === "org") {
             await moveNotesToOverlay(tx, loser, winnerId);
@@ -843,6 +964,13 @@ export async function deletePersonInTx(
     const scopes = await scopesNamingInTx(tx, {
         personIds: doomed.map((person) => person.id),
     });
+    if (!env.IS_HOSTED) {
+        await eraseMeetPersonInTx(
+            tx,
+            { userId: row.userId, organization: row.ownerRole === "org" },
+            personId,
+        );
+    }
     if (row.ownerRole === "org") {
         await tx
             .update(transcriptSpeakers)
@@ -1001,6 +1129,7 @@ export async function promotePersonInTx(
     }
 
     await moveNotesToOverlay(tx, row, row.id);
+    await dropMeetPersonInTx(tx, row.userId, row.id);
     const [promoted] = await tx
         .update(people)
         .set({
@@ -1015,4 +1144,92 @@ export async function promotePersonInTx(
         .returning({ id: people.id });
     // Deleted since it was read: there is nobody to promote.
     return promoted?.id ?? null;
+}
+
+async function meetAccountStatus(
+    executor: Pick<typeof db, "select" | "execute">,
+    scope: MeetScope,
+    personId: string,
+) {
+    const [linked, unlinks] = await Promise.all([
+        readMeetBindings(scope, { personId }, executor),
+        executor
+            .select({
+                id: meetPersonUnlinks.actionId,
+                at: meetPersonUnlinks.unlinkedAt,
+            })
+            .from(meetPersonUnlinks)
+            .where(
+                and(
+                    eq(meetPersonUnlinks.userId, scope.userId),
+                    eq(meetPersonUnlinks.personId, personId),
+                ),
+            )
+            .orderBy(
+                sql`${meetPersonUnlinks.unlinkedAt} desc`,
+                meetPersonUnlinks.actionId,
+            ),
+    ]);
+    return {
+        linked: linked.length > 0,
+        undos: unlinks.map(({ id, at }) => ({ id, at: at.toISOString() })),
+    };
+}
+
+/** Returns the Meet controls available to someone who can manage this person. */
+export async function personMeetAccountStatus(
+    actorId: string,
+    personId: string,
+) {
+    if (env.IS_HOSTED) return null;
+    const row = await requireManageable(db, actorId, personId);
+    if (row.mergedIntoId) return null;
+    return meetAccountStatus(
+        db,
+        { userId: row.userId, organization: row.ownerRole === "org" },
+        personId,
+    );
+}
+
+/** Vetoes the current account pair or deletes one named unlink for this person. */
+export async function changePersonMeetAccount(
+    actorId: string,
+    personId: string,
+    action: { action: "unlink" } | { action: "undo"; id: string },
+) {
+    if (env.IS_HOSTED) throw personNotFound();
+    return db.transaction(async (tx) => {
+        await lockOrgPeople(tx);
+        const row = await requireManageable(tx, actorId, personId);
+        if (row.mergedIntoId) throw personNotFound();
+        const scope = {
+            userId: row.userId,
+            organization: row.ownerRole === "org",
+        };
+        if (action.action === "undo") {
+            await tx
+                .delete(meetPersonUnlinks)
+                .where(
+                    and(
+                        eq(meetPersonUnlinks.userId, scope.userId),
+                        eq(meetPersonUnlinks.personId, personId),
+                        eq(meetPersonUnlinks.actionId, action.id),
+                    ),
+                );
+        } else {
+            const [binding] = await readMeetBindings(scope, { personId }, tx);
+            if (binding) {
+                await tx
+                    .insert(meetPersonUnlinks)
+                    .values({
+                        userId: scope.userId,
+                        personId,
+                        googleIdHash: binding.googleIdHash,
+                        googleUserId: binding.googleUserId,
+                    })
+                    .onConflictDoNothing();
+            }
+        }
+        return meetAccountStatus(tx, scope, personId);
+    });
 }

@@ -1,14 +1,14 @@
 ---
 title: Own tasks share the task table, follows stay personal, and assignees merge with explicit disclosure
 date: 2026-10-22
-updated: 2026-11-07 18:18
-status: accepted
+updated: 2026-12-06 19:10
+status: superseded
 kind: feature
 issues: [253]
 prs: [264, 272]
 areas: [src/lib/tasks, src/lib/folders, src/components/tasks, src/app/api/tasks, src/lib/mcp/tools/tasks.ts, src/lib/export, src/db/schema.ts]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-06-tasks-assigned-without-a-recording]
 relates: [2026-10-07-tasks-from-summaries, 2026-10-07-external-mcp-server, 2026-11-07-attended-recordings-for-time-reporting]
 ---
 
@@ -18,6 +18,18 @@ The Tasks page is also the assignee's working list. It carries own tasks, person
 one note per task, and merges by the assignee. The same permissions govern the app and external
 MCP tools. The maintainer approved these forks in the task-desk design and implementation brief
 for issue #253; the brief takes precedence over the design.
+
+**Superseded in part.** [Tasks assigned without a recording](2026-12-06-tasks-assigned-without-a-recording.md)
+changed three rules:
+
+- An own task can now be assigned to an Organization colleague. That makes it a direct task,
+  visible to its author and that colleague; taking it back makes it own again.
+- Own tasks may be filed in Organization folders where their author may place items, and filed
+  ones join recognition and agendas. Visibility is still checked per viewer, never derived from the
+  folder.
+- MCP `merge_tasks` no longer asks for a private-disclosure confirmation. The web still does.
+
+The rest of this record still holds: own-task privacy, follows, notes, merges and archives.
 
 ## Why
 

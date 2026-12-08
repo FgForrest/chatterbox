@@ -1,9 +1,10 @@
-import { and, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
 import {
     chatterItems,
+    people,
     recordings,
     recordingTasks,
     transcriptions,
@@ -198,13 +199,16 @@ async function namablePeople(
         const assignees = await db
             .selectDistinct({ personId: recordingTasks.assigneePersonId })
             .from(recordingTasks)
-            .innerJoin(recordings, eq(recordings.id, recordingTasks.itemId))
+            .leftJoin(recordings, eq(recordings.id, recordingTasks.itemId))
             .where(
                 and(
                     isNotNull(recordingTasks.assigneePersonId),
                     inArray(recordingTasks.assigneePersonId, ids),
                     ne(recordingTasks.status, "proposed"),
-                    mcpRecordingCondition(caller),
+                    or(
+                        mcpRecordingCondition(caller),
+                        eq(recordingTasks.source, "direct"),
+                    ),
                     taskListed(viewer),
                 ),
             );
@@ -219,15 +223,17 @@ type ViewItem = KnowledgeView["items"][number];
 
 /**
  * A person or entity named by id or by words (names, aliases, heard-as
- * forms), as this caller may see it. Without `knowledge:read` only people
- * the caller already meets resolve (speakers of its recordings, assignees
- * of its tasks), never entities. Throws `McpToolError`: not found, or
+ * forms), as this caller may see it. Without `knowledge:read`, resolves
+ * people the caller already meets (speakers of its recordings and assignees
+ * of its tasks), plus any Organization person when `organizationAssignees`
+ * is enabled. Entities require `knowledge:read`. Throws `McpToolError`: not found, or
  * ambiguous with up to five visible candidates.
  */
 export async function resolveTarget(
     caller: McpCaller,
     input: string,
     kinds: readonly ("person" | "entity")[],
+    organizationAssignees = false,
 ): Promise<Resolved> {
     const text = cleanInput(input);
     const fullKnowledge = caller.roles.has("knowledge:read");
@@ -241,13 +247,36 @@ export async function resolveTarget(
     for (const item of view.items) {
         if (wanted.has(item.kind)) items.set(item.id, item);
     }
-    const byId = items.get(text);
+    let byId = items.get(text);
     const matches = findByName(view, text, null)
         .filter((match) => items.has(match.id))
         .slice(0, MATCHES_CHECKED);
 
     let namable: (id: string) => boolean = () => true;
-    if (!fullKnowledge) {
+    if (organizationAssignees) {
+        if (
+            !byId &&
+            !matches.length &&
+            caller.kind === "user" &&
+            caller.orgUserId
+        ) {
+            const [redirect] = await db
+                .select({ id: people.mergedIntoId })
+                .from(people)
+                .where(
+                    and(
+                        eq(people.id, text),
+                        or(
+                            eq(people.userId, caller.userId),
+                            eq(people.userId, caller.orgUserId),
+                        ),
+                    ),
+                )
+                .limit(1);
+            if (redirect?.id) byId = items.get(redirect.id);
+        }
+        namable = (id) => items.get(id)?.scope === "org";
+    } else if (!fullKnowledge) {
         const allowed = await namablePeople(caller, [
             ...(byId ? [byId.id] : []),
             ...matches.map((match) => match.id),

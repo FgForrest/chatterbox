@@ -1,14 +1,14 @@
 ---
 title: Agenda filing uses recording transactions and every placement contributes audience and preparation context
 date: 2026-10-28
-updated: 2026-11-08 09:15
+updated: 2026-12-05 19:35
 status: superseded
 kind: feature
 issues: []
 prs: [293, 302]
 areas: [src/lib/folders/folders.ts, src/lib/meetings, src/db/queries/agenda-suggestions.ts, src/app/api/recordings, src/components/meetings]
 supersedes: [2026-10-27-meeting-agendas, 2026-10-27-shared-folders-are-two-way]
-superseded-by: [2026-11-08-meeting-agendas-shared-with-people]
+superseded-by: [2026-11-08-meeting-agendas-shared-with-people, 2026-12-05-agenda-drafts-as-topic-blocks]
 relates: []
 ---
 
@@ -18,7 +18,7 @@ Standalone agendas can be filed into several folders, moved and unfiled through 
 Every valid placement contributes to visibility and preparation. The maintainer accepted this ruling on
 2026-10-28; implementation is awaiting integration.
 
-**Superseded in part:** [Agendas shared with people](2026-11-08-meeting-agendas-shared-with-people.md) changes these rules: Explicit recording attachment skips agenda folders the attaching recording owner cannot file into, instead of requiring every placement to accept the recording. The remaining rules still hold.
+**Superseded in part:** [Agendas shared with people](2026-11-08-meeting-agendas-shared-with-people.md) changes these rules: Explicit recording attachment skips agenda folders the attaching recording owner cannot file into, instead of requiring every placement to accept the recording. [Agenda drafts as topic blocks](2026-12-05-agenda-drafts-as-topic-blocks.md) replaces the independent folder cutoffs of suggestion inputs with one window: the previous occurrence of the meeting's Calendar series, else the last 30 days. Every visible placement still contributes activity, and the remaining rules hold.
 
 ## Why
 

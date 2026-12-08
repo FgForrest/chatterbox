@@ -1,4 +1,4 @@
-import { type ZodError, z } from "zod";
+import { ZodError, z } from "zod";
 import { MAIL_SUMMARY_PROMPT_PARTS } from "@/lib/ai/mail-summary-prompts";
 import { SUMMARY_PROMPT_PARTS } from "@/lib/ai/summary-presets";
 import { requireApiSessionActor } from "@/lib/auth-server";
@@ -9,16 +9,16 @@ import {
     localeFromAcceptLanguage,
     normalizeLocale,
 } from "@/lib/i18n/config";
+import { AGENDA_PROMPTS_BY_LOCALE } from "@/lib/meetings/agenda-presets";
 import { getOrgUserId, isOrgScopeEnabled } from "@/lib/org/config";
 import { mayEditProfile } from "@/lib/profiles/access";
 import { BUILTIN_PROMPTS_VERSION } from "@/lib/profiles/prompts";
 import { resolveSelectedProfile } from "@/lib/profiles/resolve";
 import { ensureProfiles } from "@/lib/profiles/seed";
 import {
-    audioProfileSettingsSchema,
-    mailProfileSettingsSchema,
     type ProfileChannel,
     type ProfileSettings,
+    parseProfileSettings,
     profileChannelSchema,
 } from "@/lib/profiles/settings";
 import { getProfile, type ProfileRecord } from "@/lib/profiles/store";
@@ -69,12 +69,13 @@ export function parseSettings(
     channel: ProfileChannel,
     value: unknown,
 ): ProfileSettings {
-    const parsed =
-        channel === "audio"
-            ? audioProfileSettingsSchema.safeParse(value)
-            : mailProfileSettingsSchema.safeParse(value);
-    if (!parsed.success) throw validationError(parsed.error, ["settings"]);
-    return parsed.data;
+    try {
+        return parseProfileSettings(channel, value);
+    } catch (error) {
+        if (error instanceof ZodError)
+            throw validationError(error, ["settings"]);
+        throw error;
+    }
 }
 
 export async function availableProfile(id: string, actor: ProfileRouteActor) {
@@ -163,6 +164,9 @@ export function builtinPromptTexts(profile: ProfileRecord) {
         builtins: {
             focus: parts.focus,
             outputFormat: parts.outputFormat,
+            ...(profile.channel === "audio"
+                ? { agenda: AGENDA_PROMPTS_BY_LOCALE }
+                : {}),
         },
     };
 }

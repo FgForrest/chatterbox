@@ -10,7 +10,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import {
     type FactEditing,
     KnownFacts,
@@ -21,6 +22,7 @@ import { PersonActions } from "@/components/people/person-actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { HeadingCount } from "@/components/ui/heading-count";
+import type { PersonUsage } from "@/db/queries/person-usage";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
 import { itemDetailHref } from "@/lib/item-detail";
 import type { PageRelation } from "@/lib/knowledge/fact-page";
@@ -40,6 +42,11 @@ export interface PersonAppearance {
     view?: "private" | "org";
 }
 
+type MeetAccountStatus = {
+    linked: boolean;
+    undos: { id: string; at: string }[];
+};
+
 export interface PersonDetailProps {
     person: {
         id: string;
@@ -51,6 +58,7 @@ export interface PersonDetailProps {
     appearances: PersonAppearance[];
     /** Whether the viewer may rename, merge or erase this person. */
     canManage?: boolean;
+    meetAccount?: MeetAccountStatus | null;
     /** What is known about them that the viewer may read (`factsForPage`). */
     facts?: PageRelation[];
     /** Their other names the viewer may see. */
@@ -68,6 +76,7 @@ export function PersonDetail({
     person,
     appearances,
     canManage = true,
+    meetAccount,
     facts,
     otherNames = [],
     editing,
@@ -77,7 +86,11 @@ export function PersonDetail({
     const locale = useLocale();
     const formatDateTime = useDateTimeFormatter();
     const router = useRouter();
-    const [confirmingDelete, setConfirmingDelete] = useState(false);
+    const [usage, setUsage] = useState<
+        PersonUsage | "loading" | "error" | null
+    >(null);
+    const confirmingDelete = canManage && usage !== null;
+    const usageCounts = typeof usage === "object" ? usage : null;
     const isMe =
         Boolean(accountEmail) &&
         person.primaryEmail?.trim().toLowerCase() ===
@@ -96,6 +109,27 @@ export function PersonDetail({
         }
         return [...byRecording.values()];
     }, [appearances]);
+
+    useEffect(() => {
+        if (!canManage || usage !== "loading") return;
+        const controller = new AbortController();
+        async function loadUsage() {
+            try {
+                const response = await fetch(
+                    `/api/people/${encodeURIComponent(person.id)}/usage`,
+                    { signal: controller.signal },
+                );
+                if (!response.ok)
+                    throw new Error("Could not load person usage");
+                const body: { usage: PersonUsage } = await response.json();
+                if (!controller.signal.aborted) setUsage(body.usage);
+            } catch {
+                if (!controller.signal.aborted) setUsage("error");
+            }
+        }
+        void loadUsage();
+        return () => controller.abort();
+    }, [canManage, person.id, usage]);
 
     async function erase() {
         const response = await fetch(`/api/people/${person.id}`, {
@@ -164,6 +198,7 @@ export function PersonDetail({
                         <Button
                             size="sm"
                             variant="destructive"
+                            disabled={!usageCounts}
                             onClick={() => void erase()}
                         >
                             {i18n("Erase")}
@@ -171,7 +206,7 @@ export function PersonDetail({
                         <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => setConfirmingDelete(false)}
+                            onClick={() => setUsage(null)}
                         >
                             {i18n("Cancel")}
                         </Button>
@@ -181,7 +216,7 @@ export function PersonDetail({
                         size="sm"
                         variant="outline"
                         className="shrink-0"
-                        onClick={() => setConfirmingDelete(true)}
+                        onClick={() => setUsage("loading")}
                     >
                         <Trash2 className="mr-2 size-4" /> {i18n("Erase")}
                     </Button>
@@ -189,11 +224,48 @@ export function PersonDetail({
             </header>
 
             {confirmingDelete && (
-                <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
-                    {i18n(
-                        "Erasing removes this person and every attribution pointing at them. The recordings and transcripts stay; their turns go back to showing the raw speaker label.",
-                    )}
-                </p>
+                <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                    <p>
+                        {i18n(
+                            "Erasing removes this person and every attribution pointing at them. The recordings and transcripts stay; their turns go back to showing the raw speaker label.",
+                        )}
+                    </p>
+                    <div aria-live="polite">
+                        {usage === "loading" && (
+                            <p>
+                                {i18n(
+                                    "Checking what erasing this person affects…",
+                                )}
+                            </p>
+                        )}
+                        {usage === "error" && (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <p>
+                                    {i18n(
+                                        "Could not load what erasing this person affects.",
+                                    )}
+                                </p>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setUsage("loading")}
+                                >
+                                    {i18n("Retry")}
+                                </Button>
+                            </div>
+                        )}
+                        {usageCounts && (
+                            <ErasureConsequences usage={usageCounts} />
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {canManage && meetAccount && (
+                <MeetAccountControl
+                    personId={person.id}
+                    initial={meetAccount}
+                />
             )}
 
             <OtherNames
@@ -294,5 +366,149 @@ export function PersonDetail({
                 )}
             </Card>
         </div>
+    );
+}
+
+function MeetAccountControl({
+    personId,
+    initial,
+}: {
+    personId: string;
+    initial: MeetAccountStatus;
+}) {
+    const i18n = useExtracted();
+    const formatDateTime = useDateTimeFormatter();
+    const locale = useLocale();
+    const [pending, setPending] = useState(false);
+    const [status, setStatus] = useState(initial);
+    useEffect(() => setStatus(initial), [initial]);
+
+    async function change(
+        action: { action: "unlink" } | { action: "undo"; id: string },
+    ) {
+        setPending(true);
+        try {
+            const response = await fetch(
+                `/api/people/${encodeURIComponent(personId)}/meet-account`,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(action),
+                },
+            );
+            if (!response.ok) throw new Error();
+            setStatus(await response.json());
+        } catch {
+            toast.error(i18n("Could not update the Google Meet account link."));
+        } finally {
+            setPending(false);
+        }
+    }
+
+    if (!status.linked && !status.undos.length) return null;
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            <span aria-live="polite">
+                {status.linked
+                    ? i18n("Google Meet account linked")
+                    : i18n("Google Meet account unlinked")}
+            </span>
+            {status.linked && (
+                <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => void change({ action: "unlink" })}
+                >
+                    {i18n("Unlink")}
+                </Button>
+            )}
+            {status.undos.map(({ id, at }) => (
+                <Button
+                    key={id}
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => void change({ action: "undo", id })}
+                >
+                    {status.undos.length === 1
+                        ? i18n("Undo Meet unlink")
+                        : i18n("Undo Meet unlink from {date}", {
+                              date: formatDateTime(at, "absolute", locale),
+                          })}
+                </Button>
+            ))}
+        </div>
+    );
+}
+
+function ErasureConsequences({ usage }: { usage: PersonUsage }) {
+    const i18n = useExtracted();
+    const {
+        openTasks,
+        otherTasks,
+        pendingTaskUpdates,
+        recordings,
+        currentFacts,
+    } = usage;
+    if (
+        !openTasks &&
+        !otherTasks &&
+        !pendingTaskUpdates &&
+        !recordings &&
+        !currentFacts
+    ) {
+        return (
+            <p>
+                {i18n(
+                    "No task assignments, pending task updates, confirmed speaker names or current facts link to this person.",
+                )}
+            </p>
+        );
+    }
+
+    return (
+        <ul className="list-disc space-y-1 pl-5">
+            {openTasks > 0 && (
+                <li>
+                    {i18n(
+                        "Erasing unassigns {count, plural, one {# open task} other {# open tasks}}.",
+                        { count: openTasks },
+                    )}
+                </li>
+            )}
+            {otherTasks > 0 && (
+                <li>
+                    {i18n(
+                        "Erasing unassigns {count, plural, one {# finished or dropped task} other {# finished or dropped tasks}}.",
+                        { count: otherTasks },
+                    )}
+                </li>
+            )}
+            {pendingTaskUpdates > 0 && (
+                <li>
+                    {i18n(
+                        "Erasing clears the proposed assignee from {count, plural, one {# pending task update} other {# pending task updates}}.",
+                        { count: pendingTaskUpdates },
+                    )}
+                </li>
+            )}
+            {recordings > 0 && (
+                <li>
+                    {i18n(
+                        "Erasing removes the speaker name from {count, plural, one {# recording} other {# recordings}}.",
+                        { count: recordings },
+                    )}
+                </li>
+            )}
+            {currentFacts > 0 && (
+                <li>
+                    {i18n(
+                        "Erasing deletes {count, plural, one {# current fact that names} other {# current facts that name}} this person.",
+                        { count: currentFacts },
+                    )}
+                </li>
+            )}
+        </ul>
     );
 }

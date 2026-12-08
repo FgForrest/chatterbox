@@ -1261,6 +1261,7 @@ describeWithDatabase("automatic Learn holds (PostgreSQL)", () => {
 
     it("makes the summary again after a real correction input change", async () => {
         await hold();
+        await run("finished");
         await db()
             .insert(aiEnhancements)
             .values({
@@ -1294,6 +1295,7 @@ describeWithDatabase("automatic Learn holds (PostgreSQL)", () => {
             });
         }
         await hold();
+        await run("finished");
 
         expect(await releaseAutoLearnHold(REC)).toBe(true);
         await runAdvance();
@@ -1316,6 +1318,7 @@ describeWithDatabase("automatic Learn holds (PostgreSQL)", () => {
             trigger: "auto",
         });
         await hold();
+        await run("finished");
         expect(await releaseAutoLearnHold(REC)).toBe(true);
 
         // Put off while the Plaud topics are detected, twice.
@@ -1342,6 +1345,7 @@ describeWithDatabase("automatic Learn holds (PostgreSQL)", () => {
 
     it("keeps a summary the person made while it waited", async () => {
         await hold();
+        await run("finished");
         await db()
             .insert(aiEnhancements)
             .values({
@@ -1370,11 +1374,13 @@ describeWithDatabase("automatic Learn holds (PostgreSQL)", () => {
     });
 
     it("takes the release path when Learn settles before the hold is set", async () => {
-        vi.spyOn(learnJob, "startLearnRun").mockResolvedValueOnce({
-            runId: "settled-before-hold",
-            jobId: null,
-            created: true,
-        });
+        vi.spyOn(learnJob, "startLearnRun").mockImplementationOnce(
+            async () => ({
+                runId: await run("finished"),
+                jobId: null,
+                created: true,
+            }),
+        );
         const summary = vi.spyOn(autoSummary, "queueAutoSummary");
         const topics = vi.spyOn(topicsQueue, "queueAutoTopics");
 

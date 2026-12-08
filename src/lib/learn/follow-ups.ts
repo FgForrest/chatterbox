@@ -11,7 +11,10 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { asyncJobs, chatterItems } from "@/db/schema";
 import { LEARN_RELEASE_JOB_KIND } from "@/lib/learn/auto-learn";
-import { LEARN_CORRECT_JOB_KIND } from "@/lib/learn/correction-pass-queue";
+import {
+    LEARN_CORRECT_JOB_KIND,
+    liveCorrectionJobs,
+} from "@/lib/learn/correction-liveness";
 import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import { recordingJobSubject } from "@/lib/sharing/view";
 import { SUMMARY_JOB_KIND } from "@/lib/summary/summary-job";
@@ -63,8 +66,16 @@ export async function recordingFollowUps(
                 sql`${asyncJobs.status} in ('pending', 'processing')`,
             ),
         );
+    const [correction] = await liveCorrectionJobs(
+        db,
+        recordingId,
+        userId,
+        "private",
+    ).limit(1);
+    const pending = new Set(active.map((row) => row.kind));
+    if (correction) pending.add(LEARN_CORRECT_JOB_KIND);
     return {
         held: recording.dueAt !== null,
-        pending: active.map((row) => row.kind).sort(),
+        pending: [...pending].sort(),
     };
 }

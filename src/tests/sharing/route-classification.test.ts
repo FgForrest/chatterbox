@@ -14,7 +14,7 @@
  *     Organization view to every account while the recording is shared.
  *   - `folders`: authorized per folder by `src/lib/folders/folders.ts`.
  *   - `job`: authorized per job by `getJobVisibleTo`.
- *   - `people`: the caller's own knowledge base.
+ *   - `people`: the caller's visible knowledge base under Almanac permissions.
  *   - `tasks`: authorized per task by the rules in `src/lib/tasks/access.ts`
  *     (see, close, edit), read under the recording lock for a change.
  *   - `mail`: the mail's owner, or anyone while it is shared, by
@@ -69,6 +69,7 @@ const CLASSIFIED: Record<string, Record<string, Rule>> = {
         POST: "meeting",
     },
     "meetings/[id]/suggestions/[sid]/route.ts": { PATCH: "meeting" },
+    "meetings/[id]/suggestions/accept-all/route.ts": { POST: "meeting" },
     "meetings/[id]/tasks/route.ts": { POST: "meeting", PATCH: "meeting" },
     "meetings/[id]/tasks/[taskId]/route.ts": {
         PATCH: "meeting",
@@ -228,6 +229,8 @@ const CLASSIFIED: Record<string, Record<string, Rule>> = {
         POST: "people",
         DELETE: "people",
     },
+    "people/[id]/meet-account/route.ts": { POST: "people" },
+    "people/[id]/usage/route.ts": { GET: "people" },
 };
 
 const API_ROOT = join(__dirname, "../../app/api");

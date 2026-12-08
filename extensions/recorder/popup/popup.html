@@ -46,9 +46,10 @@
 
         <section id="next-meeting-card" class="agenda-card" hidden></section>
 
+        <p id="room-recorder-notice" class="room-recorder-notice" role="status" hidden><span class="dot" aria-hidden="true"></span><span id="room-recorder-names"></span></p>
+
         <!-- Idle -->
         <section id="view-idle" hidden>
-            <p id="room-recorder-notice" class="room-recorder-notice" role="status" hidden><span class="dot" aria-hidden="true"></span><span id="room-recorder-names"></span></p>
             <p id="idle-hint" data-i18n="ready">Ready to record the meeting in the active tab.</p>
             <p id="notice-text" data-i18n="noticeDefault">Inform participants and obtain any required consent before recording.</p>
             <div id="folder-row" class="field"></div>
@@ -67,6 +68,7 @@
             <div class="meter"><label data-i18n="you">You</label><div class="bar"><div id="mic-bar"></div></div></div>
             <div class="meter"><label data-i18n="others">Others</label><div class="bar"><div id="sys-bar"></div></div></div>
             <div id="recording-folder-row" class="field"></div>
+            <p id="start-folder-notice" class="error" role="status" hidden></p>
             <p id="upload-status" class="hint"></p>
             <button id="stop" class="danger" type="button" data-i18n="stopSave">Stop and save</button>
         </section>
@@ -100,11 +102,16 @@
             </div>
             <p id="completion-message" class="completion-message" role="status"></p>
             <p id="completion-agenda-notice" class="hint" role="status"></p>
+            <p id="completion-folder-notice" class="hint" role="status" hidden></p>
+            <a id="open-unfiled-recording" target="_blank" rel="noopener" data-i18n="fileRecording" hidden></a>
         </section>
 
         <!-- Error -->
         <section id="view-error" hidden>
-            <p id="error-text" class="error"></p>
+            <p id="error-text" class="error" role="status"></p>
+            <div id="folder-recovery" hidden>
+                <button id="save-start-folder" type="button"></button>
+            </div>
             <div id="partial-recovery" hidden>
                 <p id="partial-recovery-detail" class="hint"></p>
                 <label class="check">

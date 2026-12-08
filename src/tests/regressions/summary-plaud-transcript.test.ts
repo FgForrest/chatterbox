@@ -617,6 +617,7 @@ describeWithDatabase(
             await db().insert(transcriptCorrectionPasses).values({
                 id: "mira-pass",
                 userId: USER,
+                actorUserId: USER,
                 scopeUserId: USER,
                 recordingId: ITEM,
                 transcriptionId: PLAUD,

@@ -50,7 +50,15 @@ First connect your Google account in **Settings → Google Account**. Then click
 
 Content-derived caches, including task content vectors, are derived data and are not included in backups.
 
-Each archive stays downloadable for seven days. A backup holds your own recordings, the shared ones included, without what colleagues added to them. The organization account's backup holds every shared recording, with its owner.
+Each archive stays downloadable for seven days. A personal backup holds your own recordings, the shared ones included, without what colleagues added to them.
+
+Curators can switch to the Organization view and choose **Settings → Export/Backup → Create Organization backup**. All current curators can see recent Organization backups requested by a curator, follow their progress and download them. The ready email opens the backup in Settings after sign-in.
+
+An Organization backup holds published Organization items with their owners, accepted tasks and the Organization Almanac. It includes non-deleted Organization profiles with their current revisions and any revisions used by included items. Its `manifest.json` lists the omissions, including restricted folders, withheld placements, unpublished items, task proposals and review history, Learn reviews, the account AI usage ledger and provider rates, original email messages and mail attachment files. Secret addresses are masked in the included mail, including in quotes, summaries and task evidence.
+
+The archive keeps information about attachments, such as their filenames. Audio and recording content already removed by retention or erasure are omitted.
+
+The organization account can create and download full backups that also contain its own content. Scheduled backups use the account's existing backup settings.
 
 A full personal archive also holds a trim proposal still waiting for your decision, with its original deadline. Organization archives, received-item downloads and folder exports leave it out.
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
+import { readBoundedBody } from "@/lib/http/bounded-json";
 
 /**
  * Same-origin reverse proxy for the client PostHog SDK (`api_host: "/psthg"`
@@ -14,6 +15,7 @@ import { env } from "@/lib/env";
 /** Riffado only ever uses PostHog EU -- no second region to make configurable. */
 const POSTHOG_HOST = "https://eu.i.posthog.com";
 const POSTHOG_ASSETS_HOST = "https://eu-assets.i.posthog.com";
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 function gated(): { ok: false; res: NextResponse } | { ok: true } {
     if (!env.IS_HOSTED || !env.POSTHOG_KEY) {
@@ -51,10 +53,14 @@ export async function proxyPosthog(
     if (ua) headers.set("User-Agent", ua);
 
     const method = req.method.toUpperCase();
-    const body =
-        method === "GET" || method === "HEAD"
-            ? undefined
-            : await req.arrayBuffer();
+    let body: BodyInit | undefined;
+    if (method !== "GET" && method !== "HEAD") {
+        const read = await readBoundedBody(req, MAX_BODY_BYTES);
+        if (read.tooLarge) {
+            return new NextResponse("Request too large", { status: 413 });
+        }
+        body = read.body;
+    }
 
     let upstreamRes: Response;
     try {

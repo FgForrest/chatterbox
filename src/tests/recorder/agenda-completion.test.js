@@ -12,6 +12,7 @@ import { localizeDocument, t } from "../../../extensions/recorder/lib/i18n.js";
 import { meetingRoom } from "../../../extensions/recorder/lib/meeting-room.js";
 import { meetingTarget } from "../../../extensions/recorder/lib/meeting-target.js";
 import "../../../extensions/recorder/lib/recording-levels.js";
+import "../../../extensions/recorder/lib/recording-stop.js";
 import {
     roomPairingChanged,
     supportsRoomRecorders,
@@ -121,7 +122,10 @@ beforeEach(() => {
     });
     vi.stubGlobal("chrome", {
         i18n: { getMessage: (key) => key, getUILanguage: () => "en" },
-        storage: { onChanged: { addListener: vi.fn() } },
+        storage: {
+            session: { get: async () => ({}) },
+            onChanged: { addListener: vi.fn() },
+        },
         runtime: {
             sendMessage: send,
             onMessage: {
@@ -292,6 +296,7 @@ describe.each(["en", "cs"])("localized agenda completion in %s", (locale) => {
             isWaitingForUpload,
             sealedRecipient,
             RECORDER_WINDOW_WIDTH: 360,
+            captureRefusalNotice: vi.fn(),
             fitWindowToContent: vi.fn(),
             localizeDocument,
             t,

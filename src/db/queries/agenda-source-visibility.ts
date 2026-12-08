@@ -1,13 +1,21 @@
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { meetingVisibility } from "@/db/queries/meetings";
+import {
+    meetingVisibility,
+    originalMeetingVisibility,
+} from "@/db/queries/meetings";
 import { agendaInputItemCondition } from "@/db/queries/restricted-agenda-sources";
 import {
     ANY_TASK_ITEM,
     type TaskViewer,
     taskVisible,
 } from "@/db/queries/task-visibility";
-import { type agendaPoints, chatterItems, recordingTasks } from "@/db/schema";
+import {
+    type agendaPoints,
+    chatterItems,
+    meetingAgendas,
+    recordingTasks,
+} from "@/db/schema";
 
 type AgendaSources = typeof agendaPoints.$inferSelect.sources;
 type VisibleIds = Pick<ReadonlySet<string>, "has">;
@@ -21,6 +29,40 @@ export function hasVisibleAgendaSources(
     return (
         (sources?.itemIds ?? []).every((id) => visibleItems.has(id)) &&
         (sources?.taskIds ?? []).every((id) => visibleTasks.has(id))
+    );
+}
+
+/** A prior agenda remains a source when the caller can still read its absorbed plan. */
+export function agendaSourceItemVisibility(
+    userId: string,
+    orgUserId: string | null,
+    isCurator: boolean,
+    organizationOnly = false,
+) {
+    return or(
+        meetingVisibility(
+            userId,
+            orgUserId,
+            chatterItems,
+            isCurator,
+            organizationOnly,
+        ),
+        and(
+            eq(chatterItems.kind, "meeting"),
+            originalMeetingVisibility(
+                userId,
+                orgUserId,
+                isCurator,
+                organizationOnly,
+            ),
+            sql`exists (
+                select 1 from ${meetingAgendas}
+                where ${meetingAgendas.meetingItemId} = ${chatterItems.id}
+                    and ${meetingAgendas.userId} = ${chatterItems.userId}
+                    and ${isNotNull(meetingAgendas.absorbedAt)}
+                    and ${isNotNull(meetingAgendas.recordingItemId)}
+            )`,
+        ),
     );
 }
 
@@ -41,10 +83,9 @@ export async function loadAgendaSourceVisibility(
                   .where(
                       and(
                           inArray(chatterItems.id, itemIds),
-                          meetingVisibility(
+                          agendaSourceItemVisibility(
                               viewer.userId,
                               viewer.orgUserId,
-                              chatterItems,
                               viewer.isCurator,
                           ),
                           agendaItemId

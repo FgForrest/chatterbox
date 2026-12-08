@@ -67,7 +67,9 @@ Profil může shrnout přepis 2krát až 5krát a výsledky sloučit, takže i b
 
 ### Úkoly ze shrnutí
 
-Shrnutí hledá věci, které někdo slíbil udělat. Úkol již nepatří jednomu shrnutí: shromažďuje zmínky z nahrávek a pošty zařazených do jeho rozsahu složek. **Kde to zaznělo** otevře zvukovou pasáž nebo zvýrazní odpovídající text pošty. **Dřívější zmínka** ukazuje starší důkaz bez změny úkolu.
+Z nahrávky Klepna navrhne úkol, když se někdo zaváže ke konkrétnímu výsledku. Návrh zachytí, kdo se k čemu zavázal, a také pro koho a dokdy, pokud to zaznělo. Průběžná práce, drobnosti vyřízené na místě a témata odložená na příští schůzku se do návrhů nedostanou.
+
+Úkol již nepatří jednomu shrnutí: shromažďuje zmínky z nahrávek a pošty zařazených do jeho rozsahu složek. **Kde to zaznělo** otevře zvukovou pasáž nebo zvýrazní odpovídající text pošty. **Dřívější zmínka** ukazuje starší důkaz bez změny úkolu.
 
 Návrhy úkolů z nahrávek a e-mailů může kontrolovat pouze jejich vlastník, i po sdílení s Organizací. Před prvním sdílením nahrávky vlastník její kontrolu dokončí nebo přeskočí. Poštu lze sdílet bez dokončené kontroly.
 
@@ -75,10 +77,11 @@ Jakmile jsou změny úkolů připravené, otevře se za shrnutím vložený prve
 
 ![Kontrola navržených úkolů](images/task-review.png)
 
-- Nová akce může nabídnout **Navržené shody** s dřívějšími otevřenými úkoly ze stejného rozsahu složek. Každá karta porovnává **Dřívější úkol** s tím, co **Zaznělo teď**, včetně obou citací a časů, kdy zazněly. Volba **Tentýž úkol: připojit tuto zmínku** propojí novou zmínku, ale jinak dřívější úkol nezmění. Každá navržená shoda je zpočátku nezaškrtnutá bez ohledu na počet kandidátů nebo původ důkazu. Nezaškrtnuté jsou zpočátku také změny termínu a dokončení.
-- Pokud je možných kandidátů více, vyberte správný, nebo zvolte **Ponechat jako nový**. **Sloučit do dřívějšího úkolu** prohledá všechny otevřené úkoly v rozsahu složek, nejen navržené kandidáty.
-- Změna termínu zobrazuje **Současný termín** i **Navržený termín**. Dokončení je označeno **Vyžaduje potvrzení**. Výrok starší než poslední úprava úkolu se zobrazí jako **Dřívější zmínka** a nevyžaduje rozhodnutí.
-- Shrnutí může také navrhnout **Už není potřeba** nebo **Předáno někomu jinému**. Tyto možnosti nejsou nikdy předem vybrané. Neznámý řešitel se zobrazí ke kontrole a nevytvoří se potají.
+- Část **Navržené shody** ukazuje dřívější otevřené úkoly ze stejného rozsahu složek. Každá karta porovnává **Dřívější úkol** s tím, co **Zaznělo teď**, včetně citací a odkazů na jejich zdroj. Na kartách s novou zmínkou, změnou termínu nebo řešitele volba **Tentýž úkol: připojit tuto zmínku** připojí zmínku. Shody ani změny polí nejsou předem vybrané.
+- Když z nahrávky nebo zprávy vyplývá, že je dřívější úkol nejspíš hotový, karta to napíše a **Zaznělo teď** ukáže proč. Otázka **Je to tentýž úkol?** nabízí **Ano, a je hotový**, **Ano, ale ještě není hotový** (jen připojí zmínku) a **Ne, jde o jiný úkol**. Nic není předvybrané; bez odpovědi se úkol nezmění. Stejně se karta ptá u úkolu, který už nejspíš není potřeba.
+- V části **Zaznělo o dřívějších úkolech** nabízí stejná otázka jen **Ano, a je hotový** a **Ne, jde o jiný úkol**, protože není co připojit.
+- Pokud je možných kandidátů více, vyberte správný, nebo zvolte **Ponechat jako nový**. **Sloučit do dřívějšího úkolu** otevře stejný výběr jako při [slučování úkolů](#merging-tasks). Nabídne i úkoly Organizace v cílové složce nahrávky, která ještě nebyla sdílena.
+- Změna termínu zobrazuje **Současný termín** i **Navržený termín**. U volby **Předáno někomu jinému** je vidět současný i navržený řešitel a neznámé jméno se označí ke kontrole. Výrok starší než poslední úprava úkolu se zobrazí jako **Dřívější zmínka** a nevyžaduje rozhodnutí.
 - Odškrtněte nový úkol, který není skutečný. Před přijetím opravte jeho text, řešitele nebo termín. Pod seznamem Úkoly **Přidat úkol** doplní a zaměří úkol, který shrnutí opomenulo. V přichyceném zápatí **Použít vybrané změny** použije vše, co zůstalo zaškrtnuté; **Uložit a pokračovat později** zachová kontrolu bez použití změn.
 
 Nadpis Úkoly obsahuje zaškrtávátko celé skupiny a počet vybraných položek. Při nulovém výběru hlavní akce uvádí **Dokončit bez úkolů**. Dokončení je konečné: všechny nezaškrtnuté návrhy se zamítnou, i když není vybraný žádný.
@@ -87,7 +90,7 @@ Dokud jste nic nezměnili, **Přeskočit** v záhlaví kontroly znamená „teď
 
 Vlastník může znovu otevřít **Přeskočené návrhy (n)** pod shrnutím vedle **Přidat úkol** nebo v záhlaví seznamu úkolů. Zavření okna je ponechá přeskočené; dokončení v něm je konečné. I pozdější shrnutí ponechají kontrolu této položky přeskočenou, dokud ji nedokončíte. Vlastník může následnou kontrolu úkolů přeskočit také volbou **Jen mluvčí a shrnutí** v Učení.
 
-Kontrola zobrazuje jednu kartu pro každý úkol. Shoda je hlavní rozhodnutí; změny termínu, dokončení, **Už není potřeba** a **Předáno někomu jinému** pro tento úkol jsou uvedeny pod ní. Tlačítko **Kde to zaznělo** ukazuje čas a během přehrávání pasáže se změní na pozastavení. Pokud citaci nelze v přepisu najít, kontrola to napíše místo nefunkčního odkazu.
+Další změny téhož úkolu se zobrazují pod porovnáním. Pokud je možných kandidátů více, návrh na dokončení se u příslušného kandidáta zobrazí jako **Označit jako hotové**. Tlačítko **Kde to zaznělo** ukazuje čas a během přehrávání pasáže se změní na pozastavení. Přehrávání začne 15 sekund před citací, abyste slyšeli, k čemu se vztahuje; stejně je tomu v **Návrzích pro vás**. Kontrola označí citace, které se v přepisu nepodařilo najít.
 
 ![Změny úkolu v kontrole](images/task-review-changes.png)
 
@@ -113,13 +116,13 @@ Po smazání domovské položky se domovem stane nejnovější přeživší zmí
 
 ## Stránka Úkoly
 
-**Úkoly** v horní liště zobrazují úkoly z nahrávek i pošty.
+**Úkoly** v horní liště zobrazují úkoly z nahrávek i pošty, vlastní úkoly a úkoly přiřazené přímo.
 
 ![Úkoly přiřazené Vám](images/tasks-mine.png)
 
 - **Moje**: úkoly přiřazené Vám a Vaše vlastní soukromé úkoly. Klepna určí Váš záznam v Almanachu podle e-mailové adresy; otevřete svůj záznam v Almanachu a zvolte **To jsem já**, pokud se Vám zde úkoly nezobrazují.
-- **Sledované**: úkoly, které výslovně sledujete, a úkoly z Vašich položek přiřazené jiným osobám nebo nikomu. **Přestat sledovat** odebere oba druhy. Kurátoři mohou přepnout na **Všechny úkoly Organizace**; účet Organizace nadále vidí všechny sdílené úkoly. Staré odkazy `tab=tracked` otevírají tuto záložku.
-- **Všechny**: každý úkol, který smíte vidět: Vaše vlastní soukromé úkoly a úkoly z Vašich položek, z položek Organizace i z položek, které s Vámi někdo sdílí. Filtr složky zahrnuje i podsložky a filtr řešitele funguje jako ve Sledovaných. Účet Organizace má Sledované a Všechny, bez Moje.
+- **Sledované**: úkoly, které výslovně sledujete, a úkoly z Vašich položek přiřazené jiným osobám nebo nikomu a úkoly, které jste přiřadili přímo. **Přestat sledovat** odebere oba druhy. Kurátoři mohou přepnout na **Všechny úkoly Organizace**; účet Organizace nadále vidí všechny sdílené úkoly. Staré odkazy `tab=tracked` otevírají tuto záložku.
+- **Všechny**: každý úkol, který smíte vidět: Vaše vlastní soukromé úkoly, přímo zadané i přijaté úkoly a úkoly z Vašich položek, z položek Organizace i z položek, které s Vámi někdo sdílí. Filtr složky zahrnuje i podsložky a filtr řešitele funguje jako ve Sledovaných. Účet Organizace má Sledované a Všechny, bez Moje.
 
 ![Úkoly, které sledujete](images/tasks-tracked.png)
 
@@ -127,13 +130,19 @@ Filtry zobrazí otevřené, hotové nebo zahozené úkoly, úkoly z jedné slož
 
 V knihovně otevřou **Úkoly ve složce** (seznam úkolů pod názvem složky) stejný seznam v pravém panelu, seskupený podle složek, s výchozím **Všechny**. **Otevřít v Úkolech** zachová složku i seznam. Viz [Úkoly ve složce](recordings.md#folder-tasks).
 
-### Vlastní úkoly
+### Vlastní úkoly a úkoly přiřazené přímo
 
-**Přidat úkol** najdete vpravo nahoře v seznamech **Moje** a **Všechny**, vedle řazení. Dokud je formulář otevřený, tlačítko je neaktivní; úkol přidáte nebo zrušíte tlačítky formuláře. Formulář se otevře jako první řádek seznamu a po přidání jeho místo nahoře zaujme nový úkol. Zadejte nejvýše 2 000 znaků a volitelný termín. **Jen vy** znamená, že autor je vždy řešitelem a jediným čtenářem, i když Úkoly otevře kurátor nebo účet Organizace. Můžete upravit text a termín, úkol dokončit, zahodit, obnovit i sloučit. Nemá nahrávku, nelze jej sdílet ani změnit řešitele, nezvyšuje odznak a přežije retenci i smazání položek.
+V seznamech **Moje**, **Sledované** a **Všechny** najdete **Přidat úkol** vpravo nahoře vedle řazení. Formulář se otevře jako první řádek seznamu. Dokud je otevřený, tlačítko **Přidat úkol** je neaktivní. Ve formuláři zvolte **Přidat** nebo **Zrušit**.
 
-Štítek složky vedle **Jen vy** umožňuje úkol volitelně zařadit do jedné z Vašich soukromých složek. Výchozí je soukromá složka vybraná ve filtru Úkolů, jinak **Bez složky**. V řádku zdroje úkolu klikněte na název složky nebo **Zařadit do složky**; volba **Bez složky** zařazení zruší. U nezařazeného úkolu se akce při použití myši zobrazí po najetí nebo zaměření klávesnicí, na dotykovém zařízení je stále viditelná. Složka slouží jen k orientaci: nikomu neuděluje přístup a úkoly nemění počty položek ve sloupcích knihovny. Úkoly z nahrávek a pošty nadále používají složky své zdrojové položky.
+Zadejte nejvýše 2 000 znaků a případně termín. S volbou **Já** vznikne vlastní úkol, který vidíte jen Vy. Výběrem člověka z Organizace mu úkol přiřadíte přímo. Vy ho najdete ve **Sledovaných**, řešitel v seznamu **Moje** uvidí i Vaše jméno. Jeho přihlašovací e-mail musí odpovídat e-mailu v Almanachu. Pokud v Almanachu e-mail chybí, formulář Vás upozorní a úkol uvidíte jen Vy. Vlastní úkol nezvyšuje odznak přiřazených úkolů. Přímé přiřazení zvýší odznak řešitele stejně jako přiřazení z nahrávky. Váš odznak se nezvýší.
 
-Výběr soukromé složky v seznamu **Moje** nebo **Všechny** zahrne vlastní úkoly zařazené do ní i jejích podsložek. Kořen **Soukromé** obsahuje všechny Vaše vlastní úkoly včetně nezařazených, stejně jako **Všechny složky**. Složka Organizace vlastní úkoly skryje. Smazání složky nebo její přesun mimo soukromý strom zruší zařazení úkolu ve stejné transakci; úkol přežije a zůstane soukromý.
+Chcete-li přiřadit vlastní úkol nebo změnit řešitele přímo přiřazeného úkolu, vyberte v jeho řádku kolegu. Potvrďte, že uvidí text, termín a poznámku. Volbou **Já** převezmete přímo přiřazený úkol zpět jako vlastní. Vy i řešitel můžete úkol dokončit, znovu otevřít a napsat či smazat poznámku. Text, termín a řešitele měníte Vy, stejně jako rozhodujete o zahození a obnovení. Vlastní i přímo přiřazené úkoly přežijí retenci a smazání položek.
+
+Při kontrole pozdější nahrávky nebo e-mailu může Klepna rozpoznat zařazený úkol ve stejném rozsahu složek a navrhnout například dokončení. Návrh změny, kterou smí udělat jen autor, dostane autor úkolu. Tyto úkoly může použít také agenda nebo její návrh, pokud je čtenář smí vidět.
+
+Vlastní a přímo přiřazené úkoly můžete zařadit do soukromé podsložky nebo do složky Organizace, kam smíte ukládat položky. Výchozí je složka vybraná ve filtru, jinak **Bez složky**. Zařazení změníte kliknutím na název složky nebo na **Zařadit do složky** v řádku úkolu. U nezařazeného úkolu se akce při použití myši zobrazí po najetí nebo zaměření klávesnicí. Na dotykovém zařízení je stále viditelná. Soukromou složku vidíte jen Vy. Řešitel vidí název a cestu složky Organizace, pokud do ní má přístup. Zařazení Vám pomáhá uspořádat seznam a nikomu neuděluje přístup. Úkoly nemění počty položek ve složkách knihovny. Úkoly z nahrávek a pošty používají složky své zdrojové položky.
+
+Filtr soukromé složky zahrnuje i podsložky. Kořen **Soukromé** i **Všechny složky** zahrnují nezařazené vlastní i přímo přiřazené úkoly. Smazání složky nebo její přesun mimo soukromý strom zařazení zruší. Filtr složky Organizace i panel jejích úkolů zahrnují vlastní a přímo přiřazené úkoly, které smíte vidět. Přesun v rámci Organizace zařazení zachová.
 
 Pravé tlačítko na **Úkoly** v navigaci, klávesa místní nabídky, Shift+F10 nebo dlouhý dotyk otevřou Moje se zaměřeným formulářem. Ctrl+kliknutí a prostřední tlačítko nadále otevřou novou záložku prohlížeče. Pro nabídku prohlížeče podržte při kliknutí pravým tlačítkem Shift, Ctrl, Alt nebo Meta.
 
@@ -143,22 +152,28 @@ Pravé tlačítko na **Úkoly** v navigaci, klávesa místní nabídky, Shift+F1
 
 Zaškrtnutí úkolu otevře nepovinnou poznámku. Zvolte **Přeskočit** nebo **Uložit poznámku**. Akce **Poznámka** ji po zavření editoru znovu otevře. Během úprav je její tlačítko neaktivní; použijte **Přeskočit** nebo **Uložit poznámku**. Zaměření se pak vrátí na **Poznámku**. Úkol má jednu šifrovanou poznámku do 2 000 znaků; uložení nahradí předchozí text. Všichni čtenáři úkolu ji vidí spolu s autorem a časem. Psát ji může každý, kdo smí úkol označit jako hotový. Poznámky se prohledávají a zálohují, do instrukcí pro shrnutí se neposílají.
 
-**Sledovat** je dostupné u viditelných úkolů pod nahrávkou i poštou a na stránce Úkoly. Stav **Sledujete** zůstává viditelný. Sledování přežije odebrání sdílení: úkol se skryje a po obnovení viditelnosti se vrátí. Sledující může otevřít detail úkolu. Sledování i jeho výslovné zrušení patří do osobní zálohy sledujícího. Vlastní úkoly ani změny sledovaných úkolů nezvyšují odznak přiřazených úkolů.
+**Sledovat** je dostupné u viditelných úkolů pod nahrávkou i poštou a na stránce Úkoly. Stav **Sledujete** zůstává viditelný. Sledování přežije odebrání sdílení: úkol se skryje a po obnovení viditelnosti se vrátí. Sledující může otevřít detail úkolu. Sledování i jeho výslovné zrušení patří do osobní zálohy sledujícího. Změny sledovaných úkolů nezvyšují odznak přiřazených úkolů.
 
 Na stránce Úkoly je zdroj malé tlačítko pod textem. Pod nahrávkou nebo poštou je **Kde to zaznělo** v řádku řešitele a termínu. Akce se při použití myši zobrazují po najetí nebo zaměření klávesnicí, na dotykovém zařízení jsou stále viditelné.
+
+<span id="merging-tasks" />
 
 ### Slučování úkolů
 
 **Sloučit do jiného úkolu** spojí dva otevřené úkoly. Řešitel vybírá ze svých ostatních otevřených úkolů napříč nahrávkami, poštou a vlastními úkoly. Okno ukáže náhled vypočtený serverem: text ponechaného úkolu a za ním druhý text na novém řádku, poznámky ve stejném pořadí a dřívější termín. Odkazy na obě položky i sledující zůstanou, čekající návrhy se přesunou. Výsledek přes 2 000 znaků je odmítnut, aby se text neztratil.
 
-Úkol Organizace vždy zůstane. Připojení soukromého úkolu vyžaduje potvrzení, že jeho text a poznámku uvidí všichni čtenáři úkolu Organizace. Sloučení nelze vrátit. Při různých vlastnících dostane vlastník ponechaného úkolu oznámení do stávající schránky návrhů.
+Výběr zobrazí nejdřív otevřené úkoly v rozsahu složek položky. V části **Mimo složku** hledá mezi naposledy upravenými otevřenými úkoly, do kterých můžete úkol sloučit. U nezařazeného úkolu nebo položky se shody zobrazí v jednom seznamu. Po zadání dotazu se nejdřív zobrazí úkoly obsahující hledaná slova. Pokud jsou dostupné i podobné výsledky, najdete je pod shodami v části **Podobné úkoly**.
+
+Nejvyšší přednost má úkol z položky sdílené s celou Organizací, po něm přímo přiřazený úkol. Ostatní úkoly z položek i vlastní úkoly mají stejnou přednost. To platí i pro položky sdílené s konkrétními lidmi nebo zpřístupněné v omezené složce Organizace. Při stejné přednosti zůstane zvolený cíl. Vlastní nebo přímo přiřazený úkol smí sloučením odstranit jen jeho autor. Pokud odstraňujete úkol bez položky, může zůstat váš vlastní úkol, přímo přiřazený úkol, jehož jste autorem či řešitelem, nebo úkol z položky, kterou vlastníte, který řešíte nebo který můžete upravit jako správce Organizace. Samotné sdílení s konkrétní osobou právo ke sloučení nedává. Pokud má zůstat přímo přiřazený úkol, musíte být jeho autorem či řešitelem a mít právo sloučením odstranit původní úkol z položky. Náhled ukáže, kdo nově uvidí přesunutý text a poznámku a kteří lidé přijdou o přístup k úkolu. Web při každé takové změně vyžádá potvrzení. Sloučením návrhu při kontrole úkolů připojíte zmínku a zachováte údaje cílového úkolu. Při sloučení soukromého návrhu do úkolu Organizace si Klepna vyžádá potvrzení, pokud návrh pochází z pošty nebo z položky, která byla sdílena samostatně, zůstává soukromá ve složce Organizace nebo je v omezené složce.
+
+Sloučení nelze vrátit. Při různých vlastnících dostane vlastník ponechaného úkolu oznámení do stávající schránky návrhů.
 
 ### Záloha a obnova úkolů
 
-Osobní záloha obsahuje `tasks/personal.json`, `tasks/follows.json` a poznámky ve stávajících souborech úkolů položek. Záloha Organizace neobsahuje vlastní úkoly ani sledování členů. Po obnově odkazovaných položek a lidí lze přihlášenou relací poslat POST na `/api/tasks/restore` s `{personal, items, follows}`: `personal` je pole vlastních úkolů, `items` obsahuje `{itemId, tasks}` ze souboru `tasks.json` nahrávky nebo pole úkolů pošty a `follows` je pole sledování. Existující úkoly se nemění; ID jiného vlastníka jsou odmítnuta. Odkazy sledování na chybějící úkoly se přeskočí. Tímto se obnovují úkoly; Klepna nemá obecnou obrazovku obnovy celého archivu.
+Osobní záloha obsahuje `tasks/personal.json`, `tasks/follows.json` a poznámky ve stávajících souborech úkolů položek. Záloha Organizace neobsahuje vlastní úkoly ani sledování členů. Po obnově odkazovaných položek a lidí lze přihlášenou relací poslat POST na `/api/tasks/restore` s `{personal, items, follows}`: `personal` je pole vlastních úkolů, `items` obsahuje `{itemId, tasks}` ze souboru `tasks.json` nahrávky nebo pole úkolů pošty a `follows` je pole sledování. Existující úkoly se nemění; ID jiného vlastníka jsou odmítnuta. Odkazy sledování na chybějící úkoly se přeskočí. Tímto se obnovují úkoly; Klepna nemá obecnou obrazovku obnovy celého archivu. Vlastní i přímo přiřazené úkoly jsou v osobní záloze autora. Přímo přiřazený úkol obsahuje odkaz na řešitele v Almanachu.
 
 Přeskočené kontroly a značky jejich úprav jsou v `tasks/reviews.json`, po položce a pohledu. Po obnově odkazovaných položek předejte toto pole jako `reviews` do `/api/tasks/restore`. Starší zálohy bez něj se obnoví bez značky přeskočení.
 
-Každý vlastní úkol nese `folderId`. Po obnově soukromých složek ze souboru `organization/folders.json` přidejte do požadavku `folders: [{id, restoredId}]`, kde `id` je ID složky v archivu a `restoredId` je ID obnovené soukromé složky. Odkaz bez mapování se nastaví na null, včetně složek vynechaných ze zálohy. Cílové složky Organizace i jiných uživatelů jsou odmítnuty. Zálohy Organizace se nemění.
+Vlastní i přímo přiřazené úkoly nesou `folderId`. Po obnově odkazovaných složek přidejte do požadavku `folders: [{id, restoredId}]`, kde `id` je ID složky v archivu a `restoredId` je ID obnovené složky. Odkaz bez mapování se nastaví na null, včetně složek vynechaných ze zálohy. Cílem smí být Vaše soukromá podsložka nebo složka Organizace, kam smíte ukládat položky. Zálohy Organizace se nemění. Pokud řešitel při obnově chybí nebo je mimo Organizaci, úkol se obnoví jako vlastní a přiřazení se započítá mezi přeskočené položky.
 
 Dále: [Schůzky a agendy](meetings.md)

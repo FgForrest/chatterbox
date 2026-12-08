@@ -14,6 +14,7 @@ export async function lockTrimRecording(
     tx: TrimTx,
     userId: string,
     recordingId: string,
+    skipLocked = false,
 ) {
     const [recording] = await tx
         .select()
@@ -25,7 +26,7 @@ export async function lockTrimRecording(
                 isNull(recordings.deletedAt),
             ),
         )
-        .for("update")
+        .for("update", skipLocked ? { skipLocked: true } : {})
         .limit(1);
     return recording;
 }

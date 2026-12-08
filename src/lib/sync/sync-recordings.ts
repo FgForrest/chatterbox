@@ -3,6 +3,7 @@ import { and, eq, isNull, ne, notInArray, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import { insertAudioItem, recordingItemJoin } from "@/db/items";
+import { purgeMeetSourceInTx } from "@/db/queries/meet-roster-lifecycle";
 import {
     aiEnhancements,
     chatterItems,
@@ -603,17 +604,30 @@ async function processRecording(
                     isV4 && !plaudRecording.v4HasDuration
                         ? locked.duration
                         : recordingData.duration;
+                const end = isV4
+                    ? plaudRecording.v4HasStartTime ||
+                      plaudRecording.v4HasDuration
+                        ? new Date(start.getTime() + duration)
+                        : locked.endTime
+                    : recordingData.endTime;
+                if (
+                    locked.fileMd5 !== recordingData.fileMd5 ||
+                    locked.occurredAt.getTime() !== start.getTime() ||
+                    locked.endTime.getTime() !== end.getTime()
+                ) {
+                    await purgeMeetSourceInTx(
+                        tx,
+                        context.userId,
+                        existingRecording.id,
+                    );
+                }
                 await tx
                     .update(recordings)
                     .set({
                         ...recordingData,
                         ...(isV4 && {
                             duration,
-                            endTime:
-                                plaudRecording.v4HasStartTime ||
-                                plaudRecording.v4HasDuration
-                                    ? new Date(start.getTime() + duration)
-                                    : locked.endTime,
+                            endTime: end,
                             deviceSn:
                                 plaudRecording.serial_number || locked.deviceSn,
                             timezone: plaudRecording.timezone_iana

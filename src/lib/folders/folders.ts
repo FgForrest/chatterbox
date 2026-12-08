@@ -62,6 +62,7 @@ import {
     publishKnowledgeInTx,
     withdrawKnowledgeInTx,
 } from "@/lib/knowledge/share-knowledge";
+import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { blockFolderAddressesInTx } from "@/lib/mail/address-blocking";
 import { ensureFolderAddress } from "@/lib/mail/addresses";
 import { mailShareProblems, shareMailInTx } from "@/lib/mail/share-gate";
@@ -437,6 +438,7 @@ export function createFolderCategorizationCheck(
     }
     return async (
         folder: Pick<RecordingFolder, "parentId" | "scope" | "access">,
+        allowRoot = false,
     ): Promise<void> => {
         if (folder.access === false)
             throw new AppError(
@@ -444,7 +446,7 @@ export function createFolderCategorizationCheck(
                 ErrorCode.RESTRICTED_FOLDER_NO_ACCESS,
                 403,
             );
-        if (folder.parentId === null) {
+        if (!allowRoot && folder.parentId === null) {
             throw new AppError(
                 ErrorCode.INVALID_INPUT,
                 "Choose a folder below Private or Organization; root folders cannot categorize items",
@@ -1353,6 +1355,11 @@ export async function moveFolder(input: {
                                 400,
                             );
                         }
+                    }
+                    if (
+                        target.scope === "personal" &&
+                        destinationRoot.kind !== "private"
+                    ) {
                         await tx
                             .update(recordingTasks)
                             .set({
@@ -1363,7 +1370,10 @@ export async function moveFolder(input: {
                             .where(
                                 and(
                                     eq(recordingTasks.userId, target.ownerId),
-                                    eq(recordingTasks.source, "personal"),
+                                    inArray(recordingTasks.source, [
+                                        "personal",
+                                        "direct",
+                                    ]),
                                     inArray(recordingTasks.folderId, [
                                         ...subtreeIds(folders, folder.id),
                                     ]),
@@ -1692,14 +1702,11 @@ export async function deleteFolder(
                 })
                 .where(
                     and(
-                        eq(recordingTasks.userId, target.ownerId),
-                        eq(recordingTasks.source, "personal"),
-                        inArray(recordingTasks.folderId, [
-                            ...subtreeIds(
-                                await listTreeFolders(tx, target.ownerId),
-                                target.folder.id,
-                            ),
-                        ]),
+                        target.scope === "org"
+                            ? undefined
+                            : eq(recordingTasks.userId, target.ownerId),
+                        inArray(recordingTasks.source, ["personal", "direct"]),
+                        inArray(recordingTasks.folderId, deletedFolderIds),
                     ),
                 );
             await tx
@@ -1923,6 +1930,57 @@ async function deferUnprofiledRecordingInTx(
     return true;
 }
 
+/** Check an Organization placement target's restricted audience under the tree lock. */
+export async function requireOrganizationPlacementFolder(
+    tx: Pick<typeof db, "select">,
+    userId: string,
+    folderId: string,
+    orgUserId: string,
+    canCurate?: boolean,
+) {
+    const [folder] = await tx
+        .select({
+            id: recordingFolders.id,
+            parentId: recordingFolders.parentId,
+            restrictedAt: recordingFolders.restrictedAt,
+            restrictingAt: recordingFolders.restrictingAt,
+        })
+        .from(recordingFolders)
+        .where(
+            and(
+                eq(recordingFolders.id, folderId),
+                eq(recordingFolders.userId, orgUserId),
+            ),
+        )
+        .limit(1);
+    if (!folder) throw folderNotFound();
+    if (folder.restrictedAt || folder.restrictingAt) {
+        const [member] = await tx
+            .select({ id: restrictedFolderMembers.userId })
+            .from(restrictedFolderMembers)
+            .where(
+                and(
+                    eq(restrictedFolderMembers.folderId, folder.id),
+                    eq(restrictedFolderMembers.userId, userId),
+                    restrictedMemberCondition(
+                        userId,
+                        restrictedFolderMembers.folderId,
+                    ),
+                ),
+            );
+        if (
+            !member &&
+            !(await folderCuratorAuthority(userId, orgUserId, tx, canCurate))
+        )
+            throw new AppError(
+                ErrorCode.RESTRICTED_FOLDER_NO_ACCESS,
+                ErrorCode.RESTRICTED_FOLDER_NO_ACCESS,
+                403,
+            );
+    }
+    return folder;
+}
+
 async function fileItemInOrganizationFolderInTx(
     tx: Tx,
     input: {
@@ -1947,22 +2005,13 @@ async function fileItemInOrganizationFolderInTx(
         input.ownerUserId,
         input.orgUserId,
     );
-    const [folder] = await tx
-        .select({
-            id: recordingFolders.id,
-            parentId: recordingFolders.parentId,
-            restrictedAt: recordingFolders.restrictedAt,
-            restrictingAt: recordingFolders.restrictingAt,
-        })
-        .from(recordingFolders)
-        .where(
-            and(
-                eq(recordingFolders.id, input.folderId),
-                eq(recordingFolders.userId, input.orgUserId),
-            ),
-        )
-        .limit(1);
-    if (!folder) throw folderNotFound();
+    const folder = await requireOrganizationPlacementFolder(
+        tx,
+        input.ownerUserId,
+        input.folderId,
+        input.orgUserId,
+        input.canReadRestricted,
+    );
     const kind = await requireOwnedRecording(
         tx,
         input.ownerUserId,
@@ -1970,33 +2019,6 @@ async function fileItemInOrganizationFolderInTx(
         true,
     );
     if (folder.restrictedAt || folder.restrictingAt) {
-        const [member] = await tx
-            .select({ id: restrictedFolderMembers.userId })
-            .from(restrictedFolderMembers)
-            .where(
-                and(
-                    eq(restrictedFolderMembers.folderId, folder.id),
-                    eq(restrictedFolderMembers.userId, input.ownerUserId),
-                    restrictedMemberCondition(
-                        input.ownerUserId,
-                        restrictedFolderMembers.folderId,
-                    ),
-                ),
-            );
-        if (
-            !member &&
-            !(await folderCuratorAuthority(
-                input.ownerUserId,
-                input.orgUserId,
-                tx,
-                input.canReadRestricted,
-            ))
-        )
-            throw new AppError(
-                ErrorCode.RESTRICTED_FOLDER_NO_ACCESS,
-                ErrorCode.RESTRICTED_FOLDER_NO_ACCESS,
-                403,
-            );
         await tx
             .insert(restrictedFolderMembers)
             .values({
@@ -2803,6 +2825,14 @@ export async function endSharingIfUnfiled(
         .limit(1);
     if (!owner) return new Set();
     await lockPlacementProfilesInTx(tx, recordingId, owner.userId, orgUserId);
+    await cancelRecordingCorrectionsInTx(
+        tx,
+        recordingId,
+        owner.userId,
+        ErrorCode.RECORDING_NOT_FOUND,
+        "Cancelled because the recording is no longer shared",
+        "org",
+    );
     const now = new Date();
     await tx
         .update(asyncJobs)

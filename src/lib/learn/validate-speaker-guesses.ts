@@ -9,7 +9,9 @@ export function appendSpeakerGuesses(
     frame: LearnRunFrame,
     items: ReviewCandidate[],
     checks: {
+        confirmedPeople: ReadonlySet<string>;
         dismissed: (fingerprint: string) => boolean;
+        speakerDismissed: (label: string, personIdOrName: string) => boolean;
         drop: (reason: DropReason) => void;
     },
 ): void {
@@ -18,9 +20,7 @@ export function appendSpeakerGuesses(
     ).length;
     const labels = new Set(frame.turns.map((turn) => turn.speaker));
     const assignedLabels = new Set(frame.answeredLabels.keys());
-    const assignedPeople = new Set(
-        [...frame.answeredLabels.values()].filter((id) => id !== null),
-    );
+    const assignedPeople = new Set(checks.confirmedPeople);
     const assignedNames = new Set<string>();
     for (const item of items) {
         if (item.kind !== "speaker") continue;
@@ -66,9 +66,23 @@ export function appendSpeakerGuesses(
             checks.drop("answered");
             continue;
         }
-        const attendee = frame.speakerCandidates?.find(
-            (one) => one.name === speaker.rosterName,
+        const attendees =
+            frame.speakerCandidates?.filter(
+                (one) => one.name === speaker.rosterName,
+            ) ?? [];
+        const linkedIds = new Set(
+            attendees.flatMap(({ personId }) => (personId ? [personId] : [])),
         );
+        if (!speaker.personId && linkedIds.size > 1) {
+            checks.drop("ambiguousName");
+            continue;
+        }
+        const attendee =
+            attendees.find(
+                (one) => one.personId && one.personId === speaker.personId,
+            ) ??
+            attendees.find((one) => one.personId) ??
+            attendees[0];
         const person = speaker.personId
             ? frame.people.get(speaker.personId)
             : undefined;
@@ -139,7 +153,8 @@ export function appendSpeakerGuesses(
             speaker.label,
             personId ?? nameKey,
         ]);
-        if (checks.dismissed(fingerprint)) continue;
+        if (checks.speakerDismissed(speaker.label, personId ?? nameKey))
+            continue;
         const rosterMatches = (frame.speakerCandidates ?? []).filter((one) =>
             one.personId
                 ? one.personId === personId

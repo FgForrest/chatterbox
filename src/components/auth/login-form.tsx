@@ -60,7 +60,12 @@ export function LoginForm({
 
             if (result.error) {
                 toast.error(
-                    result.error.message || i18n("Invalid email or password"),
+                    result.error.code === "SIGN_IN_TEMPORARILY_LOCKED"
+                        ? i18n(
+                              "Your account is temporarily locked due to too many login attempts. Try again later.",
+                          )
+                        : result.error.message ||
+                              i18n("Invalid email or password"),
                 );
                 return;
             }

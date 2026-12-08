@@ -4,6 +4,8 @@ import { expect, it } from "vitest";
 
 const ROOT = join(__dirname, "../..");
 const ALLOWED: Record<string, string> = {
+    "db/queries/agenda-suggestions.ts":
+        "The folder placement scopes draft task lines after checking task visibility and restricted folder membership.",
     "db/queries/folder-restriction-contacts.ts":
         "Creator contact lookup is scoped to a custom Organization folder already resolved through the caller's read authorization.",
     "db/queries/task-list.ts":
@@ -25,7 +27,7 @@ const ALLOWED: Record<string, string> = {
     "db/queries/restricted-agenda-sources.ts":
         "Agenda inputs cannot widen the audience of withheld source placements.",
     "lib/sharing/shared.ts":
-        "Canonical viewer-independent publication predicates exclude withheld placements.",
+        "Canonical publication predicates exclude withheld placements and may exclude a restriction in progress for curator backups.",
     "lib/knowledge/org-people.ts":
         "Role-based publication predicate excludes withheld placements.",
     "db/queries/restricted-folders.ts":
@@ -67,7 +69,9 @@ const ALLOWED: Record<string, string> = {
     "lib/tasks/mentions.ts":
         "Task-home withdrawal counts only open, released Organization placements.",
     "lib/tasks/folders.ts":
-        "Personal task filing selects the caller's own tree.",
+        "Task folder labels are limited to the caller's Private tree and readable Organization folders. Filing reuses current item placement authority.",
+    "lib/tasks/tasks.ts":
+        "Merge previews compare the audiences of two authorized tasks, including restricted folders and withheld placements.",
     "lib/meetings/service.ts":
         "Display placements and source preparation apply viewer and agenda audience predicates.",
     "lib/meetings/folders.ts":
@@ -85,7 +89,7 @@ const ALLOWED: Record<string, string> = {
     "lib/folder-exports/jobs.ts":
         "Scheduling finds configuration writers by tree ownership, without returning content.",
     "lib/export/build-archive.ts":
-        "Organization archives include published member items and every item owned by the Organization account.",
+        "Full Organization archives include owned content. Curator backups use the publication predicate for their items and placements.",
     "lib/export/restricted-folders.ts":
         "Owner archives carry Organization placements with withholding and release metadata; the Organization also archives its audience.",
     "lib/export/meetings.ts":

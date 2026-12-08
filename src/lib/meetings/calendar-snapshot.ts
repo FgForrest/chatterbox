@@ -10,15 +10,22 @@ import {
 
 export type MeetingCalendarSnapshot = Omit<
     CalendarEventCandidate,
-    "description"
->;
+    "description" | "attendees"
+> & {
+    attendees: { name: string; email?: string }[];
+};
 const TTL_MS = 10 * 60 * 1000;
 
 function snapshotFromEvent(
     event: CalendarEventCandidate,
 ): MeetingCalendarSnapshot {
     const { description: _description, ...snapshot } = event;
-    return snapshot;
+    return {
+        ...snapshot,
+        attendees: snapshot.attendees.map(
+            ({ accepted: _accepted, ...attendee }) => attendee,
+        ),
+    };
 }
 
 /** Store event context for preparation and recorder room matching. */
@@ -36,7 +43,7 @@ export function cachedMeetingCalendarSnapshot(
     return snapshot &&
         typeof snapshot.id === "string" &&
         Array.isArray(snapshot.attendees)
-        ? snapshot
+        ? snapshotFromEvent(snapshot)
         : null;
 }
 

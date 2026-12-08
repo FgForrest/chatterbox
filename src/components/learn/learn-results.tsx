@@ -60,8 +60,6 @@ export function useSkipReason(): (code: string | undefined) => string {
                 return i18n("its speaker is not named yet");
             case "known_elsewhere":
                 return i18n("it is known in another scope");
-            case "nothing_chosen":
-                return i18n("nothing was chosen for it");
             case "already_exists":
                 return i18n("it exists already");
             case "changed":
@@ -169,7 +167,6 @@ export function LearnResults({
         { kind: "speaker", title: i18n("Speakers") },
         { kind: "correction", title: i18n("Corrections") },
         { kind: "fact", title: i18n("New facts") },
-        { kind: "relation_phrase", title: i18n("New kind of relation") },
     ];
 
     const verdict = (item: LearnResultItem) => {

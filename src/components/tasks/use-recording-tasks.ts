@@ -14,6 +14,7 @@ import {
     mergeProposalIntoTarget,
     mergeTaskProposals,
     skipTaskReview,
+    type TaskMergeOptions,
     TaskRequestError,
     tickTaskUpdate,
     touchTaskReview,
@@ -81,7 +82,11 @@ export interface RecordingTasksState {
     merge: (ids: readonly string[]) => Promise<boolean>;
     tickUpdate: (update: TaskUpdateView, ticked: boolean) => void;
     tickMatch: (match: TaskMatchView, ticked: boolean) => void;
-    mergeInto: (sourceTaskId: string, targetTaskId: string) => Promise<boolean>;
+    mergeInto: (
+        sourceTaskId: string,
+        targetTaskId: string,
+        options?: TaskMergeOptions,
+    ) => Promise<boolean>;
     undoMatch: (task: TaskView) => Promise<void>;
     /** Accept what is ticked; true when the review is done. */
     accept: () => Promise<boolean>;
@@ -360,33 +365,41 @@ export function useRecordingTasks(
         });
     };
 
-    const mergeInto = async (sourceTaskId: string, targetTaskId: string) => {
+    const mergeInto: RecordingTasksState["mergeInto"] = async (
+        sourceTaskId,
+        targetTaskId,
+        options,
+    ) => {
         markChanged();
-        const snapshot = dataRef.current;
-        setData((current) =>
-            current
-                ? {
-                      ...current,
-                      proposals: current.proposals.filter(
-                          (row) => row.id !== sourceTaskId,
-                      ),
-                      matches: current.matches.filter(
-                          (row) => row.candidate.id !== targetTaskId,
-                      ),
-                  }
-                : current,
-        );
         try {
             await Promise.all(pending.current.values());
             await mergeProposalIntoTarget(
                 recordingId,
                 sourceTaskId,
                 targetTaskId,
+                options,
+            );
+            setData((current) =>
+                current
+                    ? {
+                          ...current,
+                          proposals: current.proposals.filter(
+                              (row) => row.id !== sourceTaskId,
+                          ),
+                          matches: current.matches.filter(
+                              (row) => row.candidate.id !== targetTaskId,
+                          ),
+                      }
+                    : current,
             );
             announceTasksChanged();
             return true;
         } catch (error) {
-            setData(snapshot);
+            if (
+                error instanceof TaskRequestError &&
+                error.requiredMergeConfirmation
+            )
+                throw error;
             await failure(error);
             return false;
         }

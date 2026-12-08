@@ -306,6 +306,9 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
                                 innerJoin: vi.fn().mockReturnValue(locked),
                             }),
                         }),
+                        delete: vi.fn(() => ({
+                            where: vi.fn().mockResolvedValue(undefined),
+                        })),
                         update: vi.fn().mockReturnValue({
                             set: vi
                                 .fn()
@@ -362,7 +365,10 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
                 oggBuffer,
                 "audio/ogg",
             );
-            expect(setPayloads[0]?.storagePath).toBe(oldPath);
+            expect(
+                setPayloads.find(({ storagePath }) => storagePath !== undefined)
+                    ?.storagePath,
+            ).toBe(oldPath);
             expect(storage.deleteFile).not.toHaveBeenCalled();
         });
 
@@ -398,7 +404,10 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
             expect(key).not.toBe(sharedPath);
             expect(body).toBe(oggBuffer);
             expect(contentType).toBe("audio/ogg");
-            expect(setPayloads[0]?.storagePath).toBe(key);
+            expect(
+                setPayloads.find(({ storagePath }) => storagePath !== undefined)
+                    ?.storagePath,
+            ).toBe(key);
             expect(storage.deleteFile).not.toHaveBeenCalled();
         });
     });

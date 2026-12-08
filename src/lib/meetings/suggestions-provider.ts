@@ -1,9 +1,8 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and } from "drizzle-orm";
 import { db } from "@/db";
 import { meetingFolderVisibility } from "@/db/queries/meeting-folder-visibility";
 import { meetingFolders } from "@/db/queries/meetings";
 import { placementVisibleCondition } from "@/db/queries/restricted-folders";
-import { recordingFolderAssignments, recordingFolders } from "@/db/schema";
 import { enhancementChatModel } from "@/lib/ai/enhancement-provider";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { requireMeetingAccess } from "@/lib/meetings/access";
@@ -18,57 +17,24 @@ export async function agendaSuggestionsProvider(userId: string, id: string) {
               db,
               access.agenda.meetingItemId,
               access.agenda.userId,
+              and(
+                  placementVisibleCondition({
+                      userId,
+                      isCurator: access.viewer.curator,
+                  }),
+                  meetingFolderVisibility(
+                      userId,
+                      access.viewer.orgUserId,
+                      access.viewer.curator,
+                  ),
+              ),
           )
         : [];
-    const profileUserId = userId;
-    const visibleFolders =
-        access.agenda.userId === userId || !folders.length
-            ? folders
-            : await db
-                  .select({
-                      id: recordingFolders.id,
-                      userId: recordingFolders.userId,
-                  })
-                  .from(recordingFolders)
-                  .innerJoin(
-                      recordingFolderAssignments,
-                      and(
-                          eq(
-                              recordingFolderAssignments.folderId,
-                              recordingFolders.id,
-                          ),
-                          eq(
-                              recordingFolderAssignments.itemId,
-                              access.agenda.meetingItemId ?? id,
-                          ),
-                          eq(
-                              recordingFolderAssignments.userId,
-                              access.agenda.userId,
-                          ),
-                      ),
-                  )
-                  .where(
-                      and(
-                          inArray(
-                              recordingFolders.id,
-                              folders.map((folder) => folder.id),
-                          ),
-                          placementVisibleCondition({
-                              userId,
-                              isCurator: access.viewer.curator,
-                          }),
-                          meetingFolderVisibility(
-                              userId,
-                              access.viewer.orgUserId,
-                              access.viewer.curator,
-                          ),
-                      ),
-                  );
     const resolution = await resolveProfileForPlacements({
-        ownerUserId: profileUserId,
+        ownerUserId: userId,
         itemId: access.agenda.meetingItemId ?? id,
         channel: "audio",
-        folderIds: visibleFolders.map((folder) => folder.id),
+        folderIds: folders.map((folder) => folder.id),
         view: access.shared ? "org" : "private",
         seedProfiles: false,
         executor: db,
@@ -78,16 +44,19 @@ export async function agendaSuggestionsProvider(userId: string, id: string) {
     });
     const profile =
         resolution.status === "resolved" ? resolution.profile : null;
-    if (!profile)
+    if (!profile || profile.settings.schemaVersion !== 4)
         throw new AppError(
             ErrorCode.CONFLICT,
             "Choose a default processing profile before running this step",
             409,
         );
-    const pin = profile.settings.steps.summary.provider;
+    const { agenda, summary } = profile.settings.steps;
+    const pin = agenda.provider;
+    const inheritedPins = { title: null, summary: summary.provider };
     const selection = await resolveStepProviderSelection({
-        step: "summary",
-        actorUserId: profileUserId,
+        step: "agenda",
+        inheritedPins,
+        actorUserId: userId,
         pin,
         readOnly: true,
     });
@@ -102,7 +71,9 @@ export async function agendaSuggestionsProvider(userId: string, id: string) {
         access,
         folders,
         pin,
-        outputLanguage: profile.settings.steps.summary.outputLanguage,
+        inheritedPins,
+        editorial: agenda,
+        outputLanguage: summary.outputLanguage,
     };
 }
 

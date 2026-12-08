@@ -11,6 +11,12 @@ import {
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import {
+    AgendaTaskSourcesChanged,
+    agendaTaskLinkReferences,
+    assertTaskSourceAgendasLocked,
+    readTaskSourceAgendas,
+} from "@/db/queries/agenda-source-locks";
 import { taskReceived } from "@/db/queries/task-visibility";
 import {
     chatterItems,
@@ -28,7 +34,11 @@ import {
 } from "@/db/schema";
 import { contentKindColumn, hasContentKind } from "@/lib/content/item-kinds";
 import { decryptText } from "@/lib/encryption/fields";
-import type { ArchiveScope } from "@/lib/export/archive-scope";
+import {
+    type ArchiveScope,
+    archiveIdsCondition,
+    isPublishedArchive,
+} from "@/lib/export/archive-scope";
 import { hasAudio } from "@/lib/recordings/audio-availability";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 import type { TaskViewer } from "@/lib/tasks/access";
@@ -111,7 +121,11 @@ export function archivedTaskMentionVisible(
         scope.kind === "organization"
             ? and(
                   eq(mention.view, "org"),
-                  sharedItemCondition(scope.orgUserId, item.id),
+                  sharedItemCondition(
+                      scope.orgUserId,
+                      item.id,
+                      scope.publishedOnly,
+                  ),
               )
             : and(
                   eq(item.userId, scope.userId),
@@ -122,6 +136,9 @@ export function archivedTaskMentionVisible(
         eq(item.userId, mention.userId),
         isNull(item.deletedAt),
         visible,
+        scope.kind === "organization" && scope.publishedOnly
+            ? linkedTaskMentionCondition()
+            : undefined,
     ) as SQL;
 }
 
@@ -154,6 +171,8 @@ async function loadTaskMentions(
     taskIds: readonly string[],
     visible: SQL,
     viewer?: TaskViewer,
+    executor: Pick<typeof db, "select"> = db,
+    publishedOnly = false,
 ): Promise<LoadedTaskMentions> {
     const latest = new Map<string, TaskMentionEvidence>();
     const quotes = new Map<
@@ -164,16 +183,20 @@ async function loadTaskMentions(
     if (taskIds.length === 0) return { latest, quotes, taskIdsWithMentions };
 
     const [all, rows] = await Promise.all([
-        db
+        executor
             .select({ taskId: taskMentions.taskId })
             .from(taskMentions)
             .where(
                 and(
-                    inArray(taskMentions.taskId, [...taskIds]),
+                    archiveIdsCondition(
+                        taskMentions.taskId,
+                        taskIds,
+                        publishedOnly,
+                    ),
                     linkedTaskMentionCondition(),
                 ),
             ),
-        db
+        executor
             .select({
                 id: taskMentions.id,
                 taskId: taskMentions.taskId,
@@ -211,7 +234,11 @@ async function loadTaskMentions(
             )
             .where(
                 and(
-                    inArray(taskMentions.taskId, [...taskIds]),
+                    archiveIdsCondition(
+                        taskMentions.taskId,
+                        taskIds,
+                        publishedOnly,
+                    ),
                     linkedTaskMentionCondition(),
                     inArray(chatterItems.kind, ["audio", "mail"]),
                     visible,
@@ -260,8 +287,15 @@ export function loadVisibleTaskMentions(
 export function loadArchivedTaskMentions(
     scope: ArchiveScope | { kind: "owner"; userId: string },
     taskIds: readonly string[],
+    executor: Pick<typeof db, "select"> = db,
 ): Promise<LoadedTaskMentions> {
-    return loadTaskMentions(taskIds, archivedTaskMentionVisible(scope));
+    return loadTaskMentions(
+        taskIds,
+        archivedTaskMentionVisible(scope),
+        undefined,
+        executor,
+        scope.kind !== "owner" && isPublishedArchive(scope),
+    );
 }
 
 interface MoveInput {
@@ -418,7 +452,7 @@ async function readLockedTasks(
         .for("update");
 }
 
-/** Lock one item's task graph in item-id order, then task-id order. */
+/** Lock one item's graph in item, linked agenda, then task order. */
 export async function lockItemTaskGraphInTx(
     tx: Tx,
     input: { itemId: string; ownerUserId: string },
@@ -454,7 +488,22 @@ export async function lockItemTaskGraphInTx(
                 ) {
                     throw new TaskGraphChangedError(taskIds, refs);
                 }
+                const linkedAgendas = taskIds.length
+                    ? agendaTaskLinkReferences(lockedTx, taskIds)
+                    : undefined;
+                const agendas = linkedAgendas
+                    ? await readTaskSourceAgendas(lockedTx, linkedAgendas, true)
+                    : [];
                 const tasks = await readLockedTasks(lockedTx, taskIds);
+                if (linkedAgendas)
+                    assertTaskSourceAgendasLocked(
+                        await readTaskSourceAgendas(
+                            lockedTx,
+                            linkedAgendas,
+                            false,
+                        ),
+                        agendas,
+                    );
                 const finalTaskIds = await taskIdsOnItem(
                     lockedTx,
                     input.itemId,
@@ -479,6 +528,11 @@ export async function lockItemTaskGraphInTx(
                 ? await tx.transaction(lockAttempt)
                 : await lockAttempt(tx);
         } catch (error) {
+            if (
+                error instanceof AgendaTaskSourcesChanged &&
+                typeof tx.transaction === "function"
+            )
+                continue;
             if (!(error instanceof TaskGraphChangedError)) throw error;
             plannedTaskIds = [
                 ...new Set([...plannedTaskIds, ...error.taskIds]),

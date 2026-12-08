@@ -12,6 +12,10 @@ import {
 } from "@/db/schema";
 import { nudge } from "@/lib/jobs/nudge";
 import { pipelineDriver } from "@/lib/pipeline/driver";
+import {
+    learnReviewTimedOut,
+    learnReviewTimeouts,
+} from "@/lib/pipeline/learn-timeout";
 import { waitForReason } from "@/lib/pipeline/outcome";
 import { automaticTitleSettled } from "@/lib/pipeline/title-step";
 import {
@@ -86,6 +90,7 @@ export async function updatePhaseInTx(
         .for("update")
         .limit(1);
     const previous = current?.phases[phase];
+    const nextReviewTimeouts = record.reviewTimeouts;
     if (phase === "categorize")
         record = {
             profileChoice: previous?.profileChoice,
@@ -96,6 +101,16 @@ export async function updatePhaseInTx(
             arrivalGeneration:
                 previous?.arrivalGeneration ?? record.arrivalGeneration,
         };
+    if (
+        phase === "learn" &&
+        previous?.reason === "correcting" &&
+        previous.jobId &&
+        previous.jobId !== replaceJobId &&
+        record.state === "outdated" &&
+        (record.reason === "content_changed" ||
+            record.reason === "profile_changed")
+    )
+        record = { ...record, ...previous };
     if (
         record.state !== "outdated" &&
         !["erased", "scope_changed", "cancelled"].includes(
@@ -161,6 +176,17 @@ export async function updatePhaseInTx(
             }
             record = { ...record, steps };
         }
+    }
+    if (phase === "learn") {
+        const previousReviewTimeouts = learnReviewTimeouts(previous);
+        if (previousReviewTimeouts || nextReviewTimeouts)
+            record = {
+                ...record,
+                reviewTimeouts: {
+                    ...previousReviewTimeouts,
+                    ...nextReviewTimeouts,
+                },
+            };
     }
     if (record.state === "waiting" && !record.jobId) {
         const waitingFor = {
@@ -688,7 +714,7 @@ export async function markAutomaticStepShared(input: {
 }
 
 /**
- * Persist that Learn released the current content, or timed out awaiting review.
+ * Persist release for the review's input, a skip, or a review timeout.
  *
  * `generation` must be the requested generation returned by
  * `requestAdvanceInTx` in the same transaction (Task 1.4), so the release is
@@ -701,6 +727,9 @@ export async function markLearnReleasedInTx(
         userId: string;
         generation: number;
         timedOut?: boolean;
+        content?: ContentRevisionInput;
+        skipped?: boolean;
+        replaceJobId?: string;
     },
 ): Promise<boolean> {
     const [processing] = await tx
@@ -715,8 +744,9 @@ export async function markLearnReleasedInTx(
         )
         .for("update")
         .limit(1);
-    if (processing?.phases.learn?.state === "failed") return false;
-    let content = processing?.phases.learn?.inputs;
+    const learn = processing?.phases.learn;
+    if (learn?.state === "failed" && !input.timedOut) return false;
+    let content = input.timedOut ? undefined : (input.content ?? learn?.inputs);
     if (!content) {
         const [item] = await tx
             .select({ kind: chatterItems.kind })
@@ -764,12 +794,30 @@ export async function markLearnReleasedInTx(
             }
         }
     }
-    if (!content) return false;
-    return updatePhaseInTx(tx, input.itemId, "private", input.userId, "learn", {
-        state: input.timedOut ? "waiting" : "done",
-        reason: input.timedOut ? "review_pending_timeout" : "released",
-        generation: input.generation,
-        inputs: content,
-        at: new Date().toISOString(),
-    });
+    if (!content || (!input.timedOut && learnReviewTimedOut(learn, content)))
+        return false;
+    return updatePhaseInTx(
+        tx,
+        input.itemId,
+        "private",
+        input.userId,
+        "learn",
+        {
+            state: input.timedOut
+                ? "waiting"
+                : input.skipped
+                  ? "skipped"
+                  : "done",
+            reason: input.timedOut ? "review_pending_timeout" : "released",
+            ...(input.timedOut
+                ? {
+                      reviewTimeouts: { [content.contentSourceId]: content },
+                  }
+                : {}),
+            generation: input.generation,
+            inputs: content,
+            at: new Date().toISOString(),
+        },
+        input.replaceJobId,
+    );
 }

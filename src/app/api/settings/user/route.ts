@@ -22,6 +22,7 @@ import {
     isAutoLearnOffered,
     isLearnDeploymentAvailable,
 } from "@/lib/knowledge/availability";
+import { validateBarkPushUrl } from "@/lib/notifications/bark";
 import {
     readLegacySettingsFromProfiles,
     writeLegacySettingsToProfiles,
@@ -233,8 +234,9 @@ function extractSettings(settings: typeof userSettings.$inferSelect) {
         result[field] = settings[field];
     }
     Object.assign(result, effectiveRetentionSettings(settings));
-    result.barkPushUrl = settings.barkPushUrl || null;
-    result.barkPushUrlSet = !!settings.barkPushUrl;
+    const barkPushUrl = decryptText(settings.barkPushUrl) || null;
+    result.barkPushUrl = barkPushUrl;
+    result.barkPushUrlSet = !!barkPushUrl;
     return result;
 }
 
@@ -548,13 +550,12 @@ export const PUT = apiHandler(async (request: Request) => {
     }
 
     if (body.barkPushUrl !== undefined) {
-        if (body.barkPushUrl === null || body.barkPushUrl === "") {
-            updateData.barkPushUrl = null;
-            insertData.barkPushUrl = null;
-        } else {
-            updateData.barkPushUrl = body.barkPushUrl;
-            insertData.barkPushUrl = body.barkPushUrl;
-        }
+        const stored =
+            body.barkPushUrl === null || body.barkPushUrl === ""
+                ? null
+                : encryptText(await validateBarkPushUrl(body.barkPushUrl));
+        updateData.barkPushUrl = stored;
+        insertData.barkPushUrl = stored;
     } else if (!existing) {
         insertData.barkPushUrl = null;
     }

@@ -1,8 +1,10 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin, touchRecording } from "@/db/items";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
+import { purgeMeetSourceInTx } from "@/db/queries/meet-roster-lifecycle";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
-import { resolveTrimInTx } from "@/db/queries/trim-state";
+import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
 import {
     aiEnhancements,
     asyncJobs,
@@ -31,6 +33,7 @@ import {
     pruneUnsupportedFactsInTx,
 } from "@/lib/knowledge/fact-evidence";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
+import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
@@ -290,6 +293,7 @@ export async function eraseLocalArtifact(
                             ]),
                         ),
                     );
+                await purgeMeetSourceInTx(tx, userId, recordingId);
                 await tx
                     .update(recordings)
                     .set({
@@ -304,6 +308,13 @@ export async function eraseLocalArtifact(
                         ),
                     );
             } else if (scope === "transcript") {
+                await cancelRecordingCorrectionsInTx(
+                    tx,
+                    recordingId,
+                    userId,
+                    ErrorCode.RECORDING_DATA_REAPED,
+                    "Cancelled because the transcript was erased",
+                );
                 if (!erasedAsWhole) {
                     await deleteItemTaskVectorsInTx(tx, {
                         itemId: recordingId,
@@ -321,7 +332,6 @@ export async function eraseLocalArtifact(
                         "learn.run",
                         "title.generate",
                         "learn.release",
-                        "learn.correct",
                     ],
                     now,
                 );
@@ -345,10 +355,7 @@ export async function eraseLocalArtifact(
                                 asyncJobs.subjectId,
                                 recordingJobSubject(recordingId, "org"),
                             ),
-                            inArray(asyncJobs.kind, [
-                                "learn.run",
-                                "learn.correct",
-                            ]),
+                            eq(asyncJobs.kind, "learn.run"),
                             inArray(asyncJobs.status, [
                                 "pending",
                                 "processing",
@@ -369,6 +376,7 @@ export async function eraseLocalArtifact(
                         ),
                     );
                 await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
+                await purgeItemLearnSeenSourcesInTx(tx, userId, recordingId);
                 await touchRecording(tx, recordingId, userId, now);
                 await tx
                     .update(chatterItems)
@@ -580,6 +588,8 @@ export async function eraseLearnResults(
             const now = new Date();
             const scopes = new Set<string>();
             if (orgUserId && options.withdraw) await lockOrgTree(tx);
+            if (item.kind === "audio")
+                await lockTrimRecording(tx, userId, itemId);
             const [locked] = await tx
                 .select({ deletedAt: chatterItems.deletedAt })
                 .from(chatterItems)
@@ -679,9 +689,17 @@ export async function eraseLearnResults(
                 tx,
                 userId,
                 itemId,
-                ["learn.run", "learn.release", "learn.correct"],
+                ["learn.run", "learn.release"],
                 now,
             );
+            if (item.kind === "audio")
+                await cancelRecordingCorrectionsInTx(
+                    tx,
+                    itemId,
+                    userId,
+                    ErrorCode.RECORDING_DATA_REAPED,
+                    "Cancelled because Learn results were erased",
+                );
             await tx
                 .delete(learnRuns)
                 .where(
@@ -707,6 +725,7 @@ export async function eraseLearnResults(
                         eq(chatterItems.userId, userId),
                     ),
                 );
+            await purgeItemLearnSeenSourcesInTx(tx, userId, itemId);
             if (learnInput) {
                 const advance = await requestAdvanceInTx(tx, {
                     itemId,

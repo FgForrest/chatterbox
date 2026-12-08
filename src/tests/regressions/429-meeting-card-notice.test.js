@@ -17,6 +17,7 @@ import {
 } from "../recorder/meeting-worker-fixture.js";
 
 import "../../../extensions/recorder/lib/recording-levels.js";
+import "../../../extensions/recorder/lib/recording-stop.js";
 
 const source = readFileSync("extensions/recorder/content-meeting.js", "utf8");
 const messages = JSON.parse(
@@ -292,6 +293,9 @@ describe("meeting card", () => {
             document.dispatchEvent(new Event("visibilitychange"));
             const third = runtime.connect.mock.results[2].value;
             root.getElementById("stop").click();
+            render("recording", {
+                state: { sessionId: "session-1", captureStopping: true },
+            });
             expect(third.disconnect).toHaveBeenCalledOnce();
             render("stopped", { state: { sessionId: "session-1" } });
             expect(runtime.connect).toHaveBeenCalledTimes(3);

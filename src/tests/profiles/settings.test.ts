@@ -14,8 +14,9 @@ describe("profile settings", () => {
         const audio = defaultProfileSettings("audio");
 
         expect(audio).toMatchObject({
-            schemaVersion: 3,
+            schemaVersion: 4,
             steps: {
+                agenda: { provider: null, prompt: {}, fullPrompt: null },
                 transcribe: { provider: null, quality: "balanced" },
                 title: { preset: "default", prompt: {}, fullPrompt: null },
                 topics: { preset: "default", prompt: {}, fullPrompt: null },
@@ -36,6 +37,7 @@ describe("profile settings", () => {
 
         expect(mail.steps).not.toHaveProperty("transcribe");
         expect(mail.steps).not.toHaveProperty("topics");
+        expect(mail.steps).not.toHaveProperty("agenda");
         expect(mail.steps.title.automatic).toBe(false);
         expect(mail.steps.summary).toMatchObject({
             preset: "mail",
@@ -105,7 +107,7 @@ describe("profile settings", () => {
         ).toThrow();
     });
 
-    it("defaults missing title and topic full prompts in stored v1 revisions", () => {
+    it("defaults missing title and topic full prompts in stored revisions", () => {
         const audio = defaultProfileSettings("audio");
         const { fullPrompt: _titlePrompt, ...title } = audio.steps.title;
         const { fullPrompt: _topicPrompt, ...topics } = audio.steps.topics;
@@ -117,17 +119,17 @@ describe("profile settings", () => {
 
         expect(parsed.steps.title.fullPrompt).toBeNull();
         expect(parsed.steps.topics.fullPrompt).toBeNull();
-        expect(parsed.schemaVersion).toBe(3);
+        expect(parsed.schemaVersion).toBe(4);
     });
 
-    it("upgrades disabled v1 steps to non-automatic v3 steps", () => {
+    it("upgrades disabled v1 steps to non-automatic v4 steps", () => {
         const audio = defaultProfileSettings("audio");
         const v1 = {
             ...audio,
             schemaVersion: 1,
             steps: Object.fromEntries(
                 Object.entries(audio.steps)
-                    .filter(([name]) => name !== "trim")
+                    .filter(([name]) => name !== "trim" && name !== "agenda")
                     .map(([name, step]) => [
                         name,
                         name === "tasks"
@@ -139,14 +141,31 @@ describe("profile settings", () => {
 
         const parsed = parseProfileSettings("audio", v1);
 
-        expect(parsed.schemaVersion).toBe(3);
+        expect(parsed.schemaVersion).toBe(4);
+        expect(parsed.steps.agenda).toEqual({
+            provider: null,
+            prompt: {},
+            fullPrompt: null,
+        });
         expect(parsed.steps.summary.automatic).toBe(false);
         expect(parsed.steps.title.automatic).toBe(true);
         expect(parsed.steps.summary).not.toHaveProperty("enabled");
         expect(parsed.steps.tasks.enabled).toBe(true);
     });
 
-    it("round-trips v3 settings while preserving the tasks switch", () => {
+    it.each([
+        2, 3,
+    ])("upgrades v%s with the default agenda step", (schemaVersion) => {
+        const { agenda, ...steps } = defaultProfileSettings("audio").steps;
+        expect(parseProfileSettings("audio", { schemaVersion, steps })).toEqual(
+            {
+                schemaVersion: 4,
+                steps: { ...steps, agenda },
+            },
+        );
+    });
+
+    it("round-trips v4 settings while preserving the tasks switch", () => {
         const settings = defaultProfileSettings("audio");
         settings.steps.summary.automatic = false;
         settings.steps.tasks.enabled = false;

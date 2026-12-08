@@ -97,4 +97,23 @@ describe("the MCP tool registry", () => {
         });
         expect(json.required).not.toContain("note");
     });
+    it("omits the web disclosure confirmation from the merge tool", () => {
+        const tool = ALL_TOOLS.find((entry) => entry.name === "merge_tasks");
+        if (!tool) throw new Error("Missing merge_tasks");
+        expect(tool.input(everything)).not.toHaveProperty(
+            "confirm_private_to_shared",
+        );
+    });
+    it("accepts an optional person reference on task creation", () => {
+        const tool = ALL_TOOLS.find((entry) => entry.name === "create_task");
+        if (!tool) throw new Error("Missing create_task");
+        const schema = z.object(tool.input(everything));
+        expect(
+            schema.parse({ text: "Task", assignee: "person-id" }),
+        ).toHaveProperty("assignee", "person-id");
+        expect(schema.safeParse({ text: "Task", assignee: 42 }).success).toBe(
+            false,
+        );
+        expect(schema.safeParse({ text: "Task" }).success).toBe(true);
+    });
 });

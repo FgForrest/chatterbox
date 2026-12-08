@@ -1,9 +1,9 @@
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
-import { getExportJobForUser } from "@/db/queries/export-jobs";
-import { requireApiSession } from "@/lib/auth-server";
 import { deploymentProductName } from "@/lib/deployment-brand";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { requireReadableBackupJob } from "@/lib/export/backup-access";
+import { isPublishedBackupResult } from "@/lib/export/job-policy";
 import { defaultLocale } from "@/lib/i18n/config";
 import {
     backupStorageType,
@@ -23,13 +23,8 @@ const SIGNED_URL_TTL_SECONDS = 5 * 60;
  * the self-host, typically-single-user case this backend targets.
  */
 export const GET = apiHandler<IdContext>(async (request, context) => {
-    const session = await requireApiSession(request);
     const { jobId } = await (context as IdContext).params;
-
-    const job = await getExportJobForUser(jobId, session.user.id);
-    if (!job) {
-        throw new AppError(ErrorCode.NOT_FOUND, "Export job not found", 404);
-    }
+    const job = await requireReadableBackupJob(request, jobId);
     if (job.status !== "completed" || !job.storageKey) {
         throw new AppError(
             ErrorCode.CONFLICT,
@@ -46,6 +41,9 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
     if (job.expiresAt !== null && job.expiresAt.getTime() <= Date.now()) {
         throw new AppError(ErrorCode.NOT_FOUND, "Export has expired", 404);
     }
+    if (job.requestedByUserId != null && !isPublishedBackupResult(job)) {
+        throw new AppError(ErrorCode.NOT_FOUND, "Export job not found", 404);
+    }
 
     const storage = createBackupStorageProvider();
     const filename = `${deploymentProductName(defaultLocale).toLowerCase()}-export-${job.id}.zip`;
@@ -58,12 +56,16 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
             job.storageKey,
             SIGNED_URL_TTL_SECONDS,
         );
-        return NextResponse.redirect(url, 307);
+        return NextResponse.redirect(url, {
+            status: 307,
+            headers: { "Cache-Control": "private, no-store" },
+        });
     }
 
     const stream = await storage.downloadStream(job.storageKey);
     return new NextResponse(Readable.toWeb(stream) as ReadableStream, {
         headers: {
+            "Cache-Control": "private, no-store",
             "Content-Type": "application/zip",
             "Content-Disposition": `attachment; filename="${filename}"`,
             ...(job.fileSize ? { "Content-Length": String(job.fileSize) } : {}),

@@ -1,4 +1,5 @@
 import { fleetOverview } from "@/db/queries/admin";
+import { requireAdminPage } from "@/lib/hosted/admin/guard";
 import {
     formatBytes,
     formatHours,
@@ -9,6 +10,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function AdminOverviewPage() {
+    await requireAdminPage();
     const stats = await fleetOverview();
 
     return (

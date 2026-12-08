@@ -255,10 +255,62 @@ Pokud potřebujete importovat zálohu do nové instance, podporovaná cesta
 je obnovení na úrovni Postgresu (snímek svazku databáze), nikoliv
 znovunačtení z JSON.
 
+Ve vlastní instanci můžete po importu nahrávek nebo e-mailů obnovit jména, která si
+Učení zapamatovalo. Na `POST /api/knowledge/learn-seen-names/restore`
+pošlete `knowledge/learn-seen-names.json` v poli `archive` a mapu
+původních ID položek na nová v poli `idMap`. Přihlaste se k odpovídajícímu
+soukromému účtu nebo účtu Organizace. Zdroje bez odpovídající cílové
+položky se přeskočí. V poli `skippedNames` najdete počet jmen, která překročila
+limit Almanachu 200 znaků. Stejný požadavek lze bezpečně zopakovat. U velkých
+archivů rozdělte seznam `names` do požadavků o velikosti nejvýše 32 MiB
+a s nejvýše 10 000 cílovými položkami. Zachovejte verzi a typ prostoru
+ze souboru.
+Pokud se všechny zdroje jednoho jména nevejdou do požadavku, uveďte stejné
+jméno v několika požadavcích. Do každého dejte jinou část jeho seznamu
+`sources` a odpovídající mapování položek v `idMap`. Při obnově se zdroje
+stejného jména sloučí.
+
 Pokud potřebujete programový import — například pro migraci mezi
 vlastními instancemi — nahlaste Váš konkrétní případ jako požadavek.
 Jde o záměrnou mezeru, nikoliv opomenutí, a konkrétní postup bude záviset
 na použití.
+
+### Obnovení propojení s účty Google Meet
+
+Úplná osobní záloha nebo záloha Organizace může obsahovat soubor
+`knowledge/meet-identities.json`. Jsou v něm identifikátory účtů Google Meet, potvrzení
+mluvčích přiřazená k jednotlivým nahrávkám a zrušená propojení v rozsahu zálohy.
+Kurátorské zálohy tento soubor neobsahují.
+
+Ve vlastní instanci se přihlaste k účtu odpovídajícímu rozsahu zálohy. Obnovte nahrávky
+s původním zvukem a časy začátku a konce. Ze souboru `transcripts.json` u každé nahrávky
+obnovte zdroj přepisu, text, jednotlivé promluvy a kontrolní součet zvuku.
+Podle souboru `knowledge/people.json` obnovte osoby a u stejných označení mluvčích
+v cílových přepisech znovu potvrďte jejich jména. Před obnovou potvrzení Organizace
+zařaďte příslušné nahrávky do otevřených složek Organizace.
+
+Na adresu `POST /api/knowledge/meet-identities/restore` odešlete požadavek ve formátu JSON.
+Soubor vložte do pole `archive`. Stará ID namapujte na cílová ID v polích
+`recordingIds`, `transcriptionIds` a `personIds`. Odpověď uvádí počty zpracovaných a vynechaných
+zdrojů, potvrzení a zrušených propojení. Obnova přeskočí zdroje, u nichž už je uložen seznam
+účastníků, místní výběr události, vypnutí záznamu účastníků nebo novější verze seznamu.
+Při opětovné obnově ze starší zálohy se znovu použijí zrušená propojení, která obsahuje.
+Zrušením propojení se potlačí návrh. Toto rozhodnutí můžete znovu vrátit.
+Klepna odvodí propojení z obnovených potvrzení a původních dat konferencí.
+
+Vymazání osoby se vztahuje na seznamy účastníků uložené v okamžiku vymazání.
+Pokud byla nahrávka před vymazáním stažena z Organizace, po opětovném zveřejnění
+se může vrátit její seznam účastníků i přepis. Vymazaná osoba ani její potvrzení
+už neexistují, takže z obnoveného seznamu nevznikne propojení s touto osobou.
+
+Osoba a účet musí mít za posledních
+180 dní alespoň tři společné započitatelné konference. Ty musí tvořit alespoň 80 % konferencí,
+kde byla daná osoba potvrzena, a alespoň 80 % konferencí, kde se účet účastnil a byl potvrzen
+některý jiný mluvčí než pořizovatel nahrávky. Propojení musí mít náskok alespoň dvou
+konferencí před jiným účtem dané osoby i před jinou osobou daného účtu.
+U velkých záloh posílejte celé zdroje po dávkách do 500 zdrojů a 16 MiB na požadavek.
+Zrušená propojení zařaďte do první dávky. V každé dávce stačí mapování potřebná pro
+daný požadavek.
 
 <span id="whats-encrypted-vs-whats-plaintext" />
 

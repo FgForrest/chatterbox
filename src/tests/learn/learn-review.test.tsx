@@ -105,8 +105,9 @@ function respond(routes: Record<string, unknown>) {
 }
 
 describe("LearnReview", () => {
-    afterEach(() => {
+    afterEach(async () => {
         cleanup();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
         vi.unstubAllGlobals();
     });
 
@@ -190,18 +191,6 @@ describe("LearnReview", () => {
                                 recorder: true,
                             },
                         },
-                        {
-                            ...READY.items[1],
-                            id: "i-phrase",
-                            kind: "relation_phrase",
-                            payload: {
-                                phrase: "guides",
-                                subject: { personId: "p-jan" },
-                                object: { entityId: "e-orion" },
-                                objectKind: "entity",
-                                count: 1,
-                            },
-                        },
                     ],
                 },
             });
@@ -211,7 +200,6 @@ describe("LearnReview", () => {
                 "New in the Almanac",
                 "Corrections",
                 "New facts",
-                "New kind of relation",
             ];
             expect(
                 screen
@@ -492,14 +480,14 @@ describe("LearnReview", () => {
                 items: [
                     {
                         ...READY.items[1],
-                        id: "i-phrase",
-                        kind: "relation_phrase",
+                        id: "i-record",
+                        kind: "new_record",
                         payload: {
-                            phrase: "guides",
-                            subject: { personId: "p-jan" },
-                            object: { entityId: "e-orion" },
-                            objectKind: "entity",
-                            count: 1,
+                            ref: "n1",
+                            kind: "person",
+                            name: "Jitka Dvořáková",
+                            reason: "Introduces herself",
+                            evidenceMs: [],
                         },
                     },
                 ],
@@ -527,12 +515,9 @@ describe("LearnReview", () => {
         fireEvent.click(
             await screen.findByRole("button", { name: "Review (1)" }),
         );
-        fireEvent.change(
-            screen.getByRole("textbox", { name: "Name of the relation" }),
-            {
-                target: { value: "directs" },
-            },
-        );
+        fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+            target: { value: "Jitka Veselá" },
+        });
         expect(fetch).toHaveBeenCalledWith(
             "/api/recordings/rec-1/review?source=riffado",
             { method: "PATCH" },
@@ -853,6 +838,26 @@ describe("LearnReview", () => {
         expect(all.indeterminate).toBe(true);
         expect(screen.getByText(/1 of 2 selected/)).toBeTruthy();
         fireEvent.click(all);
+        await waitFor(() => {
+            const patches = fetch.mock.calls.filter(
+                ([, init]) => init?.method === "PATCH",
+            );
+            expect(
+                patches.map(([url, init]) => [
+                    url,
+                    JSON.parse(String(init?.body)).decision,
+                ]),
+            ).toEqual([
+                [
+                    "/api/recordings/rec-1/review/items/speaker_0?source=riffado",
+                    "accepted",
+                ],
+                [
+                    "/api/recordings/rec-1/review/items/speaker_1?source=riffado",
+                    "accepted",
+                ],
+            ]);
+        });
         await screen.findByText(/2 of 2 selected/);
         expect(all.checked).toBe(true);
         expect(all.indeterminate).toBe(false);
@@ -866,6 +871,7 @@ describe("LearnReview", () => {
                 )
                 .map(([url]) => url),
         ).toEqual([
+            "/api/recordings/rec-1/review/items/speaker_0?source=riffado",
             "/api/recordings/rec-1/review/items/speaker_1?source=riffado",
             "/api/recordings/rec-1/review/items/speaker_0?source=riffado",
             "/api/recordings/rec-1/review/items/speaker_1?source=riffado",
@@ -1027,106 +1033,6 @@ describe("LearnReview", () => {
         await waitFor(() =>
             expect(toast.warning).toHaveBeenCalledWith(
                 "Jan — leads — Orion: its speaker is not named yet",
-            ),
-        );
-    });
-
-    it("offers the organization account one thing to do with a phrase: make it the Organization's", async () => {
-        respond({
-            "GET /api/recordings/rec-1/review?source=riffado&view=org": {
-                ...READY,
-                items: [
-                    {
-                        id: "i-phrase",
-                        kind: "relation_phrase",
-                        preTicked: false,
-                        decision: null,
-                        choice: null,
-                        version: 0,
-                        dependsOnLabel: null,
-                        payload: {
-                            phrase: "vede",
-                            subject: { personId: "p-jan" },
-                            object: { entityId: "e-orion" },
-                            objectKind: "entity",
-                            startMs: 5_000,
-                            endMs: 9_000,
-                            count: 1,
-                        },
-                    },
-                ],
-            },
-        });
-        render(
-            <LearnReview
-                recordingId="rec-1"
-                view="org"
-                source="riffado"
-                turns={TURNS}
-            />,
-        );
-        fireEvent.click(
-            await screen.findByRole("button", { name: "Review (1)" }),
-        );
-        expect(
-            screen.getByRole("button", {
-                name: "Create as an Organization relation",
-            }),
-        ).toBeTruthy();
-        expect(
-            screen.queryByRole("button", { name: "Suggest to Organization" }),
-        ).toBeNull();
-        expect(
-            screen.queryByRole("button", { name: "Create as my relation" }),
-        ).toBeNull();
-    });
-
-    it("creates a relation of one value when asked", async () => {
-        const phrase = {
-            id: "i-phrase",
-            kind: "relation_phrase",
-            preTicked: false,
-            decision: null,
-            choice: null,
-            version: 0,
-            dependsOnLabel: null,
-            payload: {
-                phrase: "pracuje pro",
-                subject: { personId: "p-jan" },
-                object: { entityId: "e-tavesi" },
-                objectKind: "entity",
-                startMs: 5_000,
-                endMs: 9_000,
-                count: 1,
-            },
-        };
-        const fetch = respond({
-            "GET /api/recordings/rec-1/review?source=riffado": {
-                ...READY,
-                items: [phrase],
-            },
-            "PATCH /api/recordings/rec-1/review/items/i-phrase?source=riffado":
-                { version: 1 },
-        });
-        render(
-            <LearnReview recordingId="rec-1" source="riffado" turns={TURNS} />,
-        );
-        fireEvent.click(
-            await screen.findByRole("button", { name: "Review (1)" }),
-        );
-        fireEvent.change(
-            screen.getByRole("combobox", { name: "How many values" }),
-            { target: { value: "one" } },
-        );
-        fireEvent.click(
-            screen.getByRole("button", { name: "Create as my relation" }),
-        );
-        await waitFor(() =>
-            expect(fetch).toHaveBeenCalledWith(
-                "/api/recordings/rec-1/review/items/i-phrase?source=riffado",
-                expect.objectContaining({
-                    body: expect.stringContaining('"cardinality":"one"'),
-                }),
             ),
         );
     });
@@ -2081,8 +1987,9 @@ describe.each([
     "inline",
     "dialog",
 ] as const)("quick Learn in the %s frame", (frame) => {
-    afterEach(() => {
+    afterEach(async () => {
         cleanup();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
         vi.unstubAllGlobals();
         vi.clearAllMocks();
     });

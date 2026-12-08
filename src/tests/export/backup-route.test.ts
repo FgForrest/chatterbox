@@ -20,6 +20,7 @@ vi.mock("@/lib/export/resolve-archive-scope", () => ({
     archiveScopeKind: async () => "personal",
 }));
 vi.mock("@/db/queries/export-jobs", () => queriesMock);
+vi.mock("@/db", () => ({ db: {} }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn().mockResolvedValue({ user: { id: "user-1" } }),
 }));

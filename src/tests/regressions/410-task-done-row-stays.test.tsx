@@ -537,7 +537,7 @@ it("reapplies the second pending status when a reload sees the first save", asyn
     expect(result.current.tasks).toEqual([reopened]);
 });
 
-it("restores only the failed merge source while another edit stays confirmed", async () => {
+it("keeps the merge source visible while another edit stays confirmed", async () => {
     const merging = Promise.withResolvers<Response>();
     vi.stubGlobal(
         "fetch",
@@ -561,7 +561,7 @@ it("restores only the failed merge source while another edit stays confirmed", a
     await act(async () =>
         result.current.update(task, { status: "done" }, { status: "done" }),
     );
-    expect(result.current.tasks).toEqual([saved, after]);
+    expect(result.current.tasks).toEqual([before, saved, after]);
     await act(async () => merging.resolve(new Response(null, { status: 500 })));
     expect(result.current.tasks).toEqual([before, saved, after]);
     expect(result.current.openCount).toBe(2);

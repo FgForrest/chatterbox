@@ -13,6 +13,8 @@ It has **People**, **Things**, **Vocabulary** and **Review** tabs. Organization 
 
 Everyone you have named as a speaker is here, with how many recordings they are heard in. **Add person** adds someone before they speak. While its form is open, the launcher is inactive; use **Add person** or **Cancel** inside the form. People marked **Organization** come from recordings shared with the Organization (see [The Organization](organization.md)).
 
+Chatterbox checks names when you add or rename a person and when you create one from the speaker picker. You can edit a flagged name, confirm it as a person, or choose the suggested thing type.
+
 Click a person to open their page:
 
 ![A person](images/almanac-person.png)
@@ -22,7 +24,7 @@ Click a person to open their page:
 - **What is known**: facts such as *works for Bluefin Logistics* or *has the role Operations director*. **Add a fact** picks a relation and the other side from the Almanac, or takes plain text. Chatterbox refuses facts about health, family, personality, performance or demographics.
 - **Recordings**: where this person speaks.
 - **This is me** tells Chatterbox which person is you. Learn then knows who made the recording, and your tasks show under **Mine**.
-- **Rename**, **Merge into…** (when two entries are the same person) and **Erase**.
+- **Rename**, **Merge into…** (when two entries are the same person) and **Erase**. Before you erase a person, the confirmation shows how many tasks will be unassigned, how many pending task updates will lose their proposed assignee, how many recordings will no longer show the person as a speaker (these counts exclude deleted items), and how many current facts will be erased.
 
 ## Things
 
@@ -44,9 +46,11 @@ product: Pathfinder Lite (PF Lite)
 location: Rotterdam depot, Antwerp depot
 ```
 
-Click **Preview** to see what will be added before anything is saved:
+Click **Preview** to see what will be added before anything is saved.
 
 ![Previewing an import](images/almanac-import.png)
+
+For each new person with a warning, edit the list, confirm the person, or choose a suggested thing type. Import skips email addresses in the name field and warnings without a choice.
 
 ## Vocabulary
 
@@ -61,6 +65,8 @@ Click **Preview** to see what will be added before anything is saved:
 ## Care: possible duplicates
 
 Organization curators use **Almanac → Care → Possible duplicates** to find the same person or thing recorded twice. The queue covers Organization records only. Each pair shows a high, medium or low match and the reasons: similar names, nicknames, Czech surname forms, heard-as forms or legal company suffixes. Contrary evidence appears in amber, such as two confirmed speakers in the same transcription or different email domains. Missing email is information, not a problem to fix.
+
+A one-word name or a lowercase login that matches a surname can suggest a person when just one full name matches. For things of the same type, Care can match a capital-letter abbreviation to the initials of every word in another name or spot two neighboring letters written in reverse order.
 
 **Merge…** opens both records side by side. The proposed survivor has a primary email, then more evidence. You can change it, choose the name, and choose which value stays for each conflicting single-valued fact. Both records' emails, nicknames, heard-as forms and facts are kept; the other name becomes a nickname. Replaced fact values retain their evidence in history. Speakers, tasks and links move to the survivor; the other record redirects to it. For things with different types, the survivor's type stays; facts that would not fit that type must be corrected first.
 

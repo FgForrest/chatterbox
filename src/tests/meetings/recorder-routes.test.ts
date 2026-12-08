@@ -73,7 +73,13 @@ beforeEach(() => {
     mocks.list.mockResolvedValue([
         { id: "agenda", timeSet: true, folders: [] },
     ]);
-    mocks.get.mockResolvedValue({ id: "agenda", points: [] });
+    mocks.get.mockResolvedValue({
+        id: "agenda",
+        points: [],
+        tasks: [],
+        taskGroups: [],
+        suggestions: [],
+    });
     mocks.point.mockResolvedValue({ id: "point" });
     mocks.match.mockResolvedValue({
         data: [],
@@ -326,6 +332,7 @@ it.each([
     "position",
     "siblingIndex",
     "mergeUp",
+    "groupKey",
 ])("recorder PATCH refuses structural field %s", async (field) => {
     const response = await patchPoint(
         new Request(
@@ -381,6 +388,8 @@ it.each([
         snapshotSourceItemId: "source",
         taskSource: { id: "source", title: "Previous summary title" },
         redirectTo: "/dashboard?recording=recording",
+        tasks: [],
+        suggestions: [],
         taskGroups: [{ name: "Acme", tasks: [{ id: "task" }] }],
     });
     const response = await detail(
@@ -400,6 +409,8 @@ it.each([
         attachedRecording: { visible },
         own: false,
         points: [{ id: "point", text: "Plan", canEditText: false }],
+        tasks: [],
+        suggestions: [],
         taskGroups: [{ name: "Acme", tasks: [{ id: "task" }] }],
     });
 });
@@ -423,12 +434,13 @@ it("preserves unchanged recorder polls", async () => {
 it.each([
     "add",
     "patch",
-])("strips summaryOutcome from the recorder point %s response", async (operation) => {
+])("strips summary outcome and group from the recorder point %s response", async (operation) => {
     mocks.point.mockResolvedValue({
         id: "point",
         text: "Plan",
         version: 1,
         summaryOutcome: "covered",
+        groupKey: "delivered",
     });
     const response =
         operation === "add"
@@ -476,6 +488,9 @@ it.each([
         userId,
         permissions: { edit, manage },
         points: [{ id: "point", authorUserId }],
+        tasks: [],
+        taskGroups: [],
+        suggestions: [],
     });
     const response = await detail(
         new Request("https://example.com/api/v1/recorder/agendas/agenda"),

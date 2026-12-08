@@ -153,7 +153,7 @@ it.each([
     "recording",
 ] as const)("uses recording widget frames and footers in %s", (variant) => {
     mount(server, variant);
-    for (const name of ["1 · Task review", "2 · Discussion points"]) {
+    for (const name of ["1 · Tasks by person", "2 · Discussion points"]) {
         if (variant === "recording") {
             const section = screen
                 .getByRole("heading", { name })
@@ -166,7 +166,7 @@ it.each([
         const widget = screen
             .getByRole("heading", { name })
             .closest("[data-workflow-widget]");
-        expect(widget?.querySelector("header")?.textContent).toBe(name);
+        expect(widget?.querySelector("header h2")?.textContent).toBe(name);
         expect(widget?.querySelector("footer")).toBeTruthy();
         expect(widget?.querySelector("header select")).toBeNull();
     }
@@ -276,7 +276,7 @@ it("persists each block and group separately per agenda", () => {
         screen.getByRole("button", { name: "Collapse tasks: Jitka Dvořáková" }),
     );
     fireEvent.click(
-        screen.getByRole("button", { name: "Collapse task review" }),
+        screen.getByRole("button", { name: "Collapse tasks by person" }),
     );
     fireEvent.click(
         screen.getByRole("button", { name: "Collapse discussion points" }),
@@ -284,12 +284,14 @@ it("persists each block and group separately per agenda", () => {
     view.unmount();
     view = mount();
     expect(
-        screen.getByRole("button", { name: "Expand task review" }),
+        screen.getByRole("button", { name: "Expand tasks by person" }),
     ).toBeTruthy();
     expect(
         screen.getByRole("button", { name: "Expand discussion points" }),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Expand task review" }));
+    fireEvent.click(
+        screen.getByRole("button", { name: "Expand tasks by person" }),
+    );
     expect(
         screen.getByRole("button", { name: "Expand tasks: Jitka Dvořáková" }),
     ).toBeTruthy();
@@ -297,7 +299,7 @@ it("persists each block and group separately per agenda", () => {
     view.unmount();
     mount({ ...server, id: "another" });
     expect(
-        screen.getByRole("button", { name: "Collapse task review" }),
+        screen.getByRole("button", { name: "Collapse tasks by person" }),
     ).toBeTruthy();
     expect(screen.getByText("First task")).toBeTruthy();
 });
@@ -307,9 +309,11 @@ it("works with unavailable localStorage", () => {
     });
     mount();
     fireEvent.click(
-        screen.getByRole("button", { name: "Collapse task review" }),
+        screen.getByRole("button", { name: "Collapse tasks by person" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Expand task review" }));
+    fireEvent.click(
+        screen.getByRole("button", { name: "Expand tasks by person" }),
+    );
     expect(screen.getByText("First task")).toBeTruthy();
 });
 it.each([

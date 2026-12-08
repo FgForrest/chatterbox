@@ -1,6 +1,8 @@
+import type { MeetRosterCapture } from "@/lib/knowledge/meet-identities";
+
 const MEET_API = "https://meet.googleapis.com/v2";
 const MAX_CONFERENCE_PAGES = 2;
-const MAX_PARTICIPANT_PAGES = 2;
+const MAX_PARTICIPANT_PAGES = 8;
 const PAGE_SIZE = 100;
 const REQUEST_TIMEOUT_MS = 5_000;
 const MATCH_MARGIN_MS = 15 * 60_000;
@@ -40,6 +42,7 @@ export type MeetContextResult =
           status: "available";
           conferenceRecord: string;
           participants: MeetParticipantCandidate[];
+          capture?: MeetRosterCapture;
       }
     | {
           status: "unavailable";
@@ -80,6 +83,7 @@ function matchesRecording(
         Number.isFinite(end) &&
         Number.isFinite(expiry) &&
         expiry > now &&
+        start <= end &&
         start <= endedAt + MATCH_MARGIN_MS &&
         end >= startedAt - MATCH_MARGIN_MS
     );
@@ -163,17 +167,26 @@ export async function getMeetParticipantContext(
             return { status: "unavailable", reason: "ambiguous_match" };
         }
 
-        const conferenceRecord = matches[0].name;
+        const [matched] = matches;
+        const conferenceRecord = matched.name;
         if (!conferenceRecord) {
             return { status: "unavailable", reason: "incomplete" };
         }
         const participants: MeetParticipantCandidate[] = [];
+        const ids = new Set<string>();
+        const pages = new Set<string>();
+        let eligible = true;
         pageToken = undefined;
         for (
             let pageNumber = 0;
             pageNumber < MAX_PARTICIPANT_PAGES;
             pageNumber++
         ) {
+            if (pageToken) {
+                if (pages.has(pageToken))
+                    return { status: "unavailable", reason: "incomplete" };
+                pages.add(pageToken);
+            }
             const url = new URL(`${MEET_API}/${conferenceRecord}/participants`);
             url.searchParams.set("pageSize", "250");
             if (pageToken) url.searchParams.set("pageToken", pageToken);
@@ -186,26 +199,58 @@ export async function getMeetParticipantContext(
                 return { status: "unavailable", reason: "incomplete" };
             }
             for (const participant of page.participants) {
-                const signedIn = participant.signedinUser;
-                const name =
-                    signedIn?.displayName ??
-                    participant.anonymousUser?.displayName;
-                if (!name?.trim()) continue;
+                const signedIn = participant?.signedinUser;
+                const anonymous = participant?.anonymousUser;
+                const phone = participant?.phoneUser;
+                const id =
+                    typeof signedIn?.user === "string" &&
+                    /^users\/[A-Za-z0-9_-]+$/.test(signedIn.user)
+                        ? signedIn.user
+                        : null;
+                if (
+                    [signedIn, anonymous, phone].filter(
+                        (type) =>
+                            type &&
+                            typeof type === "object" &&
+                            !Array.isArray(type),
+                    ).length !== 1 ||
+                    (signedIn && !id)
+                )
+                    eligible = false;
+                if (id) ids.add(id);
+                const name = signedIn?.displayName ?? anonymous?.displayName;
+                if (typeof name !== "string" || !name.trim()) continue;
                 participants.push({
                     displayName: name.trim(),
                     source: signedIn ? "signed_in" : "anonymous",
-                    googleUserId:
-                        signedIn &&
-                        /^users\/[A-Za-z0-9_-]+$/.test(signedIn.user ?? "")
-                            ? (signedIn.user ?? null)
-                            : null,
+                    googleUserId: id,
                 });
             }
             pageToken = page.nextPageToken;
+            if (pageToken !== undefined && typeof pageToken !== "string")
+                return { status: "unavailable", reason: "incomplete" };
             if (!pageToken) break;
         }
         if (pageToken) return { status: "unavailable", reason: "incomplete" };
-        return { status: "available", conferenceRecord, participants };
+        const conferenceEnd = new Date(matched.endTime ?? "");
+        const overlaps =
+            Date.parse(matched.startTime ?? "") <=
+                input.recordingEndedAt.getTime() &&
+            conferenceEnd >= input.recordingStartedAt;
+        const capture =
+            eligible && overlaps && conferenceEnd.getTime() <= now
+                ? {
+                      conferenceName: conferenceRecord,
+                      conferenceEnd,
+                      googleUserIds: [...ids],
+                  }
+                : undefined;
+        return {
+            status: "available",
+            conferenceRecord,
+            participants,
+            ...(capture ? { capture } : {}),
+        };
     } catch {
         return { status: "unavailable", reason: "request_failed" };
     }

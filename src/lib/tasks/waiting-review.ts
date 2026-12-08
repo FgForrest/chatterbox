@@ -1,13 +1,18 @@
-import { and, eq, exists, isNull, notExists, or } from "drizzle-orm";
+import { and, eq, exists, isNull, ne, notExists, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { db } from "@/db";
 import { reviewableTaskTargetCondition } from "@/db/queries/tasks";
 import {
     chatterItems,
     mailPendingShares,
+    people,
     recordingTasks,
     taskMentions,
     taskUpdateProposals,
+    users,
 } from "@/db/schema";
+import { lookupHash } from "@/lib/knowledge/lookup-hash";
+import { isOrgScopeVisible } from "@/lib/org/config";
 import { taskReviewState } from "@/lib/tasks/review-state";
 
 type Executor = Pick<typeof db, "select">;
@@ -134,6 +139,66 @@ export async function waitingTaskDecisions(
     ) {
         return { proposals: 0, followUps: 0, total: 0 };
     }
+    const includeDirectAssignees = view !== "org" && isOrgScopeVisible();
+    const assignee = alias(people, "review_assignee");
+    const organization = alias(users, "review_organization");
+    const reviewer = alias(users, "review_owner");
+    const direct = includeDirectAssignees
+        ? and(
+              eq(recordingTasks.source, "direct"),
+              eq(recordingTasks.status, "open"),
+              ne(recordingTasks.userId, ownerUserId),
+              eq(organization.role, "org"),
+              eq(reviewer.role, "user"),
+          )
+        : sql`false`;
+    function decisionRows(
+        table: typeof taskUpdateProposals | typeof taskMentions,
+    ) {
+        const visible = reviewableTaskTargetCondition(
+            table.taskId,
+            ownerUserId,
+            view === "org",
+        );
+        return executor
+            .select({
+                taskId: table.taskId,
+                visible: sql<boolean>`coalesce(${visible}, false)`,
+                reviewerEmail: reviewer.email,
+                assigneeHash: assignee.primaryEmailHash,
+            })
+            .from(table)
+            .innerJoin(recordingTasks, eq(recordingTasks.id, table.taskId))
+            .leftJoin(
+                assignee,
+                and(
+                    eq(assignee.id, recordingTasks.assigneePersonId),
+                    eq(recordingTasks.source, "direct"),
+                ),
+            )
+            .leftJoin(
+                organization,
+                and(
+                    eq(organization.id, assignee.userId),
+                    eq(organization.role, "org"),
+                ),
+            )
+            .leftJoin(
+                reviewer,
+                and(eq(reviewer.id, ownerUserId), eq(organization.role, "org")),
+            );
+    }
+    function visibleDecision(
+        row: Awaited<ReturnType<typeof decisionRows>>[number],
+    ) {
+        return (
+            row.visible ||
+            Boolean(
+                row.reviewerEmail &&
+                    row.assigneeHash === lookupHash(row.reviewerEmail),
+            )
+        );
+    }
     const [newTasks, followUps, matches] = await Promise.all([
         executor
             .select({ taskId: recordingTasks.id })
@@ -145,62 +210,65 @@ export async function waitingTaskDecisions(
                     eq(recordingTasks.status, "proposed"),
                 ),
             ),
-        executor
-            .select({ taskId: taskUpdateProposals.taskId })
-            .from(taskUpdateProposals)
-            .where(
-                and(
-                    eq(taskUpdateProposals.itemId, itemId),
-                    eq(taskUpdateProposals.userId, ownerUserId),
-                    eq(taskUpdateProposals.state, "awaiting_source_review"),
+        decisionRows(taskUpdateProposals).where(
+            and(
+                eq(taskUpdateProposals.itemId, itemId),
+                eq(taskUpdateProposals.userId, ownerUserId),
+                eq(taskUpdateProposals.state, "awaiting_source_review"),
+                or(
                     reviewableTaskTargetCondition(
                         taskUpdateProposals.taskId,
                         ownerUserId,
                         view === "org",
                     ),
+                    direct,
                 ),
             ),
-        executor
-            .select({ taskId: taskMentions.taskId })
-            .from(taskMentions)
-            .where(
-                and(
-                    eq(taskMentions.itemId, itemId),
-                    eq(taskMentions.userId, ownerUserId),
-                    eq(taskMentions.matchDecision, "suggested"),
-                    view ? eq(taskMentions.view, view) : undefined,
+        ),
+        decisionRows(taskMentions).where(
+            and(
+                eq(taskMentions.itemId, itemId),
+                eq(taskMentions.userId, ownerUserId),
+                eq(taskMentions.matchDecision, "suggested"),
+                view ? eq(taskMentions.view, view) : undefined,
+                or(
                     reviewableTaskTargetCondition(
                         taskMentions.taskId,
                         ownerUserId,
                         view === "org",
                     ),
-                    notExists(
-                        executor
-                            .select({ id: taskUpdateProposals.id })
-                            .from(taskUpdateProposals)
-                            .where(
-                                and(
-                                    eq(taskUpdateProposals.itemId, itemId),
-                                    eq(taskUpdateProposals.userId, ownerUserId),
-                                    eq(
-                                        taskUpdateProposals.taskId,
-                                        taskMentions.taskId,
-                                    ),
-                                    eq(taskUpdateProposals.state, "obsolete"),
-                                    eq(
-                                        taskUpdateProposals.obsoleteReason,
-                                        "earlier_statement",
-                                    ),
-                                    isNull(taskUpdateProposals.decidedByUserId),
+                    direct,
+                ),
+                notExists(
+                    executor
+                        .select({ id: taskUpdateProposals.id })
+                        .from(taskUpdateProposals)
+                        .where(
+                            and(
+                                eq(taskUpdateProposals.itemId, itemId),
+                                eq(taskUpdateProposals.userId, ownerUserId),
+                                eq(
+                                    taskUpdateProposals.taskId,
+                                    taskMentions.taskId,
                                 ),
+                                eq(taskUpdateProposals.state, "obsolete"),
+                                eq(
+                                    taskUpdateProposals.obsoleteReason,
+                                    "earlier_statement",
+                                ),
+                                isNull(taskUpdateProposals.decidedByUserId),
                             ),
-                    ),
+                        ),
                 ),
             ),
+        ),
     ]);
-    const followUpTaskIds = new Set(followUps.map((row) => row.taskId));
+    const followUpTaskIds = new Set(
+        followUps.filter(visibleDecision).map((row) => row.taskId),
+    );
     const matchOnlyTaskIds = new Set(
         matches
+            .filter(visibleDecision)
             .map((row) => row.taskId)
             .filter((taskId) => !followUpTaskIds.has(taskId)),
     );

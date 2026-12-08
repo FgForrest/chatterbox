@@ -55,6 +55,8 @@ const h = vi.hoisted(() => {
         getRecorderConfig: vi.fn(async () => ({
             encrypted_recording_protocol: 1,
         })),
+        request: vi.fn(),
+        setSessionAgenda: vi.fn(async () => {}),
         createSession: vi.fn(async () => ({
             id: "session-1",
             encryption: { protocol: 1, key: "secret-capture-key" },
@@ -207,7 +209,9 @@ vi.mock("../../../extensions/recorder/lib/api.js", () => ({
     getRecorderFolder: h.lookup,
     lookupRoomRecorders: h.lookupRoomRecorders,
     postRecordingLease: h.postRecordingLease,
+    request: h.request,
     recoverSession: h.recoverSession,
+    setSessionAgenda: h.setSessionAgenda,
     searchRecorderFolders: h.search,
     sha256Hex: vi.fn(),
     uploadChunk: h.uploadChunk,

@@ -1,7 +1,13 @@
 import { and, desc, eq, isNotNull, sql, sum } from "drizzle-orm";
 import { db } from "@/db";
+import { removeAccountAgendaTaskSourcesInTx } from "@/db/queries/account-agenda-sources";
+import {
+    learnSeenOrganizationScopeInTx,
+    removeLearnSeenSourcesInTx,
+} from "@/db/queries/learn-seen-sources";
 import {
     billingCustomers,
+    chatterItems,
     foundingMemberReservations,
     mailMessages,
     recordings,
@@ -9,6 +15,7 @@ import {
     subscriptions,
     users,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { blockUserAddressesInTx } from "@/lib/mail/address-blocking";
 
 export interface BillingCustomerRow {
@@ -848,66 +855,92 @@ export async function deleteUser(
     userId: string,
     opts: { onlyIfDeletionDue?: boolean } = {},
 ): Promise<boolean> {
-    return db.transaction(async (tx) => {
-        await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtextextended('billing_founding_members', 0))`,
-        );
+    return retryOnDeadlock(
+        () =>
+            db.transaction(async (tx) => {
+                await tx.execute(
+                    sql`select pg_advisory_xact_lock(hashtextextended('billing_founding_members', 0))`,
+                );
 
-        const [user] = await tx
-            .select({
-                foundingMember: users.foundingMember,
-                foundingMemberClaimedAt: users.foundingMemberClaimedAt,
-                everPaidAt: users.everPaidAt,
-            })
-            .from(users)
-            .where(
-                and(
-                    eq(users.id, userId),
-                    opts.onlyIfDeletionDue
-                        ? sql`${users.accountDeletionScheduledAt} <= now()`
-                        : undefined,
-                ),
-            )
-            .limit(1)
-            .for("update");
-        if (!user) return false;
-        if (user.foundingMember || user.foundingMemberClaimedAt !== null) {
-            const [consumedClaim] = await tx
-                .select({ id: foundingMemberReservations.id })
-                .from(foundingMemberReservations)
-                .where(
-                    and(
-                        eq(foundingMemberReservations.userId, userId),
-                        eq(foundingMemberReservations.status, "consumed"),
-                    ),
-                )
-                .limit(1);
-            if (!consumedClaim) {
-                const claimedAt =
-                    user.foundingMemberClaimedAt ??
-                    user.everPaidAt ??
-                    new Date();
-                await tx.insert(foundingMemberReservations).values({
-                    userId,
-                    stripePriceId: "legacy-founding-claim",
-                    status: "consumed",
-                    reservedAt: claimedAt,
-                    expiresAt: claimedAt,
-                    consumedAt: claimedAt,
-                    createdAt: claimedAt,
-                    updatedAt: claimedAt,
-                });
-            }
-        }
+                const [user] = await tx
+                    .select({
+                        foundingMember: users.foundingMember,
+                        foundingMemberClaimedAt: users.foundingMemberClaimedAt,
+                        everPaidAt: users.everPaidAt,
+                    })
+                    .from(users)
+                    .where(
+                        and(
+                            eq(users.id, userId),
+                            opts.onlyIfDeletionDue
+                                ? sql`${users.accountDeletionScheduledAt} <= now()`
+                                : undefined,
+                        ),
+                    )
+                    .limit(1)
+                    .for("update");
+                if (!user) return false;
+                if (
+                    user.foundingMember ||
+                    user.foundingMemberClaimedAt !== null
+                ) {
+                    const [consumedClaim] = await tx
+                        .select({ id: foundingMemberReservations.id })
+                        .from(foundingMemberReservations)
+                        .where(
+                            and(
+                                eq(foundingMemberReservations.userId, userId),
+                                eq(
+                                    foundingMemberReservations.status,
+                                    "consumed",
+                                ),
+                            ),
+                        )
+                        .limit(1);
+                    if (!consumedClaim) {
+                        const claimedAt =
+                            user.foundingMemberClaimedAt ??
+                            user.everPaidAt ??
+                            new Date();
+                        await tx.insert(foundingMemberReservations).values({
+                            userId,
+                            stripePriceId: "legacy-founding-claim",
+                            status: "consumed",
+                            reservedAt: claimedAt,
+                            expiresAt: claimedAt,
+                            consumedAt: claimedAt,
+                            createdAt: claimedAt,
+                            updatedAt: claimedAt,
+                        });
+                    }
+                }
 
-        // Their mail addresses stay taken, blocked for good.
-        await blockUserAddressesInTx(tx, userId);
-        const deleted = await tx
-            .delete(users)
-            .where(eq(users.id, userId))
-            .returning({ id: users.id });
-        return deleted.length > 0;
-    });
+                // Their mail addresses stay taken, blocked for good.
+                await blockUserAddressesInTx(tx, userId);
+                await removeAccountAgendaTaskSourcesInTx(tx, userId);
+                const orgUserId = await learnSeenOrganizationScopeInTx(tx);
+                const ownedItems =
+                    orgUserId && orgUserId !== userId
+                        ? await tx
+                              .select({ id: chatterItems.id })
+                              .from(chatterItems)
+                              .where(eq(chatterItems.userId, userId))
+                        : [];
+                const deleted = await tx
+                    .delete(users)
+                    .where(eq(users.id, userId))
+                    .returning({ id: users.id });
+                if (orgUserId && ownedItems.length && deleted.length) {
+                    await removeLearnSeenSourcesInTx(
+                        tx,
+                        orgUserId,
+                        ownedItems.map(({ id }) => id),
+                    );
+                }
+                return deleted.length > 0;
+            }),
+        { retrySerialization: true },
+    );
 }
 
 /**

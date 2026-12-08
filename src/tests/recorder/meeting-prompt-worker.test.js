@@ -542,6 +542,7 @@ describe("meeting-site permission lifecycle", () => {
             js: [
                 "popup/folder-combobox-shared.js",
                 "lib/recording-levels.js",
+                "lib/recording-stop.js",
                 "content-meeting.js",
             ],
         });
@@ -551,6 +552,7 @@ describe("meeting-site permission lifecycle", () => {
                 files: [
                     "popup/folder-combobox-shared.js",
                     "lib/recording-levels.js",
+                    "lib/recording-stop.js",
                     "content-meeting.js",
                 ],
             }),

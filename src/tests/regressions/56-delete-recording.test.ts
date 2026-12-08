@@ -302,6 +302,9 @@ describe("Issue #56 — delete recording tombstone", () => {
                             innerJoin: vi.fn().mockReturnValue(locked),
                         }),
                     }),
+                    delete: vi.fn(() => ({
+                        where: vi.fn().mockResolvedValue(undefined),
+                    })),
                     update: vi.fn().mockReturnValue({
                         set: vi.fn().mockReturnValue({
                             where: vi.fn().mockResolvedValue(undefined),
@@ -325,22 +328,19 @@ describe("Issue #56 — delete recording tombstone", () => {
 // DELETE /api/recordings/[id]
 // -----------------------------------------------------------------------
 
+import { getTableName, isTable } from "drizzle-orm";
 import { DELETE as deleteRecording } from "@/app/api/recordings/[id]/route";
 import {
-    aiEnhancements,
-    asyncJobs,
+    agendaTasks,
     chatterItems,
-    itemShares,
-    learnDismissals,
+    learnSeenNames,
+    meetingAgendas,
     recordings as recordingsTable,
-    recordingTaskRejections,
     recordingTasks,
-    summaryRemarks,
-    taskContentVectors,
     taskMentions,
     taskUpdateProposals,
-    transcriptions as transcriptionsTable,
-    webhookDeliveries,
+    transcriptCorrectionPasses,
+    users,
 } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { createUserStorageProvider as createStorage } from "@/lib/storage/factory";
@@ -360,6 +360,7 @@ describe("DELETE /api/recordings/[id]", () => {
     let txCalls: Array<{ table: string; op: "delete" | "update" }>;
     let txSets: Array<{ table: string; values: Record<string, unknown> }>;
     let lockedDeletedAt: Date | null;
+    const correctionJobs = vi.fn(async (_where: unknown) => []);
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -371,39 +372,8 @@ describe("DELETE /api/recordings/[id]", () => {
             user: { id: userId },
         });
 
-        // db.transaction: invoke callback with a tx object whose .delete /
-        // .update calls are recorded by table-reference identity so we can
-        // assert both the operation order and the target table.
-        const tableName = (t: unknown): string =>
-            t === summaryRemarks
-                ? "summary_remarks"
-                : t === transcriptionsTable
-                  ? "transcriptions"
-                  : t === aiEnhancements
-                    ? "ai_enhancements"
-                    : t === recordingsTable
-                      ? "recordings"
-                      : t === webhookDeliveries
-                        ? "webhook_deliveries"
-                        : t === asyncJobs
-                          ? "async_jobs"
-                          : t === learnDismissals
-                            ? "learn_dismissals"
-                            : t === recordingTasks
-                              ? "recording_tasks"
-                              : t === taskContentVectors
-                                ? "task_content_vectors"
-                                : t === taskMentions
-                                  ? "task_mentions"
-                                  : t === recordingTaskRejections
-                                    ? "recording_task_rejections"
-                                    : t === taskUpdateProposals
-                                      ? "task_update_proposals"
-                                      : t === chatterItems
-                                        ? "chatter_items"
-                                        : t === itemShares
-                                          ? "item_shares"
-                                          : "unknown";
+        const tableName = (table: unknown) =>
+            isTable(table) ? getTableName(table) : "unknown";
 
         (db.transaction as Mock).mockImplementation(
             async (cb: (tx: unknown) => Promise<unknown>) => {
@@ -478,9 +448,31 @@ describe("DELETE /api/recordings/[id]", () => {
                                 remaining.where.mockReturnValue(direct);
                                 return remaining;
                             }
+                            if (table === transcriptCorrectionPasses)
+                                return {
+                                    innerJoin: vi.fn().mockReturnValue({
+                                        where: correctionJobs,
+                                    }),
+                                };
                             if (table === taskUpdateProposals) {
                                 return {
                                     where: vi.fn().mockResolvedValue([]),
+                                };
+                            }
+                            if (table === users) {
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        limit: vi.fn().mockResolvedValue([]),
+                                    }),
+                                };
+                            }
+                            if (table === learnSeenNames) {
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        orderBy: vi.fn().mockReturnValue({
+                                            for: vi.fn().mockResolvedValue([]),
+                                        }),
+                                    }),
                                 };
                             }
                             if (table === chatterItems) {
@@ -492,6 +484,24 @@ describe("DELETE /api/recordings/[id]", () => {
                                                 kind: "audio",
                                             },
                                         ]),
+                                    }),
+                                };
+                            }
+                            // The task graph lock reads the agendas linking
+                            // its tasks; none link this recording's task.
+                            if (table === agendaTasks) {
+                                return { where: vi.fn().mockReturnValue({}) };
+                            }
+                            if (table === meetingAgendas) {
+                                const ordered = Object.assign(
+                                    Promise.resolve([]),
+                                    { for: vi.fn().mockResolvedValue([]) },
+                                );
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        orderBy: vi
+                                            .fn()
+                                            .mockReturnValue(ordered),
                                     }),
                                 };
                             }
@@ -643,6 +653,13 @@ describe("DELETE /api/recordings/[id]", () => {
 
         const res = await deleteRecording(makeRequest(), { params });
         expect(res.status).toBe(200);
+        expect(correctionJobs).toHaveBeenCalledOnce();
+        expect(
+            exprReferencesColumn(
+                correctionJobs.mock.calls[0][0],
+                transcriptCorrectionPasses.userId,
+            ),
+        ).toBe(true);
         expect(deleteRecordingAgendaInTx).toHaveBeenCalledWith(
             expect.anything(),
             { id: recordingId, userId, at: expect.any(Date) },
@@ -653,9 +670,9 @@ describe("DELETE /api/recordings/[id]", () => {
             (db.transaction as Mock).mock.invocationCallOrder[0],
         );
         // All writes ran in the same transaction…
-        expect(txCalls).toHaveLength(14);
+        expect(txCalls).toHaveLength(16);
         // …in this order: queued jobs → transcriptions → ai_enhancements →
-        // Learn dismissals → webhook redaction → recording → its item.
+        // Learn dismissals → Meet evidence → webhook redaction → recording → its item.
         expect(txCalls.map((c) => `${c.op}:${c.table}`)).toEqual([
             "update:async_jobs",
             "delete:transcriptions",
@@ -667,6 +684,8 @@ describe("DELETE /api/recordings/[id]", () => {
             "delete:task_update_proposals",
             "delete:recording_task_rejections",
             "delete:learn_dismissals",
+            "delete:meet_roster_snapshots",
+            "update:recordings",
             "update:webhook_deliveries",
             "update:recordings",
             "update:chatter_items",
@@ -746,6 +765,8 @@ describe("DELETE /api/recordings/[id]", () => {
             "delete:task_update_proposals",
             "delete:recording_task_rejections",
             "delete:learn_dismissals",
+            "delete:meet_roster_snapshots",
+            "update:recordings",
             "update:webhook_deliveries",
             "update:recordings",
             "update:chatter_items",

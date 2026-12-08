@@ -1,7 +1,9 @@
+import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { meetingRoute } from "@/lib/meetings/route";
 import { listMeetings, prepareMeeting } from "@/lib/meetings/service";
-export const GET = meetingRoute(async ({ userId, url }) => ({
+export const GET = meetingRoute(async ({ userId, email, url }) => ({
     meetings: await listMeetings(userId, {
+        emailHash: email ? lookupHash(email) : undefined,
         folderId: url.searchParams.get("folderId") ?? undefined,
         includePast: true,
     }),

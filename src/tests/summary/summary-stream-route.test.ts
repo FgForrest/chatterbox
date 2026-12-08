@@ -13,6 +13,7 @@
  */
 
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import type * as envModule from "@/lib/env";
 import type * as errors from "@/lib/errors";
 import {
     createStreamEventParser,
@@ -22,6 +23,14 @@ import type * as summaryJob from "@/lib/summary/summary-job";
 import type * as sessionActor from "@/tests/helpers/session-actor";
 
 vi.mock("@/lib/identity/factory", () => ({ isIdpAuthorization: () => false }));
+vi.mock("@/lib/env", async (importOriginal) => {
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    const actual = await importOriginal<typeof envModule>();
+    return {
+        ...actual,
+        env: { ...actual.env, BETTER_AUTH_SECRET: "summary-route-tests" },
+    };
+});
 // Without corrections a model reads the stored text as it is.
 vi.mock("@/lib/learn/llm-input", () => ({
     modelInput: vi.fn(async (transcript: { text: string }) => ({

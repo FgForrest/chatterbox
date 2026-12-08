@@ -24,6 +24,18 @@ nezávisel na produkčních tajemstvích.
 | `APP_URL`                   | URL      | Veřejný původ (např. `https://chatterbox.example.com`)                    |
 | `ENCRYPTION_KEY`            | hex(64)  | Přesně 64 hex znaků (32 bajtů); viz [Šifrování uložených dat](../reference/encryption-at-rest)|
 
+Hodnotu `BETTER_AUTH_SECRET` vygenerujte příkazem `openssl rand -hex 32`.
+Se zástupnou hodnotou z šablony se aplikace nespustí. Změna klíče odhlásí
+všechny uživatele, přeruší rozpracované jednotné přihlášení a zneplatní
+potvrzení přístupu ke správě i dosud platné odkazy k ověření či změně
+e-mailu a k odhlášení z odběru.
+
+Aby dál fungovaly API klíče, klíče pro nahrávání a uložené vyhledávací hashe,
+ponechte stejnou hodnotu klíče HMAC. Pokud `API_TOKEN_HASH_SECRET` nebyl
+nastavený, předejte aplikaci pod tímto názvem původní hodnotu
+`BETTER_AUTH_SECRET`. Změnou klíče HMAC se také vynulují počitadla požadavků
+a zneplatní tokeny a otisky vstupů Učení.
+
 <span id="optional-knobs" />
 
 ## Volitelné ovladače
@@ -43,7 +55,7 @@ nezávisel na produkčních tajemstvích.
 | `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`   | `false`                            | Při `true` musí být webhook URL v HTTPS a řešit na veřejné IP adresy. Užitečné, když Vaše instance je přístupná ostatním. |
 | `RATE_LIMIT_TRUST_PROXY_HEADERS`    | `false`                            | Při hodnotě `true` věřit `X-Forwarded-For` pro rozdělování limitů počtu požadavků. Bezpečné jen za reverzní proxy, která záhlaví přepisuje. |
 | `RATE_LIMIT_CLIENT_IP_HEADER` | nenastaveno | Pro limity podle IP (vyžaduje `RATE_LIMIT_TRUST_PROXY_HEADERS=true`) a seznam povolených IP administrace čte pouze toto záhlaví. U `x-forwarded-for` bere poslední položku. Jiné záhlaví jako náhradu nezkouší. |
-| `API_TOKEN_HASH_SECRET`             | pokud není, použije `BETTER_AUTH_SECRET` | Alespoň 32 znaků. HMAC klíč pro hashování osobních API tokenů a uložených vyhledávacích hashů. Nastavte samostatně pro rotaci hashů tokenů bez rotace tajného klíče relací. Docker Compose ji nepředává: nastavení na existující instalaci zneplatní všechny API klíče, klíče pro nahrávání a uložené vyhledávací hashe, proto ji do `environment:` aplikace přidejte jen u nové instalace. |
+| `API_TOKEN_HASH_SECRET`             | pokud není, použije `BETTER_AUTH_SECRET` | Klíč HMAC o délce alespoň 32 znaků pro API klíče, klíče pro nahrávání a uložené vyhledávací hashe. V přiloženém souboru Compose jej přidejte do `environment:` služby aplikace. |
 
 Nastavení `RATE_LIMIT_TRUST_PROXY_HEADERS=true` bez proxy,
 která přepisuje přeposílací záhlaví, umožní klientům falšovat vlastní IP adresy

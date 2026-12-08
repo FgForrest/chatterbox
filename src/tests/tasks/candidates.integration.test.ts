@@ -1,4 +1,6 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import {
     afterAll,
     beforeAll,
@@ -11,20 +13,26 @@ import {
 import { explainScopedTaskCandidatePlan } from "@/db/queries/tasks";
 import {
     chatterItems,
+    itemShares,
     mailContents,
     mailMessages,
     mailPendingShares,
     recordingFolderAssignments,
     recordingFolders,
+    recordings,
     recordingTasks,
     taskContentVectors,
     taskMentions,
     taskVectors,
+    transcriptions,
     users,
 } from "@/db/schema";
+import { audioContentFrom } from "@/lib/content/audio-content";
+import { readItemContent } from "@/lib/content/read-item-content";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import type { EmbeddingBatch } from "@/lib/knowledge/embeddings";
-import { lookupHash } from "@/lib/knowledge/lookup-hash";
+import { domainLookupHash, lookupHash } from "@/lib/knowledge/lookup-hash";
+import { encodeVector } from "@/lib/knowledge/vector-search";
 import type { TaskViewer } from "@/lib/tasks/access";
 import {
     createMigratedTestDatabase,
@@ -71,7 +79,14 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/org/config", () => ({
     getOrgUserId: async () => "candidate-org",
     isOrgScopeVisible: () => true,
+    assertOrgScopeWritable: vi.fn(),
 }));
+vi.mock("@/lib/export/document-sidecars", () => ({
+    exportRecordingSidecarsIfEnabled: vi.fn(),
+    refreshExistingRecordingSidecars: vi.fn(),
+}));
+vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/knowledge/embeddings", () => ({
     embeddingClient: embeddingClientMock,
 }));
@@ -83,9 +98,11 @@ vi.mock("@/lib/mail/addresses", () => ({
 import {
     loadTasksPromptContext,
     persistContentVectors,
+    searchAssignedMergeCandidates,
     searchMergeCandidates,
 } from "@/lib/tasks/proposals";
 import { TASK_CANDIDATE_LIMIT } from "@/lib/tasks/ranking";
+import { mergeTaskIntoTask } from "@/lib/tasks/tasks";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -100,6 +117,7 @@ const reviewer: TaskViewer = {
     isOrg: false,
     isCurator: false,
     orgUserId: ORG,
+    includeReceived: true,
 };
 
 describeWithDatabase("task candidates in an item's folder scope", () => {
@@ -291,6 +309,17 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             decision: "suggested",
         });
 
+        await db()
+            .insert(recordingTasks)
+            .values({
+                id: "filed-own-candidate",
+                userId: OWNER,
+                source: "personal",
+                status: "open",
+                folderId: "private-a-child",
+                text: encryptText("Review the launch brief"),
+            });
+
         const context = await loadTasksPromptContext({
             recording: {
                 id: TARGET,
@@ -308,7 +337,12 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
         const ids = [...context.refs.values()];
 
         expect(ids).toEqual(
-            expect.arrayContaining(["task-a", "task-b", "task-org"]),
+            expect.arrayContaining([
+                "task-a",
+                "task-b",
+                "task-org",
+                "filed-own-candidate",
+            ]),
         );
         expect(ids).not.toEqual(
             expect.arrayContaining([
@@ -465,7 +499,7 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
         );
     });
 
-    it("searches the scope with the same visibility and linked-mention rules", async () => {
+    it("uses linked visible mentions for the folder tier and searches outside it", async () => {
         const sources = [
             ["search-in", OWNER, "private-a-child"],
             ["search-out", OWNER, "private-outside"],
@@ -528,8 +562,10 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             limit: 20,
         });
 
-        expect(result.candidates.map((row) => row.id)).toEqual([
-            "search-task-in",
+        expect(result.candidates.map(({ id, group }) => [id, group])).toEqual([
+            ["search-task-in", "folder"],
+            ["search-task-suggested", "other"],
+            ["search-task-out", "other"],
         ]);
         expect(result.nextOffset).toBeNull();
     });
@@ -807,23 +843,19 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             "search-empty-similar-task",
         ]);
         expect(result.nextOffset).toBe(1);
+        embeddingClientMock.mockClear();
         const secondPage = await searchMergeCandidates(reviewer, TARGET, {
             text: "",
             offset: 1,
             limit: 1,
+            pageIds: result.remaining?.map(({ id }) => id),
         });
         expect(secondPage.candidates.map((row) => row.id)).toEqual([
             "search-empty-recent-task",
         ]);
-        expect(embed).toHaveBeenCalledTimes(1);
-        expect(
-            await db()
-                .select({
-                    revision: taskContentVectors.contentRevision,
-                    generation: taskContentVectors.vectorGeneration,
-                })
-                .from(taskContentVectors),
-        ).toEqual([{ revision: 3, generation: "candidate-model#r1" }]);
+        expect(embeddingClientMock).not.toHaveBeenCalled();
+        expect(embed).not.toHaveBeenCalled();
+        expect(await db().select().from(taskContentVectors)).toHaveLength(2);
     });
 
     it("keeps successful content and task vector batches after a later batch fails", async () => {
@@ -905,11 +937,21 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             embed,
         });
         const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const content = await readItemContent(OWNER, TARGET);
+        if (!content) throw new Error("Missing mail content");
         const search = () =>
-            searchMergeCandidates(reviewer, TARGET, {
-                text: "",
-                offset: 0,
-                limit: 20,
+            loadTasksPromptContext({
+                recording: {
+                    id: TARGET,
+                    userId: OWNER,
+                    occurredAt: new Date(),
+                    timezone: null,
+                    zonemins: null,
+                },
+                transcriptionId: null,
+                orgView: false,
+                reviewer,
+                rankingContent: { content, title: TARGET },
             });
 
         await search();
@@ -926,7 +968,7 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
         expect(await db().select().from(taskVectors)).toHaveLength(2);
     });
 
-    it("does not transfer content vector ownership on conflict", async () => {
+    it("keeps content vectors owner-scoped and refuses writes after mail content expires", async () => {
         const generation = "candidate-model#r1";
         const key = {
             itemId: TARGET,
@@ -934,6 +976,27 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             sourceId: "shared-content",
             revision: 1,
         };
+        await db()
+            .insert(mailMessages)
+            .values({
+                id: TARGET,
+                userId: OWNER,
+                rawHash: "owner-mail",
+                receivedAt: new Date("2026-10-01T00:00:00.000Z"),
+                sizeBytes: 2,
+                auth: {},
+                senderVerified: true,
+            });
+        await db()
+            .insert(mailContents)
+            .values({
+                id: key.sourceId,
+                itemId: TARGET,
+                userId: OWNER,
+                parserVersion: 1,
+                revision: key.revision,
+                segments: encryptJsonField([]),
+            });
         await persistContentVectors(
             key,
             generation,
@@ -971,87 +1034,616 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
         expect(updatedRows[0]?.userId).toBe(OWNER);
         expect(updatedRows[0]?.inputHmac).not.toBe(ownerRows[0]?.inputHmac);
         expect(updatedRows[0]?.dim).toBe(4);
+
+        await db()
+            .delete(mailContents)
+            .where(eq(mailContents.id, key.sourceId));
+        await db()
+            .delete(taskContentVectors)
+            .where(eq(taskContentVectors.itemId, TARGET));
+        await persistContentVectors(
+            key,
+            generation,
+            ["Owner content"],
+            new Map([[0, Float32Array.of(1, 0)]]),
+        );
+        expect(await selectVector()).toEqual([]);
     });
 
-    it("keeps private and Organization merge targets in their matching scope", async () => {
-        await item("search-private-org-home", OTHER, "mail");
-        await db().insert(recordingFolderAssignments).values({
-            itemId: "search-private-org-home",
-            userId: OTHER,
-            folderId: "org-team-child",
-        });
-        await candidate({
-            id: "search-private-org-task",
-            itemId: "search-private-org-home",
-            userId: OTHER,
-            text: "Scoped launch target",
-            view: "org",
-        });
+    async function reviewRecording(id: string) {
+        await item(id, OWNER, "audio");
+        await db()
+            .insert(recordings)
+            .values({
+                id,
+                userId: OWNER,
+                deviceSn: "test-recorder",
+                plaudFileId: id,
+                duration: 1_000,
+                endTime: new Date("2026-10-01T10:00:00.000Z"),
+                filesize: 0,
+                fileMd5: "",
+                storageType: "local",
+                storagePath: id,
+                plaudVersion: "1",
+            });
+    }
+
+    async function reviewProposal(id: string, itemId: string) {
+        await db()
+            .insert(recordingTasks)
+            .values({
+                id,
+                itemId,
+                userId: OWNER,
+                status: "proposed",
+                source: "riffado",
+                text: encryptText("Review the launch plan"),
+            });
         await db()
             .insert(taskMentions)
             .values({
-                id: "search-private-org-private-mention",
-                taskId: "search-private-org-task",
-                itemId: TARGET,
+                id: `${id}-mention`,
+                taskId: id,
+                itemId,
                 userId: OWNER,
                 view: "private",
-                statementAt: new Date("2026-10-02T00:00:00.000Z"),
-                matchDecision: "accepted",
+                statementAt: new Date("2026-10-01T10:00:00.000Z"),
+                matchDecision: "home",
             });
+    }
+
+    it("offers mergeable Organization targets during private review, before publication", async () => {
+        const recording = "pending-review";
+        await reviewRecording(recording);
+        await db()
+            .insert(mailPendingShares)
+            .values({ itemId: recording, userId: OWNER, folderId: "org-team" });
+        await reviewProposal("review-source", recording);
+        const targets = [
+            ["folder-org", OTHER, "org-team-child", "org"],
+            ["outside-own", OWNER, "private-outside", "private"],
+            ["received", OTHER, "private-outside", "private"],
+            ["hidden", OTHER, "private-outside", "private"],
+            ["closed", OWNER, "private-outside", "private"],
+        ] as const;
+        for (const [id, userId, folderId, view] of targets) {
+            await item(`${id}-item`, userId, "mail");
+            if (userId === OWNER || view === "org") {
+                await db()
+                    .insert(recordingFolderAssignments)
+                    .values({ itemId: `${id}-item`, userId, folderId });
+            }
+            await candidate({
+                id,
+                itemId: `${id}-item`,
+                userId,
+                text: "Review the launch plan",
+                view,
+            });
+        }
+        await db().insert(itemShares).values({
+            itemId: "received-item",
+            userId: OTHER,
+            receiverUserId: OWNER,
+            state: "accepted",
+        });
+        await db()
+            .update(recordingTasks)
+            .set({ status: "done" })
+            .where(eq(recordingTasks.id, "closed"));
+        await reviewProposal("another-proposal", recording);
+        const query = {
+            text: "launch plan",
+            offset: 0,
+            limit: 20,
+            sourceTaskId: "review-source",
+        };
+        const { candidates } = await searchMergeCandidates(
+            reviewer,
+            recording,
+            query,
+        );
         expect(
-            (
-                await searchMergeCandidates(reviewer, TARGET, {
-                    text: "scoped launch",
-                    offset: 0,
-                    limit: 20,
-                })
-            ).candidates,
-        ).toEqual([]);
+            candidates.map(({ id, group, requiresDisclosureConfirmation }) => [
+                id,
+                group,
+                requiresDisclosureConfirmation,
+            ]),
+        ).toEqual([
+            ["folder-org", "folder", undefined],
+            ["outside-own", "other", undefined],
+        ]);
+        const first = await searchMergeCandidates(reviewer, recording, {
+            ...query,
+            limit: 1,
+        });
+        const second = await searchMergeCandidates(reviewer, recording, {
+            ...query,
+            offset: first.nextOffset ?? 0,
+            limit: 1,
+        });
+        expect([...first.candidates, ...second.candidates]).toEqual(candidates);
+        expect(second.nextOffset).toBeNull();
 
         await db().insert(recordingFolderAssignments).values({
-            itemId: TARGET,
+            itemId: recording,
             userId: OWNER,
             folderId: "org-team",
         });
-        await item("search-org-private-home", OWNER, "mail");
-        await db().insert(recordingFolderAssignments).values({
-            itemId: "search-org-private-home",
-            userId: OWNER,
-            folderId: "private-a-child",
-        });
+        expect(
+            (
+                await searchMergeCandidates(reviewer, recording, query)
+            ).candidates.map(({ id }) => id),
+        ).toEqual(["folder-org"]);
+        await db()
+            .delete(recordingFolderAssignments)
+            .where(eq(recordingFolderAssignments.itemId, recording));
+
+        for (const [index, target] of candidates.entries()) {
+            const sourceId = index === 0 ? "review-source" : "another-proposal";
+            await expect(
+                mergeTaskIntoTask(reviewer, sourceId, target.id, {
+                    reviewItemId: recording,
+                }),
+            ).resolves.toMatchObject({ id: target.id });
+        }
+    });
+
+    it("excludes targets that would exceed the merged text or note limit", async () => {
         await candidate({
-            id: "search-org-private-task",
-            itemId: "search-org-private-home",
+            id: "open-source",
+            itemId: TARGET,
             userId: OWNER,
-            text: "Scoped launch target",
+            text: "x".repeat(1_000),
             view: "private",
         });
         await db()
-            .insert(taskMentions)
-            .values({
-                id: "search-org-private-org-mention",
-                taskId: "search-org-private-task",
-                itemId: "search-private-org-home",
-                userId: OTHER,
-                view: "org",
-                statementAt: new Date("2026-10-03T00:00:00.000Z"),
-                matchDecision: "accepted",
+            .update(recordingTasks)
+            .set({ note: encryptText("n".repeat(1_000)) })
+            .where(eq(recordingTasks.id, "open-source"));
+        for (const [id, text, note] of [
+            ["fits", "Fits", "Note"],
+            ["too-much-text", "x".repeat(1_000), ""],
+            ["too-much-note", "Fits", "n".repeat(1_000)],
+        ]) {
+            await candidate({
+                id,
+                itemId: TARGET,
+                userId: OWNER,
+                text,
+                view: "private",
             });
-
-        const organization = await searchMergeCandidates(reviewer, TARGET, {
-            text: "scoped launch",
-            offset: 0,
-            limit: 20,
-        });
-        expect(organization.candidates.map((row) => row.id)).toContain(
-            "search-private-org-task",
+            await db()
+                .update(recordingTasks)
+                .set({ note: encryptText(note) })
+                .where(eq(recordingTasks.id, id));
+        }
+        const page = await searchAssignedMergeCandidates(
+            reviewer,
+            "open-source",
+            { text: "", offset: 0, limit: 20 },
         );
-        expect(organization.candidates.map((row) => row.id)).not.toContain(
-            "search-org-private-task",
+        expect(page?.candidates.map(({ id }) => id)).toEqual(["fits"]);
+        await expect(
+            mergeTaskIntoTask(reviewer, "open-source", "fits"),
+        ).resolves.toMatchObject({ id: "fits" });
+    });
+
+    it("returns lexical pages during a slow semantic lookup and stops waiting after about three seconds", async () => {
+        for (const [id, text] of [
+            ["lexical-first", "Inspect the mooring"],
+            ["lexical-second", "Inspect the mooring rope"],
+            ["semantic", "Review dock hardware"],
+            ["missing-vector", "Review dock equipment"],
+        ]) {
+            await candidate({
+                id,
+                itemId: TARGET,
+                userId: OWNER,
+                text,
+                view: "private",
+            });
+        }
+        await db()
+            .insert(taskVectors)
+            .values({
+                userId: OWNER,
+                taskId: "semantic",
+                vectorGeneration: "candidate-model#r1",
+                dim: 2,
+                vector: encryptText(encodeVector(Float32Array.of(1, 0))),
+                inputHmac: domainLookupHash(
+                    "vector-input",
+                    "Review dock hardware",
+                ),
+            });
+        const embed = vi.fn(
+            async (
+                _texts: readonly string[],
+                options?: { signal?: AbortSignal },
+            ) => {
+                await delay(5_000, undefined, { signal: options?.signal });
+                return [Float32Array.of(1, 0)];
+            },
+        );
+        embeddingClientMock.mockReturnValue({
+            model: "candidate-model",
+            available: true,
+            embed,
+        });
+        const query = { text: "inspect mooring", offset: 0, limit: 1 };
+        const start = performance.now();
+        const similar = searchMergeCandidates(reviewer, TARGET, {
+            ...query,
+            similar: true,
+        });
+        const first = await searchMergeCandidates(reviewer, TARGET, query);
+        const next = await searchMergeCandidates(reviewer, TARGET, {
+            ...query,
+            offset: first.nextOffset ?? 0,
+        });
+        const empty = await searchMergeCandidates(reviewer, TARGET, {
+            ...query,
+            text: "",
+        });
+        expect(performance.now() - start).toBeLessThan(2_000);
+        expect(first.candidates.map(({ id }) => id)).toEqual(["lexical-first"]);
+        expect(next.candidates.map(({ id }) => id)).toEqual(["lexical-second"]);
+        expect(empty.candidates).toHaveLength(1);
+        expect(await similar).toEqual({ candidates: [], nextOffset: null });
+        expect(performance.now() - start).toBeLessThan(4_800);
+        expect(embed.mock.calls.map(([inputs]) => inputs)).toEqual([
+            ["inspect mooring"],
+        ]);
+
+        embed.mockResolvedValue([Float32Array.of(1, 0)]);
+        const result = await searchMergeCandidates(reviewer, TARGET, {
+            ...query,
+            similar: true,
+        });
+        expect(result.candidates.map(({ id, group }) => [id, group])).toEqual([
+            ["semantic", "similar"],
+        ]);
+        await searchMergeCandidates(reviewer, TARGET, {
+            ...query,
+            similar: true,
+            offset: 1,
+        });
+        expect(embed).toHaveBeenCalledTimes(2);
+    }, 10_000);
+
+    it("shares the folder-first vector budget across search modes and stops between batches on abort", async () => {
+        const text = "Review dock hardware";
+        const generation = "candidate-model#r1";
+        const vector = Float32Array.of(1, 0);
+        const folderCount = 4_000;
+        const outsideCount = 1_100;
+        const rows = Array.from(
+            { length: folderCount + outsideCount },
+            (_, index) => ({
+                id: `vector-candidate-${index}`,
+                folderId: index < folderCount ? "private-a" : "private-outside",
+                userId: OWNER,
+                status: "open" as const,
+                source: "personal" as const,
+                text: encryptText(text),
+                updatedAt: new Date(Date.UTC(2026, 9, 1) + index),
+            }),
+        );
+        for (let offset = 0; offset < rows.length; offset += 500)
+            await db()
+                .insert(recordingTasks)
+                .values(rows.slice(offset, offset + 500));
+        await db()
+            .insert(taskVectors)
+            .values(
+                [0, 4_099, 4_100].map((index) => ({
+                    userId: OWNER,
+                    taskId: `vector-candidate-${index}`,
+                    vectorGeneration: generation,
+                    dim: 2,
+                    vector: encryptText(encodeVector(vector)),
+                    inputHmac: domainLookupHash("vector-input", text),
+                })),
+            );
+        await db()
+            .insert(mailMessages)
+            .values({
+                id: TARGET,
+                userId: OWNER,
+                rawHash: "vector-budget-mail",
+                receivedAt: new Date("2026-10-01T00:00:00.000Z"),
+                sizeBytes: 1,
+                auth: {},
+                senderVerified: true,
+            });
+        await db()
+            .insert(mailContents)
+            .values({
+                id: "vector-budget",
+                itemId: TARGET,
+                userId: OWNER,
+                parserVersion: 1,
+                revision: 1,
+                segments: encryptJsonField([]),
+            });
+        await persistContentVectors(
+            {
+                itemId: TARGET,
+                userId: OWNER,
+                sourceId: "vector-budget",
+                revision: 1,
+            },
+            generation,
+            [TARGET],
+            new Map([[0, vector]]),
+        );
+        const embed = vi.fn(async () => [vector]);
+        embeddingClientMock.mockReturnValue({
+            model: "candidate-model",
+            available: true,
+            embed,
+        });
+        const query = { text: "mooring", offset: 0, limit: 20, similar: true };
+        let controller: AbortController | undefined;
+        const vectorReads = vi.fn<(ids: string[]) => void>();
+        const readIds = () => vectorReads.mock.calls.flatMap(([ids]) => ids);
+        const logged = drizzle(db().$client, {
+            logger: {
+                logQuery(statement, params) {
+                    if (statement.includes('from "task_vectors"')) {
+                        vectorReads(
+                            params.filter(
+                                (value): value is string =>
+                                    typeof value === "string" &&
+                                    value.startsWith("vector-candidate-"),
+                            ),
+                        );
+                        controller?.abort();
+                    }
+                },
+            },
+        });
+        const original = dbRef.current;
+        dbRef.current = logged as unknown as Record<PropertyKey, unknown>;
+        try {
+            const complete = await searchMergeCandidates(
+                reviewer,
+                TARGET,
+                query,
+            );
+            expect(complete.candidates.map(({ id }) => id)).toEqual([
+                "vector-candidate-0",
+                "vector-candidate-4100",
+            ]);
+            expect(readIds()).toHaveLength(5_000);
+            expect(readIds()).not.toContain("vector-candidate-4099");
+            expect(embed).toHaveBeenCalledOnce();
+
+            vectorReads.mockClear();
+            await searchMergeCandidates(reviewer, TARGET, {
+                ...query,
+                text: "",
+                similar: false,
+            });
+            expect(new Set(readIds())).toEqual(
+                new Set(rows.slice(0, folderCount).map(({ id }) => id)),
+            );
+            expect(readIds()).toHaveLength(folderCount);
+
+            controller = new AbortController();
+            vectorReads.mockClear();
+            const aborted = await searchMergeCandidates(reviewer, TARGET, {
+                ...query,
+                signal: controller.signal,
+            });
+            expect(aborted.candidates).toEqual([]);
+            expect(vectorReads).toHaveBeenCalledOnce();
+            expect(embed).toHaveBeenCalledOnce();
+        } finally {
+            dbRef.current = original;
+        }
+    });
+
+    it.each([
+        { text: "", close: "none" },
+        { text: "budget", close: "none" },
+        { text: "", close: "earlier" },
+        { text: "", close: "anchor" },
+    ])("continues past the ordered id window for $text with removal at $close", async ({
+        text,
+        close,
+    }) => {
+        await db()
+            .insert(recordingTasks)
+            .values(
+                Array.from({ length: 85 }, (_, index) => ({
+                    id: `window-candidate-${index}`,
+                    folderId: index % 2 === 0 ? "private-a" : "private-outside",
+                    userId: OWNER,
+                    status: "open" as const,
+                    source: "personal" as const,
+                    text: encryptText("Budget reminder"),
+                    createdAt: new Date(Date.UTC(2026, 9, 1) + index),
+                })),
+            );
+        const query = { text, offset: 0, limit: 20 };
+        const first = await searchMergeCandidates(reviewer, TARGET, query);
+        const all = await searchMergeCandidates(reviewer, TARGET, {
+            ...query,
+            limit: 85,
+        });
+        expect(first.remaining).toHaveLength(60);
+        expect(first.nextWindowOffset).toBe(80);
+        const anchorId = first.remaining?.at(-1)?.id;
+        expect(anchorId).toBeDefined();
+        const closedId =
+            close === "anchor" ? anchorId : first.candidates[5]?.id;
+        if (close !== "none" && closedId)
+            await db()
+                .update(recordingTasks)
+                .set({ status: "done" })
+                .where(eq(recordingTasks.id, closedId));
+        const ids = first.candidates.map(({ id }) => id);
+        for (let offset = 0; offset < 60; offset += query.limit) {
+            const page = await searchMergeCandidates(reviewer, TARGET, {
+                ...query,
+                offset: query.limit + offset,
+                pageIds: first.remaining
+                    ?.slice(offset, offset + query.limit)
+                    .map(({ id }) => id),
+            });
+            ids.push(...page.candidates.map(({ id }) => id));
+        }
+        const next = await searchMergeCandidates(reviewer, TARGET, {
+            ...query,
+            offset: first.nextWindowOffset ?? 0,
+            afterId: anchorId,
+        });
+        if (close === "anchor") {
+            expect(next.candidates[0]?.id).toBe(all.candidates[60]?.id);
+            expect(next.nextOffset).toBe(80);
+        } else {
+            expect(next.candidates[0]?.id).toBe(all.candidates[80]?.id);
+            expect(next.nextOffset).toBeNull();
+        }
+        expect(next.nextWindowOffset).toBeNull();
+        const refilled = next.candidates.map(({ id }) => id);
+        if (next.remaining?.length) {
+            const tail = await searchMergeCandidates(reviewer, TARGET, {
+                ...query,
+                offset: next.nextOffset ?? 0,
+                pageIds: next.remaining.map(({ id }) => id),
+            });
+            refilled.push(...tail.candidates.map(({ id }) => id));
+        }
+        if (close !== "none") expect(refilled).not.toContain(closedId);
+        expect([...new Set([...ids, ...refilled])]).toEqual(
+            all.candidates
+                .map(({ id }) => id)
+                .filter((id) => close !== "anchor" || id !== closedId),
         );
     });
 
-    it("plans a seeded folder-first candidate lookup without scanning all tasks", async () => {
+    it("warms the current audio content vectors from summary task context for the picker", async () => {
+        const itemId = "summary-recording";
+        await reviewRecording(itemId);
+        await db()
+            .insert(recordingFolderAssignments)
+            .values({ itemId, userId: OWNER, folderId: "private-a" });
+        const transcript = {
+            id: "summary-transcript",
+            recordingId: itemId,
+            userId: OWNER,
+            provider: "test",
+            model: "test",
+            revision: 3,
+            detectedLanguage: null,
+            text: encryptText("Speaker 1: Inspect the mooring rope"),
+            turns: encryptJsonField([
+                {
+                    speaker: "Speaker 1",
+                    startMs: 0,
+                    endMs: 1_000,
+                    text: "Inspect the mooring rope",
+                },
+            ]),
+        };
+        await db()
+            .insert(transcriptions)
+            .values([
+                transcript,
+                {
+                    ...transcript,
+                    id: "imported-transcript",
+                    source: "plaud",
+                    turns: null,
+                    text: encryptText("Check the imported text"),
+                },
+            ]);
+        for (const [id, text] of [
+            ["literal", "Inspect the mooring rope"],
+            ["related", "Review dock hardware"],
+        ]) {
+            await item(id, OWNER, "mail");
+            await db()
+                .insert(recordingFolderAssignments)
+                .values({ itemId: id, userId: OWNER, folderId: "private-a" });
+            await candidate({
+                id,
+                itemId: id,
+                userId: OWNER,
+                text,
+                view: "private",
+            });
+        }
+        const embed = vi.fn(async (texts: readonly string[]) =>
+            texts.map((text, index) =>
+                Float32Array.of(
+                    index === 0 || text.includes("dock") ? 1 : 0,
+                    0,
+                ),
+            ),
+        );
+        embeddingClientMock.mockReturnValue({
+            model: "candidate-model",
+            available: true,
+            embed,
+        });
+        await loadTasksPromptContext({
+            recording: {
+                id: itemId,
+                userId: OWNER,
+                occurredAt: new Date(),
+                timezone: null,
+                zonemins: null,
+            },
+            transcriptionId: transcript.id,
+            orgView: false,
+            reviewer,
+            rankingContent: { content: audioContentFrom(transcript) },
+        });
+        expect(await db().select().from(taskContentVectors)).toEqual([
+            expect.objectContaining({
+                contentSourceId: transcript.id,
+                contentRevision: 3,
+                itemId,
+                userId: OWNER,
+                inputHmac: domainLookupHash(
+                    "vector-input",
+                    "Inspect the mooring rope",
+                ),
+            }),
+        ]);
+        expect(embed.mock.calls[0]?.[0][0]).toBe("Inspect the mooring rope");
+        embed.mockClear();
+        const query = { text: "", offset: 0, limit: 20 };
+        const ranked = await searchMergeCandidates(reviewer, itemId, query);
+        expect(ranked.candidates.map(({ id }) => id)).toEqual([
+            "related",
+            "literal",
+        ]);
+        await db().delete(taskVectors).where(eq(taskVectors.taskId, "literal"));
+        const partial = await searchMergeCandidates(reviewer, itemId, query);
+        expect(partial.candidates.map(({ id }) => id)).toEqual([
+            "literal",
+            "related",
+        ]);
+
+        await db()
+            .update(transcriptions)
+            .set({ revision: 4 })
+            .where(eq(transcriptions.id, transcript.id));
+        const revised = await searchMergeCandidates(reviewer, itemId, query);
+        expect(revised.candidates.map(({ id }) => id)).toEqual([
+            "literal",
+            "related",
+        ]);
+        expect(embed).not.toHaveBeenCalled();
+    });
+
+    it("checks the summary folder plan and finds targets in a seeded 3,000-task library", async () => {
         const folderRows = Array.from({ length: 60 }, (_, index) => ({
             id: `scale-folder-${String(index).padStart(2, "0")}`,
             userId: index < 30 ? OWNER : ORG,

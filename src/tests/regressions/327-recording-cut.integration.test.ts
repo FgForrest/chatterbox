@@ -11,6 +11,10 @@ import {
     vi,
 } from "vitest";
 import {
+    listLearnNameSightings,
+    upsertLearnSeenNamesInTx,
+} from "@/db/queries/learn-seen-names";
+import {
     agendaPoints,
     agendaSuggestions,
     aiEnhancements,
@@ -41,6 +45,7 @@ import {
     userSettings,
     users,
 } from "@/db/schema";
+import { collectSeenNameArchive } from "@/lib/export/learn-seen-names";
 import {
     createMigratedTestDatabase,
     getTestDatabaseUrl,
@@ -374,6 +379,91 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             ),
         );
     }
+
+    it("takes the cut item out of recurrence and backups while retaining a different source", async () => {
+        await share();
+        await database.db
+            .update(users)
+            .set({ role: "org" })
+            .where(eq(users.id, "org"));
+        const kept = {
+            kind: "entity",
+            typeKey: "product",
+            name: "Talvex",
+        } as const;
+        const removed = { ...kept, name: "Velquor" };
+        const changed = turns.map((turn, index) => ({
+            ...turn,
+            text:
+                index === 0
+                    ? removed.name
+                    : index === 1
+                      ? kept.name
+                      : turn.text,
+        }));
+        await database.db.update(transcriptions).set({
+            text: encryptText(renderTurnsAsText(changed)),
+            turns: encryptJsonField(changed),
+        });
+        const time = new Date();
+        const source = {
+            firstSeenAt: time.toISOString(),
+            lastSeenAt: time.toISOString(),
+        };
+        await database.db.insert(chatterItems).values({
+            id: "another-item",
+            userId: "org",
+            kind: "mail",
+            title: encryptText("Later mail"),
+            occurredAt: time,
+        });
+        await database.db.transaction(async (tx) => {
+            await upsertLearnSeenNamesInTx(tx, "owner", [
+                { ...removed, itemSources: { recording: { private: source } } },
+            ]);
+            await upsertLearnSeenNamesInTx(tx, "org", [
+                { ...removed, itemSources: { recording: { org: source } } },
+                {
+                    ...kept,
+                    itemSources: {
+                        recording: { org: source },
+                        "another-item": { org: source },
+                    },
+                },
+            ]);
+        });
+        await commit(await queued());
+        const content = await database.db.select().from(transcriptions);
+        expect(content.map(({ text }) => decryptText(text))).toEqual([
+            expect.stringContaining(kept.name),
+            expect.stringContaining(kept.name),
+        ]);
+        expect(
+            content.some(({ text }) =>
+                decryptText(text).includes(removed.name),
+            ),
+        ).toBe(false);
+        await expect(
+            listLearnNameSightings("org", "different-item", "org", [
+                removed,
+                kept,
+            ]),
+        ).resolves.toEqual([{ ...kept, itemId: "another-item" }]);
+        await expect(
+            collectSeenNameArchive(
+                { kind: "personal", userId: "owner" },
+                new Set(["recording"]),
+            ),
+        ).resolves.toBeNull();
+        await expect(
+            collectSeenNameArchive(
+                { kind: "organization", orgUserId: "org" },
+                new Set(["recording", "another-item"]),
+            ),
+        ).resolves.toMatchObject({
+            names: [{ ...kept, sources: [{ itemId: "another-item" }] }],
+        });
+    });
     async function agenda(userId = "owner") {
         const id = `agenda-${userId}`;
         const itemId = `meeting-${userId}`;
@@ -394,6 +484,10 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
     }
     async function sourceAgenda() {
         const meeting = await agenda();
+        await database.db
+            .update(chatterItems)
+            .set({ occurredAt: new Date(Date.now() - 60_000) })
+            .where(eq(chatterItems.id, "recording"));
         await database.db.insert(recordingFolders).values({
             id: "source-folder",
             userId: "owner",
@@ -421,6 +515,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             }),
             folders: [{ id: "source-folder" }],
             pin: null,
+            editorial: { provider: null, prompt: {}, fullPrompt: null },
             outputLanguage: "en",
         }));
         return meeting;
@@ -1978,9 +2073,10 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             userId: "owner",
             kind: "agenda.suggestions",
             subjectId: meeting.id,
-            status: "processing",
             payload: { agendaId: meeting.id },
         });
+        const [claim] = await claimDueJobs("agenda.suggestions", 1);
+        expect(claim.id).toBe("suggestions");
         mocks.complete.mockImplementation(async () => {
             const [running] = await database.db
                 .select()
@@ -2004,13 +2100,18 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
                     {
                         message: {
                             content: JSON.stringify({
-                                suggestions: [
+                                blocks: [
                                     {
-                                        text: "Old private suggestion restored",
-                                        sources: {
-                                            itemIds: ["recording"],
-                                            taskIds: [],
-                                        },
+                                        title: "Old private suggestion restored",
+                                        delivered: [
+                                            {
+                                                text: "Old source",
+                                                itemIds: ["recording"],
+                                                taskIds: [],
+                                            },
+                                        ],
+                                        taskIds: [],
+                                        discuss: [],
                                     },
                                 ],
                             }),
@@ -2022,7 +2123,8 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
         await expect(
             agendaSuggestionsJobHandler.run({
                 userId: "owner",
-                jobId: "suggestions",
+                jobId: claim.id,
+                claimToken: claim.claimToken,
                 payload: { agendaId: meeting.id },
                 attempt: 1,
                 maxAttempts: 3,
@@ -2113,6 +2215,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
         await database.db.insert(transcriptCorrectionPasses).values({
             id: "pass",
             userId: "owner",
+            actorUserId: "owner",
             scopeUserId: "owner",
             recordingId: "recording",
             transcriptionId: "plaud",

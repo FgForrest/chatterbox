@@ -6,7 +6,11 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { and, eq, inArray, isNull, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { cancelAgendaSuggestionsForRecordingInTx } from "@/db/queries/agenda-suggestions";
+import {
+    agendaSuggestionUsesRecording,
+    cancelAgendaSuggestionsForRecordingInTx,
+} from "@/db/queries/agenda-suggestions";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { lockPipelineTargetsInTx } from "@/db/queries/pipeline-jobs";
 import { wakeTrimDownstreamInTx } from "@/db/queries/trim-downstream";
 import { trimSnapshotMatches } from "@/db/queries/trim-proposal";
@@ -46,6 +50,7 @@ import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { speakerVersionOf } from "@/lib/knowledge/speaker-label-rules";
 import { storedSpeakerVersion } from "@/lib/knowledge/speaker-labels";
 import { transcriptRewrittenInTx } from "@/lib/knowledge/transcript-rewrite";
+import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { notifyOrgChange } from "@/lib/org/events";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import {
@@ -242,6 +247,13 @@ export async function commitRecordingCut(
             ),
         );
     await cancelAgendaSuggestionsForRecordingInTx(tx, userId, recording.id);
+    await cancelRecordingCorrectionsInTx(
+        tx,
+        recording.id,
+        userId,
+        ErrorCode.CONFLICT,
+        "Cancelled because the recording was cut",
+    );
     const now = new Date();
     const md5 = audio?.md5 ?? recording.fileMd5;
     await tx
@@ -518,8 +530,8 @@ export async function commitRecordingCut(
                 ),
             );
     const cutSuggestionSource = and(
-        eq(agendaSuggestions.kind, "ai"),
-        sql`${agendaSuggestions.sources} -> 'itemIds' @> ${JSON.stringify([recording.id])}::jsonb`,
+        inArray(agendaSuggestions.kind, ["ai", "block"]),
+        agendaSuggestionUsesRecording(tx, userId, recording.id),
     );
     await tx
         .update(meetingAgendas)
@@ -550,6 +562,7 @@ export async function commitRecordingCut(
                 runs.map((run) => run.id),
             ),
         );
+    await purgeItemLearnSeenSourcesInTx(tx, userId, recording.id);
     await bumpScopeInTx(
         tx,
         runs.map((run) => run.scope),
@@ -578,7 +591,6 @@ export async function commitRecordingCut(
                     "title.generate",
                     "learn.run",
                     "learn.release",
-                    "learn.correct",
                     "trim.propose",
                     "pipeline.action",
                 ]),

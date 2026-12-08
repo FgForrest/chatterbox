@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+vi.mock("@/lib/knowledge/lookup-hash", () => ({
+    lookupHash: (email: string) => `hash:${email}`,
+}));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: vi.fn() }));
 vi.mock("@/lib/mcp/scope", () => ({
@@ -696,6 +699,7 @@ it.each([
         await run("suggest_agenda_points", { meetingId: "agenda", locale }),
     ).toMatchObject({
         jobId: "job",
+        message: expect.stringContaining("topic blocks"),
         meeting: { aiSuggestions: { job: { state: "queued" } } },
     });
     expect(service.enqueue).toHaveBeenCalledWith("owner", "agenda", locale);
