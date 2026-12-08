@@ -24,7 +24,7 @@ Click a person to open their page:
 - **What is known**: facts such as *works for Bluefin Logistics* or *has the role Operations director*. **Add a fact** picks a relation and the other side from the Almanac, or takes plain text. Chatterbox refuses facts about health, family, personality, performance or demographics.
 - **Recordings**: where this person speaks.
 - **This is me** tells Chatterbox which person is you. Learn then knows who made the recording, and your tasks show under **Mine**.
-- **Rename**, **Merge into…** (when two entries are the same person) and **Erase**.
+- **Rename**, **Merge into…** (when two entries are the same person) and **Erase**. Before you erase a person, the confirmation shows how many tasks will be unassigned, how many pending task updates will lose their proposed assignee, how many recordings will no longer show the person as a speaker (these counts exclude deleted items), and how many current facts will be erased.
 
 ## Things
 

@@ -1,6 +1,7 @@
 import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
+import { countPersonUsage, type PersonUsage } from "@/db/queries/person-usage";
 import {
     knowledgeAliases,
     mailParticipants,
@@ -367,6 +368,29 @@ async function requireManageable(
     if (!row) throw personNotFound();
     await assertAlmanacOwner(actorId, row.userId, personNotFound());
     return row;
+}
+
+/** Preview the impact of erasure with the same authorization as erasure itself. */
+export async function getPersonUsage(
+    actorId: string,
+    personId: string,
+): Promise<PersonUsage> {
+    const [person] = await db
+        .select({ userId: people.userId })
+        .from(people)
+        .where(
+            and(
+                eq(people.id, personId),
+                peopleVisibleTo(actorId),
+                isNull(people.mergedIntoId),
+            ),
+        );
+    if (!person) throw personNotFound();
+
+    await assertAlmanacOwner(actorId, person.userId, personNotFound());
+    const usage = await countPersonUsage(personId, person.userId);
+    if (!usage) throw personNotFound();
+    return usage;
 }
 
 /**
