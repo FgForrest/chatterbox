@@ -1,11 +1,11 @@
 ---
 title: Preselect the recorder in Learn and rank likely speaker names
 date: 2026-12-07
-updated: 2026-12-08 11:35
+updated: 2026-12-08 12:05
 status: accepted
 kind: feature
-issues: []
-prs: []
+issues: [518, 519]
+prs: [520]
 areas: [src/lib/learn, src/components/learn, src/components/people, src/lib/export]
 supersedes: [2026-09-30-learn, 2026-11-02-quick-finish-of-reviews]
 superseded-by: []
