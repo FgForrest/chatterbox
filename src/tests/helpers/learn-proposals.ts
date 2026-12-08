@@ -7,7 +7,7 @@ export function validateLearnProposals(
     output: LearnOutput,
     frame: LearnRunFrame,
 ) {
-    const result = validateLearnOutput(output, frame);
+    const result = validateLearnOutput(output, frame, { rankSpeakers: true });
     return {
         ...result,
         items: result.items.filter((item) => !isUnmentionedSpeaker(item)),

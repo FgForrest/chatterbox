@@ -1071,7 +1071,10 @@ interface ReviewSourceInTx {
     language: () => Promise<string | null>;
     /** The person a speaker label (or a participant) stands for now. */
     speakerPerson: (label: string) => Promise<string | null>;
-    answeredSpeakers?: Map<string, string | null>;
+    speakerAnswers?: {
+        byLabel: Map<string, string | null>;
+        confirmedPeople: Set<string>;
+    };
     confirm: (
         sp: Tx,
         args: {
@@ -1124,12 +1127,17 @@ async function transcriptSourceInTx(
             markedUnknown ? null : personId,
         ]),
     );
+    const confirmedPeople = new Set(
+        answered.flatMap(({ personId, markedUnknown }) =>
+            personId && !markedUnknown ? [personId] : [],
+        ),
+    );
     return {
         revision,
         scopeUserId,
         turns,
         language: async () => language,
-        answeredSpeakers,
+        speakerAnswers: { byLabel: answeredSpeakers, confirmedPeople },
         speakerPerson: async (label) =>
             answeredSpeakers.get(speakerKey(label)) ?? null,
         confirm: async (sp, args) => {
@@ -1943,7 +1951,7 @@ function finishInTx(
                   revision,
               }
             : null;
-        const answeredSpeakers = source.answeredSpeakers;
+        const speakerAnswers = source.speakerAnswers;
         const speakersToApply = items
             .filter((item) => item.kind === "speaker" && item.accepted)
             .sort(
@@ -1951,7 +1959,9 @@ function finishInTx(
                     Number(a.untouchedDefault) - Number(b.untouchedDefault),
             );
         for (const item of speakersToApply) {
-            if (!transcript || !answeredSpeakers) continue;
+            if (!transcript || !speakerAnswers) continue;
+            const { byLabel: answeredSpeakers, confirmedPeople } =
+                speakerAnswers;
             const payload = item.payload as Extract<
                 ReviewCandidate,
                 { kind: "speaker" }
@@ -1994,7 +2004,7 @@ function finishInTx(
                     : null;
             const labelAnswered = answeredSpeakers.has(label);
             const recorderTarget =
-                !labelAnswered && recorderId && answeredSpeakers.size > 0
+                !labelAnswered && recorderId && confirmedPeople.size > 0
                     ? await resolveTargetInTx(tx, scopeUserId, {
                           personId: recorderId,
                       }).catch((error: unknown) => {
@@ -2006,9 +2016,7 @@ function finishInTx(
                 labelAnswered ||
                 (recorderTarget &&
                     "personId" in recorderTarget &&
-                    [...answeredSpeakers.values()].includes(
-                        recorderTarget.personId,
-                    ))
+                    confirmedPeople.has(recorderTarget.personId))
             ) {
                 skipped.push({
                     itemId: item.id,
@@ -2036,7 +2044,10 @@ function finishInTx(
                     scopes,
                 );
             });
-            if (wrote) answeredSpeakers.set(label, named);
+            if (wrote) {
+                answeredSpeakers.set(label, named);
+                if (named) confirmedPeople.add(named);
+            }
         }
 
         for (const item of items) {

@@ -9,6 +9,7 @@ export function appendSpeakerGuesses(
     frame: LearnRunFrame,
     items: ReviewCandidate[],
     checks: {
+        confirmedPeople: ReadonlySet<string>;
         dismissed: (fingerprint: string) => boolean;
         speakerDismissed: (label: string, personIdOrName: string) => boolean;
         drop: (reason: DropReason) => void;
@@ -19,9 +20,7 @@ export function appendSpeakerGuesses(
     ).length;
     const labels = new Set(frame.turns.map((turn) => turn.speaker));
     const assignedLabels = new Set(frame.answeredLabels.keys());
-    const assignedPeople = new Set(
-        [...frame.answeredLabels.values()].filter((id) => id !== null),
-    );
+    const assignedPeople = new Set(checks.confirmedPeople);
     const assignedNames = new Set<string>();
     for (const item of items) {
         if (item.kind !== "speaker") continue;

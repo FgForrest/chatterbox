@@ -1,11 +1,11 @@
 ---
 title: Preselect the recorder in Learn and rank likely speaker names
 date: 2026-12-07
-updated: 2026-12-08 09:39
+updated: 2026-12-08 12:05
 status: accepted
 kind: feature
-issues: []
-prs: []
+issues: [518, 519]
+prs: [520]
 areas: [src/lib/learn, src/components/learn, src/components/people, src/lib/export]
 supersedes: [2026-09-30-learn, 2026-11-02-quick-finish-of-reviews]
 superseded-by: []
@@ -38,9 +38,11 @@ could make no proposal.
 
 ## Decision
 
-Preselect only a validated recorder proposal. Finish checks under the transcript lock whether
-another label now names the recorder. Explicit speaker choices apply before untouched defaults
-so the same submission can take precedence over a recorder default. **Speakers and summary only**
+Preselect only a validated recorder proposal. Finish checks all confirmed people under the
+transcript lock, including answers whose legacy labels trim to the same spelling. Validation
+and ranking also keep all confirmed people when comparing those labels. Explicit speaker choices
+apply before untouched defaults so the same submission can take precedence over a recorder
+default. **Speakers and summary only**
 also confirms an untouched, preselected recorder under those same checks. Both personal and
 Organization archives carry the original preselection, any explicit decision, and the outcome.
 
@@ -57,8 +59,15 @@ dismissed people remain in the general searchable list.
 
 - Validation prepares signals before the store opens. Under the shared people lock, the store
   limits prepared candidates and history counts to live people in scope before scoring, including
-  on the final validation fallback. Review and archive readers filter the encrypted shortlist
-  against current readable people. The picker uses its existing list
+  on the final validation fallback. It also resolves the uniqueness of possible name matches
+  against those live people. If the person of a validated recorder proposal is deleted between
+  preparation and the final store, the proposal stays in the review, unticked, and the shortlist
+  omits that person. Quick Finish defers the untouched proposal, and regular Finish skips it if
+  explicitly accepted.
+  Optional rows remain available for eligible unanswered labels when other findings require
+  review. Unattributed provider placeholders are excluded from optional coverage.
+  Review and archive readers filter the encrypted shortlist against current readable people.
+  The picker uses its existing list
   of visible people and the viewer's locale to order tied scores and shows one reason per candidate.
   The run's review locale decides shortlist membership at a tied cutoff. Organization runs use the
   Organization account's review locale. The picker reorders those stored people.
@@ -74,7 +83,10 @@ from 31% to 57% and the top eight from 60% to 77%. Top one stayed at 29%. On the
 labels Learn left unnamed, top-three hits rose from 3 of 15 to 6 of 15 and top-eight hits from
 8 of 15 to 9 of 15. The ranking, PostgreSQL Learn and archive, and picker tests cover scoring,
 Finish outcomes, portable measurements, and search and keyboard order. PostgreSQL cases cover
-four final-pass deletion and merge combinations and both archive scopes.
+four final-pass deletion and merge combinations, both archive scopes, legacy label spellings
+in both Finish modes, recorder deletion during the final store pass in both Finish modes, and
+an accepted replacement after a person merge preserves the current fact ID. First-pass
+validation and ranking tests cover padded and canonical answers for the same legacy label.
 
 ## Consequences & open follow-ups
 
@@ -83,6 +95,8 @@ gender exclusions removed no correct names where they fired in replay (8 and 40 
 changed none of the top-rank metrics. The maintainer kept both switches on in expectation of
 improved results with more evidence. A short or inconsistent transcript may provide too little
 evidence for either exclusion.
+
+Other stale proposals from final-pass changes predate this decision and remain open (#518).
 
 ## Related work
 
