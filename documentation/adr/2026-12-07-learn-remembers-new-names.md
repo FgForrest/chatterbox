@@ -1,7 +1,7 @@
 ---
 title: Learn proposes new names on evidence and remembers sightings across items
 date: 2026-12-07
-updated: 2026-12-08 01:55
+updated: 2026-12-08 02:02
 status: accepted
 kind: feature
 issues: []
@@ -49,7 +49,8 @@ first-name or surname token or a known alias, and identifies one person. Hyphena
 count as one word. Known thing names, aliases and word forms resolve before classification of
 new names. Thing comparisons and counts preserve single-letter and numeric components.
 A small versioned English and Czech lexicon excludes clear roles, including common modifiers,
-bots and everyday words where applicable. Identifiable teams, organizations and products use
+bots and everyday words where applicable, with role head nouns also filtering some occupational
+surnames from new person proposals. Identifiable teams, organizations and products use
 the corresponding thing type. Affiliation text in a trailing parenthetical is removed from
 person names.
 

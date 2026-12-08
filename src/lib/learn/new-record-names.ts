@@ -6,7 +6,18 @@ import type { LearnNewRecord } from "@/lib/learn/output";
 
 export type NewRecordName = Pick<LearnNewRecord, "kind" | "typeKey" | "name">;
 
-const LEARN_NAME_LEXICON_V1 = {
+type RejectedNameReason =
+    | "not_a_name"
+    | "role"
+    | "bot"
+    | "login_or_initials"
+    | "everyday_word";
+
+export type ClassifiedName =
+    | { record: NewRecordName }
+    | { record: null; reason: RejectedNameReason };
+
+const LEARN_NAME_LEXICON_V2 = {
     roleModifiers:
         /^(?:(?:senior|junior|lead|principal|head of|chief|hlavni|vedouci|starsi|mladsi) )+/u,
     roles: new Set([
@@ -40,6 +51,44 @@ const LEARN_NAME_LEXICON_V1 = {
         "reditel",
         "reditelka",
     ]),
+    roleHeads: new Set([
+        "manager",
+        "manazer",
+        "manazerka",
+        "specialist",
+        "specialista",
+        "specialistka",
+        "coordinator",
+        "koordinator",
+        "koordinatorka",
+        "consultant",
+        "konzultant",
+        "konzultantka",
+        "analyst",
+        "analytik",
+        "analyticka",
+        "director",
+        "reditel",
+        "reditelka",
+        "officer",
+        "assistant",
+        "asistent",
+        "asistentka",
+        "designer",
+        "developer",
+        "engineer",
+        "architect",
+        "architekt",
+        "administrator",
+        "spravce",
+        "recruiter",
+        "accountant",
+        "ucetni",
+        "intern",
+        "stazista",
+        "stazistka",
+    ]),
+    leadQualifiers: new Set(["tech", "team"]),
     bots: new Set([
         "ai",
         "assistant",
@@ -129,7 +178,7 @@ const LEARN_NAME_LEXICON_V1 = {
 };
 
 const EVERYDAY_FORMS = new Set(
-    [...LEARN_NAME_LEXICON_V1.everyday].flatMap((word) => [
+    [...LEARN_NAME_LEXICON_V2.everyday].flatMap((word) => [
         ...stemVariants(word, "cs"),
         ...stemVariants(word, "en"),
     ]),
@@ -162,7 +211,7 @@ export function hasSurname(name: string): boolean {
 function isDepartment(label: string): boolean {
     const unnumbered = label.replace(/ \d+$/u, "");
     return (
-        LEARN_NAME_LEXICON_V1.teams.has(unnumbered) ||
+        LEARN_NAME_LEXICON_V2.teams.has(unnumbered) ||
         /^(?:tym|oddeleni) .+|.+ (?:team|department|oddeleni|tym)$/u.test(
             unnumbered,
         )
@@ -173,46 +222,71 @@ function isDepartment(label: string): boolean {
 export function classifyNewRecordName(
     record: NewRecordName,
 ): NewRecordName | null {
+    return classifyNewRecordNameWithReason(record).record;
+}
+
+/** Classifies names using the Learn lexicon and explains rejected candidates. */
+export function classifyNewRecordNameWithReason(
+    record: NewRecordName,
+): ClassifiedName {
     const name = record.name.normalize("NFC").trim().replace(/\s+/gu, " ");
-    const folded = nameWords(name).join(" ");
-    const { roles, roleModifiers, bots } = LEARN_NAME_LEXICON_V1;
+    const words = nameWords(name);
+    const folded = words.join(" ");
+    const { roles, roleModifiers, roleHeads, leadQualifiers, bots, everyday } =
+        LEARN_NAME_LEXICON_V2;
     const unmodified = folded.replace(roleModifiers, "");
+    if (!folded || name.length > MAX_ALMANAC_NAME_LENGTH || /@/u.test(name)) {
+        return { record: null, reason: "not_a_name" };
+    }
     if (
-        !folded ||
-        name.length > MAX_ALMANAC_NAME_LENGTH ||
-        /@/u.test(name) ||
         roles.has(folded) ||
         roles.has(unmodified) ||
-        (unmodified !== folded && isDepartment(unmodified)) ||
+        (unmodified !== folded && isDepartment(unmodified))
+    ) {
+        return { record: null, reason: "role" };
+    }
+    if (
         bots.has(folded) ||
         / (?:bot|chatbot|robot)$/u.test(folded) ||
         /^(?:ai|virtual|virtualni|automated|automaticky) .*(?:assistant|asistent)$/u.test(
             folded,
         )
     ) {
-        return null;
+        return { record: null, reason: "bot" };
     }
     if (record.kind === "entity")
-        return { kind: "entity", typeKey: record.typeKey, name };
+        return { record: { kind: "entity", typeKey: record.typeKey, name } };
+    const head = words.at(-1) ?? "";
+    const qualifier = words.at(-2) ?? "";
+    if (
+        roleHeads.has(head) ||
+        (head === "owner" && qualifier === "product") ||
+        (head === "lead" &&
+            (roleHeads.has(qualifier) ||
+                roles.has(qualifier) ||
+                leadQualifiers.has(qualifier)))
+    ) {
+        return { record: null, reason: "role" };
+    }
     if (isDepartment(folded)) {
-        return { name, kind: "entity", typeKey: "team" };
+        return { record: { name, kind: "entity", typeKey: "team" } };
     }
     if (/.+ (?:s r o|a s|ltd|llc|inc|gmbh)$/u.test(folded)) {
-        return { name, kind: "entity", typeKey: "organization" };
+        return { record: { name, kind: "entity", typeKey: "organization" } };
     }
     if (/.+ (?:app|platform)$/u.test(folded)) {
-        return { name, kind: "entity", typeKey: "product" };
+        return { record: { name, kind: "entity", typeKey: "product" } };
     }
-    if (
-        /^(?:\p{Ll}[\p{Ll}\p{N}_.-]*|\p{Lu}{2,4})$/u.test(name) ||
-        !/^[\p{L}\p{M}\p{Pd} .’']+$/u.test(name) ||
-        nameWords(name).every((word) =>
-            LEARN_NAME_LEXICON_V1.everyday.has(word),
-        )
-    ) {
-        return null;
+    if (/^(?:\p{Ll}[\p{Ll}\p{N}_.-]*|\p{Lu}{2,4})$/u.test(name)) {
+        return { record: null, reason: "login_or_initials" };
     }
-    return { name, kind: "person", typeKey: null };
+    if (!/^[\p{L}\p{M}\p{Pd} .’']+$/u.test(name)) {
+        return { record: null, reason: "not_a_name" };
+    }
+    if (words.every((word) => everyday.has(word))) {
+        return { record: null, reason: "everyday_word" };
+    }
+    return { record: { name, kind: "person", typeKey: null } };
 }
 
 /** Tests whether the recurrence rule can use this name. */

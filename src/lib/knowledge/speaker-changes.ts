@@ -19,8 +19,12 @@ import {
     writeSpeakerInTx,
 } from "@/lib/knowledge/attribution";
 import { markSpeakerDependentEvidenceInTx } from "@/lib/knowledge/fact-evidence";
-import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
+import { lockOrgPeople, lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { createPersonInTx } from "@/lib/knowledge/people";
+import {
+    assertPersonName,
+    createSuggestedEntityInTx,
+} from "@/lib/knowledge/person-name-write";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { rosterProposalSourceForName } from "@/lib/learn/speaker-proposal-context";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
@@ -37,7 +41,8 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  */
 export type SpeakerAnswer =
     | { kind: "name"; personId: string }
-    | { kind: "name"; displayName: string }
+    | { kind: "name"; displayName: string; confirmedPerson?: boolean }
+    | { kind: "entity"; displayName: string; typeKey: string }
     | { kind: "unknown" }
     | { kind: "clear" }
     | { kind: "reject"; personId: string };
@@ -80,8 +85,10 @@ export async function changeTranscriptSpeaker(
     args: SpeakerChangeArgs,
 ): Promise<string | null> {
     const named = await db.transaction(async (tx) => {
-        await lockOrgPeopleShared(tx);
+        if (args.answer.kind === "entity") await lockOrgPeople(tx);
+        else await lockOrgPeopleShared(tx);
         const result = await changeTranscriptSpeakerInTx(tx, args);
+        if (args.answer.kind === "entity") return result;
         const [transcript] = await tx
             .select({ recordingId: transcriptions.recordingId })
             .from(transcriptions)
@@ -104,7 +111,7 @@ export async function changeTranscriptSpeaker(
         });
         return result;
     });
-    nudge();
+    if (args.answer.kind !== "entity") nudge();
     return named;
 }
 
@@ -121,7 +128,9 @@ export async function changeTranscriptSpeakerInTx(
     // The knowledge a change touched: a person it created, evidence it put
     // to review. Their scopes move once, last.
     const scopes = new Set<string>();
-    const named = await answerSpeakerInTx(tx, args, scopes);
+    const named = await answerSpeakerInTx(tx, args, scopes, {
+        checkNewName: true,
+    });
     await bumpScopeInTx(tx, scopes);
     return named;
 }
@@ -142,6 +151,7 @@ export async function answerSpeakerInTx(
         ...version
     }: SpeakerChangeArgs,
     scopes: Set<string>,
+    { checkNewName = false } = {},
 ): Promise<string | null> {
     const { recordingId } = await lockForSpeakerChange(tx, version);
     const { refusal, scopeUserId } = await contentWriterScope(tx, {
@@ -152,6 +162,16 @@ export async function answerSpeakerInTx(
         actsForOrganization,
     });
     if (refusal) throw writerRefusalError(refusal);
+    if (answer.kind === "entity") {
+        await createSuggestedEntityInTx(
+            tx,
+            actorUserId,
+            answer.displayName,
+            answer.typeKey,
+        );
+        scopes.add(actorUserId);
+        return null;
+    }
     const where = {
         userId: version.userId,
         transcriptionId: version.transcriptionId,
@@ -201,6 +221,14 @@ export async function answerSpeakerInTx(
                     answer.personId,
                 );
             } else {
+                if (checkNewName) {
+                    await assertPersonName(
+                        tx,
+                        actorUserId,
+                        answer.displayName,
+                        answer.confirmedPerson === true,
+                    );
+                }
                 acceptedSource ??= await rosterProposalSourceForName(tx, {
                     ownerUserId: version.userId,
                     scopeUserId,

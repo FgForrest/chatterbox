@@ -578,6 +578,57 @@ describe("prevention of spurious person records", () => {
         expect(proposals).toEqual([]);
     });
 
+    it("keeps explicitly typed products that end in a role word", () => {
+        const product = thing("Acme File Manager");
+        const { proposals } = validate(
+            "Acme File Manager, Acme File Manager, Acme File Manager.",
+            [product],
+        );
+        expect(proposals).toMatchObject([product]);
+    });
+
+    it("suppresses a new person whose surname is a role head noun", () => {
+        const { proposals, result } = validate("Mira Engineer.", [
+            person("Mira Engineer"),
+        ]);
+        expect(proposals).toEqual([]);
+        expect(result).toHaveProperty("seenNewRecords", []);
+    });
+
+    it.each([
+        "Account manager",
+        "Key account manager",
+        "Office manager",
+        "Marketing specialist",
+        "Obchodní ředitelka",
+        "HR specialistka",
+        "Tech lead",
+        "Product owner",
+        "Junior analytik",
+        "Senior Product Owner",
+    ])("recognizes the role %s by its last word", (name) => {
+        const { proposals, result } = validate(`${name}, ${name}, ${name}.`, [
+            person(name),
+        ]);
+        expect(proposals).toEqual([]);
+        expect(result).toHaveProperty("seenNewRecords", []);
+    });
+
+    it.each([
+        "Jitka Dvořáková",
+        "Petr Novák",
+        "Jan Kovář",
+        "Anna Baker",
+        "Tom Archer",
+        "Eva Hlavní",
+        "Nera Owner",
+        "Nera Lead",
+    ])("proposes the person %s", (name) => {
+        expect(validate(`${name}.`, [person(name)]).proposals).toMatchObject([
+            person(name),
+        ]);
+    });
+
     it("recognizes departments as things and applies the same grounds", () => {
         const name = person("IT 2");
         expect(validate("IT 2 is here.", [name]).proposals).toEqual([]);

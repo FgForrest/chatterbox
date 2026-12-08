@@ -13,6 +13,8 @@ It has **People**, **Things**, **Vocabulary** and **Review** tabs. Organization 
 
 Everyone you have named as a speaker is here, with how many recordings they are heard in. **Add person** adds someone before they speak. While its form is open, the launcher is inactive; use **Add person** or **Cancel** inside the form. People marked **Organization** come from recordings shared with the Organization (see [The Organization](organization.md)).
 
+Chatterbox checks names when you add or rename a person and when you create one from the speaker picker. You can edit a flagged name, confirm it as a person, or choose the suggested thing type.
+
 Click a person to open their page:
 
 ![A person](images/almanac-person.png)
@@ -44,9 +46,11 @@ product: Pathfinder Lite (PF Lite)
 location: Rotterdam depot, Antwerp depot
 ```
 
-Click **Preview** to see what will be added before anything is saved:
+Click **Preview** to see what will be added before anything is saved.
 
 ![Previewing an import](images/almanac-import.png)
+
+For each new person with a warning, edit the list, confirm the person, or choose a suggested thing type. Import skips email addresses in the name field and warnings without a choice.
 
 ## Vocabulary
 

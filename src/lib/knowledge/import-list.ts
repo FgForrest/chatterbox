@@ -12,6 +12,7 @@
  * one sends the person to the vocabulary.
  */
 
+import { createHash } from "node:crypto";
 import { and, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { lockAlmanacImport } from "@/db/queries/almanac-import";
@@ -25,17 +26,25 @@ import {
     MAX_ENTITY_NAME_LENGTH,
 } from "@/lib/knowledge/entities";
 import {
+    type ParsedName,
     type ParseProblem,
     parseImportList,
     resolveImportType,
 } from "@/lib/knowledge/import-list-parse";
-import { normalizeLabelForLookup } from "@/lib/knowledge/lookup-hash";
+import {
+    domainLookupHash,
+    normalizeLabelForLookup,
+} from "@/lib/knowledge/lookup-hash";
 import { lockOrgPeople, lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import {
     createPersonInTx,
     MAX_DISPLAY_NAME_LENGTH,
     peopleVisibleTo,
 } from "@/lib/knowledge/people";
+import {
+    checkPersonName,
+    type PersonNameCheck,
+} from "@/lib/knowledge/person-name-check";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { assertOwnScopeWritable, getOrgUserId } from "@/lib/org/config";
@@ -64,7 +73,15 @@ export interface ImportRow {
     /** Where it exists already or was created. */
     recordId?: string;
     kind?: "person" | "entity";
+    personNameCheck?: PersonNameCheck;
+    previewKey?: string;
 }
+
+/** The reviewer's answer to a previewed name warning, bound to that row by its preview key. */
+export type ImportPersonChoice = { row: number; previewKey?: string } & (
+    | { confirmedPerson: true }
+    | { entityTypeKey: string }
+);
 
 export interface ImportResult {
     rows: ImportRow[];
@@ -93,6 +110,42 @@ function nameKey(name: string): string {
     return normalizeLabelForLookup(name);
 }
 
+function exactHash(value: string | readonly unknown[]): string {
+    return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function rowPreviewKey(
+    actorUserId: string,
+    textHash: string,
+    index: number,
+    parsed: ParsedName,
+    check: Extract<PersonNameCheck, { status: "warn" }>,
+): string {
+    return domainLookupHash(
+        "almanac-import-preview-v1",
+        exactHash([
+            actorUserId,
+            textHash,
+            index,
+            parsed.line,
+            parsed.typeText,
+            parsed.name,
+            parsed.nicknames,
+            check.reason,
+            check.suggestion?.typeKey,
+        ]),
+    );
+}
+
+function previewChanged(): AppError {
+    return new AppError(
+        ErrorCode.CONFLICT,
+        "Preview the list again before importing your choices",
+        409,
+        { field: "personChoices", reason: "import_preview_changed" },
+    );
+}
+
 /**
  * Preview (`dryRun`) or apply an import into `actorUserId`'s own scope:
  * theirs, or the Organization's for its account. A name that exists among
@@ -102,10 +155,19 @@ function nameKey(name: string): string {
 export async function importList(
     actorUserId: string,
     text: string,
-    { dryRun }: { dryRun: boolean },
+    {
+        dryRun,
+        personChoices = [],
+    }: {
+        dryRun: boolean;
+        personChoices?: readonly ImportPersonChoice[];
+    },
 ): Promise<ImportResult> {
     const { names, problems } = parseImportList(text);
     if (names.length > MAX_IMPORT_RECORDS) throw tooMany();
+    if (personChoices.some(({ row }) => row >= names.length))
+        throw previewChanged();
+    const textHash = exactHash(text);
     await assertOwnScopeWritable(actorUserId);
     const vocabulary = await vocabularyVisibleTo(actorUserId);
     const types = [
@@ -114,6 +176,22 @@ export async function importList(
             .filter((type) => type.key !== "person" && !type.adoptedAsKey)
             .map((type) => ({ key: type.key, label: type.label })),
     ];
+    const typeKeys = new Set(types.map((type) => type.key));
+    const pastedTypes = names.map(({ typeText }) =>
+        resolveImportType(typeText, types),
+    );
+    const choicesByRow = new Map(
+        personChoices.map((choice) => [choice.row, choice]),
+    );
+    const confirmedPersonNames = new Set(
+        personChoices
+            .filter(
+                (choice) =>
+                    "confirmedPerson" in choice &&
+                    pastedTypes[choice.row] === "person",
+            )
+            .map(({ row }) => nameKey(names[row].name)),
+    );
     const orgUserId = await getOrgUserId();
 
     const nicknames = names.reduce(
@@ -154,12 +232,19 @@ export async function importList(
         }
 
         const rows: ImportRow[] = [];
+        const createdPeopleByName = new Map<string, string>();
         // A name listed twice is created once.
         const listed = new Set<string>();
         let created = 0;
         let nicknamesAdded = 0;
-        for (const parsed of names) {
-            const typeKey = resolveImportType(parsed.typeText, types);
+        for (const [index, parsed] of names.entries()) {
+            const choice = choicesByRow.get(index);
+            const pastedType = pastedTypes[index];
+            if (choice && pastedType !== "person") throw previewChanged();
+            const typeKey =
+                choice && "entityTypeKey" in choice
+                    ? choice.entityTypeKey
+                    : pastedType;
             const row: ImportRow = {
                 line: parsed.line,
                 name: parsed.name,
@@ -184,17 +269,18 @@ export async function importList(
                     (nickname) => nickname.length > MAX_ALIAS_LENGTH,
                 )
             ) {
+                if (choice) throw previewChanged();
                 row.status = "invalid";
                 continue;
             }
-            row.kind = typeKey === "person" ? "person" : "entity";
-            const listedKey = `${typeKey}|${nameKey(parsed.name)}`;
-            const listedBefore = listed.has(listedKey);
-            listed.add(listedKey);
-            let existing: string | null;
-            if (row.kind === "person") {
-                const matches = personByName.get(nameKey(parsed.name)) ?? [];
+            const key = nameKey(parsed.name);
+            const kind = typeKey === "person" ? "person" : "entity";
+            row.kind = kind;
+            let existing: string | null = null;
+            if (kind === "person") {
+                const matches = personByName.get(key) ?? [];
                 if (matches.length > 1) {
+                    if (choice) throw previewChanged();
                     row.status = "ambiguous";
                     continue;
                 }
@@ -216,43 +302,88 @@ export async function importList(
                           )
                         : null);
             }
+
+            // An unanswered warning stays unanswered when retrying a same-name confirmation.
+            if (
+                pastedType === "person" &&
+                (!existing || (!choice && confirmedPersonNames.has(key)))
+            ) {
+                const check = checkPersonName(parsed.name, typeKeys);
+                row.personNameCheck = check;
+                if (!choice && check.status !== "ok") {
+                    if (dryRun && check.status === "warn") {
+                        row.previewKey = rowPreviewKey(
+                            actorUserId,
+                            textHash,
+                            index,
+                            parsed,
+                            check,
+                        );
+                    }
+                    continue;
+                }
+                if (!existing && kind === "person") {
+                    existing = createdPeopleByName.get(key) ?? null;
+                }
+                if (
+                    choice &&
+                    !existing &&
+                    (check.status !== "warn" ||
+                        ("entityTypeKey" in choice &&
+                            choice.entityTypeKey !==
+                                check.suggestion?.typeKey) ||
+                        choice.previewKey !==
+                            rowPreviewKey(
+                                actorUserId,
+                                textHash,
+                                index,
+                                parsed,
+                                check,
+                            ))
+                ) {
+                    throw previewChanged();
+                }
+            }
+            const listedKey = `${typeKey}|${key}`;
             if (existing) {
                 row.status = "exists";
                 row.recordId = existing;
-            } else if (listedBefore && dryRun) {
+            } else if (dryRun && listed.has(listedKey)) {
                 // Created by the line before it, once applied.
                 row.status = "exists";
             }
+            listed.add(listedKey);
             if (dryRun) continue;
 
             if (!existing) {
-                if (row.kind === "person") {
+                if (kind === "person") {
                     const person = await createPersonInTx(tx, {
                         userId: actorUserId,
                         createdByUserId: actorUserId,
                         displayName: parsed.name,
                     });
-                    row.recordId = person.id;
-                    personByName.set(nameKey(parsed.name), [person.id]);
+                    existing = person.id;
+                    createdPeopleByName.set(key, person.id);
                 } else {
-                    row.recordId = await createEntityInTx(tx, actorUserId, {
+                    existing = await createEntityInTx(tx, actorUserId, {
                         typeKey,
                         name: parsed.name,
                     });
                 }
                 created++;
             }
+            row.recordId = existing;
             const target =
-                row.kind === "person"
-                    ? { personId: row.recordId as string }
-                    : { entityId: row.recordId as string };
+                kind === "person"
+                    ? { personId: existing }
+                    : { entityId: existing };
             for (const nickname of parsed.nicknames) {
                 if (await addAliasInTx(tx, actorUserId, target, nickname)) {
                     nicknamesAdded++;
                 }
             }
         }
-        if (!dryRun && (created > 0 || nicknamesAdded > 0)) {
+        if (created > 0 || nicknamesAdded > 0) {
             await bumpScopeInTx(tx, [actorUserId]);
         }
         return {

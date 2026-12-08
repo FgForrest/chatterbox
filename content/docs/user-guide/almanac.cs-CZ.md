@@ -15,6 +15,8 @@ Obsahuje karty **Lidé**, **Věci**, **Slovník** a **Kontrola**. Kurátoři Org
 
 Každý, koho jste pojmenovali jako řečníka, je zde, včetně počtu nahrávek, ve kterých je slyšet. **Přidat osobu** umožní přidat někoho ještě před tím, než promluví. Dokud je formulář otevřený, spouštěcí tlačítko je neaktivní; použijte **Přidat osobu** nebo **Zrušit** uvnitř formuláře. Lidé označení jako **Organizace** pocházejí z nahrávek sdílených s Organizací (viz [Organizace](organization.md)).
 
+Klepna kontroluje jména při přidání nebo přejmenování osoby i při vytvoření osoby ve výběru mluvčího. Pokud se zobrazí upozornění, můžete jméno upravit, potvrdit jako osobu nebo vybrat nabídnutý typ věci.
+
 Kliknutím na osobu otevřete její stránku:
 
 ![Osoba](images/almanac-person.png)
@@ -52,9 +54,11 @@ location: Rotterdam depot, Antwerp depot
 
 V seznamu pro import zůstávají anglické klíče `project`, `product` a `location`. V náhledu se jejich typy zobrazí jako **Projekt**, **Produkt nebo systém** a **Místo**.
 
-Kliknutím na **Náhled** se zobrazí, co bude přidáno, než cokoliv uložíte:
+Kliknutím na **Náhled** zjistíte, co se přidá.
 
 ![Náhled importu](images/almanac-import.png)
+
+U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu nebo vybrat nabídnutý typ věci. Řádky s e-mailovou adresou místo jména nebo s nepotvrzeným upozorněním se přeskočí.
 
 <span id="vocabulary" />
 
