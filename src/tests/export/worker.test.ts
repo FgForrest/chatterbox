@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ArchiveScope } from "@/lib/export/archive-scope";
 
 const {
     dbMock,
@@ -7,6 +8,8 @@ const {
     emailMock,
     storageMock,
     envMock,
+    resolveArchiveScopeMock,
+    mayUseDelegatedBackupMock,
 } = vi.hoisted(() => ({
     dbMock: { select: vi.fn() },
     queriesMock: {
@@ -28,6 +31,10 @@ const {
         deleteFile: vi.fn(),
     },
     envMock: { APP_URL: "https://app.example.com" },
+    resolveArchiveScopeMock: vi.fn<(userId: string) => Promise<ArchiveScope>>(
+        async (userId) => ({ kind: "personal", userId }),
+    ),
+    mayUseDelegatedBackupMock: vi.fn(),
 }));
 
 vi.mock("@/db", () => ({ db: dbMock }));
@@ -35,10 +42,10 @@ vi.mock("@/db/schema", () => ({ users: { id: "id", email: "email" } }));
 vi.mock("@/db/queries/export-jobs", () => queriesMock);
 vi.mock("@/lib/export/build-archive", () => buildArchiveMock);
 vi.mock("@/lib/export/resolve-archive-scope", () => ({
-    resolveArchiveScope: async (userId: string) => ({
-        kind: "personal",
-        userId,
-    }),
+    resolveArchiveScope: resolveArchiveScopeMock,
+}));
+vi.mock("@/lib/export/delegated-access", () => ({
+    mayUseDelegatedBackup: mayUseDelegatedBackupMock,
 }));
 vi.mock("@/lib/notifications/email", () => emailMock);
 vi.mock("@/lib/env", () => ({ env: envMock }));
@@ -120,6 +127,50 @@ describe("export worker tick", () => {
         });
         expect(emailMock.sendExportReadyEmail).toHaveBeenCalledWith(
             expect.objectContaining({ userId: "user-1", jobId: "job-1" }),
+        );
+    });
+
+    it("fails a delegated claim when the requester can no longer curate", async () => {
+        const job = {
+            id: "delegated-job",
+            userId: "org",
+            requestedByUserId: "former-curator",
+            claimToken: "curator-v2-claimed",
+        };
+        queriesMock.claimPendingExportJobs.mockResolvedValueOnce([job]);
+        resolveArchiveScopeMock.mockResolvedValueOnce({
+            kind: "organization",
+            orgUserId: job.userId,
+        });
+        mayUseDelegatedBackupMock.mockResolvedValueOnce(false);
+        queriesMock.recordExportJobFailure.mockResolvedValueOnce({
+            status: "failed",
+            attempts: 3,
+        });
+        const errorSpy = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => {});
+
+        try {
+            await tick();
+        } finally {
+            errorSpy.mockRestore();
+        }
+
+        expect(mayUseDelegatedBackupMock).toHaveBeenCalledExactlyOnceWith(
+            job.requestedByUserId,
+        );
+        expect(
+            buildArchiveMock.buildAndUploadExportArchive,
+        ).not.toHaveBeenCalled();
+        expect(queriesMock.completeExportJob).not.toHaveBeenCalled();
+        expect(emailMock.sendExportReadyEmail).not.toHaveBeenCalled();
+        expect(
+            queriesMock.recordExportJobFailure,
+        ).toHaveBeenCalledExactlyOnceWith(
+            job.id,
+            job.claimToken,
+            "Organization backup failed",
         );
     });
 

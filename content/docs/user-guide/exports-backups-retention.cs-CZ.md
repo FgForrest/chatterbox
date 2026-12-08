@@ -60,7 +60,15 @@ V **Nastavení → Export/Záloha** si můžete vzít svá data s sebou:
 
 Mezipaměti odvozené z obsahu, včetně vektorů obsahu úkolů, jsou odvozená data a do záloh se nezahrnují.
 
-Každý archiv zůstává ke stažení po dobu sedmi dnů. Záloha obsahuje vaše vlastní nahrávky, včetně sdílených, ale bez toho, co do nich přidali kolegové. Záloha účtu organizace obsahuje všechny sdílené nahrávky, včetně jejich vlastníka.
+Každý archiv zůstává ke stažení po dobu sedmi dnů. Osobní záloha obsahuje vaše vlastní nahrávky včetně sdílených, bez příspěvků kolegů.
+
+Kurátoři mohou přejít do zobrazení Organizace a zvolit **Nastavení → Export/Záloha → Vytvořit zálohu Organizace**. Všichni aktuální kurátoři vidí nedávné zálohy Organizace vyžádané kurátory, mohou sledovat jejich průběh a stáhnout je. Odkaz v e-mailu o dokončení otevře zálohu po přihlášení v nastavení.
+
+Záloha Organizace obsahuje zveřejněné položky Organizace s jejich vlastníky, přijaté úkoly a Almanach Organizace. Zahrnuje nesmazané profily Organizace, jejich aktuální verze a verze použité u zahrnutých položek. Soubor `manifest.json` uvádí, co v archivu chybí, mimo jiné složky s omezeným přístupem, nezveřejněná umístění a položky, návrhy úkolů a historii jejich kontrol, kontroly Učení, evidenci využití AI účtu a sazby poskytovatelů, původní e-mailové zprávy a soubory příloh. Tajné adresy jsou v zahrnuté poště skryté i v citacích, shrnutích a podkladech k úkolům.
+
+Archiv uchovává údaje o přílohách, například jejich názvy. Nezahrnuje zvuk ani obsah nahrávek odstraněný ručně nebo podle pravidel uchovávání.
+
+Účet organizace může vytvářet a stahovat úplné zálohy, které obsahují i jeho vlastní obsah. Plánované zálohy se řídí stávajícím nastavením daného účtu.
 
 Úplný osobní archiv obsahuje i návrh ořezu, který stále čeká na vaše rozhodnutí, s původní lhůtou. Archivy Organizace, stažené přijaté položky a exporty složek ho neobsahují.
 

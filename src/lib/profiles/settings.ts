@@ -218,6 +218,16 @@ export type AudioProfileSettings = z.infer<typeof audioProfileSettingsSchema>;
 export type MailProfileSettings = z.infer<typeof mailProfileSettingsSchema>;
 export type ProfileSettings = z.infer<typeof profileSettingsSchema>;
 
+/** The automatic steps exposed with a revision in the item processing panel. */
+export function processingProfilePanelAutomation({ steps }: ProfileSettings) {
+    return {
+        transcribe: "transcribe" in steps && steps.transcribe.automatic,
+        learn: steps.learn.automatic,
+        summary: steps.summary.automatic,
+        taskReview: steps.summary.automatic && steps.tasks.enabled,
+    };
+}
+
 function sharedDefaults() {
     return {
         learn: {

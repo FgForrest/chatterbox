@@ -89,6 +89,7 @@ export default async function PersonPage({ params }: Params) {
     return (
         <div className="mx-auto w-full max-w-5xl">
             <PersonDetail
+                key={person.id}
                 person={{
                     id: person.id,
                     displayName: person.displayName,

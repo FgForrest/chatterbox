@@ -29,6 +29,19 @@ export function effectiveManualOnlySql(
     return sql<boolean>`coalesce((${phases}->'categorize'->'placementProfile'->>'manualOnly')::boolean, ${manualOnly}, false)`;
 }
 
+/** Resolve the profile pin presented by the item processing panel. */
+export function effectiveProfilePinSql(processing: {
+    phases: SQLWrapper;
+    profileId: SQLWrapper;
+    profileRevisionId: SQLWrapper;
+}) {
+    const placement = sql`${processing.phases}->'categorize'->'placementProfile'`;
+    return {
+        profileId: sql<string>`coalesce(${placement}->>'profileId', ${processing.profileId})`,
+        profileRevisionId: sql<string>`coalesce(${placement}->>'profileRevisionId', ${processing.profileRevisionId})`,
+    };
+}
+
 /** Keep a run valid when automatic placement first assigns its empty base. */
 export function itemProfileFenceMatches(
     revisionId: unknown,

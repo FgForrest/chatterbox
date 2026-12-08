@@ -59,6 +59,7 @@ function useChromeState(config: AppChromeConfig) {
     const demo = pathname.startsWith("/dev/demo-dashboard");
     const { initialSettings } = config;
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [organizationBackupView, setOrganizationBackupView] = useState(false);
     const [onboardingSettings, setOnboardingSettings] = useState(false);
     const handleSettingsOpenChange = useCallback((open: boolean) => {
         setSettingsOpen(open);
@@ -177,6 +178,8 @@ function useChromeState(config: AppChromeConfig) {
         theme,
         setTheme,
         settingsOpen,
+        organizationBackupView,
+        setOrganizationBackupView,
         setSettingsOpen: handleSettingsOpenChange,
         onboardingSettings,
         setOnboardingSettings,
@@ -261,6 +264,7 @@ export function AppChromeProvider({
                 initialProviders={chrome.providers}
                 isHosted={config.isHosted}
                 isOrgAccount={config.isOrgAccount}
+                organizationBackupView={chrome.organizationBackupView}
                 mailEnabled={config.mailEnabled}
                 accessManagement={config.accessManagement}
                 onPlaudReconnected={chrome.handleReconnected}
