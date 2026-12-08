@@ -459,7 +459,13 @@ describe("sync of a shared recording", () => {
         }));
         (db.transaction as Mock).mockImplementation(
             async (run: (tx: unknown) => Promise<unknown>) =>
-                run({ select: () => lock, update: txUpdate }),
+                run({
+                    select: () => lock,
+                    update: txUpdate,
+                    delete: vi.fn(() => ({
+                        where: vi.fn().mockResolvedValue(undefined),
+                    })),
+                }),
         );
         mockSelects({ importPlaudContent: false, fixtures: [updated] });
 

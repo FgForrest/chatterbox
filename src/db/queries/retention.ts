@@ -12,6 +12,7 @@ import {
 import { db } from "@/db";
 import { recordingItemJoin, touchRecording } from "@/db/items";
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
+import { purgeMeetSourceInTx } from "@/db/queries/meet-roster-lifecycle";
 import {
     organizationGovernsRetention,
     organizationRetentionCondition,
@@ -558,6 +559,7 @@ export async function reapAudioForRecording(
                     eq(recordings.userId, ownerUserId),
                 ),
             );
+        await purgeMeetSourceInTx(tx, ownerUserId, recordingId);
         return true;
     });
 }

@@ -1,7 +1,7 @@
 ---
 title: Speakers are identified from names and calendar rosters, never from voiceprints
 date: 2026-09-14
-updated: 2026-11-08 15:50
+updated: 2026-12-08 09:39
 status: superseded
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [25]
 areas: [src/lib/knowledge/attribution.ts, src/lib/knowledge/people.ts, src/lib/transcription/speechmatics-transcribe.ts, src/lib/transcription/elevenlabs-transcribe.ts, src/lib/integrations/google]
 supersedes: []
 superseded-by: [2026-09-30-learn]
-relates: [2026-10-12-calendar-meet-speaker-candidates, 2026-09-28-google-drive-export, 2026-10-22-calendar-speaker-guesses-in-automatic-runs, 2026-11-08-optional-speaker-review-and-speech-samples]
+relates: [2026-10-12-calendar-meet-speaker-candidates, 2026-09-28-google-drive-export, 2026-10-22-calendar-speaker-guesses-in-automatic-runs, 2026-11-08-optional-speaker-review-and-speech-samples, 2026-12-08-meet-identities-from-speaker-confirmations]
 ---
 
 # Speakers are identified from names and calendar rosters, never from voiceprints

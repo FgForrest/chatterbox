@@ -15,7 +15,7 @@ import { decryptText } from "@/lib/encryption/fields";
 import { listAliases } from "@/lib/knowledge/aliases";
 import { almanacVocabulary } from "@/lib/knowledge/almanac-vocabulary";
 import { factsForPage } from "@/lib/knowledge/fact-page";
-import { getPerson } from "@/lib/knowledge/people";
+import { getPerson, personMeetAccountStatus } from "@/lib/knowledge/people";
 import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { getVocabularyLabels } from "@/lib/knowledge/vocabulary-labels-server";
 import { getOrgUserId } from "@/lib/org/config";
@@ -44,10 +44,12 @@ export default async function PersonPage({ params }: Params) {
     // open; nobody else's private transcripts are read.
     const orgUserId = await getOrgUserId();
     const organization = await userCuratesOrganizationNow(userId);
-    const [facts, otherNames, vocabulary] = await Promise.all([
+    const canManage = person.scope === "personal" || organization;
+    const [facts, otherNames, vocabulary, meetAccount] = await Promise.all([
         factsForPage(userId, orgUserId, { personId: id }),
         listAliases(userId, { personId: id }),
         vocabularyVisibleTo(userId),
+        canManage ? personMeetAccountStatus(userId, id) : null,
     ]);
     const almanac = almanacVocabulary(vocabulary, labels);
 
@@ -97,7 +99,8 @@ export default async function PersonPage({ params }: Params) {
                     notes: person.notes,
                     scope: person.scope,
                 }}
-                canManage={person.scope === "personal" || organization}
+                canManage={canManage}
+                meetAccount={meetAccount}
                 accountEmail={session.user.email}
                 facts={facts}
                 otherNames={otherNames.map((name) => ({

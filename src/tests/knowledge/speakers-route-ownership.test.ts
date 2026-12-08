@@ -53,6 +53,12 @@ vi.mock("@/lib/sharing/access", () => ({
     })),
 }));
 
+vi.mock("@/lib/knowledge/meet-identities", () => ({
+    reconcileMeetAnswerInTx: vi.fn(),
+    eraseMeetPersonInTx: vi.fn(),
+    mergeMeetPersonInTx: vi.fn(),
+}));
+
 const { refreshExistingRecordingSidecars } = vi.hoisted(() => ({
     refreshExistingRecordingSidecars: vi.fn(),
 }));

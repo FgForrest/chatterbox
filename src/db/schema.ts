@@ -759,6 +759,10 @@ export const recordings = pgTable(
             .notNull()
             .default("audio"),
         calendarEventId: text("calendar_event_id"),
+        meetRosterGeneration: integer("meet_roster_generation")
+            .notNull()
+            .default(0),
+        meetRosterEvent: varchar("meet_roster_event", { length: 64 }),
         calendarSeriesId: text("calendar_series_id"),
         deviceSn: varchar("device_sn", { length: 255 }).notNull(),
         // Unique ID from Plaud API, scoped per Riffado user.
@@ -1782,6 +1786,9 @@ export const transcriptSpeakers = pgTable(
             () => users.id,
             { onDelete: "set null" },
         ),
+        meetConfirmationRevision: integer("meet_confirmation_revision"),
+        meetConfirmationGeneration: integer("meet_confirmation_generation"),
+        meetRecorder: boolean("meet_recorder").notNull().default(false),
         createdAt: timestamp("created_at").notNull().defaultNow(),
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
     },
@@ -1796,6 +1803,138 @@ export const transcriptSpeakers = pgTable(
         confirmedByIdx: index("transcript_speakers_confirmed_by_user_id_idx")
             .on(table.confirmedByUserId)
             .where(sql`${table.confirmedByUserId} is not null`),
+    }),
+);
+
+export const meetRosterSnapshots = pgTable(
+    "meet_roster_snapshots",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        recordingId: text("recording_id")
+            .notNull()
+            .references(() => recordings.id, { onDelete: "cascade" }),
+        recordingOwnerId: text("recording_owner_id").notNull(),
+        generation: integer("generation").notNull(),
+        audioMd5: varchar("audio_md5", { length: 32 }).notNull(),
+        recordingStart: timestamp("recording_start").notNull(),
+        recordingEnd: timestamp("recording_end").notNull(),
+        conferenceName: text("conference_name").notNull(),
+        conferenceHash: varchar("conference_hash", { length: 64 }).notNull(),
+        conferenceEnd: timestamp("conference_end").notNull(),
+        pruned: boolean("pruned").notNull().default(false),
+        state: varchar("state", { length: 12 })
+            .$type<"valid" | "conflicting" | "erased">()
+            .notNull(),
+    },
+    (table) => ({
+        source: unique("meet_roster_scope_recording_unique").on(
+            table.userId,
+            table.recordingId,
+        ),
+        conference: index("meet_roster_conference_idx").on(
+            table.userId,
+            table.conferenceHash,
+        ),
+        time: index("meet_roster_time_idx").on(
+            table.userId,
+            table.conferenceEnd,
+        ),
+        recordingIndex: index("meet_roster_recording_idx").on(
+            table.recordingId,
+            table.recordingOwnerId,
+        ),
+    }),
+);
+
+export const meetRosterMembers = pgTable(
+    "meet_roster_members",
+    {
+        userId: text("user_id").notNull(),
+        snapshotId: text("snapshot_id")
+            .notNull()
+            .references(() => meetRosterSnapshots.id, { onDelete: "cascade" }),
+        googleIdHash: varchar("google_id_hash", { length: 64 }).notNull(),
+        googleUserId: text("google_user_id").notNull(),
+    },
+    (table) => ({
+        key: primaryKey({
+            columns: [table.snapshotId, table.userId, table.googleIdHash],
+        }),
+        reverse: index("meet_member_reverse_idx").on(
+            table.userId,
+            table.googleIdHash,
+            table.snapshotId,
+        ),
+    }),
+);
+
+export const meetSpeakerEvidence = pgTable(
+    "meet_speaker_evidence",
+    {
+        userId: text("user_id").notNull(),
+        snapshotId: text("snapshot_id")
+            .notNull()
+            .references(() => meetRosterSnapshots.id, { onDelete: "cascade" }),
+        transcriptionId: text("transcription_id").notNull(),
+        transcriptRevision: integer("transcript_revision").notNull(),
+        label: varchar("label", { length: 64 }).notNull(),
+        personId: text("person_id")
+            .notNull()
+            .references(() => people.id, { onDelete: "cascade" }),
+        recorder: boolean("recorder").notNull(),
+    },
+    (table) => ({
+        key: primaryKey({
+            columns: [table.userId, table.transcriptionId, table.label],
+        }),
+        speaker: foreignKey({
+            name: "meet_evidence_speaker_fk",
+            columns: [table.transcriptionId, table.label],
+            foreignColumns: [
+                transcriptSpeakers.transcriptionId,
+                transcriptSpeakers.label,
+            ],
+        }).onDelete("cascade"),
+        personIndex: index("meet_evidence_person_idx").on(
+            table.userId,
+            table.personId,
+            table.snapshotId,
+        ),
+        snapshotIndex: index("meet_evidence_snapshot_idx").on(
+            table.snapshotId,
+            table.userId,
+        ),
+        transcriptIndex: index("meet_evidence_transcript_idx").on(
+            table.transcriptionId,
+            table.label,
+        ),
+    }),
+);
+
+export const meetPersonUnlinks = pgTable(
+    "meet_person_unlinks",
+    {
+        userId: text("user_id").notNull(),
+        personId: text("person_id")
+            .notNull()
+            .references(() => people.id, { onDelete: "cascade" }),
+        googleIdHash: varchar("google_id_hash", { length: 64 }).notNull(),
+        googleUserId: text("google_user_id").notNull(),
+        actionId: text("action_id")
+            .notNull()
+            .unique()
+            .$defaultFn(() => nanoid()),
+        unlinkedAt: timestamp("unlinked_at").notNull().defaultNow(),
+    },
+    (table) => ({
+        key: primaryKey({
+            columns: [table.userId, table.personId, table.googleIdHash],
+        }),
     }),
 );
 

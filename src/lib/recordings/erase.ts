@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin, touchRecording } from "@/db/items";
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
+import { purgeMeetSourceInTx } from "@/db/queries/meet-roster-lifecycle";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
 import {
@@ -292,6 +293,7 @@ export async function eraseLocalArtifact(
                             ]),
                         ),
                     );
+                await purgeMeetSourceInTx(tx, userId, recordingId);
                 await tx
                     .update(recordings)
                     .set({

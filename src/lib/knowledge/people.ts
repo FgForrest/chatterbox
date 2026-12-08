@@ -1,10 +1,16 @@
 import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
+import {
+    dropMeetPersonInTx,
+    type MeetScope,
+    readMeetBindings,
+} from "@/db/queries/meet-identities";
 import { countPersonUsage, type PersonUsage } from "@/db/queries/person-usage";
 import {
     knowledgeAliases,
     mailParticipants,
+    meetPersonUnlinks,
     people,
     personEmails,
     personNotes,
@@ -16,12 +22,17 @@ import {
     users,
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
+import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
 import { type Entity, getEntity } from "@/lib/knowledge/entities";
 import { deleteFactsNamingInTx } from "@/lib/knowledge/fact-chains";
 import { moveFactsInTx } from "@/lib/knowledge/fact-merge";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
+import {
+    eraseMeetPersonInTx,
+    mergeMeetPersonInTx,
+} from "@/lib/knowledge/meet-identities";
 import {
     finishMergeChoices,
     type MergeChoices,
@@ -553,6 +564,18 @@ async function mergeInTx(
             .where(inArray(transcriptSpeakers.id, plan.repointLoserIds));
     }
 
+    if (!env.IS_HOSTED) {
+        const [from] = await tx
+            .select({ id: people.id, userId: people.userId })
+            .from(people)
+            .where(eq(people.id, loserId));
+        const [to] = await tx
+            .select({ id: people.id, userId: people.userId })
+            .from(people)
+            .where(eq(people.id, winnerId));
+        if (from && to) await mergeMeetPersonInTx(tx, from, to);
+    }
+
     // "Not this person" said about the loser is said about the same human.
     const loserRejections = await tx
         .select({
@@ -941,6 +964,13 @@ export async function deletePersonInTx(
     const scopes = await scopesNamingInTx(tx, {
         personIds: doomed.map((person) => person.id),
     });
+    if (!env.IS_HOSTED) {
+        await eraseMeetPersonInTx(
+            tx,
+            { userId: row.userId, organization: row.ownerRole === "org" },
+            personId,
+        );
+    }
     if (row.ownerRole === "org") {
         await tx
             .update(transcriptSpeakers)
@@ -1099,6 +1129,7 @@ export async function promotePersonInTx(
     }
 
     await moveNotesToOverlay(tx, row, row.id);
+    await dropMeetPersonInTx(tx, row.userId, row.id);
     const [promoted] = await tx
         .update(people)
         .set({
@@ -1113,4 +1144,92 @@ export async function promotePersonInTx(
         .returning({ id: people.id });
     // Deleted since it was read: there is nobody to promote.
     return promoted?.id ?? null;
+}
+
+async function meetAccountStatus(
+    executor: Pick<typeof db, "select" | "execute">,
+    scope: MeetScope,
+    personId: string,
+) {
+    const [linked, unlinks] = await Promise.all([
+        readMeetBindings(scope, { personId }, executor),
+        executor
+            .select({
+                id: meetPersonUnlinks.actionId,
+                at: meetPersonUnlinks.unlinkedAt,
+            })
+            .from(meetPersonUnlinks)
+            .where(
+                and(
+                    eq(meetPersonUnlinks.userId, scope.userId),
+                    eq(meetPersonUnlinks.personId, personId),
+                ),
+            )
+            .orderBy(
+                sql`${meetPersonUnlinks.unlinkedAt} desc`,
+                meetPersonUnlinks.actionId,
+            ),
+    ]);
+    return {
+        linked: linked.length > 0,
+        undos: unlinks.map(({ id, at }) => ({ id, at: at.toISOString() })),
+    };
+}
+
+/** Returns the Meet controls available to someone who can manage this person. */
+export async function personMeetAccountStatus(
+    actorId: string,
+    personId: string,
+) {
+    if (env.IS_HOSTED) return null;
+    const row = await requireManageable(db, actorId, personId);
+    if (row.mergedIntoId) return null;
+    return meetAccountStatus(
+        db,
+        { userId: row.userId, organization: row.ownerRole === "org" },
+        personId,
+    );
+}
+
+/** Vetoes the current account pair or deletes one named unlink for this person. */
+export async function changePersonMeetAccount(
+    actorId: string,
+    personId: string,
+    action: { action: "unlink" } | { action: "undo"; id: string },
+) {
+    if (env.IS_HOSTED) throw personNotFound();
+    return db.transaction(async (tx) => {
+        await lockOrgPeople(tx);
+        const row = await requireManageable(tx, actorId, personId);
+        if (row.mergedIntoId) throw personNotFound();
+        const scope = {
+            userId: row.userId,
+            organization: row.ownerRole === "org",
+        };
+        if (action.action === "undo") {
+            await tx
+                .delete(meetPersonUnlinks)
+                .where(
+                    and(
+                        eq(meetPersonUnlinks.userId, scope.userId),
+                        eq(meetPersonUnlinks.personId, personId),
+                        eq(meetPersonUnlinks.actionId, action.id),
+                    ),
+                );
+        } else {
+            const [binding] = await readMeetBindings(scope, { personId }, tx);
+            if (binding) {
+                await tx
+                    .insert(meetPersonUnlinks)
+                    .values({
+                        userId: scope.userId,
+                        personId,
+                        googleIdHash: binding.googleIdHash,
+                        googleUserId: binding.googleUserId,
+                    })
+                    .onConflictDoNothing();
+            }
+        }
+        return meetAccountStatus(tx, scope, personId);
+    });
 }

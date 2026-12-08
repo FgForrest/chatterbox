@@ -1,7 +1,7 @@
 ---
 title: Curators share backups of published Organization content
 date: 2026-12-07
-updated: 2026-12-08 06:56
+updated: 2026-12-08 09:39
 status: proposed
 kind: fix
 issues: [509]
@@ -9,7 +9,7 @@ prs: []
 areas: [src/app/api/backup, src/lib/export, src/db/queries/export-jobs.ts]
 supersedes: [2026-10-07-backup-scope]
 superseded-by: []
-relates: []
+relates: [2026-12-08-meet-identities-from-speaker-confirmations]
 ---
 
 # Curators share backups of published Organization content

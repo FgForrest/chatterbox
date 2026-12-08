@@ -167,6 +167,9 @@ describe("recording artifact erasure", () => {
                     }),
                 }),
             }),
+            delete: vi.fn(() => ({
+                where: vi.fn().mockResolvedValue(undefined),
+            })),
             update: vi.fn().mockReturnValue({
                 set: vi.fn().mockReturnValue({
                     where: vi.fn().mockResolvedValue(undefined),

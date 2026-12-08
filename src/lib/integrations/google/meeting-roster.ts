@@ -1,8 +1,14 @@
 import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
-import { chatterItems, recordings } from "@/db/schema";
+import { chatterItems, oauthConnections, recordings } from "@/db/schema";
 import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
+import {
+    captureMeetRoster,
+    linkedMeetPeople,
+    meetEventKey,
+    meetSnapshotFor,
+} from "@/lib/knowledge/meet-identities";
 import type { LearnSpeakerCandidate } from "@/lib/learn/run-fallback";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
 import {
@@ -15,8 +21,15 @@ import {
     type RosterAttendeeInput,
     type RosterEmailLookups,
 } from "./match-roster-people";
-import { getMeetSpeakerCandidates } from "./meet-speaker-candidates";
-import { attendeeNameKey } from "./meeting-roster-names";
+import {
+    getMeetSpeakerCandidates,
+    type MeetIdentityContext,
+} from "./meet-speaker-candidates";
+import {
+    attendeeNameKey,
+    MAX_MEET_CANDIDATES,
+    safeRosterName,
+} from "./meeting-roster-names";
 
 /** A named invitee or participant, without contact or biometric data. */
 export type MeetingAttendee = LearnSpeakerCandidate & {
@@ -96,6 +109,10 @@ export async function resolveMeetingRoster(input: {
                 end: recordings.endTime,
                 calendarEventId: recordings.calendarEventId,
                 calendarSeriesId: recordings.calendarSeriesId,
+                generation: recordings.meetRosterGeneration,
+                eventChoice: recordings.meetRosterEvent,
+                cutAt: recordings.cutAt,
+                audioMd5: recordings.fileMd5,
             })
             .from(recordings)
             .innerJoin(chatterItems, recordingItemJoin)
@@ -162,11 +179,43 @@ export async function resolveMeetingRoster(input: {
                         ),
                     ),
                 );
+        const sourceKey = {
+            ownerId: input.ownerUserId,
+            recordingId: input.itemId,
+        };
+        const identityEligible =
+            !!event.meetingCode &&
+            recording.eventChoice !== "" &&
+            (recording.eventChoice === null ||
+                recording.eventChoice ===
+                    meetEventKey(input.ownerUserId, event.id));
+        const [grant, observedSnapshot, orgId] = identityEligible
+            ? await Promise.all([
+                  db
+                      .select({
+                          id: oauthConnections.id,
+                          subject: oauthConnections.subject,
+                      })
+                      .from(oauthConnections)
+                      .where(
+                          and(
+                              eq(oauthConnections.userId, input.ownerUserId),
+                              eq(oauthConnections.provider, "google"),
+                              eq(oauthConnections.status, "active"),
+                          ),
+                      )
+                      .then(([row]) => row),
+                  meetSnapshotFor(db, input.ownerUserId, sourceKey),
+                  sharingOrgUserId(),
+              ]).catch(() => [] as const)
+            : [];
+        const identityContexts: MeetIdentityContext[] = [];
         const joined = await getMeetSpeakerCandidates({
             userId: input.ownerUserId,
             event,
             recordingStartedAt: recording.start,
             recordingEndedAt: recording.end,
+            onIdentityContext: (context) => identityContexts.push(context),
             onGoogleError: () => {
                 console.error(
                     "Meeting roster: Meet attendees could not be loaded",
@@ -174,46 +223,49 @@ export async function resolveMeetingRoster(input: {
             },
             fetchImpl: input.fetchImpl,
         });
-        const names = new Map<string, RosterAttendeeInput>();
-        const attendees: RosterAttendeeInput[] = [
-            ...event.attendees.map(({ name, email, accepted }) => ({
+        const identity = identityContexts[0];
+        let learned = new Map<string, string>();
+        if (identity && grant?.subject === identity.subject) {
+            try {
+                const captured = await captureMeetRoster({
+                    ...sourceKey,
+                    source: recording,
+                    eventId: event.id,
+                    orgId: orgId ?? null,
+                    subject: identity.subject,
+                    connectionId: grant.id,
+                    observedSnapshotId: observedSnapshot?.id,
+                    capture: identity.capture,
+                });
+                const scopeId = input.shared ? orgId : input.ownerUserId;
+                if (
+                    captured &&
+                    scopeId &&
+                    identity.capture.googleUserIds.length
+                ) {
+                    learned = await linkedMeetPeople(
+                        {
+                            userId: scopeId,
+                            organization: input.shared === true,
+                        },
+                        identity.capture.googleUserIds,
+                        identity.capture.conferenceName,
+                    );
+                }
+            } catch {
+                console.error(
+                    "Meeting roster: Meet identity evidence could not be resolved",
+                );
+            }
+        }
+        const calendar: RosterAttendeeInput[] = event.attendees.map(
+            ({ name, email, accepted }) => ({
                 name,
-                source: "calendar" as const,
+                source: "calendar",
                 emails: email ? [email] : [],
                 accepted,
-            })),
-            ...joined,
-        ];
-        for (const { accepted: _accepted, ...attendee } of attendees) {
-            const key =
-                attendeeNameKey(attendee.name) ||
-                (attendee.emails?.[0]
-                    ? `email:${attendee.emails[0].toLowerCase()}`
-                    : "");
-            const previous = names.get(key);
-            if (key)
-                names.set(
-                    key,
-                    attendee.source === "meet" &&
-                        (previous?.source === "calendar" || previous?.invited)
-                        ? {
-                              ...attendee,
-                              invited: true,
-                              emails: [
-                                  ...(previous?.emails ?? []),
-                                  ...(attendee.emails ?? []),
-                              ],
-                          }
-                        : {
-                              ...attendee,
-                              emails: [
-                                  ...(previous?.emails ?? []),
-                                  ...(attendee.emails ?? []),
-                              ],
-                          },
-                );
-        }
-        const raw = [...names.values()];
+            }),
+        );
         const readPeople = async () => {
             const shared = input.shared === true;
             const view = await knowledgeView({
@@ -224,7 +276,7 @@ export async function resolveMeetingRoster(input: {
             return {
                 ownerUserId: input.ownerUserId,
                 scopeUserId: shared
-                    ? ((await sharingOrgUserId()) ?? input.ownerUserId)
+                    ? (orgId ?? (await sharingOrgUserId()) ?? input.ownerUserId)
                     : input.ownerUserId,
                 people: new Map(
                     view.items.flatMap((item) =>
@@ -248,9 +300,83 @@ export async function resolveMeetingRoster(input: {
                 ),
             };
         };
-        const context = raw.some((attendee) => attendee.emails?.length)
+        const context = calendar.some((attendee) => attendee.emails?.length)
             ? await readPeople()
-            : null;
+            : learned.size
+              ? await readPeople().catch(() => null)
+              : null;
+        const meeting: RosterAttendeeInput[] =
+            identity && (!learned.size || context)
+                ? [
+                      ...identity.participants.map((participant) => ({
+                          name: participant.displayName.slice(0, 120),
+                          source: "meet" as const,
+                          linkedPersonId: participant.googleUserId
+                              ? learned.get(participant.googleUserId)
+                              : undefined,
+                          accountKey: participant.googleUserId ?? undefined,
+                      })),
+                      ...[...learned].flatMap(([accountKey, linkedPersonId]) =>
+                          identity.participants.some(
+                              (participant) =>
+                                  participant.googleUserId === accountKey,
+                          )
+                              ? []
+                              : [
+                                    {
+                                        name: "",
+                                        source: "meet" as const,
+                                        linkedPersonId,
+                                        accountKey,
+                                    },
+                                ],
+                      ),
+                  ]
+                : joined;
+        const calendarByName = groupByName(calendar);
+        const meetByName = groupByName(meeting);
+        const attendees = [...calendar, ...meeting];
+        const names = new Map<string, RosterAttendeeInput>();
+        for (const attendee of calendar) {
+            const key =
+                attendeeNameKey(attendee.name) ||
+                (attendee.emails?.[0]
+                    ? `email:${attendee.emails[0].toLowerCase()}`
+                    : "");
+            if (!key) continue;
+            const previous = names.get(key);
+            names.set(key, {
+                ...attendee,
+                emails: [
+                    ...(previous?.emails ?? []),
+                    ...(attendee.emails ?? []),
+                ],
+            });
+        }
+        for (const attendee of meeting) {
+            const key = attendeeNameKey(attendee.name);
+            const guests = calendarByName.get(key) ?? [];
+            const uniqueParticipant = meetByName.get(key)?.length === 1;
+            const emails =
+                uniqueParticipant &&
+                (!attendee.linkedPersonId || guests.length === 1)
+                    ? guests.flatMap((guest) => guest.emails ?? [])
+                    : [];
+            const rosterKey =
+                uniqueParticipant && key
+                    ? key
+                    : attendee.accountKey
+                      ? `account:${attendee.accountKey}`
+                      : key;
+            if (!rosterKey) continue;
+            names.set(rosterKey, {
+                ...attendee,
+                invited: guests.length > 0,
+                emails,
+            });
+        }
+
+        const raw = [...names.values()];
         const emailLookups: RosterEmailLookups = new Map();
         const baseline = context
             ? await matchRosterPeople({
@@ -259,38 +385,44 @@ export async function resolveMeetingRoster(input: {
                   emailLookups,
               })
             : {
-                  attendees: raw.map(({ name, source, invited }) => ({
-                      name,
-                      source,
-                      ...(invited ? { invited } : {}),
-                  })),
+                  attendees: raw.flatMap(({ name, source, invited, emails }) =>
+                      safeRosterName(name, emails)
+                          ? [{ name, source, ...(invited ? { invited } : {}) }]
+                          : [],
+                  ),
               };
+        const sanitized = new Map<string, MeetingAttendee>();
+        let meetCount = 0;
+        for (const attendee of baseline.attendees) {
+            const key =
+                "personId" in attendee && attendee.personId
+                    ? `person:${attendee.personId}`
+                    : attendeeNameKey(attendee.name);
+            if (!key || sanitized.has(key)) continue;
+            if (attendee.source === "meet" && ++meetCount > MAX_MEET_CANDIDATES)
+                continue;
+            sanitized.set(key, attendee);
+        }
         const roster: MeetingRoster = {
             eventId: event.id,
-            attendees: baseline.attendees,
+            attendees: [...sanitized.values()],
             ...("dropped" in baseline ? { dropped: baseline.dropped } : {}),
         };
-        if (!input.includeLikelyPeople) return roster;
+        if (!input.includeLikelyPeople || (learned.size && !context))
+            return roster;
 
-        const calendarGuests = new Map<string, RosterAttendeeInput[]>();
-        for (const attendee of attendees) {
-            if (attendee.source !== "calendar") continue;
-            const key = attendeeNameKey(attendee.name);
-            if (!key) continue;
-            const guests = calendarGuests.get(key) ?? [];
-            guests.push(attendee);
-            calendarGuests.set(key, guests);
-        }
         const eligible = attendees
             .filter(
                 (attendee) => attendee.accepted || attendee.source === "meet",
             )
             .map((attendee) => {
-                const calendarMatches =
-                    calendarGuests.get(attendeeNameKey(attendee.name)) ?? [];
+                const key = attendeeNameKey(attendee.name);
+                const guests = calendarByName.get(key) ?? [];
                 const invitation =
-                    attendee.source === "meet" && calendarMatches.length === 1
-                        ? calendarMatches[0]
+                    attendee.source === "meet" &&
+                    guests.length === 1 &&
+                    meetByName.get(key)?.length === 1
+                        ? guests[0]
                         : undefined;
                 return {
                     ...attendee,
@@ -298,10 +430,10 @@ export async function resolveMeetingRoster(input: {
                         ...(attendee.emails ?? []),
                         ...(invitation?.emails ?? []),
                     ],
-                    allowNameOnlyCandidate: calendarMatches.length < 2,
+                    allowNameOnlyCandidate: guests.length < 2,
                 };
             });
-        if (eligible.length === 0) return roster;
+        if (!eligible.length) return roster;
         try {
             const { likelyPersonIds } = await matchRosterPeople({
                 ...(context ?? (await readPeople())),
@@ -317,4 +449,16 @@ export async function resolveMeetingRoster(input: {
     } catch {
         return null;
     }
+}
+
+function groupByName<T extends { name: string }>(attendees: readonly T[]) {
+    const groups = new Map<string, T[]>();
+    for (const attendee of attendees) {
+        const key = attendeeNameKey(attendee.name);
+        if (!key) continue;
+        const entries = groups.get(key) ?? [];
+        entries.push(attendee);
+        groups.set(key, entries);
+    }
+    return groups;
 }

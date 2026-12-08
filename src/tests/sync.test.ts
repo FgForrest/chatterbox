@@ -567,6 +567,9 @@ describe("Sync", () => {
                                 innerJoin: vi.fn().mockReturnValue(lockedRead),
                             }),
                         }),
+                        delete: vi.fn(() => ({
+                            where: vi.fn().mockResolvedValue(undefined),
+                        })),
                         update: vi.fn((target: unknown) => {
                             table = target;
                             return { set };

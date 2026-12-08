@@ -68,6 +68,7 @@ import {
     findUsableRelationInTx,
     objectKeyOf,
 } from "@/lib/knowledge/facts";
+import { publishMeetRosterInTx } from "@/lib/knowledge/meet-identities";
 import { orgOwnedCondition } from "@/lib/knowledge/org-people";
 import { planPersonPromotionInTx } from "@/lib/knowledge/people";
 import { scopesNamingInTx } from "@/lib/knowledge/scope-generation";
@@ -210,6 +211,11 @@ export async function publishKnowledgeInTx(
         scopes: new Set([ownerUserId, orgUserId]),
     };
     const settleLearn = async () => {
+        await publishMeetRosterInTx(tx, {
+            ownerId: ownerUserId,
+            recordingId,
+            orgId: orgUserId,
+        });
         if (cancelled) return;
         for (const scope of await publishFinishedPrivateLearnInTx(tx, {
             itemId: recordingId,

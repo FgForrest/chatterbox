@@ -19,7 +19,6 @@ import {
     people,
     transcriptions,
     transcriptSpeakerRejections,
-    transcriptSpeakers,
 } from "@/db/schema";
 import { migrationsThrough } from "@/tests/integration/migrations";
 import {
@@ -68,6 +67,19 @@ const historicalRecordings = pgTable("recordings", {
     storageType: text("storage_type"),
     storagePath: text("storage_path"),
     plaudVersion: text("plaud_version"),
+});
+
+const historicalSpeakers = pgTable("transcript_speakers", {
+    id: text("id")
+        .primaryKey()
+        .$defaultFn(() => nanoid()),
+    userId: text("user_id"),
+    transcriptionId: text("transcription_id"),
+    label: text("label"),
+    personId: text("person_id"),
+    source: text("source"),
+    status: text("status"),
+    confirmedByUserId: text("confirmed_by_user_id"),
 });
 
 const historicalEnhancements = pgTable("ai_enhancements", {
@@ -235,7 +247,7 @@ describeWithDatabase("merging the Organization's rows (PostgreSQL)", () => {
             "riffado",
             "Organization's",
         );
-        await db().insert(transcriptSpeakers).values({
+        await db().insert(historicalSpeakers).values({
             userId: ORG,
             transcriptionId: orgRiffado,
             label: "speaker_0",
@@ -312,10 +324,10 @@ describeWithDatabase("merging the Organization's rows (PostgreSQL)", () => {
         expect(
             await db()
                 .select({
-                    userId: transcriptSpeakers.userId,
-                    personId: transcriptSpeakers.personId,
+                    userId: historicalSpeakers.userId,
+                    personId: historicalSpeakers.personId,
                 })
-                .from(transcriptSpeakers),
+                .from(historicalSpeakers),
         ).toEqual([{ userId: OWNER, personId: jana?.id }]);
         expect(
             await db()

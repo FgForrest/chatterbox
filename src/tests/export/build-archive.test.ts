@@ -8,7 +8,7 @@ import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 
 const { dbMock, archivedTasks, archivedMeetings, archivedReviews } = vi.hoisted(
     () => ({
-        dbMock: { select: vi.fn() },
+        dbMock: { select: vi.fn(), transaction: vi.fn() },
         archivedTasks: new Map<string, unknown[]>(),
         archivedMeetings: [] as Record<string, unknown>[],
         archivedReviews: [] as ArchivedTaskReview[],
@@ -16,6 +16,10 @@ const { dbMock, archivedTasks, archivedMeetings, archivedReviews } = vi.hoisted(
 );
 
 vi.mock("@/db", () => ({ db: dbMock }));
+vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/export/meet-identities", () => ({
+    collectMeetIdentityArchive: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/pipeline/trigger", () => ({ requestAdvanceInTx: vi.fn() }));
 vi.mock("@/lib/export/processing-projection", () => ({
     createArchiveProcessingProjection: vi.fn(),
@@ -509,6 +513,7 @@ describe("buildAndUploadExportArchive", () => {
     let storage: FakeStorage;
 
     beforeEach(() => {
+        dbMock.transaction.mockImplementation((collect) => collect(dbMock));
         vi.clearAllMocks();
         storage = new FakeStorage();
         archivedMeetings.length = 0;

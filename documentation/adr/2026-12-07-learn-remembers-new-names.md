@@ -1,7 +1,7 @@
 ---
 title: Learn proposes new names on evidence and remembers sightings across items
 date: 2026-12-07
-updated: 2026-12-08 03:55
+updated: 2026-12-08 09:39
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: []
 areas: [src/lib/learn, src/db/queries/learn-seen-names.ts, src/db/schema.ts, src/lib/export, src/app/api/knowledge/learn-seen-names, src/lib/knowledge/person-name-check.ts, src/lib/knowledge/person-name-write.ts, src/app/api/people/route.ts, src/app/api/people/[id]/route.ts, src/app/api/recordings/[id]/speakers/route.ts, src/app/api/knowledge/import/route.ts]
 supersedes: [2026-10-01-almanac-and-new-records]
 superseded-by: []
-relates: [2026-12-07-learn-speaker-candidates]
+relates: [2026-12-07-learn-speaker-candidates, 2026-12-08-meet-identities-from-speaker-confirmations]
 ---
 
 # Learn proposes new names on evidence and remembers sightings across items

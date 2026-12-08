@@ -19,6 +19,7 @@ import {
     writeSpeakerInTx,
 } from "@/lib/knowledge/attribution";
 import { markSpeakerDependentEvidenceInTx } from "@/lib/knowledge/fact-evidence";
+import { reconcileMeetAnswerInTx } from "@/lib/knowledge/meet-identities";
 import { lockOrgPeople, lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { createPersonInTx } from "@/lib/knowledge/people";
 import {
@@ -210,6 +211,16 @@ export async function answerSpeakerInTx(
             for (const scope of marked) scopes.add(scope);
         }
     };
+    const reconcile = (markConfirmation = false) =>
+        reconcileMeetAnswerInTx(tx, {
+            ownerId: version.userId,
+            recordingId,
+            transcriptionId: version.transcriptionId,
+            revision: version.revision,
+            label: version.label,
+            orgId: orgUserId,
+            markConfirmation,
+        });
     switch (answer.kind) {
         case "name": {
             let personId: string;
@@ -258,6 +269,7 @@ export async function answerSpeakerInTx(
                 status: "confirmed",
                 confirmedByUserId: actorUserId,
             });
+            await reconcile(true);
             await speakerChanged(personId);
             return personId;
         }
@@ -270,10 +282,12 @@ export async function answerSpeakerInTx(
                 markedUnknown: true,
                 confirmedByUserId: actorUserId,
             });
+            await reconcile();
             await speakerChanged("unknown");
             return null;
         case "clear":
             await deleteSpeakerInTx(tx, where);
+            await reconcile();
             await speakerChanged(null);
             return null;
         case "reject":
@@ -285,6 +299,7 @@ export async function answerSpeakerInTx(
                     answer.personId,
                 ),
             });
+            await reconcile();
             return null;
     }
 }
