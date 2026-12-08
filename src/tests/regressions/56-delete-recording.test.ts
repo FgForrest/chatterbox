@@ -333,6 +333,7 @@ import {
     chatterItems,
     itemShares,
     learnDismissals,
+    learnSeenNames,
     meetingAgendas,
     recordings as recordingsTable,
     recordingTaskRejections,
@@ -343,6 +344,7 @@ import {
     taskUpdateProposals,
     transcriptCorrectionPasses,
     transcriptions as transcriptionsTable,
+    users,
     webhookDeliveries,
 } from "@/db/schema";
 import { auth } from "@/lib/auth";
@@ -491,6 +493,22 @@ describe("DELETE /api/recordings/[id]", () => {
                             if (table === taskUpdateProposals) {
                                 return {
                                     where: vi.fn().mockResolvedValue([]),
+                                };
+                            }
+                            if (table === users) {
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        limit: vi.fn().mockResolvedValue([]),
+                                    }),
+                                };
+                            }
+                            if (table === learnSeenNames) {
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        orderBy: vi.fn().mockReturnValue({
+                                            for: vi.fn().mockResolvedValue([]),
+                                        }),
+                                    }),
                                 };
                             }
                             if (table === chatterItems) {

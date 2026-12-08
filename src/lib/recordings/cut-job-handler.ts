@@ -10,6 +10,7 @@ import {
     agendaSuggestionUsesRecording,
     cancelAgendaSuggestionsForRecordingInTx,
 } from "@/db/queries/agenda-suggestions";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { lockPipelineTargetsInTx } from "@/db/queries/pipeline-jobs";
 import { wakeTrimDownstreamInTx } from "@/db/queries/trim-downstream";
 import { trimSnapshotMatches } from "@/db/queries/trim-proposal";
@@ -561,6 +562,7 @@ export async function commitRecordingCut(
                 runs.map((run) => run.id),
             ),
         );
+    await purgeItemLearnSeenSourcesInTx(tx, userId, recording.id);
     await bumpScopeInTx(
         tx,
         runs.map((run) => run.scope),

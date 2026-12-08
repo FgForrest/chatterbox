@@ -429,6 +429,63 @@ withDatabase("curator duplicate queue and compare-and-join", () => {
             "shared",
         ]);
     });
+    it("keeps an exact name signal with contrary evidence and honors its dismissal", async () => {
+        const left = await createPerson({
+            userId: "org",
+            displayName: "dvorakova",
+            primaryEmail: "short@example.com",
+        });
+        const right = await createPerson({
+            userId: "org",
+            displayName: "Vemirala Dvořáková",
+            primaryEmail: "full@example.net",
+        });
+        await createPerson({
+            userId: "curator",
+            displayName: "Nela Dvořáková",
+        });
+        await insertRecording(db(), { id: "shared", userId: "member" });
+        const transcriptionId = await insertTranscript(
+            db(),
+            "shared",
+            "member",
+        );
+        for (const [index, personId] of [left.id, right.id].entries()) {
+            await attributeSpeaker(db(), {
+                userId: "member",
+                transcriptionId,
+                label: `speaker_${index}`,
+                personId,
+            });
+        }
+        await shareRecording(db(), "shared", "org");
+        const query = "?kind=person";
+        const response = await call(list, "curator", undefined, query);
+        expect(response.status).toBe(200);
+        const data = (await response.json()) as DuplicatePage;
+        const ids = [left.id, right.id].sort();
+        expect(data.candidates).toMatchObject([
+            {
+                key: `person:${ids.join(":")}`,
+                confidence: "low",
+                for: ["login_surname"],
+                against: ["different_emails", "both_speakers"],
+            },
+        ]);
+        expect(
+            (
+                await call(dismiss, "curator", {
+                    kind: "person",
+                    left: ids[1],
+                    right: ids[0],
+                })
+            ).status,
+        ).toBe(200);
+        const dismissed = (await (
+            await call(list, "curator", undefined, query)
+        ).json()) as DuplicatePage;
+        expect(dismissed.candidates).toEqual([]);
+    });
     it("joins chosen name, email and alias unions, facts, evidence, speakers and tasks atomically", async () => {
         const { left, right } = await pair();
         await db()

@@ -704,6 +704,7 @@ describeWithDatabase("recording routes by role (PostgreSQL)", () => {
                 await change(orgUserId, {
                     label: "speaker_0",
                     displayName: "Eva",
+                    confirmedPerson: true,
                 }),
             ).toBe(200);
 

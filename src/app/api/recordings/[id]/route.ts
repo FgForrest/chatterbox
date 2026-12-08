@@ -12,6 +12,7 @@ import {
     recordingAgendaCandidateCount,
     recordingHasAgenda,
 } from "@/db/queries/agenda-presence";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import {
     aiEnhancements,
@@ -628,6 +629,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             await tx
                 .delete(learnDismissals)
                 .where(eq(learnDismissals.itemId, id));
+            await purgeItemLearnSeenSourcesInTx(tx, userId, id);
 
             if (orgUserId) {
                 const orgFolderIds = tx

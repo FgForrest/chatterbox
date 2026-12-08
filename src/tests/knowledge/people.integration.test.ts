@@ -724,6 +724,7 @@ describeWithDatabase("knowledge base (PostgreSQL)", () => {
             const response = await orgChange(orgUserId, {
                 label: "speaker_1",
                 displayName: "Petr",
+                confirmedPerson: true,
             });
             expect(response.status).toBe(200);
 

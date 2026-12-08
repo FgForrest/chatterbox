@@ -1,14 +1,14 @@
 ---
 title: Learn gets a cold start; it proposes the people and things it hears, and the Almanac is editable by hand
 date: 2026-10-01
-updated: 2026-10-22 22:30
-status: accepted
+updated: 2026-12-07 20:56
+status: superseded
 kind: feature
 issues: []
 prs: [72]
 areas: [src/app/(app)/almanac, src/app/api/knowledge, src/lib/learn/validate-new-records.ts, src/lib/learn/review.ts, src/lib/knowledge/vocabulary-core.ts, src/lib/knowledge/facts.ts, src/components/almanac]
 supersedes: [2026-09-30-learn]
-superseded-by: []
+superseded-by: [2026-12-07-learn-remembers-new-names]
 relates: [2026-10-01-name-matching-across-word-forms, 2026-10-21-curators-manage-organization-almanac]
 ---
 
@@ -20,6 +20,10 @@ project, product or term. PR #72 gave it a cold start: Learn now proposes new pe
 hears, under a new first review section; the knowledge base, renamed from People to the
 **Almanac**, can be edited by hand (things, nicknames, facts, a pasted import, merges); the Learn
 button says how the last run went; and automatic Learn is offered without an operator flag.
+
+**Superseded in part** by [Learn remembers new names](2026-12-07-learn-remembers-new-names.md).
+New records require specific grounds, including a previous sighting for unusual names that would
+otherwise wait. The other Almanac, editing and review decisions still hold.
 
 ## Why
 

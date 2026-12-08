@@ -14,9 +14,13 @@ export function isUnmentionedSpeaker(item: ReviewItem): boolean {
     );
 }
 
-/** Known facts apply automatically; optional speaker rows never hold processing. */
+/** Whether this row needs a decision from the reviewer. */
 export function needsLearnReview(item: ReviewItem): boolean {
-    return item.kind !== "known_fact" && !isUnmentionedSpeaker(item);
+    return (
+        item.kind !== "known_fact" &&
+        item.kind !== "relation_phrase" &&
+        !isUnmentionedSpeaker(item)
+    );
 }
 
 /** An unanswered no-name row is deferred, rather than remembered as a rejection. */

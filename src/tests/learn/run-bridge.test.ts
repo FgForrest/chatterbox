@@ -23,7 +23,6 @@ const empty = {
     speakers: [],
     corrections: [],
     facts: [],
-    relationPhrases: [],
 };
 
 function fakeChat(replies: string[]) {

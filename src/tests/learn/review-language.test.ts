@@ -47,16 +47,6 @@ const output = {
             sensitivity: "none",
         },
     ],
-    relationPhrases: [
-        {
-            phrase: "works on",
-            subject: { personId: "p1" },
-            object: { newRef: "n1" },
-            start: "00:00",
-            end: "00:00",
-            sensitivity: "none",
-        },
-    ],
 };
 
 const fixes = [
@@ -163,7 +153,7 @@ describe.each(paths)("Learn review language: %s", (path) => {
                 `Write all reviewer-facing reasons, explanations and other notes in ${language};`,
             );
             expect(request.system).toContain(
-                "keep source names, quotes, values, correction replacements and relation phrases in the source language",
+                "keep source names, quotes, values, and correction replacements in the source language",
             );
             expect(request.system).toContain(
                 "keep keys and identifiers unchanged",
@@ -187,14 +177,12 @@ describe.each(paths)("Learn review language: %s", (path) => {
                 reason: output.newRecords[0]?.reason,
             });
             expect(result.output.facts).toEqual(output.facts);
-            expect(result.output.relationPhrases[0]?.phrase).toBe("works on");
             if (path !== "mail")
                 expect(result.output.speakers).toEqual(output.speakers);
             expect(generation[0]?.system).toContain(
-                path === "mail"
-                    ? "as a short phrase in the mail's language"
-                    : "as a short phrase in the transcript's language",
+                "Use only the listed relation keys and shapes",
             );
+            expect(generation[0]?.system).not.toContain("relationPhrases");
         } else {
             expect(result.fixes).toEqual(fixes);
             expect(generation[0]?.system).toContain("never translate");

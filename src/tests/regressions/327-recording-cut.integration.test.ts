@@ -11,6 +11,10 @@ import {
     vi,
 } from "vitest";
 import {
+    listLearnNameSightings,
+    upsertLearnSeenNamesInTx,
+} from "@/db/queries/learn-seen-names";
+import {
     agendaPoints,
     agendaSuggestions,
     aiEnhancements,
@@ -41,6 +45,7 @@ import {
     userSettings,
     users,
 } from "@/db/schema";
+import { collectSeenNameArchive } from "@/lib/export/learn-seen-names";
 import {
     createMigratedTestDatabase,
     getTestDatabaseUrl,
@@ -374,6 +379,91 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             ),
         );
     }
+
+    it("takes the cut item out of recurrence and backups while retaining a different source", async () => {
+        await share();
+        await database.db
+            .update(users)
+            .set({ role: "org" })
+            .where(eq(users.id, "org"));
+        const kept = {
+            kind: "entity",
+            typeKey: "product",
+            name: "Talvex",
+        } as const;
+        const removed = { ...kept, name: "Velquor" };
+        const changed = turns.map((turn, index) => ({
+            ...turn,
+            text:
+                index === 0
+                    ? removed.name
+                    : index === 1
+                      ? kept.name
+                      : turn.text,
+        }));
+        await database.db.update(transcriptions).set({
+            text: encryptText(renderTurnsAsText(changed)),
+            turns: encryptJsonField(changed),
+        });
+        const time = new Date();
+        const source = {
+            firstSeenAt: time.toISOString(),
+            lastSeenAt: time.toISOString(),
+        };
+        await database.db.insert(chatterItems).values({
+            id: "another-item",
+            userId: "org",
+            kind: "mail",
+            title: encryptText("Later mail"),
+            occurredAt: time,
+        });
+        await database.db.transaction(async (tx) => {
+            await upsertLearnSeenNamesInTx(tx, "owner", [
+                { ...removed, itemSources: { recording: { private: source } } },
+            ]);
+            await upsertLearnSeenNamesInTx(tx, "org", [
+                { ...removed, itemSources: { recording: { org: source } } },
+                {
+                    ...kept,
+                    itemSources: {
+                        recording: { org: source },
+                        "another-item": { org: source },
+                    },
+                },
+            ]);
+        });
+        await commit(await queued());
+        const content = await database.db.select().from(transcriptions);
+        expect(content.map(({ text }) => decryptText(text))).toEqual([
+            expect.stringContaining(kept.name),
+            expect.stringContaining(kept.name),
+        ]);
+        expect(
+            content.some(({ text }) =>
+                decryptText(text).includes(removed.name),
+            ),
+        ).toBe(false);
+        await expect(
+            listLearnNameSightings("org", "different-item", "org", [
+                removed,
+                kept,
+            ]),
+        ).resolves.toEqual([{ ...kept, itemId: "another-item" }]);
+        await expect(
+            collectSeenNameArchive(
+                { kind: "personal", userId: "owner" },
+                new Set(["recording"]),
+            ),
+        ).resolves.toBeNull();
+        await expect(
+            collectSeenNameArchive(
+                { kind: "organization", orgUserId: "org" },
+                new Set(["recording", "another-item"]),
+            ),
+        ).resolves.toMatchObject({
+            names: [{ ...kept, sources: [{ itemId: "another-item" }] }],
+        });
+    });
     async function agenda(userId = "owner") {
         const id = `agenda-${userId}`;
         const itemId = `meeting-${userId}`;

@@ -6,6 +6,7 @@ import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
 import {
+    addThingFromPersonRename,
     deletePerson,
     getPerson,
     MAX_DISPLAY_NAME_LENGTH,
@@ -68,6 +69,8 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
     const body = (await request.json().catch(() => null)) as {
         displayName?: unknown;
         primaryEmail?: unknown;
+        confirmedPerson?: unknown;
+        entityTypeKey?: unknown;
     } | null;
 
     const changes: { displayName?: string; primaryEmail?: string | null } = {};
@@ -101,7 +104,26 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
         changes.primaryEmail = body.primaryEmail as string | null;
     }
 
-    const person = await updatePerson(session.user.id, id, changes);
+    if (body?.entityTypeKey !== undefined) {
+        const name = changes.displayName?.trim();
+        if (!name || typeof body.entityTypeKey !== "string") {
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                "A thing needs a type and a name",
+                400,
+            );
+        }
+        const entity = await addThingFromPersonRename(
+            session.user.id,
+            id,
+            name,
+            body.entityTypeKey,
+        );
+        return NextResponse.json({ entity }, { status: 201 });
+    }
+    const person = await updatePerson(session.user.id, id, changes, {
+        confirmedPerson: body?.confirmedPerson === true,
+    });
     await replanExports(await namingAccounts(id));
     return NextResponse.json({ person });
 });

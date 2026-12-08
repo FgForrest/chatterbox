@@ -64,6 +64,7 @@ export interface PeopleSearchListProps<T extends PeopleListPerson> {
     create?: {
         label: (name: string) => string;
         onSelect: (name: string) => void;
+        hidden?: boolean;
     };
     personDetail?: (person: T) => ReactNode;
     personDisabled?: (person: T) => boolean;
@@ -208,6 +209,7 @@ export function PeopleSearchList<T extends PeopleListPerson>({
     const enabledLeading = leadingEntries.filter((entry) => !entry.disabled);
     const enabledTrailing = trailingEntries.filter((entry) => !entry.disabled);
     const offerCreate = Boolean(create && trimmedQuery);
+    const selectableCreate = offerCreate && !create?.hidden;
     const preferredValue =
         preferredEntry && !preferredEntry.disabled
             ? entryValue(preferredEntry.id)
@@ -219,7 +221,7 @@ export function PeopleSearchList<T extends PeopleListPerson>({
               ...enabledLeading.map((entry) => entryValue(entry.id)),
               ...availablePeople.map((person) => personValue(person.id)),
               ...enabledTrailing.map((entry) => entryValue(entry.id)),
-              ...(offerCreate ? ["create"] : []),
+              ...(selectableCreate ? ["create"] : []),
           ];
     const [active, setActive] = useState("");
     const navigatedQuery = useRef<string | null>(null);
@@ -229,7 +231,7 @@ export function PeopleSearchList<T extends PeopleListPerson>({
           ? preferredValue
           : trimmedQuery
             ? ((availablePeople[0] && personValue(availablePeople[0].id)) ??
-              (offerCreate
+              (selectableCreate
                   ? "create"
                   : enabledTrailing[0] && entryValue(enabledTrailing[0].id)) ??
               "")
@@ -442,9 +444,10 @@ export function PeopleSearchList<T extends PeopleListPerson>({
                                 ? activeOptionRef
                                 : undefined
                         }
-                        disabled={disabled}
+                        disabled={disabled || create.hidden}
+                        aria-hidden={create.hidden || undefined}
                         onSelect={() => create.onSelect(trimmedQuery)}
-                        className={rowClass}
+                        className={cn(rowClass, create.hidden && "invisible")}
                     >
                         <UserPlus className="size-4 shrink-0" aria-hidden />
                         {create.label(trimmedQuery)}

@@ -54,16 +54,6 @@ const valid = {
             sensitivity: "none",
         },
     ],
-    relationPhrases: [
-        {
-            phrase: "is account manager for",
-            subject: { personId: "p-jan" },
-            object: { entityId: "e-tavesi" },
-            start: "13:00",
-            end: "13:05",
-            sensitivity: "none",
-        },
-    ],
 };
 
 describe("Learn output", () => {
@@ -137,11 +127,18 @@ describe("Learn output", () => {
         expect(JSON.stringify(schema)).not.toContain('"default"');
     });
 
+    it("leaves relation phrases out of the answer contract", () => {
+        expect(learnOutputJsonSchema().properties).not.toHaveProperty(
+            "relationPhrases",
+        );
+        expect(
+            parseLearnOutput('{"speakers":[],"corrections":[],"facts":[]}').ok,
+        ).toBe(true);
+    });
+
     it("accepts an answer from before new records, with nothing found", () => {
         expect(
-            parseLearnOutput(
-                '{"speakers":[],"corrections":[],"facts":[],"relationPhrases":[]}',
-            ),
+            parseLearnOutput('{"speakers":[],"corrections":[],"facts":[]}'),
         ).toEqual({
             ok: true,
             output: {
@@ -150,7 +147,6 @@ describe("Learn output", () => {
                 speakers: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             },
         });
     });
@@ -220,7 +216,6 @@ describe("Learn output", () => {
                 "speakers",
                 "corrections",
                 "facts",
-                "relationPhrases",
             ]),
         });
         expect(JSON.stringify(schema)).toContain('"sensitivity"');

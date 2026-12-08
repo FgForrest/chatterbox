@@ -241,6 +241,19 @@ you need to import a backup into a fresh instance, the supported path
 is a Postgres-level restore (the snapshot of the database volume), not
 a JSON re-import.
 
+On a self-hosted instance, after importing recordings or mail, you can restore the names
+Learn remembered. Send `knowledge/learn-seen-names.json` as `archive` and
+the old-to-new item ID map as `idMap` to
+`POST /api/knowledge/learn-seen-names/restore`. Sign in to the matching
+private or Organization account. The endpoint skips sources without an
+eligible destination item and reports entries skipped because a name exceeds the
+Almanac’s 200-character limit in `skippedNames`. The same request can be retried safely. For
+large archives, split the `names` list into requests of at most 32 MiB and
+10,000 destination items each, keeping the sidecar's version and scope.
+If one name has too many sources for a single request, repeat that name in
+each request with a different portion of its `sources` and the matching item
+mappings in `idMap`. Restore merges the sources for the repeated name.
+
 If you need a programmatic re-import — for migrating between
 self-host instances, for instance — file an issue with the use case.
 It's a deliberate gap, not an oversight, and the right shape depends
