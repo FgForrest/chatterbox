@@ -693,6 +693,7 @@ export async function loadPrivateItemProcessing(
                     eq(learnRuns.status, "ready"),
                     eq(learnReviewItems.userId, learnRuns.scopeUserId),
                     ne(learnReviewItems.kind, "known_fact"),
+                    ne(learnReviewItems.kind, "relation_phrase"),
                     ne(learnReviewItems.kind, "speaker"),
                 ),
             ),

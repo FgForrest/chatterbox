@@ -66,7 +66,7 @@ export function ItemLearnOutcomes({
             : tab === "corrections"
               ? item.kind === "correction"
               : tab === "facts"
-                ? ["fact", "known_fact", "relation_phrase"].includes(item.kind)
+                ? ["fact", "known_fact"].includes(item.kind)
                 : item.kind === "new_record" &&
                   (tab === "people"
                       ? payload.kind === "person"
@@ -111,8 +111,6 @@ export function ItemLearnOutcomes({
                         text = `${speakerLabel(String(payload.label))} → ${describe(item.choice ?? payload)}`;
                     else if (item.kind === "correction")
                         text = `${String(payload.heard)} → ${typeof payload.replacement === "string" ? payload.replacement : describe(payload.target)} (${Array.isArray(payload.anchors) ? payload.anchors.length : 0}×)`;
-                    else if (item.kind === "relation_phrase")
-                        text = String(payload.phrase);
                     else
                         text = `${describe(payload.subject)} · ${vocabulary.relation(String(payload.relationKey), review.relations[String(payload.relationKey)])} · ${describe(payload.object)}`;
                     return (

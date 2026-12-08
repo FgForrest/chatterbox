@@ -51,7 +51,6 @@ function answer(speakers: LearnOutput["speakers"]): LearnOutput {
         newRecords: [],
         corrections: [],
         facts: [],
-        relationPhrases: [],
     };
 }
 function knownGuess(label = "speaker_0"): LearnOutput["speakers"][number] {

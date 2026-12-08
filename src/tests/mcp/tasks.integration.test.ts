@@ -1007,6 +1007,16 @@ describeWithDatabase("MCP task tools (PostgreSQL)", () => {
             await writer.close();
         });
 
+        it("advertises folder filtering for own and direct tasks in Organization folders", async () => {
+            const client = await connect(alice());
+            const { tools } = await client.listTools();
+            await client.close();
+            const listTasks = tools.find((tool) => tool.name === "list_tasks");
+            expect(listTasks?.description).toContain(
+                "Visible own and direct tasks match their Private or Organization filing folder",
+            );
+        });
+
         it("answers within the output schemas and logs the task changed", async () => {
             const client = await connect(service());
             const listed = (await client.callTool({

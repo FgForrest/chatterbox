@@ -25,7 +25,7 @@ import {
     type DuplicateRecord,
     type DuplicateScore,
     rankDuplicateRecords,
-    scoreDuplicate,
+    withCoSpeakerEvidence,
 } from "@/lib/knowledge/duplicate-score";
 import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { readScopeGenerations } from "@/lib/knowledge/scope-generation";
@@ -287,7 +287,7 @@ async function computeScan(
     const candidates = ranked.candidates.map((pair) => {
         if (!speakers.has(duplicatePairKey(pair.left.id, pair.right.id)))
             return pair;
-        return { ...pair, ...scoreDuplicate(pair.left, pair.right, true) };
+        return { ...pair, ...withCoSpeakerEvidence(pair) };
     });
     candidates.sort((a, b) => b.score - a.score || compareKeys(a.key, b.key));
     const scan = { candidates, limited: loaded.limited || ranked.limited };

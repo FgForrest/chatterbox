@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useItemPartVersion } from "@/components/items/item-detail-store";
 import { useSpeakerSource } from "@/components/learn/speaker-source";
+import { personNameIssueFromApi } from "@/components/people/person-name-notice";
 import { speakerAccent } from "@/components/people/speaker-accents";
 import { SpeakerPicker } from "@/components/people/speaker-picker";
 import type { PlayAtTarget } from "@/components/playback/play-at-button";
@@ -15,6 +16,10 @@ import { usePlayback } from "@/components/playback/playback-context";
 import { useProductName } from "@/components/product-name-provider";
 import { useItemPartFetch } from "@/hooks/use-item-part-fetch";
 import { parseApiError, toastApiError } from "@/lib/api-errors";
+import type {
+    PersonNameIssue,
+    SuggestedEntityType,
+} from "@/lib/knowledge/person-name-check";
 import { speakerGroups } from "@/lib/knowledge/speaker-groups";
 import {
     resolveSpeakerAttribution,
@@ -158,7 +163,8 @@ export interface SpeakersResponse {
  */
 type SpeakerChoice =
     | { personId: string }
-    | { displayName: string }
+    | { displayName: string; confirmedPerson?: true }
+    | { displayName: string; entityTypeKey: SuggestedEntityType }
     | { unknown: true }
     | { personId: string; reject: true };
 
@@ -280,7 +286,7 @@ export function SpeakerTags({
         label: string,
         choice: SpeakerChoice | null,
         seen = seenVersion,
-    ): Promise<boolean> {
+    ): Promise<boolean | PersonNameIssue> {
         if (!seen) {
             toast.error(
                 i18n("The speakers are still loading. Try again in a moment."),
@@ -302,6 +308,12 @@ export function SpeakerTags({
         }
         if (response.status === 409) {
             const error = await parseApiError(response);
+            if (error.details?.reason === "name_conflict") {
+                toast.error(
+                    i18n("An entity of that type already has that name"),
+                );
+                return false;
+            }
             toast.error(
                 error.code === "RECORDING_SHARED"
                     ? // Shared meanwhile: the page reloads it as read-only.
@@ -320,6 +332,11 @@ export function SpeakerTags({
             await load();
             return false;
         }
+        if (response.status === 422) {
+            const error = await parseApiError(response.clone());
+            const issue = personNameIssueFromApi(error);
+            if (issue) return issue;
+        }
         if (!response.ok) {
             await toastApiError(response, {
                 fallback: choice
@@ -331,6 +348,10 @@ export function SpeakerTags({
             return false;
         }
 
+        if (choice && "entityTypeKey" in choice) {
+            toast.success(i18n("{name} added", { name: choice.displayName }));
+            return true;
+        }
         const body = (await response.json()) as SpeakersResponse;
         if (currentScope.current !== scope) return true;
         if (body.speakerScope !== expectedScope) {
@@ -662,8 +683,9 @@ export function SpeakerTags({
                             ? (label) => nextSpeakerTurn(label)
                             : undefined
                     }
-                    onUnlinkVoice={(label) =>
-                        attribute(label, null, openPicker.version)
+                    onUnlinkVoice={async (label) =>
+                        (await attribute(label, null, openPicker.version)) ===
+                        true
                     }
                     organizationOnly={view === "org"}
                     onPick={(choice) =>
@@ -673,12 +695,19 @@ export function SpeakerTags({
                             openPicker.version,
                         )
                     }
-                    onMarkUnknown={() =>
+                    onAddThing={(displayName, entityTypeKey) =>
                         attribute(
+                            openSpeaker.speaker,
+                            { displayName, entityTypeKey },
+                            openPicker.version,
+                        )
+                    }
+                    onMarkUnknown={async () =>
+                        (await attribute(
                             openSpeaker.speaker,
                             { unknown: true },
                             openPicker.version,
-                        )
+                        )) === true
                     }
                     onClose={() => setPicker(null)}
                 />

@@ -1,5 +1,6 @@
 import { and, count, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import {
     asyncJobs,
     chatterItems,
@@ -163,6 +164,7 @@ export async function deleteMail(
                         eq(chatterItems.userId, ownerUserId),
                     ),
                 );
+            await purgeItemLearnSeenSourcesInTx(tx, ownerUserId, itemId);
             await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
             await bumpScopeInTx(tx, knowledge.scopes);
         }),

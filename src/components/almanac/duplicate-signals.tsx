@@ -22,6 +22,10 @@ export function DuplicateSignals({
         heard_as: i18n("One name is the other's heard-as form"),
         email_domain: i18n("Same email domain"),
         legal_form: i18n("Same name without the legal form"),
+        single_name: i18n("One word matches just one full name"),
+        login_surname: i18n("Login matches the surname of just one person"),
+        acronym: i18n("Capital letters match the initials of the other name"),
+        adjacent_swap: i18n("Two neighboring letters are swapped"),
         different_types: i18n("Same name under two types"),
         both_speakers: i18n(
             "Both confirmed speakers in the same transcription",

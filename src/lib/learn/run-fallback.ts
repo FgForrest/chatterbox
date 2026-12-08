@@ -198,12 +198,14 @@ export const SPEAKER_RULE =
 export const NAME_SPELLING_RULE =
     "Speech-to-text often loses the diacritics of acronyms and names, writing CH or C for Č, SH or S for Š, R for Ř, and ZH or Z for Ž. Where restoring them gives a well-known organization, product or place supported by the context, propose that spelling; otherwise keep the heard spelling for the reviewer.";
 
-/** What both paths are told about proposing new people and things. */
+const NEW_RECORD_GROUNDS_RULE =
+    "Return evidence-backed unknown names as candidates. Learn shows a name when it fixes a misheard name, is a person with a surname, is one of the three most-mentioned things named at least three times, or is unusual and seen again in a later item. Include credible candidates seen only once so Learn can remember them for later. Leave roles to has_role. Exclude email addresses, logins, initials codes, bots and generic words. Give a person's clean name without an affiliation in parentheses. Use the thing's type for a team, company or product.";
+
+/** What both recording paths are told about proposing new people and things. */
 export const NEW_RECORDS_RULE = [
-    "newRecords: people and things the transcript names that the knowledge base does not have, so a person can add them: a person named with their surname, an organization (client, supplier, partner or authority), team, project, product, system or tool, a location or document the team's work relies on, a specialist term the team uses.",
-    "Include named organizations and the products, systems and tools the team builds or works with, including the product this meeting is about. A name also used for a folder, channel, file or project still names that organization or product; propose the underlying record once, not a second record for the label. A named product is a record even when the meeting is about configuring, demonstrating or migrating it. Inspect the whole transcript for these names before returning newRecords; speaker identification and facts are separate tasks, and no lasting fact is required to propose a named record.",
-    "Offer every distinct unknown named thing, acronym, abbreviation and specialist term, not just a selection of important ones. Unknown words may be misheard: offering them for review lets the reviewer teach their right spelling. A lookup that finds nothing is a reason to offer that name, not to skip it. Before returning, check that each such name in the whole transcript is either already known or offered. When there are too many, put likely mishearings first, then the most frequently mentioned names, within the answer limit.",
-    "Never propose generic words, UI labels, task descriptions or topic phrases such as preparing a migration, pricing or sharing recordings. These are activities, unlike a named organization or product discussed during them. Never propose anything the knowledge base already has. A person the transcript names only by a first name is proposed only when it repeats that name together with their role.",
+    "newRecords: unknown people and things named in the transcript, including the product this meeting is about. Include each underlying named record once, even when its name is also used for a folder. Put likely mishearings first within the answer limit.",
+    NEW_RECORD_GROUNDS_RULE,
+    "A person with only one name is a candidate only if it fixes a mishearing. Leave out UI labels, task descriptions and topic phrases.",
     "Each has a ref (n1, n2, ...), kind (`person` or `entity`), typeKey (one of the listed entityTypes keys for an entity, null for a person), name (in its base form: the nominative, spelled right where the transcript misheard it), speakerLabel (the label this person speaks under, on the same direct evidence a speaker needs, else null), evidence (1-3 clock times copied from the lines where it is named, without the T index) and a short reason.",
     NAME_SPELLING_RULE,
     'When the proposed name fixes a misheard spelling, always include a `correct` correction targeting {"newRef": ref}, with heard copied exactly from an evidence turn and replacement in the grammatical form that turn needs. Without that correction the corrected name has no evidence and is rejected. If you cannot supply it, propose the heard spelling in its base form instead. A base-form change for inflection alone needs no correction.',
@@ -240,6 +242,9 @@ const MAIL_MENTIONS_SYSTEM = [
     `Answer with one raw JSON object and nothing else: {"mentions":[{"text":string,"turn":number,"forms":[string]}]}. At most ${MAX_MENTIONS} mentions; each distinct spelling once.`,
 ].join(" ");
 
+export const FACT_RELATION_RULE =
+    "Use only the listed relation keys and shapes. For a relation between two records, at least one must be a person unless the relation is means.";
+
 const MAIL_ANSWER_SYSTEM = [
     "You help keep a knowledge base of the people and things a team works with.",
     "You get a mail in parts, the records the knowledge base already has for words in it (the only ids you may use), the words it found nothing for (notFound: they may name new records), and the relation types and entity types you may use.",
@@ -247,9 +252,10 @@ const MAIL_ANSWER_SYSTEM = [
     MAIL_DATA_RULE,
     "Propose only what the mail itself supports; propose nothing rather than guess. Everything you propose is reviewed by a person.",
     'newRecords: people and things the mail names that the knowledge base does not have: a person named with their surname (signatures name people and their titles), an organization, team, project, product or system, a location or document the work relies on, a specialist term. Never a generic word or anything the knowledge base already has. Each has a ref (n1, n2, ...), kind (`person` or `entity`), typeKey (one of the listed entityTypes keys for an entity, null for a person), name (as it is written, in its base form), speakerLabel (the participant reference when the new person is a participant of the mail, else null), evidence (1-3 markers copied from the parts where it is named) and a short reason. Wherever the answer refers to a new record, it uses {"newRef": ref} in place of an id.',
+    NEW_RECORD_GROUNDS_RULE,
     "language: always null. speakers: always an empty array. corrections: always an empty array.",
-    'facts: lasting work facts the mail states about known or new people and things: who works on, leads or works for what, their title or position, which client uses which product, what a term means. Not a request or to-do of this mail, nor a detail only this mail needs. Use only the listed relation keys and shapes; start and end are markers copied from the parts where it is written; speakerLabel is the participant reference whose writer the fact is about or depends on, else null. What a writer says about themselves takes the subject {"speakerLabel":ref}. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
-    "relationPhrases: a relation between known or new people or things that none of the listed keys expresses, as a short phrase in the mail's language, with the same sensitivity category as a fact.",
+    FACT_RELATION_RULE,
+    'facts: lasting work facts the mail states about known or new people and things: who works on, leads or works for what, their title or position, what a term means. Not a request or to-do of this mail, nor a detail only this mail needs. The start and end are markers copied from the parts where it is written; speakerLabel is the participant reference whose writer the fact is about or depends on, else null. What a writer says about themselves takes the subject {"speakerLabel":ref}. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
     `Answer with one raw JSON object and nothing else, valid against this JSON Schema, with exactly its field names: ${ANSWER_SHAPE}`,
 ].join(" ");
 
@@ -263,8 +269,8 @@ const ANSWER_SYSTEM = [
     RECORDER_RULE,
     NEW_RECORDS_RULE,
     "corrections: only for a listed record or a new one. Kind `correct` where the transcript misheard or misspelled its name: the turn index, the heard words exactly as written, their 0-based character offsets in that turn's text, the target id and the replacement, which is the same word spelled right in the same grammatical form (keep the case ending the sentence needs, never put the record's base name into an inflected place). Kind `link` with replacement null only where the words are a nickname, short name or slang for a known person or thing (such as Kráťa or Excelík): never rewrite those. Where the words already are the name, inflected or not, propose nothing, and never link or rewrite a first name alone: it may be anyone of that name. A misheard person's replacement is their full name in the form the sentence needs.",
-    'facts: lasting work facts the transcript states about known or new people and things: who works on, leads or works for what, which client uses which product, what a term means. Not a current task, a to-do of this meeting, a version or release number, or a detail only this meeting needs. Use only the listed relation keys and shapes; start and end are times copied from the transcript lines where it is said; speakerLabel is the label whose speaker the fact is about or depends on, else null. What a speaker says about themselves takes the subject {"speakerLabel":label}, never a person you guess for that label. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
-    "relationPhrases: a relation between known or new people or things that none of the listed keys expresses, as a short phrase in the transcript's language, with the same sensitivity category as a fact.",
+    FACT_RELATION_RULE,
+    'facts: lasting work facts the transcript states about known or new people and things: who works on, leads or works for what, what a term means. Not a current task, a to-do of this meeting, a version or release number, or a detail only this meeting needs. The start and end are times copied from the transcript lines where it is said; speakerLabel is the label whose speaker the fact is about or depends on, else null. What a speaker says about themselves takes the subject {"speakerLabel":label}, never a person you guess for that label. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
     `Answer with one raw JSON object and nothing else, valid against this JSON Schema, with exactly its field names: ${ANSWER_SHAPE}`,
 ].join(" ");
 
@@ -434,7 +440,6 @@ export async function runFallbackPass(
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         },
         calls: 0,
         lookups: 0,
@@ -704,7 +709,6 @@ export async function runFallbackPass(
             );
         }
         result.output.facts.push(...output.facts);
-        result.output.relationPhrases.push(...output.relationPhrases);
     }
     if (result.windows > 0 && result.failedWindows === result.windows) {
         throw new LearnOutputUnusable(lastError);

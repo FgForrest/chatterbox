@@ -593,28 +593,6 @@ it("renders every suggestion kind produced by mail Learn", async () => {
                         preTicked: true,
                     },
                     ready.items[1],
-                    {
-                        id: "phrase-1",
-                        kind: "relation_phrase",
-                        preTicked: false,
-                        decision: null,
-                        choice: null,
-                        version: 0,
-                        dependsOnLabel: null,
-                        payload: {
-                            phrase: "guides",
-                            subject: { personId: "p-jan" },
-                            object: { entityId: "e-orion" },
-                            objectKind: "entity",
-                            count: 1,
-                            text: {
-                                segmentIndex: 0,
-                                charStart: 0,
-                                charEnd: 16,
-                            },
-                            provenance: null,
-                        },
-                    },
                 ],
             }),
         ),
@@ -630,11 +608,7 @@ it("renders every suggestion kind produced by mail Learn", async () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Review" }));
 
-    for (const title of [
-        "New in the Almanac",
-        "New facts",
-        "New kind of relation",
-    ]) {
+    for (const title of ["New in the Almanac", "New facts"]) {
         expect(
             screen.getByRole("heading", { name: new RegExp(title) }),
         ).toBeTruthy();

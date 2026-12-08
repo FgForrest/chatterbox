@@ -18,6 +18,7 @@ import {
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
+import { type Entity, getEntity } from "@/lib/knowledge/entities";
 import { deleteFactsNamingInTx } from "@/lib/knowledge/fact-chains";
 import { moveFactsInTx } from "@/lib/knowledge/fact-merge";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
@@ -27,6 +28,7 @@ import {
     prepareMergeChoices,
 } from "@/lib/knowledge/merge-choices";
 import { planSpeakerMerge } from "@/lib/knowledge/merge-plan";
+import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 import {
     lockOrgPeople,
     lockOrgPeopleShared,
@@ -35,13 +37,17 @@ import {
     visibleOwnerCondition,
 } from "@/lib/knowledge/org-people";
 import {
+    assertPersonName,
+    createSuggestedEntityInTx,
+} from "@/lib/knowledge/person-name-write";
+import {
     bumpScopeInTx,
     scopesNamingInTx,
 } from "@/lib/knowledge/scope-generation";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
 
 /** The bound on `people.displayName`, shared by every route that writes it. */
-export const MAX_DISPLAY_NAME_LENGTH = 200;
+export const MAX_DISPLAY_NAME_LENGTH = MAX_ALMANAC_NAME_LENGTH;
 
 /**
  * `personal` people belong to one account. `org` people are the
@@ -398,12 +404,13 @@ export async function updatePerson(
     actorId: string,
     personId: string,
     changes: { displayName?: string; primaryEmail?: string | null },
+    manual?: { confirmedPerson: boolean },
 ): Promise<Person> {
     await db.transaction(async (tx) => {
         // Under the promotion lock: a promotion checks email uniqueness
         // against the Organization's people and must not race an edit of it.
         await lockOrgPeople(tx);
-        await updatePersonInTx(tx, actorId, personId, changes);
+        await updatePersonInTx(tx, actorId, personId, changes, manual);
         // A new name reads differently everywhere the person is named.
         await bumpScopeInTx(
             tx,
@@ -420,6 +427,7 @@ async function updatePersonInTx(
     actorId: string,
     personId: string,
     changes: { displayName?: string; primaryEmail?: string | null },
+    manual?: { confirmedPerson: boolean },
 ): Promise<void> {
     const row = await requireManageable(tx, actorId, personId);
     if (row.mergedIntoId) throw personNotFound();
@@ -434,6 +442,9 @@ async function updatePersonInTx(
                 400,
                 { field: "displayName" },
             );
+        }
+        if (manual && name !== decryptText(row.displayName)) {
+            await assertPersonName(tx, actorId, name, manual.confirmedPerson);
         }
         set.displayName = encryptText(name);
     }
@@ -459,6 +470,39 @@ async function updatePersonInTx(
         .update(people)
         .set(set)
         .where(and(eq(people.id, personId), eq(people.userId, row.userId)));
+}
+
+/** Adds a thing suggested while renaming a person the actor may edit. */
+export async function addThingFromPersonRename(
+    actorId: string,
+    personId: string,
+    name: string,
+    typeKey: string,
+): Promise<Entity> {
+    const id = await db.transaction(async (tx) => {
+        await lockOrgPeople(tx);
+        const row = await requireManageable(tx, actorId, personId);
+        if (row.mergedIntoId) throw personNotFound();
+        if (name === decryptText(row.displayName)) {
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                "Enter a new name",
+                400,
+            );
+        }
+        const created = await createSuggestedEntityInTx(
+            tx,
+            actorId,
+            name,
+            typeKey,
+        );
+        await bumpScopeInTx(tx, [actorId]);
+        return created;
+    });
+    const entity = await getEntity(actorId, id);
+    if (!entity)
+        throw new AppError(ErrorCode.NOT_FOUND, "Entity not found", 404);
+    return entity;
 }
 
 /**

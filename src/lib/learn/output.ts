@@ -10,12 +10,12 @@
  */
 
 import { z } from "zod";
+import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 
 export const LEARN_LIMITS = {
     speakers: 32,
     corrections: 200,
     facts: 50,
-    relationPhrases: 20,
     /** New people and things one answer may name (a window's, in path 2). */
     newRecords: 40,
     /** Characters of any free text: a name, a replacement, a phrase. */
@@ -36,12 +36,8 @@ export const SENSITIVITY_CATEGORIES = [
 ] as const;
 
 const id = z.string().min(1).max(64).meta({ learnText: "identifier" });
-const text = z
-    .string()
-    .trim()
-    .min(1)
-    .max(LEARN_LIMITS.text)
-    .meta({ learnText: "source" });
+const sourceText = z.string().trim().min(1);
+const text = sourceText.max(LEARN_LIMITS.text).meta({ learnText: "source" });
 /** `mm:ss` or `h:mm:ss`, one of the times the model was shown. */
 const clock = z
     .string()
@@ -76,7 +72,7 @@ const newRecord = z.strictObject({
     /** One of the entity types for an entity; null for a person. */
     typeKey: label.nullable(),
     /** The name as it is written, in its base form. */
-    name: text,
+    name: sourceText.max(MAX_ALMANAC_NAME_LENGTH).meta({ learnText: "source" }),
     /** The label this person speaks under, when they speak here. */
     speakerLabel: label.nullable(),
     evidence: z.array(clock).min(1).max(3),
@@ -135,15 +131,6 @@ const fact = z.strictObject({
     sensitivity: z.enum(SENSITIVITY_CATEGORIES),
 });
 
-const relationPhrase = z.strictObject({
-    phrase: text,
-    subject,
-    object,
-    start: clock,
-    end: clock,
-    sensitivity: z.enum(SENSITIVITY_CATEGORIES),
-});
-
 const transcriptLanguage = z.strictObject({
     code: z
         .string()
@@ -160,7 +147,6 @@ export const learnOutputSchema = z.strictObject({
     speakers: z.array(speakerSuggestion).max(LEARN_LIMITS.speakers),
     corrections: z.array(correction).max(LEARN_LIMITS.corrections),
     facts: z.array(fact).max(LEARN_LIMITS.facts),
-    relationPhrases: z.array(relationPhrase).max(LEARN_LIMITS.relationPhrases),
 });
 
 export type LearnOutput = Omit<
@@ -184,7 +170,6 @@ export interface SpeakerProposalContext {
 
 export type LearnCorrection = LearnOutput["corrections"][number];
 export type LearnFact = LearnOutput["facts"][number];
-export type LearnRelationPhrase = LearnOutput["relationPhrases"][number];
 export type LearnSubject = z.infer<typeof subject>;
 export type LearnObject = z.infer<typeof object>;
 

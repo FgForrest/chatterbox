@@ -4,6 +4,7 @@ import { Loader2, X } from "lucide-react";
 import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { useEffect, useState } from "react";
+import { PersonNameNotice } from "@/components/people/person-name-notice";
 import type { PlayAtTarget } from "@/components/playback/play-at-button";
 import { PlayTurnButton } from "@/components/playback/play-turn-button";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,10 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
+import type {
+    PersonNameIssue,
+    SuggestedEntityType,
+} from "@/lib/knowledge/person-name-check";
 import { foldPersonSearch } from "@/lib/people/name-search";
 import { PeopleSearchList, type PickablePerson } from "./people-search-list";
 
@@ -25,8 +30,14 @@ export interface SpeakerPickerProps {
     personId?: string;
     /** Resolves true only after the attribution was persisted. */
     onPick: (
-        choice: { personId: string } | { displayName: string },
-    ) => Promise<boolean>;
+        choice:
+            | { personId: string }
+            | { displayName: string; confirmedPerson?: true },
+    ) => Promise<boolean | PersonNameIssue>;
+    onAddThing?: (
+        name: string,
+        typeKey: SuggestedEntityType,
+    ) => Promise<boolean | PersonNameIssue>;
     /**
      * Answer "nobody known". Offered when present; resolves true only after
      * the answer was persisted.
@@ -62,6 +73,7 @@ export function SpeakerPicker({
     label,
     personId,
     onPick,
+    onAddThing,
     onMarkUnknown,
     onClose,
     organizationOnly = false,
@@ -80,6 +92,7 @@ export function SpeakerPicker({
         null,
     );
     const [submitting, setSubmitting] = useState(false);
+    const [nameIssue, setNameIssue] = useState<PersonNameIssue | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -129,19 +142,37 @@ export function SpeakerPicker({
         Boolean(personToSelect || (trimmedQuery && !ambiguous));
     const createsPerson = canSubmit && !personToSelect;
 
-    async function submit(person = personToSelect) {
+    async function submit(person = personToSelect, confirmedPerson?: true) {
         if (
             people === null ||
-            (!person && (!trimmedQuery || ambiguous)) ||
+            (!person &&
+                (!trimmedQuery ||
+                    ambiguous ||
+                    (nameIssue && !confirmedPerson))) ||
             submitting
         )
             return;
         setSubmitting(true);
-        const saved = await onPick(
-            person ? { personId: person.id } : { displayName: trimmedQuery },
+        const result = await onPick(
+            person
+                ? { personId: person.id }
+                : {
+                      displayName: trimmedQuery,
+                      ...(confirmedPerson && { confirmedPerson }),
+                  },
         );
         setSubmitting(false);
-        if (saved) onClose();
+        if (result === true) onClose();
+        else if (result) setNameIssue(result);
+    }
+
+    async function addThing(typeKey: SuggestedEntityType) {
+        if (!onAddThing || submitting) return;
+        setSubmitting(true);
+        const result = await onAddThing(trimmedQuery, typeKey);
+        setSubmitting(false);
+        if (result === true) onClose();
+        else if (result) setNameIssue(result);
     }
 
     async function markUnknown() {
@@ -200,6 +231,7 @@ export function SpeakerPicker({
                                     onClick={() => {
                                         setQuery("");
                                         setSelectedPersonId(null);
+                                        setNameIssue(null);
                                         onVoiceChange?.(voice.speaker);
                                     }}
                                 >
@@ -260,6 +292,7 @@ export function SpeakerPicker({
                     onQueryChange={(value) => {
                         setQuery(value);
                         setSelectedPersonId(null);
+                        setNameIssue(null);
                     }}
                     onSubmitQuery={(person) => void submit(person)}
                     disabled={submitting}
@@ -267,6 +300,7 @@ export function SpeakerPicker({
                         id: personToSelect?.id ?? personId,
                         onSelect: (person) => {
                             setSelectedPersonId(person.id);
+                            setNameIssue(null);
                             setQuery(person.displayName);
                         },
                     }}
@@ -276,11 +310,22 @@ export function SpeakerPicker({
                                   label: (name) =>
                                       i18n("Create “{name}”", { name }),
                                   onSelect: () => void submit(),
+                                  hidden: Boolean(nameIssue),
                               }
                             : undefined
                     }
                 />
 
+                {onAddThing && (
+                    <div className="min-h-32 sm:min-h-28">
+                        <PersonNameNotice
+                            issue={nameIssue}
+                            pending={submitting}
+                            onConfirm={() => void submit(undefined, true)}
+                            onAddThing={(typeKey) => void addThing(typeKey)}
+                        />
+                    </div>
+                )}
                 <DialogFooter>
                     {onMarkUnknown && (
                         <Button
@@ -301,7 +346,7 @@ export function SpeakerPicker({
                     </Button>
                     <Button
                         onClick={() => void submit()}
-                        disabled={!canSubmit || submitting}
+                        disabled={!canSubmit || submitting || !!nameIssue}
                     >
                         {submitting && (
                             <Loader2 className="mr-2 size-4 animate-spin" />

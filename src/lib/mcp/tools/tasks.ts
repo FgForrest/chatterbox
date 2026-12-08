@@ -374,7 +374,7 @@ const listTasks = defineTool({
     name: "list_tasks",
     anyOf: ["tasks:read"],
     title: "List tasks",
-    description: `Tasks on your lists, including your private own tasks, direct tasks and tasks from recordings or mail. Mine includes tasks colleagues assigned to you without a recording. Followed includes those you assigned. A service account sees shared tasks. The optional folder id from list_folders filters by folder and subfolders; your own tasks and the direct tasks you authored match only your Private tree. Newest first, ${PAGE} per page; pass next_cursor back as cursor for the next page. Each task carries its version (update_task needs it), can_edit and can_close. ${SPOKEN_TEXT}`,
+    description: `Tasks on your lists, including your private own tasks, direct tasks and tasks from recordings or mail. Mine includes tasks colleagues assigned to you without a recording. Followed includes those you assigned. A service account sees shared tasks. The optional folder id from list_folders filters by folder and subfolders. Visible own and direct tasks match their Private or Organization filing folder. Newest first, ${PAGE} per page; pass next_cursor back as cursor for the next page. Each task carries its version (update_task needs it), can_edit and can_close. ${SPOKEN_TEXT}`,
     annotations: READ_ONLY,
     input: {
         list: z

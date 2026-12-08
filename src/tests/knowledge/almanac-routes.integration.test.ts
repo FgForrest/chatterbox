@@ -135,6 +135,8 @@ import {
 } from "@/app/api/knowledge/facts/[id]/route";
 import { POST as postFactRoute } from "@/app/api/knowledge/facts/route";
 import { POST as importRoute } from "@/app/api/knowledge/import/route";
+import { PATCH as renamePersonRoute } from "@/app/api/people/[id]/route";
+import { POST as addPersonRoute } from "@/app/api/people/route";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
 import {
@@ -227,6 +229,129 @@ describeWithDatabase("editing the Almanac (PostgreSQL)", () => {
             ]);
         orgUserId = (await ensureOrgAccount()) ?? "";
         await seedCoreVocabulary();
+    });
+
+    describe("manual person names", () => {
+        it("requires explicit confirmation and offers an available thing type", async () => {
+            const displayName = "Acme s.r.o.";
+            const refused = await call(addPersonRoute, OWNER, "POST", {
+                displayName,
+                confirmedPerson: "true",
+            });
+            expect(refused).toMatchObject({
+                status: 422,
+                body: {
+                    code: "PERSON_NAME_CHECK",
+                    details: {
+                        reason: "organization",
+                        suggestion: { kind: "entity", typeKey: "organization" },
+                    },
+                },
+            });
+            expect(await listPeople(OWNER)).toEqual([]);
+            expect(
+                await call(postEntityRoute, OWNER, "POST", {
+                    name: displayName,
+                    typeKey: "organization",
+                }),
+            ).toMatchObject({
+                status: 201,
+                body: { entity: { name: displayName, scope: "personal" } },
+            });
+            expect(
+                await call(addPersonRoute, OWNER, "POST", {
+                    displayName,
+                    confirmedPerson: true,
+                }),
+            ).toMatchObject({ status: 201, body: { person: { displayName } } });
+        });
+
+        it("warns about a role-head surname and can save the person after confirmation", async () => {
+            const displayName = "Mira Engineer";
+            expect(
+                await call(addPersonRoute, OWNER, "POST", { displayName }),
+            ).toMatchObject({
+                status: 422,
+                body: {
+                    code: "PERSON_NAME_CHECK",
+                    details: { reason: "role" },
+                },
+            });
+            expect(
+                await call(addPersonRoute, OWNER, "POST", {
+                    displayName,
+                    confirmedPerson: true,
+                }),
+            ).toMatchObject({
+                status: 201,
+                body: { person: { displayName } },
+            });
+        });
+
+        it("rejects email addresses even with confirmation", async () => {
+            expect(
+                await call(addPersonRoute, OWNER, "POST", {
+                    displayName: "jitka@example.test",
+                    confirmedPerson: true,
+                }),
+            ).toMatchObject({
+                status: 422,
+                body: {
+                    code: "PERSON_NAME_CHECK",
+                    details: { reason: "email" },
+                },
+            });
+            expect(await listPeople(OWNER)).toEqual([]);
+        });
+
+        it("checks a changed name and permits editing a legacy record", async () => {
+            const person = await createPerson({
+                userId: OWNER,
+                displayName: "Jitka",
+            });
+            const rename = (body: object) =>
+                call(renamePersonRoute, OWNER, "PATCH", body, {
+                    id: person.id,
+                });
+            expect(
+                await rename({ primaryEmail: "jitka@example.test" }),
+            ).toMatchObject({
+                status: 200,
+            });
+            expect(await rename({ displayName: " Jitka " })).toMatchObject({
+                status: 200,
+            });
+            expect(
+                await rename({ displayName: "Senior Project Manager" }),
+            ).toMatchObject({
+                status: 422,
+                body: {
+                    code: "PERSON_NAME_CHECK",
+                    details: { reason: "role" },
+                },
+            });
+            expect(
+                await rename({
+                    displayName: "Acme Platform",
+                    entityTypeKey: "product",
+                }),
+            ).toMatchObject({
+                status: 201,
+                body: { entity: { name: "Acme Platform", scope: "personal" } },
+            });
+            expect(await listPeople(OWNER)).toMatchObject([
+                { displayName: "Jitka" },
+            ]);
+            expect(
+                await rename({
+                    displayName: "Senior Project Manager",
+                    confirmedPerson: true,
+                }),
+            ).toMatchObject({
+                status: 200,
+                body: { person: { displayName: "Senior Project Manager" } },
+            });
+        });
     });
 
     describe("things", () => {
@@ -822,6 +947,358 @@ describeWithDatabase("editing the Almanac (PostgreSQL)", () => {
     });
 
     describe("import", () => {
+        const duplicateText =
+            "product: Atlas\nperson: Mira (First), Mira (First)";
+
+        it.each([
+            ["edited text", duplicateText.replace("Atlas", "Beta"), 1, OWNER],
+            [
+                "whitespace only",
+                duplicateText.replace("person: ", "person:  "),
+                1,
+                OWNER,
+            ],
+            ["a shifted duplicate row", duplicateText, 2, OWNER],
+            ["another actor", duplicateText, 1, OTHER],
+        ] as const)("refuses a previewed choice with %s", async (_case, text, row, actor) => {
+            const preview = await call(importRoute, OWNER, "POST", {
+                text: duplicateText,
+            });
+            const [, { previewKey }] = preview.body.rows as {
+                previewKey: string;
+            }[];
+            expect(
+                await call(importRoute, actor, "POST", {
+                    text,
+                    dryRun: false,
+                    personChoices: [{ row, previewKey, confirmedPerson: true }],
+                }),
+            ).toMatchObject({
+                status: 409,
+                body: {
+                    code: "CONFLICT",
+                    details: { reason: "import_preview_changed" },
+                },
+            });
+            expect(await listPeople(actor)).toEqual([]);
+            expect(
+                (await call(listEntitiesRoute, actor, "GET")).body.entities,
+            ).toEqual([]);
+        });
+
+        it("preserves each duplicate row's selected kind and nicknames", async () => {
+            const text =
+                "person: Acme Platform (First), Acme Platform (Second)";
+            const preview = await call(importRoute, OWNER, "POST", { text });
+            expect(preview.body.rows).toMatchObject([
+                { personNameCheck: { suggestion: { typeKey: "product" } } },
+                { personNameCheck: { suggestion: { typeKey: "product" } } },
+            ]);
+            const [first, second] = preview.body.rows as {
+                previewKey: string;
+            }[];
+            const commit = {
+                text,
+                dryRun: false,
+                personChoices: [
+                    {
+                        row: 0,
+                        previewKey: first.previewKey,
+                        confirmedPerson: true,
+                    },
+                    {
+                        row: 1,
+                        previewKey: second.previewKey,
+                        entityTypeKey: "product",
+                    },
+                ],
+            };
+            const applied = await call(importRoute, OWNER, "POST", commit);
+            expect(applied).toMatchObject({
+                status: 200,
+                body: {
+                    created: 2,
+                    nicknamesAdded: 2,
+                    rows: [{ kind: "person" }, { kind: "entity" }],
+                },
+            });
+            const [person, product] = applied.body.rows as {
+                recordId: string;
+            }[];
+            const matchedRows = [
+                { status: "exists", kind: "person", recordId: person.recordId },
+                {
+                    status: "exists",
+                    kind: "entity",
+                    recordId: product.recordId,
+                },
+            ];
+            expect(
+                await call(importRoute, OWNER, "POST", commit),
+            ).toMatchObject({
+                status: 200,
+                body: {
+                    applied: true,
+                    created: 0,
+                    nicknamesAdded: 0,
+                    rows: matchedRows,
+                },
+            });
+            expect(
+                await call(importRoute, OWNER, "POST", {
+                    text,
+                    dryRun: false,
+                    personChoices: [
+                        { row: 0, confirmedPerson: true },
+                        { row: 1, entityTypeKey: "product" },
+                    ],
+                }),
+            ).toMatchObject({
+                status: 200,
+                body: { created: 0, nicknamesAdded: 0, rows: matchedRows },
+            });
+            expect(
+                await listAliases(OWNER, { personId: person.recordId }),
+            ).toEqual([expect.objectContaining({ text: "First" })]);
+            expect(
+                await listAliases(OWNER, { entityId: product.recordId }),
+            ).toEqual([expect.objectContaining({ text: "Second" })]);
+            const fresh = await call(importRoute, OWNER, "POST", { text });
+            expect(fresh.body.rows).toMatchObject([
+                matchedRows[0],
+                matchedRows[0],
+            ]);
+        });
+
+        it.each([
+            { confirmedPerson: true },
+            { entityTypeKey: "product" },
+        ])("retries a committed choice %j without additional writes", async (choice) => {
+            const text = "person: Acme Platform (First)";
+            const preview = await call(importRoute, OWNER, "POST", { text });
+            const [{ previewKey }] = preview.body.rows as {
+                previewKey: string;
+            }[];
+            const commit = {
+                text,
+                dryRun: false,
+                personChoices: [{ row: 0, previewKey, ...choice }],
+            };
+            const applied = await call(importRoute, OWNER, "POST", commit);
+            expect(applied).toMatchObject({
+                status: 200,
+                body: { applied: true, created: 1, nicknamesAdded: 1 },
+            });
+            const [{ recordId }] = applied.body.rows as { recordId: string }[];
+            expect(
+                await call(importRoute, OWNER, "POST", commit),
+            ).toMatchObject({
+                status: 200,
+                body: {
+                    applied: true,
+                    created: 0,
+                    nicknamesAdded: 0,
+                    rows: [{ status: "exists", recordId }],
+                },
+            });
+            expect(
+                await call(importRoute, OWNER, "POST", {
+                    text,
+                    dryRun: false,
+                    personChoices: [
+                        { row: 0, previewKey: "expired", ...choice },
+                    ],
+                }),
+            ).toMatchObject({
+                status: 200,
+                body: {
+                    created: 0,
+                    nicknamesAdded: 0,
+                    rows: [{ status: "exists", recordId }],
+                },
+            });
+            expect(
+                await listAliases(
+                    OWNER,
+                    choice.confirmedPerson
+                        ? { personId: recordId }
+                        : { entityId: recordId },
+                ),
+            ).toEqual([expect.objectContaining({ text: "First" })]);
+        });
+
+        it("skips an unanswered duplicate warning even if another row creates that person", async () => {
+            const text =
+                "person: Acme Platform (First), Acme Platform (Second)";
+            const preview = await call(importRoute, OWNER, "POST", { text });
+            const [{ previewKey }] = preview.body.rows as {
+                previewKey: string;
+            }[];
+            const commit = {
+                text,
+                dryRun: false,
+                personChoices: [{ row: 0, previewKey, confirmedPerson: true }],
+            };
+            const applied = await call(importRoute, OWNER, "POST", commit);
+            expect(applied).toMatchObject({
+                status: 200,
+                body: {
+                    created: 1,
+                    nicknamesAdded: 1,
+                    rows: [
+                        { status: "create" },
+                        { personNameCheck: { status: "warn" } },
+                    ],
+                },
+            });
+            expect((applied.body.rows as object[])[1]).not.toHaveProperty(
+                "recordId",
+            );
+            const [person] = await listPeople(OWNER);
+            expect(
+                await call(importRoute, OWNER, "POST", commit),
+            ).toMatchObject({
+                status: 200,
+                body: { created: 0, nicknamesAdded: 0 },
+            });
+            expect(await listAliases(OWNER, { personId: person.id })).toEqual([
+                expect.objectContaining({ text: "First" }),
+            ]);
+        });
+
+        it("needs only the creating row's preview key for two confirmed rows of one person", async () => {
+            const text = "person: Mira (First), Mira (Second)";
+            const preview = await call(importRoute, OWNER, "POST", { text });
+            const [{ previewKey }] = preview.body.rows as {
+                previewKey: string;
+            }[];
+            expect(
+                await call(importRoute, OWNER, "POST", {
+                    text,
+                    dryRun: false,
+                    personChoices: [
+                        { row: 0, previewKey, confirmedPerson: true },
+                        { row: 1, confirmedPerson: true },
+                    ],
+                }),
+            ).toMatchObject({
+                status: 200,
+                body: {
+                    created: 1,
+                    nicknamesAdded: 2,
+                    rows: [{ status: "create" }, { status: "exists" }],
+                },
+            });
+        });
+
+        it("requires a preview key if only another type already has the name", async () => {
+            const person = await createPerson({
+                userId: OWNER,
+                displayName: "Acme Platform",
+            });
+            expect(
+                await call(importRoute, OWNER, "POST", {
+                    text: "person: Acme Platform (First)",
+                    dryRun: false,
+                    personChoices: [{ row: 0, entityTypeKey: "product" }],
+                }),
+            ).toMatchObject({
+                status: 409,
+                body: { details: { reason: "import_preview_changed" } },
+            });
+            expect(await listAliases(OWNER, { personId: person.id })).toEqual(
+                [],
+            );
+            expect(
+                (await call(listEntitiesRoute, OWNER, "GET")).body.entities,
+            ).toEqual([]);
+        });
+
+        it("keeps nicknames on duplicate rows for a person who already existed", async () => {
+            const person = await createPerson({
+                userId: OWNER,
+                displayName: "Acme Platform",
+            });
+            expect(
+                await call(importRoute, OWNER, "POST", {
+                    text: "person: Acme Platform (First), Acme Platform (Second)",
+                    dryRun: false,
+                }),
+            ).toMatchObject({
+                status: 200,
+                body: { created: 0, nicknamesAdded: 2 },
+            });
+            expect(await listAliases(OWNER, { personId: person.id })).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ text: "First" }),
+                    expect.objectContaining({ text: "Second" }),
+                ]),
+            );
+        });
+        it("previews new person names and applies choices per row in one import", async () => {
+            const legacy = await createPerson({
+                userId: orgUserId,
+                displayName: "Meeting Assistant",
+            });
+            const text = [
+                "person: Jitka Dvořáková, Jitka, Petra, jitka@example.test",
+                "person: Acme Platform (Acme), Meeting Assistant (Helper)",
+            ].join("\n");
+            const preview = await call(importRoute, OWNER, "POST", { text });
+            expect(preview.body.rows).toMatchObject([
+                { personNameCheck: { status: "ok" } },
+                { personNameCheck: { status: "warn", reason: "single_name" } },
+                { personNameCheck: { status: "warn", reason: "single_name" } },
+                { personNameCheck: { status: "reject", reason: "email" } },
+                {
+                    personNameCheck: {
+                        status: "warn",
+                        reason: "product",
+                        suggestion: { kind: "entity", typeKey: "product" },
+                    },
+                },
+                { status: "exists", recordId: legacy.id },
+            ]);
+            expect((preview.body.rows as object[])[5]).not.toHaveProperty(
+                "personNameCheck",
+            );
+            const rows = preview.body.rows as { previewKey?: string }[];
+            expect(rows[3]).not.toHaveProperty("previewKey");
+            const applied = await call(importRoute, OWNER, "POST", {
+                text,
+                dryRun: false,
+                personChoices: [
+                    {
+                        row: 1,
+                        previewKey: rows[1].previewKey,
+                        confirmedPerson: true,
+                    },
+                    {
+                        row: 4,
+                        previewKey: rows[4].previewKey,
+                        entityTypeKey: "product",
+                    },
+                ],
+            });
+            expect(applied).toMatchObject({
+                status: 200,
+                body: { applied: true, created: 3, nicknamesAdded: 2 },
+            });
+            expect(
+                (await listPeople(OWNER))
+                    .map((person) => person.displayName)
+                    .sort(),
+            ).toEqual(["Jitka", "Jitka Dvořáková", "Meeting Assistant"]);
+            expect(
+                (await call(listEntitiesRoute, OWNER, "GET")).body.entities,
+            ).toMatchObject([
+                {
+                    name: "Acme Platform",
+                    typeKey: "product",
+                    scope: "personal",
+                },
+            ]);
+        });
         const LIST = [
             "# the team's things",
             "product: Orion (ORN, Orión), Atlas",

@@ -313,7 +313,6 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
                 corrections: [],
                 newRecords: [],
                 facts: [],
-                relationPhrases: [],
             });
         });
     });
@@ -899,7 +898,6 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
                               newRecords: [],
                               corrections: [],
                               facts: [],
-                              relationPhrases: [],
                           }),
             );
         expect(
@@ -1229,7 +1227,6 @@ databaseTests("automatic Learn uses the owner's Calendar (PostgreSQL)", () => {
                       newRecords: [],
                       corrections: [],
                       facts: [],
-                      relationPhrases: [],
                   }),
         );
         const items = await runAutomatic(true);

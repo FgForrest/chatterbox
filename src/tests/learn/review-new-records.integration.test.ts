@@ -21,7 +21,6 @@ import {
     knowledgeAliases,
     knowledgeEntities,
     knowledgeFacts,
-    knowledgeRelationTypes,
     learnDismissals,
     learnReviewItems,
     learnRuns,
@@ -220,8 +219,7 @@ describeWithDatabase("finishing a review with new records (PostgreSQL)", () => {
                 | "speaker"
                 | "correction"
                 | "known_fact"
-                | "fact"
-                | "relation_phrase";
+                | "fact";
             payload: object;
             preTicked?: boolean;
             decision?: "accepted" | "rejected" | null;
@@ -468,50 +466,6 @@ describeWithDatabase("finishing a review with new records (PostgreSQL)", () => {
         ]);
         await finish();
         expect(await outcomes()).toEqual(["new_record:no_longer_fits"]);
-    });
-
-    it("makes a relation whose side was not added, without its first fact", async () => {
-        const vilem = (
-            await createPerson({ userId: OWNER, displayName: "Vilém Brázda" })
-        ).id;
-        await readyRun([
-            record("n1", "Veltrix", { decision: "rejected" }),
-            {
-                kind: "relation_phrase",
-                payload: {
-                    phrase: "radí",
-                    subject: { personId: vilem },
-                    object: { newRef: "n1" },
-                    objectKind: "entity",
-                    startMs: 0,
-                    endMs: 10_000,
-                    count: 1,
-                },
-                decision: "accepted",
-                choice: {
-                    action: "create",
-                    spec: {
-                        kind: "relation",
-                        label: "radí",
-                        subjectTypes: ["person"],
-                        objectTypes: ["organization"],
-                        objectKind: "entity",
-                        cardinality: "many",
-                    },
-                },
-            },
-        ]);
-        await finish();
-        expect(await outcomes()).toEqual([
-            "new_record:rejected",
-            "relation_phrase:applied",
-        ]);
-        const types = await db()
-            .select()
-            .from(knowledgeRelationTypes)
-            .where(eq(knowledgeRelationTypes.userId, OWNER));
-        expect(types).toHaveLength(1);
-        expect(await db().select().from(knowledgeFacts)).toEqual([]);
     });
 
     it("takes a record added since the run, or the one the reviewer said it is", async () => {

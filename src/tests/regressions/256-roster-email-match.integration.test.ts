@@ -241,7 +241,6 @@ databaseTests("roster email matching through real hashes (PostgreSQL)", () => {
                 newRecords: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
                 speakers: [
                     {
                         label: "speaker_0",

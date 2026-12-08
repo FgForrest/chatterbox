@@ -64,8 +64,21 @@ function output(extra: Partial<LearnOutput> = {}): LearnOutput {
         speakers: [],
         corrections: [],
         facts: [],
-        relationPhrases: [],
         ...extra,
+    };
+}
+
+function earlierSightings(
+    records: readonly LearnNewRecord[],
+): LearnRunFrame["newRecordMemory"] {
+    return {
+        itemId: "current",
+        sightings: records.map(({ name, kind, typeKey }) => ({
+            name,
+            kind,
+            typeKey,
+            itemId: "earlier",
+        })),
     };
 }
 
@@ -79,6 +92,7 @@ describe("Learn new-record recall evidence", () => {
             output({ newRecords: [record(name, "term")] }),
             {
                 ...frame,
+                newRecordMemory: earlierSightings([record(name, "term")]),
                 turns: [
                     {
                         speaker: "speaker_0",
@@ -126,7 +140,11 @@ describe("Learn new-record recall evidence", () => {
                     crowded,
                 ),
             }),
-            { ...frame, turns: crowded },
+            {
+                ...frame,
+                turns: crowded,
+                newRecordMemory: earlierSightings(rare),
+            },
         );
         const names = result.items
             .filter((item) => item.kind === "new_record")
@@ -249,7 +267,13 @@ describe("Learn new-record recall evidence", () => {
                     { ...record("Velora", "product"), ref: "n2" },
                 ],
             }),
-            frame,
+            {
+                ...frame,
+                newRecordMemory: earlierSightings([
+                    record("CHVEX"),
+                    record("Velora", "product"),
+                ]),
+            },
         );
         expect(result.items.map((item) => item.payload)).toMatchObject([
             { name: "CHVEX", typeKey: "organization" },
@@ -260,13 +284,14 @@ describe("Learn new-record recall evidence", () => {
     it.each([
         ["úkoly", "term"],
         ["migraci a úkoly", "project"],
-    ])("drops the generic word or topic phrase %s", (name, typeKey) => {
+    ])("holds back the generic word or topic phrase %s even with a prior sighting", (name, typeKey) => {
+        const proposal = record(name, typeKey);
         const result = validateLearnProposals(
-            output({ newRecords: [record(name, typeKey)] }),
-            frame,
+            output({ newRecords: [proposal] }),
+            { ...frame, newRecordMemory: earlierSightings([proposal]) },
         );
         expect(result.items).toEqual([]);
-        expect(result.dropped).toEqual({ generic: 1 });
+        expect(result.dropped).toEqual({ insufficientGrounds: 1 });
     });
 
     it("matches an inflected heard acronym by stem without adding another alias", () => {
@@ -313,7 +338,7 @@ describe("Learn new-record recall evidence", () => {
             );
             expect(system).toContain("always include a `correct` correction");
             expect(system).toContain(
-                "UI labels, task descriptions or topic phrases",
+                "UI labels, task descriptions and topic phrases",
             );
         }
     });

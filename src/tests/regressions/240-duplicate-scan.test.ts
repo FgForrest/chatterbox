@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import {
     type DuplicateRecord,
@@ -80,6 +81,9 @@ it("bounds a full scan of 2,000 invented people with eight aliases and eight hea
             evidenceCount: 0,
         }),
     );
+    records[0].name = "Vemira Xolčerin";
+    records[1].name = "Xolčerin";
+    records[2].name = "xolcerin";
     const started = performance.now();
     const { candidates } = await rankDuplicateRecords(records);
     const elapsed = performance.now() - started;
@@ -87,5 +91,58 @@ it("bounds a full scan of 2,000 invented people with eight aliases and eight hea
         `Duplicate scan benchmark: ${JSON.stringify({ records: records.length, forms: 8, candidates: candidates.length, milliseconds: Math.round(elapsed) })}\n`,
     );
     expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.flatMap((candidate) => candidate.for)).toEqual(
+        expect.arrayContaining(["single_name", "login_surname"]),
+    );
+    expect(elapsed).toBeLessThan(10_000);
+}, 15_000);
+
+it("bounds a full scan of 2,000 invented things with acronym and swap keys", async () => {
+    const records: DuplicateRecord[] = Array.from(
+        { length: 2000 },
+        (_, index) => {
+            const number = Math.floor(index / 4);
+            const first = String.fromCharCode(65 + Math.floor(number / 26));
+            const second = String.fromCharCode(65 + (number % 26));
+            const letters = createHash("sha256")
+                .update(String(number))
+                .digest("hex")
+                .replace(/[0-9]/g, (digit) =>
+                    String.fromCharCode(103 + Number(digit)),
+                );
+            const identifier = letters.slice(0, 10);
+            const names = [
+                `${first}${letters.slice(10, 16)} ${second}${letters.slice(16, 22)} P${letters.slice(22, 28)}`,
+                `${first}${second}P`,
+                `QX${identifier} ${number}`,
+                `XQ${identifier} ${number}`,
+            ];
+            return {
+                id: `thing-${index}`,
+                kind: "entity",
+                typeKey: "project",
+                name: names[index % 4],
+                primaryEmail: null,
+                emails: [],
+                aliases: [],
+                heardAs: [],
+                evidenceCount: 0,
+            };
+        },
+    );
+    const started = performance.now();
+    const { candidates } = await rankDuplicateRecords(records);
+    const elapsed = performance.now() - started;
+    process.stdout.write(
+        `Duplicate thing scan benchmark: ${JSON.stringify({ records: records.length, candidates: candidates.length, milliseconds: Math.round(elapsed) })}\n`,
+    );
+    expect(
+        candidates.filter(({ for: signals }) => signals.includes("acronym")),
+    ).toHaveLength(500);
+    expect(
+        candidates.filter(({ for: signals }) =>
+            signals.includes("adjacent_swap"),
+        ),
+    ).toHaveLength(500);
     expect(elapsed).toBeLessThan(10_000);
 }, 15_000);

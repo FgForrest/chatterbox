@@ -118,7 +118,6 @@ vi.mock("@/lib/learn/run-fallback", async (importOriginal) => ({
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
             language: { code: "cs", confidence: 0.99 },
         },
         calls: 1,

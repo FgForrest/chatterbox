@@ -2,7 +2,12 @@ import { and, desc, eq, isNotNull, sql, sum } from "drizzle-orm";
 import { db } from "@/db";
 import { removeAccountAgendaTaskSourcesInTx } from "@/db/queries/account-agenda-sources";
 import {
+    learnSeenOrganizationScopeInTx,
+    removeLearnSeenSourcesInTx,
+} from "@/db/queries/learn-seen-sources";
+import {
     billingCustomers,
+    chatterItems,
     foundingMemberReservations,
     mailMessages,
     recordings,
@@ -913,10 +918,25 @@ export async function deleteUser(
                 // Their mail addresses stay taken, blocked for good.
                 await blockUserAddressesInTx(tx, userId);
                 await removeAccountAgendaTaskSourcesInTx(tx, userId);
+                const orgUserId = await learnSeenOrganizationScopeInTx(tx);
+                const ownedItems =
+                    orgUserId && orgUserId !== userId
+                        ? await tx
+                              .select({ id: chatterItems.id })
+                              .from(chatterItems)
+                              .where(eq(chatterItems.userId, userId))
+                        : [];
                 const deleted = await tx
                     .delete(users)
                     .where(eq(users.id, userId))
                     .returning({ id: users.id });
+                if (orgUserId && ownedItems.length && deleted.length) {
+                    await removeLearnSeenSourcesInTx(
+                        tx,
+                        orgUserId,
+                        ownedItems.map(({ id }) => id),
+                    );
+                }
                 return deleted.length > 0;
             }),
         { retrySerialization: true },
