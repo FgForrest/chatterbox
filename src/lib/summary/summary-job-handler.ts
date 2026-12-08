@@ -246,7 +246,7 @@ export const summaryJobHandler: JobHandler<SummaryJobPayload> = {
                     ownerUserId: result.ownerUserId,
                     recordingId: payload.recordingId,
                     view: "private",
-                    ...(payload.trigger === "auto" ? { charge: false } : {}),
+                    charge: false,
                 });
                 if (due && result.summaryVersion) {
                     const retryReading = await automaticReading(

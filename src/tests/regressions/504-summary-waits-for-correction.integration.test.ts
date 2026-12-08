@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
@@ -359,6 +359,31 @@ const url = getTestDatabaseUrl();
             expect(generate).toHaveBeenCalledOnce();
         });
 
+        it("binds correction after manual Finish when processing has no Learn phase", async () => {
+            expect(
+                (await gatherFacts(ITEM, "private", OWNER)).phases.learn,
+            ).toBeUndefined();
+            expect(await finish("riffado")).toMatchObject({ correcting: true });
+            const [pass] = await db.select().from(transcriptCorrectionPasses);
+            const [job] = await db
+                .select()
+                .from(asyncJobs)
+                .where(eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND));
+            expect(job.payload).toMatchObject({ passId: pass.id });
+            expect(
+                (await gatherFacts(ITEM, "private", OWNER)).phases.learn,
+            ).toMatchObject({
+                state: "running",
+                reason: "correcting",
+                jobId: job.id,
+                inputs: {
+                    contentId: pass.transcriptionId,
+                    contentSourceId: "riffado",
+                    contentRevision: pass.transcriptRevision,
+                },
+            });
+        });
+
         it("lets a manual request take over an automatic job parked for correction", async () => {
             await enqueueSummaryJob(automatic);
             await finish("riffado");
@@ -660,7 +685,10 @@ const url = getTestDatabaseUrl();
             });
             expect(error.delayMs).toBe(5000);
             expect(await claimDueJobs(SUMMARY_JOB_KIND, 1)).toHaveLength(0);
-            await new Promise((resolve) => setTimeout(resolve, 5100));
+            await db
+                .update(asyncJobs)
+                .set({ nextAttemptAt: new Date(0) })
+                .where(eq(asyncJobs.id, job.id));
             const resumed = await claimSummary();
             expect(resumed.attempts).toBe(job.attempts);
             await runSummary(resumed);
@@ -831,13 +859,14 @@ const url = getTestDatabaseUrl();
             ).toBe(1);
         });
 
-        it("eventually plans the preferred summary after the nonpreferred Finish", async () => {
+        it("queues a fresh preferred summary after the nonpreferred Finish", async () => {
             const preferred = await readyLearn("riffado");
             await db
                 .update(learnRuns)
                 .set({ status: "finished" })
                 .where(eq(learnRuns.id, preferred.id));
             await finish("plaud", true);
+            expect(await summaries()).toHaveLength(0);
             const facts = await gatherFacts(ITEM, "private", OWNER);
             for (const action of planAdvance(facts).actions)
                 await executePipelineAction({
@@ -847,6 +876,13 @@ const url = getTestDatabaseUrl();
                     view: "private",
                     generation: facts.generation,
                 });
+            const queued = await summaries();
+            expect(queued).toMatchObject([
+                {
+                    status: "pending",
+                    payload: { recordingId: ITEM, trigger: "auto" },
+                },
+            ]);
             const [passJob] = await claimDueJobs(LEARN_CORRECT_JOB_KIND, 1);
             const admitted = await prepareClaimedPipelineJob(
                 passJob.id,
@@ -859,23 +895,24 @@ const url = getTestDatabaseUrl();
                 .select()
                 .from(asyncJobs)
                 .where(eq(asyncJobs.id, passJob.id));
-            const actions = planAdvance(after).actions;
-            const observation = {
-                admitted,
-                passJob: row.status,
-                reason: after.phases.learn?.reason,
-                boundToDeadJob:
-                    after.phases.learn?.jobId === row.id &&
-                    row.status === "failed",
-                planned: actions.some((a) => a.type === "queueSummary"),
-                alreadyQueued: (await summaries()).length,
-            };
-            expect(observation).toMatchObject({
-                admitted: true,
-                boundToDeadJob: false,
-            });
-            expect(observation.planned || observation.alreadyQueued > 0).toBe(
-                true,
+            expect(admitted).toBe(true);
+            expect(
+                after.phases.learn?.jobId === row.id && row.status === "failed",
+            ).toBe(false);
+            const job = await claimSummary();
+            expect(job.id).toBe(queued[0].id);
+            await runSummary(job);
+            expect(generate).toHaveBeenCalledWith(
+                OWNER,
+                ITEM,
+                expect.objectContaining({
+                    reading: expect.objectContaining({
+                        transcript: expect.objectContaining({
+                            id: preferred.transcriptionId,
+                            source: "riffado",
+                        }),
+                    }),
+                }),
             );
         });
 
@@ -1527,10 +1564,18 @@ const url = getTestDatabaseUrl();
             "withdrawal",
             "legacy withdrawal",
             "publication",
+            "publication with finished Learn only",
+            "publication after nonpreferred Finish",
             "scope change without cancellation",
         ] as const)("Round 3: %s fences a correction already at the provider", async (transition) => {
+            const finishedOnly =
+                transition === "publication with finished Learn only";
+            const nonpreferred =
+                transition === "publication after nonpreferred Finish";
+            const publishing =
+                transition === "publication" || finishedOnly || nonpreferred;
             const outward =
-                transition === "publication" ||
+                publishing ||
                 transition === "scope change without cancellation";
             const profile = defaultProfileSettings("audio");
             profile.steps.summary.automatic = false;
@@ -1541,10 +1586,49 @@ const url = getTestDatabaseUrl();
                 .set({ settings: encryptText(JSON.stringify(profile)) });
             const org = outward ? await ensureOrgAccount() : await share();
             if (!org) throw new Error("Missing Organization account");
-            expect(
-                await finish("riffado", false, outward ? undefined : org),
-            ).toMatchObject({ correcting: true });
-            const other = outward ? await readyLearn("plaud") : undefined;
+            if (finishedOnly) {
+                const run = await readyLearn("riffado");
+                await db
+                    .update(learnRuns)
+                    .set({
+                        inputs: {
+                            contentId: run.transcriptionId,
+                            contentRevision: run.transcriptRevision,
+                            contentSourceId: "riffado",
+                        },
+                    })
+                    .where(eq(learnRuns.id, run.id));
+                const access = await requireRecordingView(
+                    OWNER,
+                    ITEM,
+                    "private",
+                );
+                expect(
+                    await finishReview(access, OWNER, {
+                        runId: run.id,
+                        source: "riffado",
+                    }),
+                ).toMatchObject({ correcting: true });
+            } else {
+                expect(
+                    await finish(
+                        nonpreferred ? "plaud" : "riffado",
+                        false,
+                        outward ? undefined : org,
+                    ),
+                ).toMatchObject({ correcting: true });
+            }
+            if (nonpreferred) {
+                const preferred = await readyLearn("riffado");
+                await db
+                    .update(learnRuns)
+                    .set({ status: "cancelled" })
+                    .where(eq(learnRuns.id, preferred.id));
+            }
+            const other =
+                outward && !finishedOnly && !nonpreferred
+                    ? await readyLearn("plaud")
+                    : undefined;
             if (transition === "legacy withdrawal")
                 await db
                     .update(asyncJobs)
@@ -1557,12 +1641,31 @@ const url = getTestDatabaseUrl();
             const provider = vi
                 .spyOn(correction, "runCorrectionPass")
                 .mockImplementationOnce(async () => {
+                    if (finishedOnly || nonpreferred) {
+                        expect(
+                            await db
+                                .select()
+                                .from(learnRuns)
+                                .where(
+                                    and(
+                                        eq(learnRuns.itemId, ITEM),
+                                        eq(learnRuns.userId, OWNER),
+                                        eq(learnRuns.view, "private"),
+                                        inArray(learnRuns.status, [
+                                            "queued",
+                                            "running",
+                                            "ready",
+                                        ]),
+                                    ),
+                                ),
+                        ).toHaveLength(0);
+                    }
                     if (outward) {
                         const [folder] = await db
                             .select({ id: recordingFolders.id })
                             .from(recordingFolders)
                             .where(eq(recordingFolders.userId, org));
-                        if (transition === "publication") {
+                        if (publishing) {
                             await db.transaction(async (tx) => {
                                 await lockOrgPeople(tx);
                                 await lockItemForFolderMutation(
@@ -1634,7 +1737,10 @@ const url = getTestDatabaseUrl();
                 expect(
                     await db.select().from(schema.transcriptCorrections),
                 ).toHaveLength(0);
-                if (transition === "scope change without cancellation") {
+                if (
+                    nonpreferred ||
+                    transition === "scope change without cancellation"
+                ) {
                     expect(result).toMatchObject({
                         status: "cancelled",
                         written: 0,

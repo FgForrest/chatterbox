@@ -165,6 +165,7 @@ import {
 import { taskFingerprint } from "@/lib/tasks/proposals";
 import { writeTaskProposalsInTx } from "@/lib/tasks/store";
 import { listRecordingTasks, skipTaskReview } from "@/lib/tasks/tasks";
+import * as persistence from "@/lib/transcription/persist";
 import {
     upsertEnhancement,
     upsertTranscription,
@@ -1745,6 +1746,114 @@ async function mutate(
                     expect(
                         await db().select().from(apiRateLimitBuckets),
                     ).toMatchObject([{ count: 1 }]);
+                },
+            );
+
+            it.runIf(kind === "audio")(
+                "refreshes a running manual summary after correction even at the automatic hourly cap",
+                async () => {
+                    await pendingRendering();
+                    await db()
+                        .update(learnRuns)
+                        .set({ actorUserId: OWNER })
+                        .where(eq(learnRuns.id, "private-review"));
+                    await db()
+                        .delete(learnReviewItems)
+                        .where(eq(learnReviewItems.runId, "private-review"));
+                    await db().delete(aiEnhancements);
+                    await db().delete(apiRateLimitBuckets);
+                    const limit = env.AUTO_SUMMARY_RATE_LIMIT_PER_HOUR;
+                    const { resetAt } = await consumeRateLimitBucket(
+                        `auto-summary:user:${OWNER}`,
+                        { limit, windowMs: 60 * 60 * 1000 },
+                    );
+                    await db()
+                        .update(apiRateLimitBuckets)
+                        .set({ count: limit });
+                    expect(await finishPendingReview(false)).toMatchObject({
+                        correcting: true,
+                    });
+                    const before = await llmRendering(CONTENT);
+                    await enqueueSummaryJob({
+                        userId: OWNER,
+                        recordingId: ITEM,
+                        trigger: "manual",
+                    });
+                    const [summaryJob] = await claimDueJobs("summary", 1);
+                    expect(
+                        await prepareClaimedPipelineJob(
+                            summaryJob.id,
+                            summaryJob.claimToken,
+                        ),
+                    ).toBe(true);
+
+                    const writeSummary = persistence.upsertEnhancement;
+                    const write = vi
+                        .spyOn(persistence, "upsertEnhancement")
+                        .mockImplementationOnce(async (input) => {
+                            const written = await writeSummary(input);
+                            expect(written.committed).toBe(true);
+                            const [job] = await claimDueJobs(
+                                LEARN_CORRECT_JOB_KIND,
+                                1,
+                            );
+                            expect(
+                                await prepareClaimedPipelineJob(
+                                    job.id,
+                                    job.claimToken,
+                                ),
+                            ).toBe(true);
+                            modelHooks.reply.mockReturnValueOnce({
+                                fixes: [
+                                    {
+                                        turn: 0,
+                                        heard: "release",
+                                        replacement: "milestone",
+                                        context: "",
+                                        target: null,
+                                    },
+                                ],
+                            });
+                            const result = await correctionPassJobHandler.run({
+                                jobId: job.id,
+                                claimToken: job.claimToken,
+                                userId: job.userId,
+                                attempt: job.attempts,
+                                maxAttempts: job.maxAttempts,
+                                payload: correctionPassJobHandler.parsePayload(
+                                    job.payload,
+                                ),
+                                signal: new AbortController().signal,
+                                reportProgress: vi.fn(),
+                            });
+                            expect(result).toMatchObject({ written: 1 });
+                            expect(
+                                await completeJob({
+                                    jobId: job.id,
+                                    claimToken: job.claimToken,
+                                    result: result ?? undefined,
+                                }),
+                            ).toBe(true);
+                            return written;
+                        });
+                    try {
+                        expect(await runRealSummary(summaryJob)).toMatchObject({
+                            outcome: { kind: "done" },
+                        });
+                    } finally {
+                        write.mockRestore();
+                    }
+
+                    const current = await llmRendering(CONTENT);
+                    expect(current?.fingerprint).not.toBe(before?.fingerprint);
+                    expect(
+                        await db().select().from(aiEnhancements),
+                    ).toMatchObject([
+                        { inputFingerprint: current?.fingerprint, revision: 1 },
+                    ]);
+                    expect(
+                        await db().select().from(apiRateLimitBuckets),
+                    ).toMatchObject([{ count: limit, resetAt }]);
                 },
             );
 

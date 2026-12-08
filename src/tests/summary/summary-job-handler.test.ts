@@ -202,6 +202,7 @@ describe("summaryJobHandler", () => {
             ownerUserId: "user-1",
             recordingId: "rec-1",
             view: "private",
+            charge: false,
         });
         expect(generateSummaryForRecording).toHaveBeenCalledTimes(2);
         expect(
