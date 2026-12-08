@@ -13,12 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { upsertLearnSeenNamesInTx } from "@/db/queries/learn-seen-names";
 import {
     accounts,
     apiCredentials,
     itemProcessing,
     knowledgeFactEvidence,
     knowledgeFacts,
+    learnDismissals,
     learnReviewItems,
     learnRuns,
     mailLearnedParts,
@@ -117,14 +119,21 @@ import {
     ensureRootFolders,
     removeRecordingFromFolder,
 } from "@/lib/folders/folders";
+import { addAlias } from "@/lib/knowledge/aliases";
 import { createEntity } from "@/lib/knowledge/entities";
 import { factsForPage } from "@/lib/knowledge/fact-page";
 import { listFacts } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
+import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
+import { createPerson } from "@/lib/knowledge/people";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { startLearnRun } from "@/lib/learn/learn-job";
-import { learnJobHandler } from "@/lib/learn/learn-job-handler";
+import {
+    learnFingerprintHmac,
+    learnJobHandler,
+} from "@/lib/learn/learn-job-handler";
 import { decideReviewItem, finishReview, loadReview } from "@/lib/learn/review";
+import { newRecordFingerprint } from "@/lib/learn/validate-new-records";
 import { ensureMailbox } from "@/lib/mail/addresses";
 import { authenticateMessage } from "@/lib/mail/dkim";
 import { ingestMail, precheckMail } from "@/lib/mail/ingest";
@@ -184,12 +193,13 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
         subject: string,
         body: string,
         eva = "eva@client.example",
+        recipients = `Eva Buyer <${eva}>`,
     ): Promise<string> {
         const raw = await signMessage(
             rawMessage(
                 [
                     "From: Jan Novotny <jan@company.example>",
-                    `To: Eva Buyer <${eva}>, jan@klepna.example`,
+                    `To: ${recipients}, jan@klepna.example`,
                     `Subject: ${subject}`,
                     "Date: Fri, 09 Oct 2026 14:02:00 +0200",
                     `Message-ID: <${Math.random().toString(36).slice(2)}@company.example>`,
@@ -388,6 +398,25 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
     }, 30_000);
 
     it("runs manual Learn when automatic Learn is off", async () => {
+        const earlier = await deliver("Earlier", "A note about Globex.");
+        const seenAt = "2026-09-01T10:00:00.000Z";
+        await db().transaction((tx) =>
+            upsertLearnSeenNamesInTx(tx, "u-jan", [
+                {
+                    name: "Globex",
+                    kind: "entity",
+                    typeKey: "organization",
+                    itemSources: {
+                        [earlier]: {
+                            private: {
+                                firstSeenAt: seenAt,
+                                lastSeenAt: seenAt,
+                            },
+                        },
+                    },
+                },
+            ]),
+        );
         const itemId = await deliver("Pilot", BODY);
         createCompletion.mockReset();
         createCompletion
@@ -756,6 +785,397 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
         expect(participants.find((row) => row.ref === "p2")?.personId).toBe(
             stored[0]?.personId,
         );
+    });
+
+    it("uses known aliases in mail headers and respects old name and address dismissals", async () => {
+        const owner = "u-jan";
+        const person = await createPerson({
+            userId: owner,
+            displayName: "Mira Vesela",
+        });
+        await addAlias(owner, { personId: person.id }, "Mira Novakova");
+        const earlier = await deliver("Prior header dismissals", "Hello.");
+        await db()
+            .insert(learnDismissals)
+            .values(
+                [
+                    newRecordFingerprint("person", null, "Sima Mala (Example)"),
+                    JSON.stringify([
+                        "participant",
+                        domainLookupHash(
+                            "mail-participant",
+                            "kaja@client.example",
+                        ),
+                    ]),
+                ].map((fingerprint) => ({
+                    userId: owner,
+                    itemId: earlier,
+                    fingerprintHmac: learnFingerprintHmac(fingerprint),
+                    scopeWide: true,
+                })),
+            );
+        const itemId = await deliver(
+            "Header choices",
+            "Here are the participants for the planning session.",
+            undefined,
+            [
+                "Mira Novakova <mira@client.example>",
+                '"Sima Mala (Example)" <sima@client.example>',
+                "Kaja Cerna <kaja@client.example>",
+                "Hana Bila <hana@client.example>",
+            ].join(", "),
+        );
+        createCompletion.mockReset();
+        createCompletion
+            .mockResolvedValueOnce(reply({ mentions: [] }))
+            .mockResolvedValueOnce(
+                reply({
+                    newRecords: [],
+                    speakers: [],
+                    corrections: [],
+                    facts: [],
+                }),
+            );
+        await learn(itemId);
+        const access = await requireRecordingView(owner, itemId, "private", {
+            kinds: ALL_ITEM_KINDS,
+        });
+        const { items } = await loadReview(access);
+        const names = items.flatMap(({ kind, payload }) =>
+            kind === "new_record" && "name" in payload ? [payload] : [],
+        );
+        expect(names).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    name: "Mira Novakova",
+                    maybe: { personId: person.id },
+                }),
+                expect.objectContaining({ name: "Hana Bila" }),
+            ]),
+        );
+        expect(names.map(({ name }) => name)).not.toContain("Sima Mala");
+        expect(names.map(({ name }) => name)).not.toContain("Kaja Cerna");
+    });
+
+    it("applies historical header dismissals to matching body proposals", async () => {
+        const owner = "u-jan";
+        const earlier = await deliver("Prior participant decisions", "Hello.");
+        const rejectedNames = ["Rina Velor", "Nela Cerna"];
+        await db()
+            .insert(learnDismissals)
+            .values(
+                [
+                    newRecordFingerprint(
+                        "person",
+                        null,
+                        "Rina Velor (Example)",
+                    ),
+                    JSON.stringify([
+                        "participant",
+                        domainLookupHash(
+                            "mail-participant",
+                            "nela@client.example",
+                        ),
+                    ]),
+                ].map((fingerprint) => ({
+                    userId: owner,
+                    itemId: earlier,
+                    fingerprintHmac: learnFingerprintHmac(fingerprint),
+                    scopeWide: true,
+                })),
+            );
+        const itemId = await deliver(
+            "Body and header choices",
+            "Rina Velor, Nela Cerna and Mina Bila joined the planning session.",
+            undefined,
+            '"Rina Velor (Example)" <rina@client.example>, Nela Cerna <nela@client.example>',
+        );
+        createCompletion.mockReset();
+        createCompletion
+            .mockResolvedValueOnce(reply({ mentions: [] }))
+            .mockResolvedValueOnce(
+                reply({
+                    newRecords: [...rejectedNames, "Mina Bila"].map(
+                        (name, index) => ({
+                            ref: `n${index + 1}`,
+                            kind: "person",
+                            typeKey: null,
+                            name,
+                            speakerLabel: null,
+                            evidence: ["00:00"],
+                            reason: "Named in the body",
+                        }),
+                    ),
+                    speakers: [],
+                    corrections: [],
+                    facts: [],
+                }),
+            );
+        await learn(itemId);
+        const access = await requireRecordingView(owner, itemId, "private", {
+            kinds: ALL_ITEM_KINDS,
+        });
+        const { items } = await loadReview(access);
+        const names = items.flatMap(({ kind, payload }) =>
+            kind === "new_record" && "name" in payload ? [payload.name] : [],
+        );
+        expect(names).toContain("Mina Bila");
+        expect(names.filter((name) => rejectedNames.includes(name))).toEqual(
+            [],
+        );
+    });
+
+    it("offers another address for an exact comma-order alias in a header", async () => {
+        const owner = "u-jan";
+        const person = await createPerson({
+            userId: owner,
+            displayName: "Mira Tavel",
+        });
+        await addAlias(owner, { personId: person.id }, "Tavel, Mira");
+        const itemId = await deliver(
+            "Comma-order address",
+            "A note for the planning session.",
+            undefined,
+            '"Tavel, Mira" <tavel@client.example>',
+        );
+        createCompletion.mockReset();
+        createCompletion
+            .mockResolvedValueOnce(reply({ mentions: [] }))
+            .mockResolvedValueOnce(
+                reply({
+                    newRecords: [],
+                    speakers: [],
+                    corrections: [],
+                    facts: [],
+                }),
+            );
+        const { runId } = await learn(itemId);
+        const proposals = (
+            await db()
+                .select()
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, runId))
+        )
+            .filter(({ kind }) => kind === "new_record")
+            .map(({ payload }) => decryptJsonField(payload));
+        expect(proposals).toContainEqual(
+            expect.objectContaining({
+                name: "Tavel, Mira",
+                address: "tavel@client.example",
+                maybe: { personId: person.id },
+                reason: "Another address of a known person",
+            }),
+        );
+    });
+
+    async function dismissParticipantAddress(address: string) {
+        const earlier = await deliver("Prior address decision", "Hello.");
+        await db()
+            .insert(learnDismissals)
+            .values({
+                userId: "u-jan",
+                itemId: earlier,
+                fingerprintHmac: learnFingerprintHmac(
+                    JSON.stringify([
+                        "participant",
+                        domainLookupHash("mail-participant", address),
+                    ]),
+                ),
+                scopeWide: true,
+            });
+    }
+
+    async function learnBodyPeople(
+        itemId: string,
+        labels: readonly (string | null)[],
+    ) {
+        createCompletion.mockReset();
+        createCompletion
+            .mockResolvedValueOnce(reply({ mentions: [] }))
+            .mockResolvedValueOnce(
+                reply({
+                    newRecords: labels.map((speakerLabel, index) => ({
+                        ref: `n${index + 1}`,
+                        kind: "person",
+                        typeKey: null,
+                        name: "Rina Velor",
+                        speakerLabel,
+                        evidence: ["00:00"],
+                        reason: "Named in the body",
+                    })),
+                    speakers: [],
+                    corrections: [],
+                    facts: [],
+                }),
+            );
+        const { runId } = await learn(itemId);
+        return (
+            await db()
+                .select()
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, runId))
+        ).flatMap(({ kind, payload }) => {
+            if (kind !== "new_record") return [];
+            const person = decryptJsonField<{
+                name: string;
+                ref: string;
+                speakerLabel?: string;
+                address?: string;
+            }>(payload);
+            return person && ["Rina Velor", "Velor, Rina"].includes(person.name)
+                ? [person]
+                : [];
+        });
+    }
+
+    it.each([
+        true,
+        false,
+    ])("reconciles an inverted header with the body name (dismissed: %s)", async (dismissed) => {
+        const address = dismissed
+            ? "inverted-rejected@client.example"
+            : "inverted-active@client.example";
+        if (dismissed) await dismissParticipantAddress(address);
+        const id = await deliver(
+            "Inverted participant",
+            "Rina Velor joined the planning session.",
+            undefined,
+            `"Velor, Rina" <${address}>`,
+        );
+        expect(await learnBodyPeople(id, [null])).toMatchObject(
+            dismissed
+                ? []
+                : [
+                      {
+                          ref: "w1:n1",
+                          name: "Velor, Rina",
+                          address,
+                          speakerLabel: "p2",
+                      },
+                  ],
+        );
+    });
+
+    it("keeps one inverted participant proposal with facts from both body refs", async () => {
+        const second = await createEntity("u-jan", {
+            name: "Verinox",
+            typeKey: "organization",
+        });
+        const address = "inverted-two-refs@client.example";
+        const id = await deliver(
+            "Two references to one participant",
+            "Rina Velor works for Acme and Verinox.",
+            undefined,
+            `"Velor, Rina" <${address}>`,
+        );
+        createCompletion.mockReset();
+        createCompletion
+            .mockResolvedValueOnce(reply({ mentions: [] }))
+            .mockResolvedValueOnce(
+                reply({
+                    newRecords: [null, "p2"].map((speakerLabel, index) => ({
+                        ref: `n${index + 1}`,
+                        kind: "person",
+                        typeKey: null,
+                        name: "Rina Velor",
+                        speakerLabel,
+                        evidence: ["00:00"],
+                        reason: "Named in the body",
+                    })),
+                    speakers: [],
+                    corrections: [],
+                    facts: [acmeId, second.id].map((entityId, index) => ({
+                        subject: { newRef: `n${index + 1}` },
+                        relationKey: "works_for",
+                        object: { entityId },
+                        start: "00:00",
+                        end: "00:00",
+                        speakerLabel: null,
+                        sensitivity: "none",
+                    })),
+                }),
+            );
+        const { runId } = await learn(id);
+        const items = (
+            await db()
+                .select()
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, runId))
+        ).map(({ kind, payload }) => ({
+            kind,
+            payload: decryptJsonField<{ name?: string }>(payload),
+        }));
+        const people = items.filter(
+            ({ kind, payload }) =>
+                kind === "new_record" &&
+                (payload?.name === "Rina Velor" ||
+                    payload?.name === "Velor, Rina"),
+        );
+        expect(people).toMatchObject([
+            { payload: { ref: "w1:n1", name: "Velor, Rina", address } },
+        ]);
+        const facts = items
+            .filter(({ kind }) => kind === "fact")
+            .map(({ payload }) => payload);
+        expect(facts).toHaveLength(2);
+        expect(facts).toEqual(
+            expect.arrayContaining(
+                [acmeId, second.id].map((entityId) =>
+                    expect.objectContaining({
+                        subject: { newRef: "w1:n1" },
+                        object: { entityId },
+                    }),
+                ),
+            ),
+        );
+    });
+
+    it.each([
+        "both active",
+        "first dismissed",
+        "only active body ref",
+    ] as const)("decides same-name recipients by their own addresses (%s)", async (scenario) => {
+        const firstAddress = `first-${scenario.replaceAll(" ", "-")}@client.example`;
+        const secondAddress = `second-${scenario.replaceAll(" ", "-")}@client.example`;
+        if (scenario !== "both active")
+            await dismissParticipantAddress(firstAddress);
+        const id = await deliver(
+            "Same-name recipients",
+            "Rina Velor joined the planning session.",
+            undefined,
+            `Rina Velor <${firstAddress}>, Rina Velor <${secondAddress}>`,
+        );
+        const proposals = await learnBodyPeople(
+            id,
+            scenario === "only active body ref" ? ["p3"] : ["p2", "p3"],
+        );
+        if (scenario === "both active") {
+            expect(proposals).toHaveLength(2);
+            expect(proposals).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({
+                        ref: "w1:n1",
+                        address: firstAddress,
+                        speakerLabel: "p2",
+                    }),
+                    expect.objectContaining({
+                        ref: "w1:n2",
+                        address: secondAddress,
+                        speakerLabel: "p3",
+                    }),
+                ]),
+            );
+        } else {
+            expect(proposals).toMatchObject([
+                {
+                    ref:
+                        scenario === "only active body ref" ? "w1:n1" : "w1:n2",
+                    name: "Rina Velor",
+                    address: secondAddress,
+                    speakerLabel: "p3",
+                },
+            ]);
+        }
     });
 
     it("starts Learn by itself on a new mail when automatic Learn is on", async () => {

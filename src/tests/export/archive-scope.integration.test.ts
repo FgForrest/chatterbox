@@ -11,6 +11,7 @@
  * create scratch databases on.
  */
 
+import { readFileSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { eq } from "drizzle-orm";
 import unzipper from "unzipper";
@@ -23,11 +24,13 @@ import {
     it,
     vi,
 } from "vitest";
+import { upsertLearnSeenNamesInTx } from "@/db/queries/learn-seen-names";
 import {
     exportJobs,
     folderDefaultProfiles,
     itemProcessing,
     learnRuns,
+    learnSeenNames,
     mailPendingShares,
     people,
     personNotes,
@@ -103,6 +106,8 @@ vi.mock("@/lib/auth-server", () => ({
 
 import { GET as downloadBackup } from "@/app/api/backup/[jobId]/download/route";
 import { GET as exportFile } from "@/app/api/export/route";
+import { POST as restoreCare } from "@/app/api/knowledge/care/restore/route";
+import { POST as restoreSeenNames } from "@/app/api/knowledge/learn-seen-names/restore/route";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import type { ArchiveScope } from "@/lib/export/archive-scope";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
@@ -114,6 +119,7 @@ import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { addRecordingToFolder } from "@/lib/folders/folders";
 import { acceptCorrection } from "@/lib/knowledge/corrections";
 import { confirmedOverlays } from "@/lib/learn/llm-input";
+import { participantProposals } from "@/lib/learn/mail-candidates";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import type { StoredTrimProposal } from "@/lib/recordings/trim-proposal";
@@ -147,6 +153,22 @@ const at = (heard: string) => {
         heard,
     };
 };
+
+it.each([
+    "",
+    ".cs-CZ",
+])("documents splitting one name's sources in the backup guide (%s)", (locale) => {
+    const guide = readFileSync(
+        new URL(
+            `../../../content/docs/guides/backup-and-restore${locale}.mdx`,
+            import.meta.url,
+        ),
+        "utf8",
+    );
+    expect(guide.split(/\n\s*\n/u)).toContainEqual(
+        expect.stringMatching(/`sources`[\s\S]*`idMap`/u),
+    );
+});
 
 describeWithDatabase("backup and export scope (PostgreSQL)", () => {
     let database: TestPostgresDatabase | null = null;
@@ -457,6 +479,206 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         expect(text).not.toContain(SHARED);
         expect(text).not.toContain("Novák");
         expect(text).not.toContain("Alice");
+    });
+
+    it("round-trips scoped Learn name memory with remapped items and no instance hashes", async () => {
+        const time = "2026-09-01T10:00:00.000Z";
+        const seen = { firstSeenAt: time, lastSeenAt: time };
+        const personal = {
+            kind: "entity",
+            typeKey: "product",
+            name: "Velnatrix",
+        } as const;
+        const organization = { ...personal, name: "Serivon" };
+        await db().transaction(async (tx) => {
+            await upsertLearnSeenNamesInTx(tx, ALICE, [
+                {
+                    ...personal,
+                    itemSources: {
+                        [PRIVATE_ALICE]: { private: seen },
+                        [SHARED]: { private: seen },
+                    },
+                },
+            ]);
+            await upsertLearnSeenNamesInTx(tx, orgUserId, [
+                {
+                    ...organization,
+                    itemSources: {
+                        [SHARED]: { org: seen },
+                        [PRIVATE_ALICE]: { org: seen },
+                    },
+                },
+            ]);
+        });
+        const path = "knowledge/learn-seen-names.json";
+        const aliceArchive = await archive({ kind: "personal", userId: ALICE });
+        const orgArchive = await archive({ kind: "organization", orgUserId });
+        const personalSidecar = aliceArchive.json(path);
+        const orgSidecar = orgArchive.json(path);
+        expect(personalSidecar).toEqual({
+            version: 1,
+            scope: "personal",
+            names: [
+                {
+                    ...personal,
+                    sources: [
+                        { itemId: SHARED, view: "private", ...seen },
+                        { itemId: PRIVATE_ALICE, view: "private", ...seen },
+                    ],
+                },
+            ],
+        });
+        expect(orgSidecar).toEqual({
+            version: 1,
+            scope: "organization",
+            names: [
+                {
+                    ...organization,
+                    sources: [{ itemId: SHARED, view: "org", ...seen }],
+                },
+            ],
+        });
+        expect(aliceArchive.json("manifest.json")).toMatchObject({
+            learnSeenNames: { count: 1, path },
+        });
+        const [original] = await db()
+            .select()
+            .from(learnSeenNames)
+            .where(eq(learnSeenNames.userId, ALICE));
+        expect(aliceArchive.files.get(path)).not.toContain(original?.nameHash);
+
+        async function restore(
+            userId: string,
+            sidecar: unknown,
+            idMap: Record<string, string>,
+        ) {
+            sessionUser.id = userId;
+            return restoreSeenNames(
+                new Request(
+                    "http://localhost/api/knowledge/learn-seen-names/restore",
+                    {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({ archive: sidecar, idMap }),
+                    },
+                ),
+            );
+        }
+        expect(
+            (await restore(BRAVO, orgSidecar, { [SHARED]: PRIVATE_BRAVO }))
+                .status,
+        ).toBe(400);
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const result = await restore(BRAVO, personalSidecar, {
+                [PRIVATE_ALICE]: PRIVATE_BRAVO,
+                [SHARED]: SHARED,
+            });
+            expect(result.status).toBe(200);
+            expect(await result.json()).toEqual({
+                restored: 1,
+                skippedSources: 1,
+                skippedNames: 0,
+            });
+        }
+        const [restored] = await db()
+            .select()
+            .from(learnSeenNames)
+            .where(eq(learnSeenNames.userId, BRAVO));
+        expect(restored).toMatchObject({
+            seenCount: 1,
+            firstItemId: PRIVATE_BRAVO,
+            itemSources: { [PRIVATE_BRAVO]: { private: seen } },
+        });
+        expect(restored?.nameHash).not.toBe(original?.nameHash);
+        expect(restored?.name).not.toBe(original?.name);
+
+        const restoredOrg = await restore(orgUserId, orgSidecar, {
+            [SHARED]: SHARED,
+        });
+        expect(restoredOrg.status).toBe(200);
+        expect(await restoredOrg.json()).toEqual({
+            restored: 1,
+            skippedSources: 0,
+            skippedNames: 0,
+        });
+    });
+
+    it("restores a mail-header name at the limit from a real archive alongside an overlong legacy name", async () => {
+        const time = "2026-09-01T10:00:00.000Z";
+        const valid = `Mira ${"V".repeat(195)}`;
+        const long = Array<string>(175).fill("Velran").join(" ");
+        const headers = participantProposals(
+            [valid, `${valid}a`, long].map((displayName, index) => ({
+                ref: `p${index}`,
+                address: `mail${index}@example.test`,
+                displayName,
+                roles: ["from"],
+            })),
+            new Map(),
+            (address) => address,
+            { knownPerson: "Known person", newPerson: "Mail participant" },
+        );
+        const names = headers.map(({ payload }) => payload.name);
+        expect(names).toEqual([valid]);
+        await db().transaction((tx) =>
+            upsertLearnSeenNamesInTx(
+                tx,
+                ALICE,
+                [...names, long].map((name) => ({
+                    name,
+                    kind: "person",
+                    typeKey: null,
+                    itemSources: {
+                        [PRIVATE_ALICE]: {
+                            private: { firstSeenAt: time, lastSeenAt: time },
+                        },
+                    },
+                })),
+            ),
+        );
+        const backup = await archive({ kind: "personal", userId: ALICE });
+        const sidecar = backup.json("knowledge/learn-seen-names.json");
+        expect(sidecar.names).toHaveLength(2);
+        sessionUser.id = BRAVO;
+        const result = await restoreSeenNames(
+            new Request(
+                "http://localhost/api/knowledge/learn-seen-names/restore",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        archive: sidecar,
+                        idMap: { [PRIVATE_ALICE]: PRIVATE_BRAVO },
+                    }),
+                },
+            ),
+        );
+        expect(result.status).toBe(200);
+        expect(await result.json()).toMatchObject({
+            restored: 1,
+            skippedNames: 1,
+        });
+    });
+
+    it("makes both knowledge restore endpoints unavailable on hosted deployments", async () => {
+        sessionUser.id = ALICE;
+        mockEnv.IS_HOSTED = true;
+        try {
+            const input = {
+                archive: { version: 1, scope: "personal", names: [] },
+                idMap: {},
+            };
+            const request = (path: string) =>
+                new Request(`http://localhost/api/knowledge/${path}/restore`, {
+                    method: "POST",
+                    body: JSON.stringify(input),
+                });
+            expect((await restoreCare(request("care"))).status).toBe(404);
+            expect(
+                (await restoreSeenNames(request("learn-seen-names"))).status,
+            ).toBe(404);
+        } finally {
+            mockEnv.IS_HOSTED = false;
+        }
     });
 
     it("gives the Organization every shared recording with its owner, and nobody's private content", async () => {

@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin, touchRecording } from "@/db/items";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import { resolveTrimInTx } from "@/db/queries/trim-state";
 import {
@@ -369,6 +370,7 @@ export async function eraseLocalArtifact(
                         ),
                     );
                 await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
+                await purgeItemLearnSeenSourcesInTx(tx, userId, recordingId);
                 await touchRecording(tx, recordingId, userId, now);
                 await tx
                     .update(chatterItems)
@@ -707,6 +709,7 @@ export async function eraseLearnResults(
                         eq(chatterItems.userId, userId),
                     ),
                 );
+            await purgeItemLearnSeenSourcesInTx(tx, userId, itemId);
             if (learnInput) {
                 const advance = await requestAdvanceInTx(tx, {
                     itemId,

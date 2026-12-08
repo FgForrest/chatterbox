@@ -16,6 +16,10 @@ import type { PipelineJobResult, StepOutcome } from "@/lib/pipeline/outcome";
 import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
+    listLearnNameSightings,
+    writeLearnNameMemoryInTx,
+} from "@/db/queries/learn-seen-names";
+import {
     chatterItems,
     knowledgeAliases,
     knowledgeScopeGenerations,
@@ -35,6 +39,7 @@ import {
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { readItemContent } from "@/lib/content/read-item-content";
 import type { ContentParticipant, ContentSegment } from "@/lib/content/types";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptJsonField } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
@@ -72,11 +77,18 @@ import {
     parseLearnJobPayload,
 } from "@/lib/learn/learn-job";
 import {
+    combineMailParticipantProposals,
     type MailReviewCandidate,
     mailCandidates,
+    mailParticipantDismissal,
     participantProposals,
 } from "@/lib/learn/mail-candidates";
 import { mailLearnParts } from "@/lib/learn/mail-parts";
+import {
+    type NewRecordName,
+    newRecordNameIdentity,
+} from "@/lib/learn/new-record-names";
+import { recordNameKey } from "@/lib/learn/new-refs";
 import type { LearnObject } from "@/lib/learn/output";
 import { chooseLearnPath } from "@/lib/learn/provider";
 import { finishKnownFactsOnly } from "@/lib/learn/review";
@@ -101,6 +113,7 @@ import {
     type ReviewCandidate,
     validateLearnOutput,
 } from "@/lib/learn/validate";
+import type { NewRecordSighting } from "@/lib/learn/validate-new-records";
 import { maskedContentForModel } from "@/lib/mail/redact";
 import {
     agendaLearnEvent,
@@ -141,6 +154,21 @@ const TOOL_BUDGET = 480;
  */
 const FENCE_ATTEMPTS = 3;
 
+class LearnFrameStale extends Error {}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function commitLearnFrame<T>(write: (tx: Tx) => Promise<T>) {
+    try {
+        return await retryOnDeadlock(() => db.transaction(write));
+    } catch (error) {
+        if (error instanceof LearnFrameStale) {
+            return { status: "stale" as const, items: 0 };
+        }
+        throw error;
+    }
+}
+
 /** How a review item's fingerprint is stored: a keyed HMAC. */
 export function learnFingerprintHmac(fingerprint: string): string {
     return domainLookupHash(FINGERPRINT_DOMAIN, fingerprint);
@@ -148,6 +176,57 @@ export function learnFingerprintHmac(fingerprint: string): string {
 
 /** Any run: on a recording, or on a mail (no transcript). */
 type AnyRun = typeof learnRuns.$inferSelect;
+
+async function newRecordMemory(
+    run: AnyRun,
+    candidates: readonly NewRecordName[],
+): Promise<LearnRunFrame["newRecordMemory"]> {
+    return {
+        itemId: run.itemId,
+        sightings: await listLearnNameSightings(
+            run.scopeUserId,
+            run.itemId,
+            run.view,
+            candidates,
+        ),
+    };
+}
+
+async function rememberNewRecordsInTx(
+    tx: Tx,
+    run: AnyRun,
+    names: readonly NewRecordName[],
+    witnesses: readonly NewRecordSighting[],
+) {
+    const time = new Date().toISOString();
+    const distinct = new Map(
+        names.map((name) => [newRecordNameIdentity(name), name]),
+    );
+    const current = await writeLearnNameMemoryInTx(
+        tx,
+        run.scopeUserId,
+        run.view,
+        [...distinct.values()].map(({ kind, typeKey, name }) => ({
+            kind,
+            typeKey,
+            name,
+            itemSources: {
+                [run.itemId]: {
+                    [run.view]: { firstSeenAt: time, lastSeenAt: time },
+                },
+            },
+        })),
+        witnesses,
+    );
+    if (!current) throw new LearnFrameStale();
+}
+
+function mailParticipantFingerprint(address: string): string {
+    return JSON.stringify([
+        "participant",
+        domainLookupHash("mail-participant", address),
+    ]);
+}
 
 /** A run on a recording: it read one of its transcripts. */
 type RunRow = AnyRun & { transcriptionId: string };
@@ -1043,6 +1122,10 @@ async function runLearnJob({
             });
             const validated = validateLearnOutput(pass.output, {
                 ...frame,
+                newRecordMemory: await newRecordMemory(
+                    run,
+                    pass.output.newRecords,
+                ),
                 speakerCandidates,
             });
             for (const [reason, count] of Object.entries(
@@ -1078,7 +1161,7 @@ async function runLearnJob({
                 run.view === "org" && run.actorUserId
                     ? await userCuratesOrganizationNow(run.actorUserId)
                     : false;
-            const outcome = await db.transaction(async (tx) => {
+            const outcome = await commitLearnFrame(async (tx) => {
                 await lockOrgPeopleShared(tx);
                 const [currentRecording] = await tx
                     .select({
@@ -1170,12 +1253,18 @@ async function runLearnJob({
                     await finish("cancelled");
                     return { status: "cancelled" as const, items: 0 };
                 }
+                await rememberNewRecordsInTx(
+                    tx,
+                    run,
+                    validated.seenNewRecords,
+                    validated.recurrenceSightings,
+                );
                 if (
                     !lastAttempt &&
                     (await fenceOf(tx, run, orgUserId, { lock: true })) !==
                         fence
                 ) {
-                    return { status: "stale" as const, items: 0 };
+                    throw new LearnFrameStale();
                 }
                 await tx
                     .delete(transcriptSpeakers)
@@ -1533,9 +1622,42 @@ async function runMailLearnJob(
                 recorderPersonId: null,
                 corrected: [],
             };
+            const participantDismissed = mailParticipantDismissal(
+                content.participants,
+                mailParticipantFingerprint,
+                (fingerprint) =>
+                    frame.dismissed.has(learnFingerprintHmac(fingerprint)),
+            );
+            const bodyRecords = pass?.output.newRecords ?? [];
+            const dismissedRefs = new Set(
+                bodyRecords.flatMap(({ ref, kind, name, speakerLabel }) =>
+                    kind === "person" &&
+                    participantDismissed(name, speakerLabel)
+                        ? [ref]
+                        : [],
+                ),
+            );
+            const proposedRecords = bodyRecords.filter(
+                ({ ref }) => !dismissedRefs.has(ref),
+            );
             const validated = pass
-                ? validateLearnOutput(pass.output, frame)
-                : { superseded: false, items: [], dropped: {} };
+                ? validateLearnOutput(
+                      { ...pass.output, newRecords: proposedRecords },
+                      {
+                          ...frame,
+                          newRecordMemory: await newRecordMemory(
+                              run,
+                              proposedRecords,
+                          ),
+                      },
+                  )
+                : {
+                      superseded: false,
+                      items: [],
+                      dropped: {},
+                      seenNewRecords: [],
+                      recurrenceSightings: [],
+                  };
             const fromRun = mailCandidates(
                 validated.items,
                 parts,
@@ -1545,39 +1667,40 @@ async function runMailLearnJob(
             const knownByName = new Map<string, string>();
             const ambiguous = new Set<string>();
             for (const [personId, person] of frame.people) {
-                const key = person.name.trim().toLowerCase();
-                if (knownByName.has(key)) ambiguous.add(key);
-                knownByName.set(key, personId);
+                for (const name of [person.name, ...(person.aliases ?? [])]) {
+                    const key = recordNameKey(name);
+                    const existing = knownByName.get(key);
+                    if (existing && existing !== personId) ambiguous.add(key);
+                    knownByName.set(key, personId);
+                }
             }
             for (const key of ambiguous) knownByName.delete(key);
-            const candidates = [
-                ...fromRun,
-                ...participantProposals(
-                    content.participants,
+            const headers = participantProposals(
+                content.participants,
+                knownByName,
+                mailParticipantFingerprint,
+                {
+                    knownPerson: translatedSourceMessage(
+                        reviewLocale,
+                        "Another address of a known person",
+                    ),
+                    newPerson: translatedSourceMessage(
+                        reviewLocale,
+                        "A participant of the mail",
+                    ),
+                },
+            ).filter(
+                ({ payload }) =>
+                    !participantDismissed(payload.name, payload.speakerLabel),
+            );
+            const { body, headers: fromHeaders } =
+                combineMailParticipantProposals(
                     fromRun,
-                    knownByName,
-                    (address) =>
-                        JSON.stringify([
-                            "participant",
-                            domainLookupHash("mail-participant", address),
-                        ]),
-                    {
-                        knownPerson: translatedSourceMessage(
-                            reviewLocale,
-                            "Another address of a known person",
-                        ),
-                        newPerson: translatedSourceMessage(
-                            reviewLocale,
-                            "A participant of the mail",
-                        ),
-                    },
-                ).filter(
-                    (proposal) =>
-                        !frame.dismissed.has(
-                            learnFingerprintHmac(proposal.fingerprint),
-                        ),
-                ),
-            ].map((item) =>
+                    headers,
+                    proposedRecords,
+                    content.participants,
+                );
+            const candidates = [...body, ...fromHeaders].map((item) =>
                 lastAttempt
                     ? ({ ...item, preTicked: false } as MailReviewCandidate)
                     : item,
@@ -1594,6 +1717,13 @@ async function runMailLearnJob(
                         n ?? 0,
                     ]),
                 ),
+                ...(dismissedRefs.size
+                    ? {
+                          dropped_dismissed:
+                              (validated.dropped.dismissed ?? 0) +
+                              dismissedRefs.size,
+                      }
+                    : {}),
             });
             // Decided before the transaction: it may ask the identity
             // provider, which no transaction waits on.
@@ -1601,7 +1731,7 @@ async function runMailLearnJob(
                 run.view === "org" && run.actorUserId
                     ? await userCuratesOrganizationNow(run.actorUserId)
                     : false;
-            const outcome = await db.transaction(async (tx) => {
+            const outcome = await commitLearnFrame(async (tx) => {
                 await tx
                     .select({ id: chatterItems.id })
                     .from(chatterItems)
@@ -1658,12 +1788,23 @@ async function runMailLearnJob(
                     await finish("cancelled");
                     return { status: "cancelled" as const, items: 0 };
                 }
+                await rememberNewRecordsInTx(
+                    tx,
+                    run,
+                    [
+                        ...validated.seenNewRecords,
+                        ...fromHeaders.flatMap(({ payload }) =>
+                            !payload.maybe ? [payload] : [],
+                        ),
+                    ],
+                    validated.recurrenceSightings,
+                );
                 if (
                     !lastAttempt &&
                     (await fenceOf(tx, run, orgUserId, { lock: true })) !==
                         fence
                 ) {
-                    return { status: "stale" as const, items: 0 };
+                    throw new LearnFrameStale();
                 }
                 if (candidates.length > 0) {
                     await tx.insert(learnReviewItems).values(
