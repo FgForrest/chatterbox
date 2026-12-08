@@ -721,6 +721,7 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
                 speakerCandidates: roster?.attendees,
                 likelyRosterIds: roster?.likelyPersonIds,
             },
+            { rankSpeakers: true },
         );
         expect(review.items).toMatchObject([
             {
