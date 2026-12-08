@@ -519,8 +519,8 @@ export async function rejectInTx(
  *
  * A suggestion never overwrites anything: a label that already has a row,
  * whether a human's answer or an earlier suggestion, keeps it. A suggestion
- * without a person has nothing to offer, and a pair a human rejected stays
- * rejected. Returns how many were written.
+ * without an existing person has nothing to offer, and a pair a human
+ * rejected stays rejected. Returns how many were written.
  *
  * The caller holds the transcript `FOR UPDATE` (after its recording), as a
  * speaker change does, so a rejection cannot land between the read of the
@@ -560,10 +560,25 @@ export async function insertSuggestionsInTx(
         (row) => !rejectedPairs.has(pairKey(row.label, row.personId)),
     );
     if (allowed.length === 0) return 0;
+    const existing = await tx
+        .select({ id: people.id })
+        .from(people)
+        .where(
+            and(
+                inArray(people.id, [
+                    ...new Set(allowed.map((row) => row.personId)),
+                ]),
+                visibleOwnerCondition(people.userId, userId),
+            ),
+        )
+        .for("key share");
+    const existingIds = new Set(existing.map((row) => row.id));
+    const suggestions = allowed.filter((row) => existingIds.has(row.personId));
+    if (suggestions.length === 0) return 0;
     const inserted = await tx
         .insert(transcriptSpeakers)
         .values(
-            allowed.map((row) => ({
+            suggestions.map((row) => ({
                 id: row.id,
                 userId,
                 transcriptionId,
