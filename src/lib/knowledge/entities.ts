@@ -37,6 +37,7 @@ import {
     type MergeChoices,
     prepareMergeChoices,
 } from "@/lib/knowledge/merge-choices";
+import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 import {
     lockOrgPeople,
     lockRecordingsNaming,
@@ -52,7 +53,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = Pick<typeof db, "select">;
 
 const NAME_DOMAIN = "entity-name";
-export const MAX_ENTITY_NAME_LENGTH = 200;
+export const MAX_ENTITY_NAME_LENGTH = MAX_ALMANAC_NAME_LENGTH;
 export const MAX_ENTITY_DESCRIPTION_LENGTH = 4000;
 
 export type EntityScope = "personal" | "org";

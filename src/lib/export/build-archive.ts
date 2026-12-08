@@ -59,6 +59,7 @@ import {
 } from "@/lib/export/archive-scope";
 import { collectArchivedFolderShares } from "@/lib/export/folder-shares";
 import { collectArchivedItemShares } from "@/lib/export/item-shares";
+import { collectSeenNameArchive } from "@/lib/export/learn-seen-names";
 import { collectArchivedMeetings } from "@/lib/export/meetings";
 import { collectRestrictedFolderArchive } from "@/lib/export/restricted-folders";
 import {
@@ -390,6 +391,7 @@ export async function buildAndUploadExportArchive(input: {
         entities?: { entities: number; aliases: number; notes: number };
         facts?: { facts: number; evidence: number };
         learn?: { runs: number; items: number };
+        learnSeenNames?: { count: number; path: string };
         duplicateDismissals?: { count: number; path: string };
         careDecisions?: { path: string; provenance: "not-included" };
         profiles?: {
@@ -1128,6 +1130,17 @@ export async function buildAndUploadExportArchive(input: {
             runs: learn.runs.length,
             items: learn.items.length,
         };
+    }
+    const seenNames = await collectSeenNameArchive(
+        scope,
+        new Set([...manifest.recordings.map(({ id }) => id), ...mailIds]),
+    );
+    if (seenNames) {
+        const path = "knowledge/learn-seen-names.json";
+        archive.append(Buffer.from(JSON.stringify(seenNames, null, 2)), {
+            name: path,
+        });
+        manifest.learnSeenNames = { count: seenNames.names.length, path };
     }
 
     const care = await collectCareArchive(scope);

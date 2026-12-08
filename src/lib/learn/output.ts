@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 
 export const LEARN_LIMITS = {
     speakers: 32,
@@ -35,12 +36,8 @@ export const SENSITIVITY_CATEGORIES = [
 ] as const;
 
 const id = z.string().min(1).max(64).meta({ learnText: "identifier" });
-const text = z
-    .string()
-    .trim()
-    .min(1)
-    .max(LEARN_LIMITS.text)
-    .meta({ learnText: "source" });
+const sourceText = z.string().trim().min(1);
+const text = sourceText.max(LEARN_LIMITS.text).meta({ learnText: "source" });
 /** `mm:ss` or `h:mm:ss`, one of the times the model was shown. */
 const clock = z
     .string()
@@ -75,7 +72,7 @@ const newRecord = z.strictObject({
     /** One of the entity types for an entity; null for a person. */
     typeKey: label.nullable(),
     /** The name as it is written, in its base form. */
-    name: text,
+    name: sourceText.max(MAX_ALMANAC_NAME_LENGTH).meta({ learnText: "source" }),
     /** The label this person speaks under, when they speak here. */
     speakerLabel: label.nullable(),
     evidence: z.array(clock).min(1).max(3),

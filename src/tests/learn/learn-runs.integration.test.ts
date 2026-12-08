@@ -8,7 +8,7 @@
  */
 
 import type { Readable } from "node:stream";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import unzipper from "unzipper";
 import {
     afterAll,
@@ -24,15 +24,25 @@ import {
     completeJob,
     heartbeatJob,
 } from "@/db/queries/async-jobs";
+import { deleteUser } from "@/db/queries/billing";
+import type * as LearnMemoryQueries from "@/db/queries/learn-seen-names";
+import {
+    listLearnNameSightings,
+    lockLearnNameSightingsInTx,
+    upsertLearnSeenNamesInTx,
+} from "@/db/queries/learn-seen-names";
+import { removeLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import {
     apiCredentials,
     asyncJobs,
+    chatterItems,
     itemProcessing,
     knowledgeAliases,
     knowledgeFacts,
     learnDismissals,
     learnReviewItems,
     learnRuns,
+    learnSeenNames,
     recordingFolderAssignments,
     recordingFolders,
     transcriptCorrections,
@@ -115,6 +125,24 @@ vi.mock("openai", async (importOriginal) => {
 const { beforeVocabulary } = vi.hoisted(() => ({
     beforeVocabulary: { current: null as null | (() => Promise<void>) },
 }));
+const { afterSightings } = vi.hoisted(() => ({
+    afterSightings: { current: null as null | (() => Promise<void>) },
+}));
+vi.mock("@/db/queries/learn-seen-names", async (importOriginal) => {
+    const actual = await importOriginal<typeof LearnMemoryQueries>();
+    return {
+        ...actual,
+        listLearnNameSightings: async (
+            ...args: Parameters<typeof actual.listLearnNameSightings>
+        ) => {
+            const sightings = await actual.listLearnNameSightings(...args);
+            const hook = afterSightings.current;
+            afterSightings.current = null;
+            if (hook) await hook();
+            return sightings;
+        },
+    };
+});
 vi.mock("@/lib/knowledge/vocabulary", async (importOriginal) => {
     const actual =
         await importOriginal<typeof import("@/lib/knowledge/vocabulary")>();
@@ -193,15 +221,23 @@ import { PATCH as patchItemRoute } from "@/app/api/recordings/[id]/review/items/
 import { GET as getReviewRoute } from "@/app/api/recordings/[id]/review/route";
 import { DELETE as deleteRecordingRoute } from "@/app/api/recordings/[id]/route";
 import { GET as getSummaryRoute } from "@/app/api/recordings/[id]/summary/route";
+import * as transactionRetry from "@/lib/deadlock-retry";
 import { encrypt } from "@/lib/encryption";
 import {
     decryptJsonField,
+    decryptText,
     encryptJsonField,
     encryptText,
 } from "@/lib/encryption/fields";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
 import { getRecordingMarkdownDocument } from "@/lib/export/document-sidecars";
-import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
+import {
+    addRecordingToFolder,
+    createFolder,
+    removeRecordingFromFolder,
+    unshareRecording,
+} from "@/lib/folders/folders";
+import { changeFolderRestriction } from "@/lib/folders/restricted-folders";
 import { acceptCorrection } from "@/lib/knowledge/corrections";
 import { createEntity, deleteEntity } from "@/lib/knowledge/entities";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
@@ -233,6 +269,7 @@ import { requestAdvance } from "@/lib/pipeline/trigger";
 import { BUILTIN_PROMPTS_VERSION } from "@/lib/profiles/prompts";
 import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { deletePersonalProfile, updateProfile } from "@/lib/profiles/store";
+import { eraseLearnResults } from "@/lib/recordings/erase";
 import { requireRecordingView } from "@/lib/sharing/access";
 import type { StorageProvider } from "@/lib/storage/types";
 import { generateSummaryForRecording } from "@/lib/summary/generate-summary";
@@ -442,11 +479,34 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             itemId: REC,
             fingerprintHmac: "f",
         });
+        const time = "2026-09-01T10:00:00.000Z";
+        const name = {
+            name: "Velnatrix",
+            kind: "entity",
+            typeKey: "product",
+        } as const;
+        const sighting = { firstSeenAt: time, lastSeenAt: time };
+        await db().transaction(async (tx) => {
+            await upsertLearnSeenNamesInTx(tx, orgUserId, [
+                { ...name, itemSources: { [REC]: { org: sighting } } },
+            ]);
+            await upsertLearnSeenNamesInTx(tx, OWNER, [
+                { ...name, itemSources: { [REC]: { private: sighting } } },
+            ]);
+        });
         await db().delete(transcriptions);
 
         await unshareRecording(OWNER, REC, { withdraw: true });
 
         expect(await db().select().from(learnDismissals)).toEqual([]);
+        expect(await db().select().from(learnSeenNames)).toMatchObject([
+            {
+                userId: OWNER,
+                seenCount: 1,
+                firstItemId: REC,
+                firstView: "private",
+            },
+        ]);
     });
 
     it("takes every dismissal with a deleted recording, whose tombstone stays", async () => {
@@ -465,6 +525,143 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
         );
         expect(deleted.status).toBe(200);
         expect(await db().select().from(learnDismissals)).toEqual([]);
+    });
+
+    it.each([
+        "restricting",
+        "removing",
+    ] as const)("%s the final open Organization placement keeps only private sightings", async (operation) => {
+        const [root] = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(eq(recordingFolders.userId, orgUserId));
+        const { id: folderId } = await createFolder({
+            userId: orgUserId,
+            parentId: root?.id ?? "",
+            name: "Planning",
+            canCurate: true,
+        });
+        await addRecordingToFolder({
+            userId: OWNER,
+            recordingId: REC,
+            folderId,
+        });
+        const time = "2026-09-01T10:00:00.000Z";
+        const name = {
+            name: "Velmora",
+            kind: "entity",
+            typeKey: "product",
+        } as const;
+        const sighting = { firstSeenAt: time, lastSeenAt: time };
+        await db().transaction(async (tx) => {
+            await upsertLearnSeenNamesInTx(tx, orgUserId, [
+                { ...name, itemSources: { [REC]: { org: sighting } } },
+            ]);
+            await upsertLearnSeenNamesInTx(tx, OWNER, [
+                { ...name, itemSources: { [REC]: { private: sighting } } },
+            ]);
+        });
+
+        if (operation === "restricting") {
+            await changeFolderRestriction(orgUserId, folderId, "restrict");
+        } else {
+            await expect(
+                removeRecordingFromFolder({
+                    userId: OWNER,
+                    recordingId: REC,
+                    folderId,
+                    withdraw: true,
+                }),
+            ).resolves.toBe("unshared");
+        }
+
+        expect(await db().select().from(learnSeenNames)).toMatchObject([
+            {
+                userId: OWNER,
+                seenCount: 1,
+                itemSources: { [REC]: { private: sighting } },
+            },
+        ]);
+    });
+
+    it("merges overlapping writes and keeps other sightings when an account is deleted", async () => {
+        const secondItem = "another-mail";
+        const firstSeenAt = "2026-09-01T10:00:00.000Z";
+        const lastSeenAt = "2026-09-02T10:00:00.000Z";
+        await db()
+            .insert(chatterItems)
+            .values({
+                id: secondItem,
+                userId: BOB,
+                kind: "mail",
+                title: encryptText("Later mail"),
+                occurredAt: new Date(lastSeenAt),
+            });
+        const names = ["Talvenix", "Velnatrix"].map((name) => ({
+            name,
+            kind: "entity" as const,
+            typeKey: "product",
+        }));
+        const onItem = (itemId: string, time: string) => ({
+            [itemId]: { org: { firstSeenAt: time, lastSeenAt: time } },
+        });
+        await Promise.all([
+            db().transaction((tx) =>
+                upsertLearnSeenNamesInTx(
+                    tx,
+                    orgUserId,
+                    names.map((name) => ({
+                        ...name,
+                        itemSources: onItem(REC, firstSeenAt),
+                    })),
+                ),
+            ),
+            db().transaction((tx) =>
+                upsertLearnSeenNamesInTx(
+                    tx,
+                    orgUserId,
+                    [...names].reverse().map((name) => ({
+                        ...name,
+                        itemSources: onItem(secondItem, lastSeenAt),
+                    })),
+                ),
+            ),
+        ]);
+        await db().transaction((tx) =>
+            upsertLearnSeenNamesInTx(tx, OWNER, [
+                {
+                    name: "Serivon",
+                    kind: "entity",
+                    typeKey: "product",
+                    itemSources: {
+                        [REC]: {
+                            private: { firstSeenAt, lastSeenAt: firstSeenAt },
+                        },
+                    },
+                },
+            ]),
+        );
+        expect(
+            await db()
+                .select()
+                .from(learnSeenNames)
+                .where(eq(learnSeenNames.userId, orgUserId)),
+        ).toMatchObject(
+            names.map(() => ({
+                seenCount: 2,
+                firstItemId: REC,
+                lastItemId: secondItem,
+            })),
+        );
+        expect(await deleteUser(OWNER)).toBe(true);
+        expect(await db().select().from(learnSeenNames)).toMatchObject(
+            names.map(() => ({
+                userId: orgUserId,
+                seenCount: 1,
+                firstItemId: secondItem,
+                lastItemId: secondItem,
+            })),
+        );
     });
 
     it("takes the Organization's runs, and what they proposed, with the recording when it leaves", async () => {
@@ -500,7 +697,13 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             view,
             method = "POST",
             source,
-        }: { view?: "org"; method?: string; source?: "plaud" } = {},
+            itemId = REC,
+        }: {
+            view?: "org";
+            method?: string;
+            source?: "plaud";
+            itemId?: string;
+        } = {},
     ) {
         const query = new URLSearchParams({
             ...(view ? { view } : {}),
@@ -509,10 +712,10 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
         const handler = method === "POST" ? postLearnRoute : getLearnRoute;
         return handler(
             new Request(
-                `http://localhost/api/recordings/${REC}/learn${query ? `?${query}` : ""}`,
+                `http://localhost/api/recordings/${itemId}/learn${query ? `?${query}` : ""}`,
                 { method, headers: { "x-test-user": user } },
             ),
-            { params: Promise.resolve({ id: REC }) },
+            { params: Promise.resolve({ id: itemId }) },
         );
     }
 
@@ -1432,12 +1635,13 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             await db()
                 .update(transcriptions)
                 .set({
+                    detectedLanguage: "cs",
                     turns: encryptJsonField([
                         {
                             speaker: "speaker_0",
                             startMs: 0,
                             endMs: 5_000,
-                            text: "Dobrý den, pro firmu Veltrix chystáme Lumenku.",
+                            text: "Dobrý den, pro firmu Veltrix chystáme Lumenku. Veltrix chce znát rozpočet. Lumenka roste. Veltrix na Lumenku počká.",
                         },
                     ]),
                 })
@@ -1531,6 +1735,446 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 ),
             ).toEqual(["Lumenka"]);
         });
+
+        it("remembers a cold name, proposes it on a different item, and forgets its purged sources", async () => {
+            const name = {
+                name: "Pathfinder",
+                kind: "entity",
+                typeKey: "product",
+            } as const;
+            const turns = [
+                {
+                    ...(TURNS[0] as TranscriptTurn),
+                    text: "Mluvíme o Pathfinderu.",
+                },
+            ];
+            const answer = {
+                newRecords: [
+                    {
+                        ...name,
+                        ref: "n1",
+                        speakerLabel: null,
+                        evidence: ["00:00"],
+                        reason: "Named in the recording",
+                    },
+                ],
+                speakers: [],
+                corrections: [],
+                facts: [],
+            };
+            const next = "rec-next";
+            await insertRecordings(db(), {
+                id: next,
+                userId: OWNER,
+                deviceSn: "SN-1",
+                plaudFileId: "plaud-next",
+                filename: encryptText("Later recording"),
+                duration: 5_000,
+                startTime: new Date("2026-09-02T10:00:00Z"),
+                endTime: new Date("2026-09-02T10:00:05Z"),
+                filesize: 11,
+                fileMd5: "1".repeat(32),
+                storageType: "local",
+                storagePath: `${OWNER}/later.mp3`,
+                plaudVersion: "1",
+            });
+            await db()
+                .update(transcriptions)
+                .set({ turns: encryptJsonField(turns) })
+                .where(eq(transcriptions.id, transcriptId));
+            const [later] = await db()
+                .insert(transcriptions)
+                .values({
+                    recordingId: next,
+                    userId: OWNER,
+                    text: encryptText(turns[0]?.text ?? ""),
+                    turns: encryptJsonField(turns),
+                    provider: "openai",
+                    model: "gpt-4o-transcribe-diarize",
+                    source: "riffado",
+                })
+                .returning();
+            if (!later) throw new Error("Missing transcript");
+            await db().insert(transcriptSpeakers).values({
+                userId: OWNER,
+                transcriptionId: later.id,
+                label: "speaker_0",
+                personId: null,
+                status: "confirmed",
+                source: "user",
+                markedUnknown: true,
+                confirmedByUserId: OWNER,
+            });
+            async function learnName(itemId: string) {
+                const { runId } = await (await learn(OWNER, { itemId })).json();
+                reply({ mentions: [] });
+                reply(answer);
+                return runJob(runId);
+            }
+            await expect(learnName(REC)).resolves.toMatchObject({
+                status: "finished",
+                items: 0,
+            });
+            await expect(learnName(REC)).resolves.toMatchObject({
+                status: "finished",
+                items: 0,
+            });
+            const [seen] = await db().select().from(learnSeenNames);
+            expect(seen).toMatchObject({
+                seenCount: 1,
+                firstItemId: REC,
+                lastItemId: REC,
+            });
+            expect(seen?.name).not.toBe(name.name);
+            expect(decryptText(seen?.name)).toBe(name.name);
+            await expect(
+                listLearnNameSightings(orgUserId, next, "org", [name]),
+            ).resolves.toEqual([]);
+            await expect(
+                listLearnNameSightings(OWNER, next, "private", [
+                    { ...name, name: "Pathfinderu" },
+                ]),
+            ).resolves.toMatchObject([{ ...name, itemId: REC }]);
+            await expect(learnName(next)).resolves.toMatchObject({
+                status: "ready",
+                items: 1,
+            });
+            expect(await db().select().from(learnSeenNames)).toMatchObject([
+                { seenCount: 2, firstItemId: REC, lastItemId: next },
+            ]);
+
+            async function purge(itemId: string) {
+                return deleteRecordingRoute(
+                    new Request(`http://localhost/api/recordings/${itemId}`, {
+                        method: "DELETE",
+                        headers: { "x-test-user": OWNER },
+                    }),
+                    { params: Promise.resolve({ id: itemId }) },
+                );
+            }
+            expect((await purge(REC)).status).toBe(200);
+            expect(await db().select().from(learnSeenNames)).toMatchObject([
+                { seenCount: 1, firstItemId: next, lastItemId: next },
+            ]);
+            expect((await purge(next)).status).toBe(200);
+            expect(await db().select().from(learnSeenNames)).toEqual([]);
+        }, 20_000);
+
+        it("rejects a withdrawn Organization witness while the private sighting survives", async () => {
+            const earlier = "org-owned-mail";
+            const now = new Date("2026-09-02T10:00:00Z");
+            const name = {
+                kind: "entity",
+                typeKey: "product",
+                name: "Talvex",
+            } as const;
+            const sighting = {
+                firstSeenAt: now.toISOString(),
+                lastSeenAt: now.toISOString(),
+            };
+            await db()
+                .insert(chatterItems)
+                .values({
+                    id: earlier,
+                    kind: "mail",
+                    userId: orgUserId,
+                    occurredAt: now,
+                    title: encryptText("Early mail"),
+                });
+            await db().transaction((tx) =>
+                upsertLearnSeenNamesInTx(tx, orgUserId, [
+                    {
+                        ...name,
+                        itemSources: {
+                            [earlier]: { org: sighting, private: sighting },
+                        },
+                    },
+                ]),
+            );
+            const witness = { ...name, itemId: earlier };
+            await expect(
+                listLearnNameSightings(orgUserId, REC, "org", [name]),
+            ).resolves.toEqual([witness]);
+            await db().transaction((tx) =>
+                removeLearnSeenSourcesInTx(tx, orgUserId, [earlier], "org"),
+            );
+
+            await db().transaction(async (tx) => {
+                await expect(
+                    lockLearnNameSightingsInTx(tx, orgUserId, "private", [
+                        witness,
+                    ]),
+                ).resolves.toBe(true);
+                await expect(
+                    lockLearnNameSightingsInTx(tx, orgUserId, "org", [witness]),
+                ).resolves.toBe(false);
+            });
+            await expect(
+                listLearnNameSightings(orgUserId, REC, "org", [name]),
+            ).resolves.toEqual([]);
+        });
+
+        it("locks a recurrence witness against erasure and retries when the witness has already gone", async () => {
+            const earlier = "earlier-mail";
+            const name = {
+                kind: "entity",
+                typeKey: "product",
+                name: "Talvex",
+            } as const;
+            const now = new Date();
+            await db()
+                .insert(chatterItems)
+                .values({
+                    id: earlier,
+                    kind: "mail",
+                    userId: OWNER,
+                    occurredAt: now,
+                    title: encryptText("Early mail"),
+                });
+            await db().transaction((tx) =>
+                upsertLearnSeenNamesInTx(tx, OWNER, [
+                    {
+                        ...name,
+                        itemSources: {
+                            [earlier]: {
+                                private: {
+                                    firstSeenAt: now.toISOString(),
+                                    lastSeenAt: now.toISOString(),
+                                },
+                            },
+                        },
+                    },
+                ]),
+            );
+            await db().transaction(async (tx) => {
+                expect(
+                    await lockLearnNameSightingsInTx(tx, OWNER, "private", [
+                        { ...name, itemId: earlier },
+                    ]),
+                ).toBe(true);
+                await expect(
+                    db().transaction(async (eraser) => {
+                        await eraser.execute(
+                            sql`set local lock_timeout = '150ms'`,
+                        );
+                        await removeLearnSeenSourcesInTx(eraser, OWNER, [
+                            earlier,
+                        ]);
+                    }),
+                ).rejects.toMatchObject({ cause: { code: "55P03" } });
+            });
+            await db()
+                .update(transcriptions)
+                .set({
+                    turns: encryptJsonField([
+                        { ...TURNS[0], text: "Mluvíme o Talvexu." },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const { runId } = await (await learn(OWNER)).json();
+            reply({ mentions: [] });
+            reply({
+                newRecords: [
+                    {
+                        ...name,
+                        ref: "n1",
+                        speakerLabel: null,
+                        evidence: ["00:00"],
+                        reason: "Named in the item",
+                    },
+                ],
+                speakers: [],
+                corrections: [],
+                facts: [],
+            });
+            afterSightings.current = () => eraseLearnResults(OWNER, earlier);
+            try {
+                await expect(runJob(runId)).resolves.toMatchObject({
+                    status: "finished",
+                    items: 0,
+                });
+                expect(await statusAndStats(runId)).toMatchObject({
+                    stats: { fence_retries: 1 },
+                });
+                expect(await db().select().from(learnSeenNames)).toMatchObject([
+                    { firstItemId: REC, seenCount: 1 },
+                ]);
+            } finally {
+                afterSightings.current = null;
+            }
+        });
+
+        it("commits two concurrent workers with opposite recurrence witnesses on their first attempts", async () => {
+            const next = "rec-opposite";
+            const now = new Date("2026-09-02T10:00:00Z");
+            const first = {
+                name: "Talvex",
+                kind: "entity",
+                typeKey: "product",
+            } as const;
+            const second = { ...first, name: "Talvexu" };
+            await insertRecordings(db(), {
+                id: next,
+                userId: OWNER,
+                deviceSn: "SN-1",
+                plaudFileId: "plaud-opposite",
+                filename: encryptText("Later recording"),
+                duration: 5_000,
+                startTime: now,
+                endTime: new Date(now.getTime() + 5_000),
+                filesize: 11,
+                fileMd5: "1".repeat(32),
+                storageType: "local",
+                storagePath: `${OWNER}/opposite.mp3`,
+                plaudVersion: "1",
+            });
+            const turnsFor = (name: string) => [
+                { ...TURNS[0], text: `Mluvíme o ${name}.` },
+            ];
+            await db()
+                .update(transcriptions)
+                .set({
+                    detectedLanguage: "cs",
+                    turns: encryptJsonField(turnsFor(first.name)),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+            const [later] = await db()
+                .insert(transcriptions)
+                .values({
+                    recordingId: next,
+                    userId: OWNER,
+                    text: encryptText(`Mluvíme o ${second.name}.`),
+                    turns: encryptJsonField(turnsFor(second.name)),
+                    detectedLanguage: "cs",
+                    provider: "openai",
+                    model: "gpt-4o-transcribe-diarize",
+                    source: "riffado",
+                })
+                .returning({ id: transcriptions.id });
+            if (!later) throw new Error("Missing transcript");
+            await db().insert(transcriptSpeakers).values({
+                userId: OWNER,
+                transcriptionId: later.id,
+                label: "speaker_0",
+                personId: null,
+                status: "confirmed",
+                source: "user",
+                markedUnknown: true,
+            });
+            const time = now.toISOString();
+            const sighting = { firstSeenAt: time, lastSeenAt: time };
+            await db().transaction((tx) =>
+                upsertLearnSeenNamesInTx(tx, OWNER, [
+                    { ...first, itemSources: { [REC]: { private: sighting } } },
+                    {
+                        ...second,
+                        itemSources: { [next]: { private: sighting } },
+                    },
+                ]),
+            );
+            expect(
+                await listLearnNameSightings(OWNER, REC, "private", [first]),
+            ).toEqual([{ ...second, itemId: next }]);
+            expect(
+                await listLearnNameSightings(OWNER, next, "private", [second]),
+            ).toEqual([{ ...first, itemId: REC }]);
+            const { runId: firstRun } = await (await learn(OWNER)).json();
+            const { runId: secondRun } = await (
+                await learn(OWNER, { itemId: next })
+            ).json();
+            for (const name of [first, second]) {
+                reply({ mentions: [] });
+                reply({
+                    newRecords: [
+                        {
+                            ...name,
+                            ref: "n1",
+                            speakerLabel: null,
+                            evidence: ["00:00"],
+                            reason: "Název zazněl v nahrávce",
+                        },
+                    ],
+                    speakers: [],
+                    corrections: [],
+                    facts: [],
+                });
+            }
+
+            const firstRead = Promise.withResolvers<void>();
+            const secondRead = Promise.withResolvers<void>();
+            afterSightings.current = async () => {
+                afterSightings.current = async () => {
+                    secondRead.resolve();
+                };
+                firstRead.resolve();
+                await secondRead.promise;
+            };
+            const attempts: number[] = [];
+            const retry = transactionRetry.retryOnDeadlock;
+            const retries = vi
+                .spyOn(transactionRetry, "retryOnDeadlock")
+                .mockImplementation(async (write, options) => {
+                    let count = 0;
+                    try {
+                        return await retry(() => {
+                            count++;
+                            return write();
+                        }, options);
+                    } finally {
+                        attempts.push(count);
+                    }
+                });
+            const jobs: ReturnType<typeof runJob>[] = [];
+            try {
+                await db().transaction(async (barrier) => {
+                    const [firstKey] = await barrier
+                        .select({ hash: learnSeenNames.nameHash })
+                        .from(learnSeenNames)
+                        .where(eq(learnSeenNames.userId, OWNER))
+                        .orderBy(sql`${learnSeenNames.nameHash} collate "C"`)
+                        .limit(1)
+                        .for("update");
+                    expect(firstKey).toBeDefined();
+                    const firstJob = runJob(firstRun);
+                    jobs.push(firstJob);
+                    await Promise.race([
+                        firstRead.promise,
+                        firstJob.then(() => {
+                            throw new Error(
+                                "First worker completed before reading its witness",
+                            );
+                        }),
+                    ]);
+                    jobs.push(runJob(secondRun));
+                    await vi.waitFor(
+                        async () => {
+                            const waiting = await db().execute<{
+                                pid: number;
+                            }>(sql`
+                            select pid from pg_stat_activity
+                            where datname = current_database()
+                              and wait_event_type = 'Lock'
+                              and query like '%learn_seen_names%'
+                        `);
+                            expect(waiting).toHaveLength(2);
+                        },
+                        { timeout: 5000, interval: 25 },
+                    );
+                    expect(attempts).toEqual([]);
+                });
+                const results = await Promise.all(jobs);
+                expect(results).toMatchObject([
+                    { status: "ready", items: 1 },
+                    { status: "ready", items: 1 },
+                ]);
+                expect(attempts).toEqual([1, 1]);
+            } finally {
+                secondRead.resolve();
+                await Promise.allSettled(jobs);
+                afterSightings.current = null;
+                retries.mockRestore();
+            }
+        }, 30_000);
 
         it("validates again when knowledge changed after it validated, and keeps what the tools counted", async () => {
             const tavesi = (

@@ -26,6 +26,7 @@ import {
     prepareMergeChoices,
 } from "@/lib/knowledge/merge-choices";
 import { planSpeakerMerge } from "@/lib/knowledge/merge-plan";
+import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 import {
     lockOrgPeople,
     lockOrgPeopleShared,
@@ -40,7 +41,7 @@ import {
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
 
 /** The bound on `people.displayName`, shared by every route that writes it. */
-export const MAX_DISPLAY_NAME_LENGTH = 200;
+export const MAX_DISPLAY_NAME_LENGTH = MAX_ALMANAC_NAME_LENGTH;
 
 /**
  * `personal` people belong to one account. `org` people are the

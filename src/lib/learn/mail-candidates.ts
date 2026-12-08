@@ -1,8 +1,23 @@
 import type { ContentParticipant } from "@/lib/content/types";
+import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 import { type MailPart, mailPartAt, mailRangeAt } from "@/lib/learn/mail-parts";
-import type { LearnObject, LearnSubject } from "@/lib/learn/output";
+import {
+    classifyNewRecordName,
+    cleanNewPersonName,
+    hasSurname,
+    personNameWords,
+} from "@/lib/learn/new-record-names";
+import { recordNameKey, replaceRefs } from "@/lib/learn/new-refs";
+import type {
+    LearnNewRecord,
+    LearnObject,
+    LearnSubject,
+} from "@/lib/learn/output";
 import type { ReviewCandidate } from "@/lib/learn/validate";
-import type { NewRecordPayload } from "@/lib/learn/validate-new-records";
+import {
+    type NewRecordPayload,
+    newRecordFingerprint,
+} from "@/lib/learn/validate-new-records";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
 
 /** Where in a mail's content something was written: one segment's range. */
@@ -52,6 +67,8 @@ export type MailReviewCandidate =
           dependsOnLabel?: string;
           payload: MailFactPayload;
       };
+
+type HeaderProposal = Extract<MailReviewCandidate, { kind: "new_record" }>;
 
 function anchorOf(part: MailPart): MailTextAnchor {
     return {
@@ -133,54 +150,28 @@ export function mailCandidates(
     return candidates;
 }
 
-/** Whether a name has a surname too: two words at least. */
-function fullName(name: string): boolean {
-    return name.trim().split(/\s+/).length >= 2;
-}
-
 /**
  * New people a mail's headers name: each participant with a full name and
- * an address that is nobody's yet, unless the run already proposes them.
+ * an address that is nobody's yet.
  * Someone of that name known already is asked about instead (`maybe`):
  * another address of theirs? Accepting keeps the address as theirs, so
  * the next mail from them is theirs.
  */
 export function participantProposals(
     participants: readonly ContentParticipant[],
-    candidates: readonly MailReviewCandidate[],
     knownByName: ReadonlyMap<string, string>,
     fingerprintOf: (address: string) => string,
     reasons: { knownPerson: string; newPerson: string },
-): MailReviewCandidate[] {
-    const fold = (name: string) => name.trim().toLowerCase();
-    const proposed = new Set(
-        candidates.flatMap((candidate) =>
-            candidate.kind === "new_record"
-                ? [
-                      fold(candidate.payload.name),
-                      candidate.payload.speakerLabel ?? "",
-                  ]
-                : [],
-        ),
-    );
-    const proposals: MailReviewCandidate[] = [];
+): HeaderProposal[] {
+    const proposals: HeaderProposal[] = [];
     for (const participant of participants) {
-        const name = participant.displayName?.trim();
-        const address = participant.address?.trim().toLowerCase();
-        if (
-            participant.personId ||
-            !name ||
-            !address ||
-            isInternalMailAddress(address) ||
-            !fullName(name)
-        ) {
-            continue;
-        }
-        if (proposed.has(fold(name)) || proposed.has(participant.ref)) {
-            continue;
-        }
-        proposed.add(fold(name));
-        const known = knownByName.get(fold(name));
+        const header = participantHeader(participant);
+        if (!header) continue;
+        const { displayName, name, address } = header;
+        const known =
+            knownByName.get(recordNameKey(displayName)) ??
+            knownByName.get(recordNameKey(name));
+        if (!known && !isNewHeaderPerson(name)) continue;
         proposals.push({
             kind: "new_record",
             fingerprint: fingerprintOf(address),
@@ -199,4 +190,155 @@ export function participantProposals(
         });
     }
     return proposals;
+}
+
+function participantHeader(participant: ContentParticipant) {
+    const address = participant.address?.trim().toLowerCase();
+    const displayName = participant.displayName ?? "";
+    const name = cleanNewPersonName(displayName);
+    if (
+        participant.personId ||
+        !name ||
+        !address ||
+        isInternalMailAddress(address)
+    )
+        return null;
+    return { ref: participant.ref, name, displayName, address };
+}
+
+function mailNameKey(displayName: string): string {
+    const name = cleanNewPersonName(displayName);
+    const parts = name.split(",");
+    if (
+        parts.length === 2 &&
+        parts.every((part) => personNameWords(part).length > 0)
+    ) {
+        return recordNameKey(parts.reverse().join(" "));
+    }
+    return recordNameKey(name);
+}
+
+function participantMatcher(participants: readonly ContentParticipant[]) {
+    type Header = ReturnType<typeof participantHeader>;
+    const byRef = new Map<string, Header>();
+    const byName = new Map<string, Header>();
+    for (const participant of participants) {
+        const header = participantHeader(participant);
+        byRef.set(participant.ref, header);
+        const key = mailNameKey(participant.displayName ?? "");
+        if (key) byName.set(key, byName.has(key) ? null : header);
+    }
+    return (name: string, ref?: string | null) =>
+        ref && byRef.has(ref) ? byRef.get(ref) : byName.get(mailNameKey(name));
+}
+
+function isNewHeaderPerson(name: string) {
+    if (name.length > MAX_ALMANAC_NAME_LENGTH || !hasSurname(name))
+        return false;
+    const parts = name.split(",");
+    if (
+        parts.length > 2 ||
+        parts.some((part) => personNameWords(part).length === 0)
+    )
+        return false;
+    return (
+        classifyNewRecordName({
+            name: parts.join(" "),
+            kind: "person",
+            typeKey: null,
+        })?.kind === "person"
+    );
+}
+
+/** Matches dismissed participants to new people from either source of a mail review. */
+export function mailParticipantDismissal(
+    participants: readonly ContentParticipant[],
+    addressFingerprintOf: (address: string) => string,
+    dismissed: (fingerprint: string) => boolean,
+) {
+    const match = participantMatcher(participants);
+    return (name: string, ref?: string | null) => {
+        const header = match(name, ref);
+        return (
+            !!header &&
+            [
+                addressFingerprintOf(header.address),
+                newRecordFingerprint("person", null, header.displayName),
+                newRecordFingerprint("person", null, header.name),
+                newRecordFingerprint("person", null, mailNameKey(header.name)),
+            ].some(dismissed)
+        );
+    };
+}
+
+/** Combines a participant's header with body evidence and retains the facts that refer to them. */
+export function combineMailParticipantProposals(
+    items: readonly MailReviewCandidate[],
+    headerProposals: readonly HeaderProposal[],
+    proposedRecords: readonly LearnNewRecord[],
+    participants: readonly ContentParticipant[],
+) {
+    const match = participantMatcher(participants);
+    const labels = new Map(
+        proposedRecords.map(({ ref, speakerLabel }) => [ref, speakerLabel]),
+    );
+    const byLabel = new Map(
+        headerProposals.map((proposal) => [
+            proposal.payload.speakerLabel,
+            proposal,
+        ]),
+    );
+    const represented = new Map<string, string>();
+    const redirects = new Map<string, string>();
+    const body = items.flatMap((item): MailReviewCandidate[] => {
+        if (item.kind !== "new_record" || item.payload.kind !== "person")
+            return [item];
+        const participant = match(
+            item.payload.name,
+            labels.get(item.payload.ref),
+        );
+        if (!participant) return [item];
+        const header = byLabel.get(participant.ref);
+        if (
+            !header ||
+            mailNameKey(item.payload.name) !== mailNameKey(participant.name)
+        )
+            return [item];
+        const headerRef = header.payload.ref;
+        const firstRef = represented.get(headerRef);
+        if (firstRef) {
+            redirects.set(item.payload.ref, firstRef);
+            return [];
+        }
+        represented.set(headerRef, item.payload.ref);
+        return [
+            {
+                ...item,
+                fingerprint: header.fingerprint,
+                payload: {
+                    ...item.payload,
+                    name: header.payload.name,
+                    address: header.payload.address,
+                    speakerLabel: participant.ref,
+                    ...(header.payload.maybe
+                        ? { maybe: header.payload.maybe }
+                        : {}),
+                },
+            },
+        ];
+    });
+    const headers = headerProposals.filter(
+        ({ payload }) => !represented.has(payload.ref),
+    );
+    return {
+        body: redirects.size
+            ? body.map(
+                  (item) =>
+                      replaceRefs(item, (ref) => ({
+                          newRef: redirects.get(ref) ?? ref,
+                      })) ?? item,
+              )
+            : body,
+        headers,
+    };
 }

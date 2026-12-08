@@ -11,6 +11,7 @@ import {
 } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin, touchRecording } from "@/db/items";
+import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import {
     organizationGovernsRetention,
     organizationRetentionCondition,
@@ -596,6 +597,7 @@ export async function deleteTranscriptsForRecording(
                 itemId: recordingId,
                 ownerUserId,
             });
+            await purgeItemLearnSeenSourcesInTx(tx, ownerUserId, recordingId);
         }
         await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
         // Stamping a recording that had no transcript would be a lie, and
