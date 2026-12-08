@@ -14,14 +14,22 @@ function explicitTranscriptionGeneration(phases: PipelinePhases) {
         : undefined;
 }
 
+/** Whether the Learn hold was released for the phase's input. */
+export function learnHoldReleased(
+    phase: PhaseRecord | undefined,
+): phase is PhaseRecord & { state: "done" | "skipped"; reason: "released" } {
+    return (
+        phase?.reason === "released" &&
+        (phase.state === "done" || phase.state === "skipped")
+    );
+}
+
 /** Minimum generation that satisfies the current processing request. */
 export function minimumProcessingGeneration(facts: PipelineFacts) {
     const learn = facts.phases.learn;
     return (
         explicitTranscriptionGeneration(facts.phases) ??
-        (facts.legacyContinuation &&
-        learn?.state === "done" &&
-        learn.reason === "released"
+        (facts.legacyContinuation && learnHoldReleased(learn)
             ? learn.generation
             : undefined)
     );

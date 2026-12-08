@@ -93,10 +93,13 @@ export function issueCorrectionPassToken(
     return issue(CORRECTION_PASS, passId, now);
 }
 
-/** The correction pass a token names, or null as for a run's. */
+/** Recover the pass and attempt start from a signed correction token. */
 export function verifyCorrectionPassToken(
     token: string,
     now = Date.now(),
-): string | null {
-    return verify(CORRECTION_PASS, token, now);
+): { passId: string; startedAt: Date } | null {
+    const passId = verify(CORRECTION_PASS, token, now);
+    return passId
+        ? { passId, startedAt: new Date(Number(token.split(".")[2])) }
+        : null;
 }

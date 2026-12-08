@@ -3174,6 +3174,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
 
             it("summarizes again when the corrections change and auto-summarize is on", async () => {
+                await setAutomaticSummary({ correctAfterLearn: false });
                 await readyRun();
                 const { items } = (await (
                     await route(getReviewRoute, OWNER, "review")
@@ -3218,7 +3219,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     );
                 };
 
-                await setAutomaticSummary();
                 await undoLast();
                 expect(await summaryJobs()).toMatchObject([
                     { userId: OWNER, status: "pending" },

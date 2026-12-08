@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import type { db } from "@/db";
 import { upsertRateLimitBucket } from "@/db/queries/rate-limit";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
@@ -15,6 +16,8 @@ type RateLimitConfig = {
     limit: number;
     windowMs: number;
     now?: Date;
+    /** Count blocked requests as well as admitted ones by default. */
+    countDenied?: boolean;
 };
 
 function rateLimitSecret(): string {
@@ -95,7 +98,8 @@ export function assertRateLimitAllowed(result: RateLimitResult): void {
 
 export async function consumeRateLimitBucket(
     rawKey: string,
-    { limit, windowMs, now = new Date() }: RateLimitConfig,
+    { limit, windowMs, now = new Date(), countDenied = true }: RateLimitConfig,
+    executor?: Parameters<Parameters<typeof db.transaction>[0]>[0],
 ): Promise<RateLimitResult> {
     const resetAt = new Date(now.getTime() + windowMs);
 
@@ -112,11 +116,17 @@ export async function consumeRateLimitBucket(
     // the edge, and the v1 surface has per-token auth as a second gate.
     let bucket: Awaited<ReturnType<typeof upsertRateLimitBucket>>;
     try {
-        bucket = await upsertRateLimitBucket({
+        const input = {
             key: bucketKey(rawKey),
             now,
             resetAt,
-        });
+            ...(countDenied ? {} : { maxCount: limit }),
+        };
+        bucket = executor
+            ? await executor.transaction((tx) =>
+                  upsertRateLimitBucket(input, tx),
+              )
+            : await upsertRateLimitBucket(input);
     } catch (error) {
         console.warn(
             "[rate-limit] bucket store unavailable; failing open",
@@ -134,7 +144,7 @@ export async function consumeRateLimitBucket(
     const bucketResetAt = bucket?.resetAt ?? resetAt;
 
     return {
-        allowed: count <= limit,
+        allowed: !bucket?.denied && count <= limit,
         limit,
         remaining: Math.max(limit - count, 0),
         resetAt: bucketResetAt,

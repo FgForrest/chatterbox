@@ -1,3 +1,4 @@
+import { learnReviewTimedOut } from "@/lib/pipeline/learn-timeout";
 import {
     markPhasesOutdatedForInputs,
     processAgainPending,
@@ -5,6 +6,7 @@ import {
 import { automaticTitleSettled } from "@/lib/pipeline/title-step";
 import {
     currentTranscriptionPhase,
+    learnHoldReleased,
     minimumProcessingGeneration,
     pipelineContent,
 } from "@/lib/pipeline/transcript-policy";
@@ -114,6 +116,11 @@ export function stepRequested(
             input.contentSourceId &&
         requested.contentRevision === input.contentRevision &&
         requested.state !== "outdated" &&
+        !(
+            step === "summary" &&
+            requested.state === "skipped" &&
+            requested.reason === "reading_changed"
+        ) &&
         !(
             retryHeld &&
             requested.state === "skipped" &&
@@ -465,8 +472,7 @@ function planMail(
             input,
             minimumGeneration,
             true,
-            facts.phases.learn?.state === "done" &&
-                facts.phases.learn.reason === "released",
+            learnHoldReleased(facts.phases.learn),
         )
     ) {
         actions.push({ type: "queueSummary", presetId: null, strict: true });
@@ -725,7 +731,7 @@ function planTranscriptAudio(
             input,
             minimumGeneration,
             retryNoProvider,
-            false,
+            step === "summary" && !facts.summaryDueAt,
             keepStoredTopics,
         );
     const providerSteps = input.timed
@@ -1418,12 +1424,15 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         }
     }
     const learn = facts.phases.learn;
-    if (learn?.jobId && !facts.learnRunOpen && !facts.learnCorrectionInFlight)
+    const timedOut = !facts.summaryDueAt && learnReviewTimedOut(learn, input);
+    if (
+        learn?.jobId &&
+        learn.reason !== "correcting" &&
+        !timedOut &&
+        !facts.learnRunOpen &&
+        !facts.learnCorrectionInFlight
+    )
         return { actions };
-    const timedOut =
-        learn?.state === "waiting" &&
-        learn.reason === "review_pending_timeout" &&
-        sameInput(learn, input);
     const planSummary = () => {
         if (
             facts.summary.edited &&
@@ -1446,11 +1455,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         }
         if (facts.item.kind === "mail") {
             actions.push(...planMail(facts, input, summaryMinimumGeneration));
-        } else if (
-            learn?.state === "done" &&
-            learn.reason === "released" &&
-            sameInput(learn, input)
-        ) {
+        } else if (learnHoldReleased(learn) && sameInput(learn, input)) {
             actions.push(
                 ...planReleasedAudio(
                     facts,
@@ -1490,13 +1495,13 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         planShare(facts, actions);
     };
 
-    if (learn?.state === "failed") {
+    if (learn?.state === "failed" && !facts.learnCorrectionInFlight) {
         planSummary();
         return { actions };
     }
 
     if (timedOut) {
-        if (!facts.learnRunOpen) {
+        if (learn?.reason === "review_pending_timeout" && !facts.learnRunOpen) {
             actions.push(
                 markPhase(
                     facts,
@@ -1508,6 +1513,33 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
             );
         }
         planSummary();
+        return { actions };
+    }
+
+    if (
+        facts.summaryDueAt &&
+        Date.parse(facts.summaryDueAt) < Date.parse(facts.at)
+    ) {
+        actions.push({ type: "releaseLearnTimeout" });
+        return { actions };
+    }
+
+    if (
+        facts.learnCorrectionInFlight &&
+        (!facts.summaryDueAt || !facts.learnRunOpen)
+    ) {
+        if (
+            !phaseMatches(
+                learn,
+                "running",
+                "correcting",
+                minimumGeneration,
+                input,
+            )
+        )
+            actions.push(
+                markPhase(facts, "learn", "running", "correcting", input),
+            );
         return { actions };
     }
 
@@ -1526,10 +1558,6 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
     }
 
     if (facts.summaryDueAt) {
-        if (Date.parse(facts.summaryDueAt) < Date.parse(facts.at)) {
-            actions.push({ type: "releaseLearnTimeout" });
-            return { actions };
-        }
         if (facts.learnRunReadyForReview) {
             if (
                 !phaseMatches(
@@ -1564,22 +1592,6 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
             ) {
                 actions.push(
                     markPhase(facts, "learn", "running", "started", input),
-                );
-            }
-            return { actions };
-        }
-        if (facts.learnCorrectionInFlight) {
-            if (
-                !phaseMatches(
-                    learn,
-                    "running",
-                    "correcting",
-                    minimumGeneration,
-                    input,
-                )
-            ) {
-                actions.push(
-                    markPhase(facts, "learn", "running", "correcting", input),
                 );
             }
             return { actions };
@@ -1641,7 +1653,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
     }
 
     if (
-        learn?.state === "done" &&
+        (learn?.state === "done" || learnHoldReleased(learn)) &&
         sameInput(learn, input) &&
         (minimumGeneration === undefined ||
             learn.generation >= minimumGeneration)
@@ -1654,6 +1666,24 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         learn?.state === "skipped" &&
         learn.reason === "owner_skipped" &&
         sameInput(learn, input)
+    ) {
+        planSummary();
+        return { actions };
+    }
+
+    if (learn?.reason === "correcting" && sameInput(learn, input)) {
+        if (!learn.jobId)
+            actions.push(
+                markPhase(facts, "learn", "done", "correction_finished", input),
+            );
+        planSummary();
+        return { actions };
+    }
+
+    if (
+        facts.preferredLearnFinished &&
+        learn?.inputs?.contentId !== input.contentId &&
+        (learn?.reason === "correcting" || learn?.reason === "content_changed")
     ) {
         planSummary();
         return { actions };

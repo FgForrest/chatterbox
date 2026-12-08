@@ -16,6 +16,7 @@ import { audioContentFrom } from "@/lib/content/audio-content";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { exportRecordingSidecarsIfEnabled } from "@/lib/export/document-sidecars";
+import { JobDeferredError } from "@/lib/jobs/retryable";
 import { speakerLabelsForTranscript } from "@/lib/knowledge/speaker-label-rules";
 import { inferSummarySpeakerNumberOffset } from "@/lib/knowledge/speaker-references";
 import { modelInput } from "@/lib/learn/llm-input";
@@ -73,7 +74,20 @@ import { resolveMultiPass } from "./multi-pass-resolution";
 import { readPlaudActionItems } from "./read-summary";
 import { runSummary, summaryModelFor } from "./summary-model";
 
+export interface SummaryTranscriptReading {
+    transcript: NonNullable<
+        Awaited<ReturnType<typeof readPreferredTranscript>>
+    >;
+    input: Awaited<ReturnType<typeof modelInput>>;
+    correctionScopeUserId: string;
+    summaryRefreshGeneration: number;
+}
+
 export interface GenerateSummaryOptions {
+    /** Reading captured under the automatic worker's recording lock. */
+    reading?: SummaryTranscriptReading | null;
+    /** Admit the attempt after validating its scope, before calling the provider. */
+    admit?: () => Promise<void>;
     reviseWithRemarks?: boolean;
     replaceEdited?: boolean;
     expectedSummaryRevision?: number;
@@ -109,6 +123,7 @@ export interface GenerateSummaryOptions {
 }
 
 export interface GenerateSummaryResult {
+    readingChanged?: boolean;
     /** The recording's owner, whose summary this is in either view. */
     ownerUserId: string;
     summary: string;
@@ -244,7 +259,17 @@ export async function generateSummaryForRecording(
     );
     const itemProfileRevisionId = processing?.profileRevisionId ?? null;
     const summaryRefreshGeneration =
-        processing?.phases?.categorize?.summaryRefresh?.generation ?? 0;
+        opts.reading?.summaryRefreshGeneration ??
+        processing?.phases?.categorize?.summaryRefresh?.generation ??
+        0;
+    if (
+        opts.reading &&
+        opts.reading.correctionScopeUserId !== ctx.settingsUserId
+    )
+        throw new JobDeferredError(
+            1000,
+            "The transcript's sharing scope changed",
+        );
 
     const [recording] = await db
         .select(audioItemColumns)
@@ -267,7 +292,10 @@ export async function generateSummaryForRecording(
         );
     }
 
-    const transcription = await readPreferredTranscript(recordingId, userId);
+    const transcription =
+        opts.reading === undefined
+            ? await readPreferredTranscript(recordingId, userId)
+            : opts.reading?.transcript;
 
     if (!transcription) {
         throw new AppError(
@@ -277,7 +305,7 @@ export async function generateSummaryForRecording(
         );
     }
 
-    const input = await modelInput(transcription);
+    const input = opts.reading?.input ?? (await modelInput(transcription));
     const transcriptText = input.text;
     const agenda = await loadRecordingAgenda(ctx.actorUserId, recordingId, {
         organizationOnly: orgView,
@@ -515,6 +543,7 @@ export async function generateSummaryForRecording(
         settings: userSettingsRow,
         trigger: opts.trigger,
     });
+    await opts.admit?.();
     const { payload, multiPass } = await runSummary({
         model: summaryModel,
         usage: {
@@ -575,61 +604,81 @@ export async function generateSummaryForRecording(
           })
         : null;
 
-    const { committed, reason, summaryVersion } = await upsertEnhancement({
-        userId,
-        recordingId,
-        transcriptionId: transcription.id,
-        summary,
-        keyPoints,
-        actionItems,
-        source: "riffado",
-        provider: credentials.provider,
-        model,
-        multiPass,
-        inputFingerprint: input.fingerprint,
-        profileRevisionId: profile?.revisionId ?? null,
-        builtinPromptsVersion,
-        outputLanguage,
-        outputFormatLocale: profilePrompt?.formatLocale ?? null,
-        payerUserId: summaryModel.payerUserId,
-        inputs: {
-            speakerNumberOffset,
-            contentId: transcription.id,
-            contentSourceId: transcription.source,
-            contentRevision: transcription.revision,
-            itemProfileRevisionId,
-            summaryRefreshGeneration,
-            ...(tasksContext.scopeFingerprint
-                ? { scopeFingerprint: tasksContext.scopeFingerprint }
-                : {}),
-            multiPass: opts.reviseWithRemarks
-                ? "off"
-                : multiPassResolution.source,
-        },
-        summaryWriteMode: opts.reviseWithRemarks
-            ? "remarks"
-            : opts.trigger !== "auto"
-              ? "regenerate"
-              : undefined,
-        expectedSummaryRevision: opts.expectedSummaryRevision,
-        expectedSummaryId: opts.expectedSummaryId,
-        remarksAppliedCount: corrections.count,
-        remarksFingerprint: corrections.fingerprint,
-        allowReaped: (opts.trigger ?? "manual") === "manual",
-        actorUserId: ctx.actorUserId,
-        actsForOrganization: ctx.actsForOrganization,
-        jobId: opts.jobId,
-        view: ctx.view,
-        tasks,
-        agenda: agenda
-            ? {
-                  id: agenda.id,
-                  userId: agenda.userId,
-                  version: agenda.version,
-                  outcome: payload.agendaOutcome ?? null,
-              }
-            : undefined,
-    });
+    const { committed, reason, summaryVersion, readingChanged } =
+        await upsertEnhancement({
+            userId,
+            recordingId,
+            transcriptionId: transcription.id,
+            summary,
+            keyPoints,
+            actionItems,
+            source: "riffado",
+            provider: credentials.provider,
+            model,
+            multiPass,
+            inputFingerprint: input.fingerprint,
+            readCurrentInputFingerprint: opts.reading
+                ? async (tx, orgUserId) => {
+                      const current = await readPreferredTranscript(
+                          recordingId,
+                          userId,
+                          tx,
+                      );
+                      return current
+                          ? (await modelInput(current, tx, orgUserId))
+                                .fingerprint
+                          : null;
+                  }
+                : undefined,
+            profileRevisionId: profile?.revisionId ?? null,
+            builtinPromptsVersion,
+            outputLanguage,
+            outputFormatLocale: profilePrompt?.formatLocale ?? null,
+            payerUserId: summaryModel.payerUserId,
+            inputs: {
+                speakerNumberOffset,
+                contentId: transcription.id,
+                contentSourceId: transcription.source,
+                contentRevision: transcription.revision,
+                itemProfileRevisionId,
+                summaryRefreshGeneration,
+                ...(opts.reading
+                    ? {
+                          correctionScopeUserId:
+                              opts.reading.correctionScopeUserId,
+                      }
+                    : {}),
+                ...(tasksContext.scopeFingerprint
+                    ? { scopeFingerprint: tasksContext.scopeFingerprint }
+                    : {}),
+                multiPass: opts.reviseWithRemarks
+                    ? "off"
+                    : multiPassResolution.source,
+            },
+            summaryWriteMode: opts.reviseWithRemarks
+                ? "remarks"
+                : opts.trigger !== "auto"
+                  ? "regenerate"
+                  : undefined,
+            expectedSummaryRevision: opts.expectedSummaryRevision,
+            expectedSummaryId: opts.expectedSummaryId,
+            remarksAppliedCount: corrections.count,
+            remarksFingerprint: corrections.fingerprint,
+            allowReaped: (opts.trigger ?? "manual") === "manual",
+            actorUserId: ctx.actorUserId,
+            actsForOrganization: ctx.actsForOrganization,
+            jobId: opts.jobId,
+            view: ctx.view,
+            tasks,
+            agenda: agenda
+                ? {
+                      id: agenda.id,
+                      userId: agenda.userId,
+                      version: agenda.version,
+                      outcome: payload.agendaOutcome ?? null,
+                  }
+                : undefined,
+        });
 
     if (!committed) {
         if (reason === "outdated") {
@@ -646,6 +695,7 @@ export async function generateSummaryForRecording(
                     : usedPromptId !== requestedPromptId,
                 multiPass,
                 committed: false,
+                ...(readingChanged ? { readingChanged: true } : {}),
                 titleFence,
             };
         }

@@ -127,7 +127,7 @@ import { isInternalMailAddress } from "@/lib/mail/internal-address";
 import { assertOwnScopeWritable, getOrgUserId } from "@/lib/org/config";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
-import { markLearnReleasedInTx, updatePhaseInTx } from "@/lib/pipeline/state";
+import { updatePhaseInTx } from "@/lib/pipeline/state";
 import { pipelineContent } from "@/lib/pipeline/transcript-policy";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import {
@@ -1001,14 +1001,21 @@ export async function finishReview(
         { actorUserId, orgUserId, actsForOrganization },
         versions,
         readScopes,
-        quick ? false : profile.settings.steps.learn.correctAfterLearn,
+        profile.settings.steps.learn.correctAfterLearn,
         quick,
         quick ? await learnQuickFinishPolicy(access, actorUserId) : undefined,
     );
     nudge();
     // The last review done releases what automatic Learn held back, unless
     // the correction pass it queued is still to run (that releases it).
-    await releaseAutoLearnHold(access.recordingId);
+    if (finished.status === "finished")
+        await releaseAutoLearnHold(access.recordingId, {
+            quickFinish: quick,
+            reviewed: {
+                transcriptionId: latest.transcriptionId,
+                revision: latest.transcriptRevision,
+            },
+        });
     if (finished.confirmedLanguageChanged) {
         await refreshExistingRecordingSidecars(
             access.ownerUserId,
@@ -2273,34 +2280,22 @@ function finishInTx(
                 and(eq(learnRuns.id, run.id), eq(learnRuns.userId, run.userId)),
             );
         await bumpScopeInTx(tx, scopes);
-        const correcting =
-            isRecordingRun(latest) && !quick
-                ? await queueCorrectionPassInTx(
-                      tx,
-                      {
-                          ...run,
-                          transcriptionId: latest.transcriptionId,
-                      },
-                      correctAfterLearn,
-                  )
-                : false;
-        if (quick) {
-            if (actorUserId === run.userId && quickPolicy?.skipTasks)
-                await markTaskReviewInTx(
-                    tx,
-                    { itemId: run.itemId, userId: run.userId, view: run.view },
-                    "skipped",
-                );
-            await tx
-                .update(chatterItems)
-                .set({ summaryDueAt: null })
-                .where(
-                    and(
-                        eq(chatterItems.id, run.itemId),
-                        eq(chatterItems.userId, run.userId),
-                    ),
-                );
-        }
+        const correcting = isRecordingRun(latest)
+            ? await queueCorrectionPassInTx(
+                  tx,
+                  {
+                      ...run,
+                      transcriptionId: latest.transcriptionId,
+                  },
+                  correctAfterLearn,
+              )
+            : false;
+        if (quick && actorUserId === run.userId && quickPolicy?.skipTasks)
+            await markTaskReviewInTx(
+                tx,
+                { itemId: run.itemId, userId: run.userId, view: run.view },
+                "skipped",
+            );
         const [savedSummary] =
             isRecordingRun(latest) &&
             rows.some((row) => row.kind === "correction")
@@ -2328,24 +2323,22 @@ function finishInTx(
         const savedReadingChanged =
             currentReading !== null &&
             currentReading.fingerprint !== savedSummary?.inputFingerprint;
-        const advance = await requestAdvanceInTx(tx, {
+        const preferred =
+            isRecordingRun(latest) &&
+            (correctionsApplied || savedReadingChanged)
+                ? await readPreferredTranscriptInput(run.itemId, run.userId, tx)
+                : null;
+        await requestAdvanceInTx(tx, {
             itemId: run.itemId,
             userId: run.userId,
             view: run.view,
             reason:
-                correctionsApplied ||
-                savedReadingChanged ||
+                (preferred?.contentId === latest.transcriptionId &&
+                    preferred?.contentRevision === latest.transcriptRevision) ||
                 confirmedLanguageChanged
                     ? "summary-input-changed"
                     : "review-finished",
         });
-        if (quick && advance) {
-            await markLearnReleasedInTx(tx, {
-                itemId: run.itemId,
-                userId: run.userId,
-                generation: advance.requestedGeneration,
-            });
-        }
         return {
             status: "finished",
             applied,

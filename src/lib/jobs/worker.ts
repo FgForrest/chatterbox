@@ -37,6 +37,7 @@ import {
     releaseClaimedJobs,
 } from "@/db/queries/async-jobs";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
+import { getOrgUserId } from "@/lib/org/config";
 import { StepFailedError } from "@/lib/pipeline/outcome";
 import { captureServerException } from "@/lib/posthog-server";
 import { backoffDelayMs } from "./backoff";
@@ -104,7 +105,15 @@ async function runJob(
     };
 
     try {
-        if (!(await prepareClaimedPipelineJob(job.id, job.claimToken))) {
+        const orgUserId =
+            job.kind === "learn.correct" ? await getOrgUserId() : null;
+        if (
+            !(await prepareClaimedPipelineJob(
+                job.id,
+                job.claimToken,
+                orgUserId,
+            ))
+        ) {
             console.debug("[job-worker] superseded claim before handler", {
                 jobId: job.id,
             });
@@ -233,6 +242,7 @@ async function runJob(
                 jobId: job.id,
                 claimToken: job.claimToken,
                 delayMs: error.delayMs,
+                wakeOn: error.wakeOn,
             }).catch((writeError) => {
                 // The stale reclaim picks it up, as for a failure.
                 console.error(

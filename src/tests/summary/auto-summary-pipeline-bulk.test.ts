@@ -56,8 +56,10 @@ describe("pipeline auto-summary bulk queueing", () => {
                 resetAt: new Date(Date.now() + 60 * 60_000),
             });
         mocks.enqueueSummaryJob.mockImplementation(
-            async (input: { rateLimited?: boolean }) => {
-                if (input.rateLimited) mocks.backlog++;
+            async (input: {
+                schedule: (tx: object) => Promise<{ rateLimited?: boolean }>;
+            }) => {
+                if ((await input.schedule({})).rateLimited) mocks.backlog++;
                 return { created: true, job: { id: `job-${mocks.backlog}` } };
             },
         );
@@ -71,11 +73,7 @@ describe("pipeline auto-summary bulk queueing", () => {
         }
 
         expect(mocks.enqueueSummaryJob).toHaveBeenCalledTimes(5);
-        expect(
-            mocks.enqueueSummaryJob.mock.calls.filter(
-                ([input]) => input.rateLimited === true,
-            ),
-        ).toHaveLength(3);
+        expect(mocks.backlog).toBe(3);
         expect(mocks.emitEvent).not.toHaveBeenCalled();
     });
 });

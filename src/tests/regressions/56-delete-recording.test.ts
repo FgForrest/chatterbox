@@ -342,6 +342,7 @@ import {
     taskContentVectors,
     taskMentions,
     taskUpdateProposals,
+    transcriptCorrectionPasses,
     transcriptions as transcriptionsTable,
     users,
     webhookDeliveries,
@@ -364,6 +365,7 @@ describe("DELETE /api/recordings/[id]", () => {
     let txCalls: Array<{ table: string; op: "delete" | "update" }>;
     let txSets: Array<{ table: string; values: Record<string, unknown> }>;
     let lockedDeletedAt: Date | null;
+    const correctionJobs = vi.fn(async (_where: unknown) => []);
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -482,6 +484,12 @@ describe("DELETE /api/recordings/[id]", () => {
                                 remaining.where.mockReturnValue(direct);
                                 return remaining;
                             }
+                            if (table === transcriptCorrectionPasses)
+                                return {
+                                    innerJoin: vi.fn().mockReturnValue({
+                                        where: correctionJobs,
+                                    }),
+                                };
                             if (table === taskUpdateProposals) {
                                 return {
                                     where: vi.fn().mockResolvedValue([]),
@@ -681,6 +689,13 @@ describe("DELETE /api/recordings/[id]", () => {
 
         const res = await deleteRecording(makeRequest(), { params });
         expect(res.status).toBe(200);
+        expect(correctionJobs).toHaveBeenCalledOnce();
+        expect(
+            exprReferencesColumn(
+                correctionJobs.mock.calls[0][0],
+                transcriptCorrectionPasses.userId,
+            ),
+        ).toBe(true);
         expect(deleteRecordingAgendaInTx).toHaveBeenCalledWith(
             expect.anything(),
             { id: recordingId, userId, at: expect.any(Date) },
