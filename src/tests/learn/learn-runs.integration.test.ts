@@ -209,7 +209,9 @@ import { createPerson } from "@/lib/knowledge/people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import {
     bumpVocabularyVersionInTx,
+    createOrgType,
     createPrivateType,
+    type NewTypeSpec,
     seedCoreVocabulary,
 } from "@/lib/knowledge/vocabulary";
 import {
@@ -945,6 +947,35 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
     });
 
     describe("running", () => {
+        const preset = [
+            "contact_for",
+            "has_role",
+            "leads",
+            "means",
+            "member_of",
+            "reports_to",
+            "works_for",
+            "works_on",
+        ];
+        const promptRelations = (call: number) => {
+            const body = createCompletion.mock.calls[call]?.[0] as {
+                messages: { role: string; content: string }[];
+            };
+            const context =
+                body.messages
+                    .find((message) => message.role === "user")
+                    ?.content.split("\n")[1] ?? "";
+            return (
+                JSON.parse(context) as {
+                    relations: {
+                        key: string;
+                        subjectTypes: string[];
+                        object: string | string[];
+                    }[];
+                }
+            ).relations;
+        };
+
         const reply = (content: object | string) =>
             createCompletion.mockResolvedValueOnce({
                 choices: [
@@ -1046,7 +1077,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                                         },
                                     ],
                                     facts: [],
-                                    relationPhrases: [],
                                 }),
                             },
                         },
@@ -1173,7 +1203,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         },
                     ],
                     facts: [],
-                    relationPhrases: [],
                 });
 
                 await expect(runJob(runId)).resolves.toMatchObject({
@@ -1187,6 +1216,11 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     riffado_mcp: { token: string; tools: string[] };
                 };
                 expect(body.model).toBe("claude-opus-5-5");
+                expect(
+                    promptRelations(0)
+                        .map((relation) => relation.key)
+                        .sort(),
+                ).toEqual(preset);
                 expect(body.response_format.type).toBe("json_schema");
                 expect(body.riffado_mcp.tools).toEqual([
                     "find_entities",
@@ -1201,6 +1235,75 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 (mockEnv as Record<string, unknown>).LEARN_BRIDGE_URL =
                     undefined;
             }
+        });
+
+        it("offers and accepts the Organization's relation shape while dropping private and excluded core relations", async () => {
+            const shape = {
+                kind: "relation",
+                subjectTypes: ["person"],
+                objectTypes: ["product"],
+                objectKind: "entity",
+                cardinality: "many",
+            } satisfies Omit<
+                Extract<NewTypeSpec, { kind: "relation" }>,
+                "label"
+            >;
+            const orgKey = await createOrgType(orgUserId, {
+                ...shape,
+                label: "Maintains",
+            });
+            const privateKey = await createPrivateType(OWNER, {
+                ...shape,
+                label: "Tests",
+            });
+            const product = await createEntity(OWNER, {
+                typeKey: "product",
+                name: "Acme Console",
+            });
+            const person = await createPerson({
+                userId: OWNER,
+                displayName: "Jitka Dvořáková",
+            });
+            const { runId } = (await (await learn(OWNER)).json()) as {
+                runId: string;
+            };
+            reply({ mentions: [] });
+            reply({
+                speakers: [],
+                corrections: [],
+                facts: [orgKey, privateKey, "uses"].map((relationKey) => ({
+                    relationKey,
+                    subject: { personId: person.id },
+                    object: { entityId: product.id },
+                    speakerLabel: null,
+                    start: "00:00",
+                    end: "00:00",
+                    sensitivity: "none",
+                })),
+            });
+            await runJob(runId);
+            const relations = promptRelations(1);
+            expect(relations.map((relation) => relation.key).sort()).toEqual(
+                [...preset, orgKey].sort(),
+            );
+            expect(relations).toContainEqual({
+                key: orgKey,
+                label: "Maintains",
+                subjectTypes: ["person"],
+                object: ["product"],
+            });
+            const rows = await db()
+                .select()
+                .from(learnReviewItems)
+                .where(
+                    and(
+                        eq(learnReviewItems.runId, runId),
+                        eq(learnReviewItems.kind, "fact"),
+                    ),
+                );
+            expect(rows.map((row) => decryptJsonField(row.payload))).toEqual([
+                expect.objectContaining({ relationKey: orgKey }),
+            ]);
         });
 
         it("stores what holds as review items, encrypted, and is ready for review", async () => {
@@ -1236,7 +1339,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     },
                 ],
                 facts: [],
-                relationPhrases: [],
             });
 
             await expect(runJob(runId)).resolves.toMatchObject({
@@ -1305,7 +1407,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 ],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             });
 
             await expect(runJob(runId)).resolves.toMatchObject({
@@ -1365,7 +1466,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 speakers: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             };
             const { runId } = (await (await learn(OWNER)).json()) as {
                 runId: string;
@@ -1470,7 +1570,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                                         },
                                     ],
                                     facts: [],
-                                    relationPhrases: [],
                                 }),
                             },
                         },
@@ -1537,7 +1636,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                                         },
                                     ],
                                     facts: [],
-                                    relationPhrases: [],
                                 }),
                             },
                         },
@@ -1599,7 +1697,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                                         },
                                     ],
                                     facts: [],
-                                    relationPhrases: [],
                                 }),
                             },
                         },
@@ -1678,7 +1775,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         },
                     ],
                     facts: [],
-                    relationPhrases: [],
                 });
                 await runJob(runId);
                 const items = await db()
@@ -1759,7 +1855,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     },
                 ],
                 facts: [],
-                relationPhrases: [],
             });
             await runJob(runId);
             expect(
@@ -1826,7 +1921,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     },
                 ],
                 facts: [],
-                relationPhrases: [],
             });
             await runJob(runId);
             expect(
@@ -1879,7 +1973,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                                         },
                                     ],
                                     facts: [],
-                                    relationPhrases: [],
                                 }),
                             },
                         },
@@ -1944,7 +2037,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     correction(28, "tavesy"),
                 ],
                 facts: [],
-                relationPhrases: [],
             });
             await runJob(runId);
             const [item] = await db().select().from(learnReviewItems);
@@ -1991,7 +2083,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 speakers: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             });
             await runJob(runId);
             expect((await statusAndStats(runId))?.status).toBe("finished");
@@ -2076,6 +2167,10 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         name: "Tavesi",
                     })
                 ).id;
+                const jitka = await createPerson({
+                    userId: OWNER,
+                    displayName: "Jitka Dvořáková",
+                });
                 const { runId } = (await (await learn(OWNER)).json()) as {
                     runId: string;
                 };
@@ -2093,12 +2188,12 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                             replacement: "Tavesi",
                         },
                     ],
-                    facts: [],
-                    relationPhrases: [
+                    facts: [
                         {
-                            phrase: "dodává",
-                            subject: { entityId: tavesi },
-                            object: { literal: "senzory" },
+                            relationKey: "works_for",
+                            subject: { personId: jitka.id },
+                            object: { entityId: tavesi },
+                            speakerLabel: null,
                             start: "00:00",
                             end: "00:05",
                             sensitivity: "none",
@@ -2106,7 +2201,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     ],
                 });
                 await runJob(runId);
-                return { runId, tavesi };
+                return { runId, tavesi, jitka };
             }
 
             it("finishes a ready review after its personal profile is permanently deleted", async () => {
@@ -2160,7 +2255,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
 
             it("shows its items to the owner with the names they refer to, and to nobody else", async () => {
-                const { tavesi } = await readyRun();
+                const { tavesi, jitka } = await readyRun();
                 const review = await route(getReviewRoute, OWNER, "review");
                 const body = (await review.json()) as {
                     run: { status: string };
@@ -2170,9 +2265,12 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 expect(body.run.status).toBe("ready");
                 expect(body.items.map((item) => item.kind).sort()).toEqual([
                     "correction",
-                    "relation_phrase",
+                    "fact",
                 ]);
-                expect(body.names).toEqual({ [tavesi]: "Tavesi" });
+                expect(body.names).toEqual({
+                    [tavesi]: "Tavesi",
+                    [jitka.id]: "Jitka Dvořáková",
+                });
                 expect(
                     (await route(getReviewRoute, BOB, "review")).status,
                 ).toBe(404);
@@ -2188,9 +2286,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 const correction = items.find(
                     (item) => item.kind === "correction",
                 );
-                const phrase = items.find(
-                    (item) => item.kind === "relation_phrase",
-                );
+                const fact = items.find((item) => item.kind === "fact");
                 const patch = (id: string, body: object) =>
                     route(patchItemRoute, OWNER, `review/items/${id}`, {
                         method: "PATCH",
@@ -2220,7 +2316,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         body: {
                             versions: {
                                 [correction?.id ?? ""]: 1,
-                                [phrase?.id ?? ""]: 0,
+                                [fact?.id ?? ""]: 0,
                             },
                         },
                     },
@@ -2260,9 +2356,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 const correction = items.find(
                     (item) => item.kind === "correction",
                 );
-                const phrase = items.find(
-                    (item) => item.kind === "relation_phrase",
-                );
+                const fact = items.find((item) => item.kind === "fact");
                 const id = correction?.id ?? "";
                 await route(patchItemRoute, OWNER, `review/items/${id}`, {
                     method: "PATCH",
@@ -2278,7 +2372,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 await route(postFinishRoute, OWNER, "review/finish", {
                     method: "POST",
                     body: {
-                        versions: { [id]: 1, [phrase?.id ?? ""]: 0 },
+                        versions: { [id]: 1, [fact?.id ?? ""]: 0 },
                     },
                 });
                 const finished = await llmRendering(transcriptId);
@@ -2298,9 +2392,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 };
                 const id =
                     items.find((item) => item.kind === "correction")?.id ?? "";
-                const phrase =
-                    items.find((item) => item.kind === "relation_phrase")?.id ??
-                    "";
+                const fact =
+                    items.find((item) => item.kind === "fact")?.id ?? "";
                 await route(patchItemRoute, OWNER, `review/items/${id}`, {
                     method: "PATCH",
                     body: { decision: "accepted", version: 0, choice: null },
@@ -2308,7 +2401,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 });
                 await route(postFinishRoute, OWNER, "review/finish", {
                     method: "POST",
-                    body: { versions: { [id]: 1, [phrase]: 0 } },
+                    body: { versions: { [id]: 1, [fact]: 0 } },
                 });
 
                 const listed = await route(
@@ -2381,9 +2474,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 ).json()) as { items: { id: string; kind: string }[] };
                 const id =
                     items.find((item) => item.kind === "correction")?.id ?? "";
-                const phrase =
-                    items.find((item) => item.kind === "relation_phrase")?.id ??
-                    "";
+                const fact =
+                    items.find((item) => item.kind === "fact")?.id ?? "";
                 await route(patchItemRoute, OWNER, `review/items/${id}`, {
                     method: "PATCH",
                     body: { decision: "accepted", version: 0, choice: null },
@@ -2391,7 +2483,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 });
                 await route(postFinishRoute, OWNER, "review/finish", {
                     method: "POST",
-                    body: { versions: { [id]: 1, [phrase]: 0 } },
+                    body: { versions: { [id]: 1, [fact]: 0 } },
                 });
 
                 createCompletion.mockReset();
@@ -2444,9 +2536,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 ).json()) as { items: { id: string; kind: string }[] };
                 const id =
                     items.find((item) => item.kind === "correction")?.id ?? "";
-                const phrase =
-                    items.find((item) => item.kind === "relation_phrase")?.id ??
-                    "";
+                const fact =
+                    items.find((item) => item.kind === "fact")?.id ?? "";
                 await route(patchItemRoute, OWNER, `review/items/${id}`, {
                     method: "PATCH",
                     body: { decision: "accepted", version: 0, choice: null },
@@ -2454,7 +2545,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 });
                 await route(postFinishRoute, OWNER, "review/finish", {
                     method: "POST",
-                    body: { versions: { [id]: 1, [phrase]: 0 } },
+                    body: { versions: { [id]: 1, [fact]: 0 } },
                 });
                 createCompletion.mockReset();
                 reply({
@@ -2497,9 +2588,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 ).json()) as { items: { id: string; kind: string }[] };
                 const id =
                     items.find((item) => item.kind === "correction")?.id ?? "";
-                const phrase =
-                    items.find((item) => item.kind === "relation_phrase")?.id ??
-                    "";
+                const fact =
+                    items.find((item) => item.kind === "fact")?.id ?? "";
                 const exported = async () =>
                     (
                         await getRecordingMarkdownDocument(
@@ -2518,7 +2608,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 expect(await exported()).not.toContain("Tavesi");
                 await route(postFinishRoute, OWNER, "review/finish", {
                     method: "POST",
-                    body: { versions: { [id]: 1, [phrase]: 0 } },
+                    body: { versions: { [id]: 1, [fact]: 0 } },
                 });
                 const content = await exported();
                 expect(content).toContain("máme tu Tavesi.");
@@ -2532,9 +2622,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 ).json()) as { items: { id: string; kind: string }[] };
                 const id =
                     items.find((item) => item.kind === "correction")?.id ?? "";
-                const phrase =
-                    items.find((item) => item.kind === "relation_phrase")?.id ??
-                    "";
+                const fact =
+                    items.find((item) => item.kind === "fact")?.id ?? "";
                 await route(patchItemRoute, OWNER, `review/items/${id}`, {
                     method: "PATCH",
                     body: { decision: "accepted", version: 0, choice: null },
@@ -2542,7 +2631,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 });
                 await route(postFinishRoute, OWNER, "review/finish", {
                     method: "POST",
-                    body: { versions: { [id]: 1, [phrase]: 0 } },
+                    body: { versions: { [id]: 1, [fact]: 0 } },
                 });
                 createCompletion.mockReset();
                 reply({
@@ -2612,9 +2701,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 ).json()) as { items: { id: string; kind: string }[] };
                 const id =
                     items.find((item) => item.kind === "correction")?.id ?? "";
-                const phrase =
-                    items.find((item) => item.kind === "relation_phrase")?.id ??
-                    "";
+                const fact =
+                    items.find((item) => item.kind === "fact")?.id ?? "";
                 await route(patchItemRoute, OWNER, `review/items/${id}`, {
                     method: "PATCH",
                     body: { decision: "accepted", version: 0, choice: null },
@@ -2642,7 +2730,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     "review/finish",
                     {
                         method: "POST",
-                        body: { versions: { [id]: 2, [phrase]: 0 } },
+                        body: { versions: { [id]: 2, [fact]: 0 } },
                     },
                 );
                 await expect(finished.json()).resolves.toMatchObject({

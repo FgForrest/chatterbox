@@ -21,6 +21,8 @@ import {
     apiCredentials,
     knowledgeFactEvidence,
     knowledgeFacts,
+    knowledgeRelationTypes,
+    knowledgeVocabularyProposals,
     learnDismissals,
     learnReviewItems,
     learnRuns,
@@ -389,6 +391,69 @@ describeWithDatabase("finishing a Learn review (PostgreSQL)", () => {
             known?: { people: number; things: number };
         };
     };
+
+    it.each([
+        "create",
+        "suggest",
+        "reject",
+    ] as const)("ignores a legacy relation phrase with a saved %s decision", async (action) => {
+        const { jan, orion } = await janAndOrion();
+        await readyRun([
+            {
+                kind: "relation_phrase",
+                payload: {
+                    phrase: "advises on",
+                    subject: { personId: jan },
+                    object: { entityId: orion },
+                    objectKind: "entity",
+                    startMs: 5000,
+                    endMs: 10000,
+                    count: 1,
+                },
+                decision: action === "reject" ? "rejected" : "accepted",
+                choice:
+                    action === "create"
+                        ? {
+                              action,
+                              spec: {
+                                  kind: "relation",
+                                  label: "advises on",
+                                  subjectTypes: ["person"],
+                                  objectTypes: ["project"],
+                                  objectKind: "entity",
+                                  cardinality: "many",
+                              },
+                          }
+                        : action === "suggest"
+                          ? { action }
+                          : null,
+            },
+        ]);
+        const [legacy] = await db().select().from(learnReviewItems);
+        expect((await review()).items).toEqual([]);
+        const versions =
+            action === "suggest" && legacy
+                ? { [legacy.id]: legacy.version }
+                : {};
+        expect((await finish(OWNER, undefined, versions)).body).toMatchObject({
+            status: "finished",
+            applied: 0,
+            dismissed: 0,
+            skipped: [],
+        });
+        expect(await db().select().from(learnReviewItems)).toEqual([legacy]);
+        expect(
+            await db()
+                .select()
+                .from(knowledgeRelationTypes)
+                .where(eq(knowledgeRelationTypes.userId, OWNER)),
+        ).toEqual([]);
+        expect(await db().select().from(knowledgeVocabularyProposals)).toEqual(
+            [],
+        );
+        expect(await db().select().from(knowledgeFacts)).toEqual([]);
+        expect(await db().select().from(learnDismissals)).toEqual([]);
+    });
 
     it("keeps what became of each item, and shows the finished review with it", async () => {
         const { jan, orion } = await janAndOrion();
@@ -1007,21 +1072,9 @@ describeWithDatabase("finishing a Learn review (PostgreSQL)", () => {
                     reason: "x",
                 },
             },
-            {
-                kind: "relation_phrase",
-                payload: {
-                    phrase: "vede",
-                    subject: { personId: jan },
-                    objectKind: "literal",
-                    startMs: 5000,
-                    endMs: 10000,
-                    count: 1,
-                },
-            },
         ]);
         const items = await db().select().from(learnReviewItems);
         const speaker = items.find((item) => item.kind === "speaker");
-        const phrase = items.find((item) => item.kind === "relation_phrase");
         const tooLongName = await patch(
             speaker?.id ?? "",
             JSON.stringify({
@@ -1031,27 +1084,6 @@ describeWithDatabase("finishing a Learn review (PostgreSQL)", () => {
             }),
         );
         expect(tooLongName.status).toBe(400);
-        const tooManyTypes = await patch(
-            phrase?.id ?? "",
-            JSON.stringify({
-                decision: "accepted",
-                version: 0,
-                choice: {
-                    action: "create",
-                    spec: {
-                        label: "vede",
-                        subjectTypes: Array.from(
-                            { length: 21 },
-                            () => "person",
-                        ),
-                        objectTypes: [],
-                        objectKind: "literal",
-                        cardinality: "many",
-                    },
-                },
-            }),
-        );
-        expect(tooManyTypes.status).toBe(400);
         const huge = await patch(
             speaker?.id ?? "",
             JSON.stringify({

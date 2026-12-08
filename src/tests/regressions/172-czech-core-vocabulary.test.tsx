@@ -180,6 +180,7 @@ describe("core vocabulary messages", () => {
                 kind: "relation" as const,
                 layer: "core" as const,
                 adoptedAsKey: null,
+                adoptedFromShare: false,
             })),
         };
         const before = structuredClone(vocabulary);

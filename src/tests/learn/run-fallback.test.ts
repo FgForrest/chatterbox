@@ -139,7 +139,6 @@ describe("runFallbackPass", () => {
                 ],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             }),
         ]);
         const result = await runFallbackPass({
@@ -224,7 +223,6 @@ describe("runFallbackPass", () => {
                     },
                 ],
                 facts: [],
-                relationPhrases: [],
             }),
         ]);
 
@@ -277,7 +275,6 @@ describe("runFallbackPass", () => {
                 speakers: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             }),
         ]);
         await runFallbackPass({
@@ -330,7 +327,6 @@ describe("runFallbackPass", () => {
                 speakers: [],
                 corrections: [],
                 facts: [],
-                relationPhrases: [],
             }),
         ]);
         await runFallbackPass({
@@ -362,7 +358,6 @@ describe("runFallbackPass", () => {
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         });
         const { chat } = fakeChat([
             JSON.stringify({
@@ -400,7 +395,6 @@ describe("runFallbackPass", () => {
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         });
         const repaired = fakeChat(['{"mentions":[]}', "not json", empty]);
         const ok = await runFallbackPass({
@@ -442,7 +436,6 @@ describe("runFallbackPass", () => {
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         });
         const { chat, calls } = fakeChat([
             '{"mentions":[]}',
@@ -476,12 +469,12 @@ describe("runFallbackPass", () => {
             JSON.stringify({
                 speakers: [],
                 corrections: [],
-                facts: [],
-                relationPhrases: [
+                facts: [
                     {
-                        phrase: `phrase ${turnIndex}`,
+                        relationKey: "has_role",
                         subject: { speakerLabel: "speaker_0" },
-                        object: { literal: "x" },
+                        speakerLabel: "speaker_0",
+                        object: { literal: `role ${turnIndex}` },
                         start: "00:00",
                         end: "00:10",
                         sensitivity: "none",
@@ -509,9 +502,9 @@ describe("runFallbackPass", () => {
             windowChars: 230,
         });
         expect(result.windows).toBe(2);
-        expect(result.output.relationPhrases.map((p) => p.phrase)).toEqual([
-            "phrase 0",
-            "phrase 3",
+        expect(result.output.facts.map((fact) => fact.object)).toEqual([
+            { literal: "role 0" },
+            { literal: "role 3" },
         ]);
     });
 
@@ -547,7 +540,6 @@ describe("runFallbackPass", () => {
                     sensitivity: "none",
                 },
             ],
-            relationPhrases: [],
         });
         const mentions = (turn: number) =>
             JSON.stringify({ mentions: [{ text: "Veltrix", turn }] });
@@ -595,7 +587,6 @@ describe("runFallbackPass", () => {
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         });
 
         it("looks up only mentions that stand in the turn they name", async () => {

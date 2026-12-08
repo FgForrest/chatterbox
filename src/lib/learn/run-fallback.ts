@@ -240,6 +240,9 @@ const MAIL_MENTIONS_SYSTEM = [
     `Answer with one raw JSON object and nothing else: {"mentions":[{"text":string,"turn":number,"forms":[string]}]}. At most ${MAX_MENTIONS} mentions; each distinct spelling once.`,
 ].join(" ");
 
+export const FACT_RELATION_RULE =
+    "Use only the listed relation keys and shapes. For a relation between two records, at least one must be a person unless the relation is means.";
+
 const MAIL_ANSWER_SYSTEM = [
     "You help keep a knowledge base of the people and things a team works with.",
     "You get a mail in parts, the records the knowledge base already has for words in it (the only ids you may use), the words it found nothing for (notFound: they may name new records), and the relation types and entity types you may use.",
@@ -248,8 +251,8 @@ const MAIL_ANSWER_SYSTEM = [
     "Propose only what the mail itself supports; propose nothing rather than guess. Everything you propose is reviewed by a person.",
     'newRecords: people and things the mail names that the knowledge base does not have: a person named with their surname (signatures name people and their titles), an organization, team, project, product or system, a location or document the work relies on, a specialist term. Never a generic word or anything the knowledge base already has. Each has a ref (n1, n2, ...), kind (`person` or `entity`), typeKey (one of the listed entityTypes keys for an entity, null for a person), name (as it is written, in its base form), speakerLabel (the participant reference when the new person is a participant of the mail, else null), evidence (1-3 markers copied from the parts where it is named) and a short reason. Wherever the answer refers to a new record, it uses {"newRef": ref} in place of an id.',
     "language: always null. speakers: always an empty array. corrections: always an empty array.",
-    'facts: lasting work facts the mail states about known or new people and things: who works on, leads or works for what, their title or position, which client uses which product, what a term means. Not a request or to-do of this mail, nor a detail only this mail needs. Use only the listed relation keys and shapes; start and end are markers copied from the parts where it is written; speakerLabel is the participant reference whose writer the fact is about or depends on, else null. What a writer says about themselves takes the subject {"speakerLabel":ref}. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
-    "relationPhrases: a relation between known or new people or things that none of the listed keys expresses, as a short phrase in the mail's language, with the same sensitivity category as a fact.",
+    FACT_RELATION_RULE,
+    'facts: lasting work facts the mail states about known or new people and things: who works on, leads or works for what, their title or position, what a term means. Not a request or to-do of this mail, nor a detail only this mail needs. The start and end are markers copied from the parts where it is written; speakerLabel is the participant reference whose writer the fact is about or depends on, else null. What a writer says about themselves takes the subject {"speakerLabel":ref}. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
     `Answer with one raw JSON object and nothing else, valid against this JSON Schema, with exactly its field names: ${ANSWER_SHAPE}`,
 ].join(" ");
 
@@ -263,8 +266,8 @@ const ANSWER_SYSTEM = [
     RECORDER_RULE,
     NEW_RECORDS_RULE,
     "corrections: only for a listed record or a new one. Kind `correct` where the transcript misheard or misspelled its name: the turn index, the heard words exactly as written, their 0-based character offsets in that turn's text, the target id and the replacement, which is the same word spelled right in the same grammatical form (keep the case ending the sentence needs, never put the record's base name into an inflected place). Kind `link` with replacement null only where the words are a nickname, short name or slang for a known person or thing (such as Kráťa or Excelík): never rewrite those. Where the words already are the name, inflected or not, propose nothing, and never link or rewrite a first name alone: it may be anyone of that name. A misheard person's replacement is their full name in the form the sentence needs.",
-    'facts: lasting work facts the transcript states about known or new people and things: who works on, leads or works for what, which client uses which product, what a term means. Not a current task, a to-do of this meeting, a version or release number, or a detail only this meeting needs. Use only the listed relation keys and shapes; start and end are times copied from the transcript lines where it is said; speakerLabel is the label whose speaker the fact is about or depends on, else null. What a speaker says about themselves takes the subject {"speakerLabel":label}, never a person you guess for that label. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
-    "relationPhrases: a relation between known or new people or things that none of the listed keys expresses, as a short phrase in the transcript's language, with the same sensitivity category as a fact.",
+    FACT_RELATION_RULE,
+    'facts: lasting work facts the transcript states about known or new people and things: who works on, leads or works for what, what a term means. Not a current task, a to-do of this meeting, a version or release number, or a detail only this meeting needs. The start and end are times copied from the transcript lines where it is said; speakerLabel is the label whose speaker the fact is about or depends on, else null. What a speaker says about themselves takes the subject {"speakerLabel":label}, never a person you guess for that label. sensitivity is `none` for work facts, and names the category (health, family, personality, performance, demographics, other_private) for anything else.',
     `Answer with one raw JSON object and nothing else, valid against this JSON Schema, with exactly its field names: ${ANSWER_SHAPE}`,
 ].join(" ");
 
@@ -434,7 +437,6 @@ export async function runFallbackPass(
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         },
         calls: 0,
         lookups: 0,
@@ -704,7 +706,6 @@ export async function runFallbackPass(
             );
         }
         result.output.facts.push(...output.facts);
-        result.output.relationPhrases.push(...output.relationPhrases);
     }
     if (result.windows > 0 && result.failedWindows === result.windows) {
         throw new LearnOutputUnusable(lastError);

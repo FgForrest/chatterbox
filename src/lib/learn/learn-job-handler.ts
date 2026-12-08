@@ -55,7 +55,10 @@ import { findPersonByEmail } from "@/lib/knowledge/people";
 import { readableScopes } from "@/lib/knowledge/scope";
 import { learnGuessRowId } from "@/lib/knowledge/speaker-label-rules";
 import { detectLanguage } from "@/lib/knowledge/stemming/detect-language";
-import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
+import {
+    type Vocabulary,
+    vocabularyVisibleTo,
+} from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
 import { learnChatClients } from "@/lib/learn/chat-clients";
 import { queueCorrectionPassInTx } from "@/lib/learn/correction-pass-queue";
@@ -85,7 +88,6 @@ import {
 import { runBridgePass } from "@/lib/learn/run-bridge";
 import {
     type LearnEntityTypeChoice,
-    type LearnRelationChoice,
     runFallbackPass,
 } from "@/lib/learn/run-fallback";
 import { issueLearnRunToken } from "@/lib/learn/run-token";
@@ -544,9 +546,10 @@ async function knowledgeFrame(run: AnyRun) {
         entities,
         entityTypes: new Set(newThingTypes(vocabulary).map((type) => type.key)),
         relations: new Map(
-            vocabulary.relationTypes
-                .filter((relation) => !relation.adoptedAsKey)
-                .map((relation) => [relation.key, relation]),
+            learnRelationTypes(vocabulary).map((relation) => [
+                relation.key,
+                relation,
+            ]),
         ),
         confirmedHeardAs,
         knownFacts,
@@ -631,6 +634,26 @@ async function frameFor(
             charEnd,
         })),
     };
+}
+
+const LEARN_CORE_RELATIONS = new Set([
+    "has_role",
+    "works_for",
+    "member_of",
+    "works_on",
+    "leads",
+    "contact_for",
+    "reports_to",
+    "means",
+]);
+
+function learnRelationTypes(vocabulary: Vocabulary) {
+    return vocabulary.relationTypes.filter(
+        (relation) =>
+            (relation.layer === "core" &&
+                LEARN_CORE_RELATIONS.has(relation.key)) ||
+            (relation.layer === "org" && !relation.adoptedFromShare),
+    );
 }
 
 /** The types a new thing may take: the scope's, but no adopted private one. */
@@ -842,10 +865,7 @@ async function runLearnJob({
         const vocabulary = await vocabularyVisibleTo(run.scopeUserId, {
             sharedOnly: shared,
         });
-        const relations: LearnRelationChoice[] =
-            vocabulary.relationTypes.filter(
-                (relation) => !relation.adoptedAsKey,
-            );
+        const relations = learnRelationTypes(vocabulary);
         const entityTypes = newThingTypes(vocabulary);
         const frameBefore = await frameFor(run, {
             revision: transcript.revision,
@@ -1428,10 +1448,7 @@ async function runMailLearnJob(
         const vocabulary = await vocabularyVisibleTo(run.scopeUserId, {
             sharedOnly: shared,
         });
-        const relations: LearnRelationChoice[] =
-            vocabulary.relationTypes.filter(
-                (relation) => !relation.adoptedAsKey,
-            );
+        const relations = learnRelationTypes(vocabulary);
         const entityTypes = newThingTypes(vocabulary);
         const { chat, provider, model, payerUserId } = await chatFor(
             run,

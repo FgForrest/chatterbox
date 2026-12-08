@@ -444,7 +444,6 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
                             sensitivity: "none",
                         },
                     ],
-                    relationPhrases: [],
                 }),
             );
 
@@ -527,15 +526,10 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
         for (const item of review.items) {
             const payload = item.payload as unknown as Record<string, unknown>;
             // Everything ticked: the new people and things, both facts.
-            const version =
-                item.kind === "relation_phrase"
-                    ? item.version
-                    : (
-                          await decideReviewItem(access, item.id, {
-                              decision: "accepted",
-                              version: item.version,
-                          })
-                      ).version;
+            const { version } = await decideReviewItem(access, item.id, {
+                decision: "accepted",
+                version: item.version,
+            });
             versions[item.id] = version;
             expect(payload).not.toHaveProperty("startMs");
         }
@@ -700,7 +694,6 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
                     speakers: [],
                     corrections: [],
                     facts: [],
-                    relationPhrases: [],
                 }),
             );
         await learn(itemId);
@@ -796,7 +789,6 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
                     speakers: [],
                     corrections: [],
                     facts: [],
-                    relationPhrases: [],
                 }),
             );
         await learn(itemId);
@@ -826,7 +818,6 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
                     speakers: [],
                     corrections: [],
                     facts: [],
-                    relationPhrases: [],
                 }),
             );
         const { result } = await learn(itemId);
@@ -864,7 +855,6 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
             speakers: [],
             corrections: [],
             facts: [],
-            relationPhrases: [],
         });
         createCompletion.mockReset();
         createCompletion

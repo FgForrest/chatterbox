@@ -9,12 +9,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface LearnReviewRowProps {
-    kind:
-        | "new_record"
-        | "fact"
-        | "known_fact"
-        | "correction"
-        | "relation_phrase";
+    kind: "new_record" | "fact" | "known_fact" | "correction";
     checked?: boolean;
     checkboxLabel?: string;
     disabled?: boolean;
