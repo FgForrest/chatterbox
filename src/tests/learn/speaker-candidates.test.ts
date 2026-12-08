@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { LearnOutput } from "@/lib/learn/output";
-import { rankSpeakerCandidates } from "@/lib/learn/speaker-candidates";
+import {
+    prepareSpeakerCandidateRanking,
+    rankSpeakerCandidates,
+} from "@/lib/learn/speaker-candidates";
 import { type LearnRunFrame, validateLearnOutput } from "@/lib/learn/validate";
 
 const people = new Map([
@@ -39,6 +42,110 @@ function rank(overrides: Partial<Input> = {}) {
 }
 
 describe("speaker picker ranking", () => {
+    it("demotes a recorder named on a legacy spelling even when the canonical label is unknown", () => {
+        expect(
+            rank({
+                turns: turns("Tak začneme."),
+                answered: new Map([
+                    [" A ", "jitka"],
+                    ["A", null],
+                ]),
+                rosterIds: ["jitka"],
+                recent: new Map([["eva", 1]]),
+            }),
+        ).toEqual([
+            { personId: "eva", reasons: ["history"], score: 2 },
+            {
+                personId: "jitka",
+                reasons: ["calendar"],
+                score: 4,
+                alreadyAnswered: true,
+            },
+        ]);
+    });
+
+    it.each([
+        {
+            clue: "first name",
+            text: "Petr má přijít.",
+            survivor: { name: "Petr Novák" },
+            removed: { name: "Petr Horák" },
+            excluded: false,
+        },
+        {
+            clue: "full name",
+            text: "petr novák má přijít.",
+            survivor: { name: "Petr Novák" },
+            removed: { name: "Petr Novák" },
+            excluded: false,
+        },
+        {
+            clue: "inflected first name",
+            text: "Mluvili jsme o Marku.",
+            survivor: { name: "Marek Malý" },
+            removed: { name: "Marek Horák" },
+            excluded: false,
+        },
+        {
+            clue: "phrase edge with a fallback match",
+            text: "Mluvili jsme o Marku.",
+            survivor: { name: "Marek Malý" },
+            removed: { name: "Marku Horák" },
+            excluded: false,
+        },
+        {
+            clue: "vocative exclusion",
+            text: "Petře!",
+            survivor: { name: "Petr Novák" },
+            removed: { name: "Petr Horák" },
+            excluded: true,
+        },
+        {
+            clue: "name with only a stale vocative",
+            text: "Petře!",
+            survivor: { name: "Alex Rivera", aliases: ["Petře"] },
+            removed: { name: "Petr Novák" },
+            excluded: false,
+        },
+    ])("scores a $clue identically when a person disappears before or after preparation", ({
+        text,
+        survivor,
+        removed,
+        excluded,
+    }) => {
+        const live = new Set(["survivor"]);
+        const recent = new Map([["survivor", 1]]);
+        const input = {
+            language: "cs",
+            turns: turns(text),
+            people: new Map([["survivor", survivor]]),
+            recorderId: null,
+            rosterIds: [],
+            answered: new Map(),
+            dismissed: [],
+        };
+        const removedBefore = prepareSpeakerCandidateRanking(input)(
+            recent,
+            live,
+        );
+        const removedAfter = prepareSpeakerCandidateRanking({
+            ...input,
+            people: new Map(input.people).set("removed", removed),
+        })(recent, live);
+        expect(removedBefore.get("speaker_1")).toEqual(
+            excluded
+                ? []
+                : [
+                      {
+                          personId: "survivor",
+                          reasons: ["history", "mentioned"],
+                          score: 3,
+                      },
+                  ],
+        );
+        expect(removedAfter).toEqual(removedBefore);
+    });
+
     it("adds the replay scores and retains every contributing reason", () => {
         expect(
             rank({ turns: turns("Eva Bílá a Marek Malý přijdou zítra.") }),

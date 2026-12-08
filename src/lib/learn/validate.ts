@@ -388,12 +388,7 @@ function wasSpeakerDismissed(
 }
 
 /** Prepare speaker review items for ranking against a later history read. */
-export function prepareSpeakerCandidateAttachment(
-    items: readonly ReviewCandidate[],
-    frame: LearnRunFrame,
-) {
-    const speakers = items.filter((item) => item.kind === "speaker");
-    if (speakers.length === 0) return;
+export function prepareSpeakerCandidateAttachment(frame: LearnRunFrame) {
     const aliases = speakerLabelAliases(frame);
     const rank = prepareSpeakerCandidateRanking(
         {
@@ -412,11 +407,14 @@ export function prepareSpeakerCandidateAttachment(
             : undefined,
     );
     return (
+        items: readonly ReviewCandidate[],
         recent: ReadonlyMap<string, number> = new Map(),
         livePeople?: ReadonlySet<string>,
     ) => {
         const candidates = rank(recent, livePeople);
-        for (const { payload } of speakers) {
+        for (const item of items) {
+            if (item.kind !== "speaker") continue;
+            const { payload } = item;
             const likely = candidates.get(speakerKey(payload.label));
             if (likely?.length) payload.candidates = likely;
             else delete payload.candidates;
@@ -443,6 +441,9 @@ export function validateLearnOutput(
         };
     }
     const originalFrame = frame;
+    const confirmedPeople = new Set(
+        [...originalFrame.answeredLabels.values()].filter((id) => id !== null),
+    );
     const rawLabels = speakerLabelAliases(frame);
     if (frame.kind !== "mail") {
         frame = {
@@ -719,8 +720,7 @@ export function validateLearnOutput(
     // with a label answered as them already) the role tells nobody which.
     const recorderId = frame.recorderPersonId ?? null;
     const recorderNamed =
-        recorderId !== null &&
-        [...frame.answeredLabels.values()].includes(recorderId);
+        recorderId !== null && confirmedPeople.has(recorderId);
     const asRecorder = items.filter(
         (item) => item.kind === "speaker" && item.payload.recorder,
     );
@@ -732,6 +732,7 @@ export function validateLearnOutput(
     }
 
     appendSpeakerGuesses(output, frame, items, {
+        confirmedPeople,
         dismissed,
         speakerDismissed,
         drop,
@@ -764,11 +765,11 @@ export function validateLearnOutput(
             });
             proposed.add(label);
         }
-        if (rankSpeakers)
-            prepareSpeakerCandidateAttachment(
+        if (rankSpeakers && items.some((item) => item.kind === "speaker"))
+            prepareSpeakerCandidateAttachment(originalFrame)(
                 items,
-                originalFrame,
-            )?.(originalFrame.recentSpeakers);
+                originalFrame.recentSpeakers,
+            );
     }
 
     const correctionAnchors = [
