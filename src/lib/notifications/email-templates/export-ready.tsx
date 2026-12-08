@@ -5,9 +5,10 @@ import { emailStyles } from "./styles";
 
 interface Props {
     downloadUrl: string;
+    publishedOnly?: boolean;
 }
 
-export function ExportReadyEmail({ downloadUrl }: Props) {
+export function ExportReadyEmail({ downloadUrl, publishedOnly }: Props) {
     const i18n = getEmailTranslator();
     return (
         <EmailLayout
@@ -18,9 +19,13 @@ export function ExportReadyEmail({ downloadUrl }: Props) {
                 {i18n("Your export is ready")}
             </Heading>
             <Text style={emailStyles.text}>
-                {i18n(
-                    "We finished building your full data archive: every recording's audio, transcript, and AI summary, zipped up and ready to download.",
-                )}
+                {publishedOnly
+                    ? i18n(
+                          "Your backup of published Organization content is ready. Sign in as a current curator to download it.",
+                      )
+                    : i18n(
+                          "We finished building your full data archive: every recording's audio, transcript, and AI summary, zipped up and ready to download.",
+                      )}
             </Text>
             <Section style={emailStyles.buttonSection}>
                 <Button style={emailStyles.button} href={downloadUrl}>

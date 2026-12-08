@@ -25,6 +25,8 @@ function masked(localPart: string, domain: string): string {
 export async function secretAddressMasker(
     texts: readonly string[],
     signal?: AbortSignal,
+    knownAddresses = new Map<string, boolean>(),
+    executor?: Parameters<typeof resolveLocalPart>[1],
 ): Promise<(text: string) => string> {
     signal?.throwIfAborted();
     const domain = env.MAIL_DOMAIN;
@@ -40,7 +42,14 @@ export async function secretAddressMasker(
     const secrets = new Set<string>();
     for (const localPart of localParts) {
         signal?.throwIfAborted();
-        if ((await resolveLocalPart(localPart))?.kind === "secret") {
+        if (!knownAddresses.has(localPart)) {
+            knownAddresses.set(
+                localPart,
+                (await resolveLocalPart(localPart, executor))?.kind ===
+                    "secret",
+            );
+        }
+        if (knownAddresses.get(localPart)) {
             secrets.add(localPart);
         }
     }

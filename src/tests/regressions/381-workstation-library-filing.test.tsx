@@ -30,6 +30,7 @@ const mock = vi.hoisted(() => ({
     knowledge: vi.fn(),
     observe: vi.fn(),
     refresh: vi.fn(),
+    setOrganizationBackupView: vi.fn(),
     actions: new Map(),
     event: null as ((event: OrgClientEvent) => void) | null,
 }));
@@ -73,6 +74,7 @@ vi.mock("@/hooks/use-upload-queue", () => ({
 vi.mock("@/components/app-chrome-provider", () => ({
     useAppChrome: () => ({
         settingsOpen: false,
+        setOrganizationBackupView: mock.setOrganizationBackupView,
         onboardingOpen: false,
         paletteOpen: false,
         shortcutsOpen: false,
@@ -235,6 +237,18 @@ function mount(extra: Partial<ComponentProps<typeof Workstation>> = {}) {
         </RestrictedFolderProvider>,
     );
 }
+it("uses the Organization backup view when a curator opens an Organization folder", async () => {
+    window.history.replaceState({}, "", "/dashboard?folder=a");
+    const mounted = mount({ canCurate: true });
+
+    await waitFor(() =>
+        expect(mock.setOrganizationBackupView).toHaveBeenLastCalledWith(true),
+    );
+
+    mounted.unmount();
+    expect(mock.setOrganizationBackupView).toHaveBeenLastCalledWith(false);
+});
+
 it.each([
     "audio",
     "mail",

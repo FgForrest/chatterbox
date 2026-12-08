@@ -3958,6 +3958,8 @@ export const exportJobs = pgTable(
         userId: text("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
+        // Deleting the requester must not turn a curator job into an account backup.
+        requestedByUserId: text("requested_by_user_id"),
         status: exportJobStatusEnum("status").notNull().default("pending"),
         storageKey: text("storage_key"),
         // bigint, not integer: a full-library archive (audio for every

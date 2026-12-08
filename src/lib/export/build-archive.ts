@@ -1,8 +1,10 @@
+import { once } from "node:events";
 import { PassThrough, type Readable, Transform } from "node:stream";
 import { ZipArchive } from "archiver";
 import {
     and,
     eq,
+    exists,
     getTableColumns,
     inArray,
     isNotNull,
@@ -11,8 +13,13 @@ import {
     type SQL,
     sql,
 } from "drizzle-orm";
+import { ZodError } from "zod";
 import { db } from "@/db";
-import { audioItemColumns, recordingItemJoin } from "@/db/items";
+import {
+    type AudioItemRow,
+    audioItemColumns,
+    recordingItemJoin,
+} from "@/db/items";
 import {
     aiEnhancements,
     aiUsageEvents,
@@ -55,11 +62,22 @@ import {
     archivedItemCondition,
     archivedProfileCondition,
     archivedRecordingCondition,
+    archiveIdsCondition,
+    isPublishedArchive,
+    publishedArchivePlacementCondition,
     scopeUserId,
 } from "@/lib/export/archive-scope";
 import { collectArchivedFolderShares } from "@/lib/export/folder-shares";
 import { collectArchivedItemShares } from "@/lib/export/item-shares";
-import { collectArchivedMeetings } from "@/lib/export/meetings";
+import {
+    type ArchivedMeeting,
+    collectArchivedMeetings,
+} from "@/lib/export/meetings";
+import {
+    type ArchiveRunReference,
+    collectArchivePanelRevisionIds,
+    createArchiveProcessingProjection,
+} from "@/lib/export/processing-projection";
 import { collectRestrictedFolderArchive } from "@/lib/export/restricted-folders";
 import {
     type ArchivedTrimProposal,
@@ -67,9 +85,19 @@ import {
 } from "@/lib/export/trim-proposal";
 import { collectCareArchive } from "@/lib/knowledge/care-archive";
 import { orgOwnedCondition } from "@/lib/knowledge/org-people";
-import { collectArchivedMail } from "@/lib/mail/archive";
+import { readVocabularyProposalInbox } from "@/lib/knowledge/vocabulary";
+import {
+    collectArchivedMail,
+    createSharedArchiveMasker,
+    projectArchivedMailSummaries,
+} from "@/lib/mail/archive";
+import {
+    parseProfileSettings,
+    processingProfilePanelAutomation,
+} from "@/lib/profiles/settings";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
+    type ArchivedTaskUpdate,
     archivedAssigneeIds,
     followsForArchive,
     personalTasksForArchive,
@@ -115,6 +143,59 @@ interface ManifestRecording {
     tasks?: { included: boolean; path: string | null; count: number };
     taskUpdates?: { included: boolean; path: string | null; count: number };
 }
+
+type ArchiveAudio = Pick<
+    AudioItemRow,
+    "id" | "userId" | "storagePath" | "fileMd5" | "filesize" | "audioReapedAt"
+>;
+
+function liveArchiveRecordingCondition(scope: ArchiveScope) {
+    return and(
+        archivedRecordingCondition(scope),
+        isPublishedArchive(scope)
+            ? and(
+                  eq(chatterItems.userId, recordings.userId),
+                  eq(chatterItems.kind, "audio"),
+                  isNull(chatterItems.deletedAt),
+              )
+            : undefined,
+    );
+}
+
+async function stillPublishedAudio(
+    scope: ArchiveScope,
+    recording: ArchiveAudio,
+) {
+    const [current] = await db
+        .select({ id: recordings.id })
+        .from(recordings)
+        .innerJoin(chatterItems, recordingItemJoin)
+        .where(
+            and(
+                liveArchiveRecordingCondition(scope),
+                eq(recordings.id, recording.id),
+                eq(recordings.userId, recording.userId),
+                isNull(recordings.audioReapedAt),
+                eq(recordings.fileMd5, recording.fileMd5),
+                eq(recordings.filesize, recording.filesize),
+                eq(recordings.storagePath, recording.storagePath),
+            ),
+        );
+    return current !== undefined;
+}
+
+const PUBLISHED_KNOWLEDGE_SIDECARS = new Set([
+    "knowledge/entities.json",
+    "knowledge/facts.json",
+    "knowledge/people.json",
+    "knowledge/vocabulary.json",
+]);
+
+const UNAVAILABLE_AUDIO = {
+    included: false,
+    path: null,
+    reason: "Audio is no longer available",
+};
 
 // Which transcript `transcript.txt` renders when a recording has more than
 // one. `resolvePrimaryTranscript` falls back to "riffado" and then to the
@@ -181,7 +262,344 @@ export async function buildAndUploadExportArchive(input: {
     }
 
     const userId = scopeUserId(scope);
-    const userRecordings = await db
+    const publishedOnly = isPublishedArchive(scope);
+    const archive = new ZipArchive({ zlib: { level: 6 } });
+    const writerAbort = new AbortController();
+    // Count bytes as they flow through rather than re-reading the
+    // finished archive back out of storage just to learn its size. In the
+    // transform, not a `data` listener: that would start the stream
+    // flowing before the storage attaches its writer (LocalStorage checks
+    // its directory first), and whatever came out in between was counted
+    // but never stored -- a corrupt archive whose download promised more
+    // bytes than the file had.
+    let fileSize = 0;
+    const passthrough = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+            fileSize += chunk.length;
+            onProgress?.();
+            callback(null, chunk);
+        },
+    });
+    archive.pipe(passthrough);
+    passthrough.on("error", (error) => writerAbort.abort(error));
+
+    // Surface archiver-level errors (e.g. a mid-stream audio read failure)
+    // on the passthrough so the upload promise below rejects instead of
+    // hanging forever waiting for a stream that will never finish.
+    archive.on("error", (err: Error) => passthrough.destroy(err));
+    archive.on("warning", (err: Error) => {
+        console.warn(
+            `[export] archiver warning for user ${userId}`,
+            publishedOnly ? err.name : err,
+        );
+    });
+
+    // Audio streams currently in flight, so an abort can actively tear
+    // them down instead of leaving them half-open. Without this, a
+    // proxy stream that archiver has stopped draining (post-abort)
+    // would never emit `end`/`close`/`error` on its own, and the
+    // per-entry `settled` promise it backs would never resolve --
+    // exactly the hang this `onAbort` handler exists to prevent.
+    const activeAudioStreams = new Set<{
+        rawStream: Readable;
+        proxy: PassThrough;
+    }>();
+
+    const onAbort = () => {
+        writerAbort.abort(new Error("Export aborted"));
+        archive.abort();
+        passthrough.destroy(new Error("Export aborted"));
+        for (const { rawStream, proxy } of activeAudioStreams) {
+            rawStream.destroy(new Error("Export aborted"));
+            proxy.destroy(new Error("Export aborted"));
+        }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    let uploadPromise: Promise<string> | undefined;
+    function startUpload() {
+        uploadPromise = destinationStorage.uploadStream(
+            storageKey,
+            passthrough,
+            "application/zip",
+        );
+        uploadPromise.catch((error) => writerAbort.abort(error));
+    }
+
+    async function appendEntry(name: string, value: Buffer) {
+        if (publishedOnly) {
+            writerAbort.signal.throwIfAborted();
+            if (
+                name.startsWith("knowledge/") &&
+                !PUBLISHED_KNOWLEDGE_SIDECARS.has(name)
+            ) {
+                console.warn(
+                    "[export] Skipped unapproved delegated knowledge sidecar",
+                    name,
+                );
+                return;
+            }
+            const written = once(archive, "entry", {
+                signal: writerAbort.signal,
+            });
+            archive.append(value, { name });
+            await written;
+        } else {
+            archive.append(value, { name });
+        }
+    }
+
+    const audioSettled: Promise<void>[] = [];
+    async function appendAudio(
+        entry: ManifestRecording,
+        storagePath: string,
+        folder: string,
+    ) {
+        const audioExists = await sourceStorage
+            .exists(storagePath)
+            .catch(() => false);
+        if (audioExists) {
+            try {
+                const rawStream =
+                    await sourceStorage.downloadStream(storagePath);
+                const audioPath = `${folder}/audio.${audioExtension(storagePath)}`;
+
+                // Proxy the raw storage stream through our own PassThrough
+                // instead of appending it to the archive directly. A
+                // mid-stream error on the raw stream (network drop,
+                // storage hiccup) would otherwise surface as an archiver
+                // `error` event and abort the *entire* archive -- the
+                // try/catch above only covers stream *creation*, not
+                // errors emitted while archiver is draining it. Ending
+                // the proxy gracefully on such an error instead leaves
+                // this one entry truncated (or empty) while every other
+                // recording still makes it into the archive.
+                const proxy = new PassThrough();
+                const stream = { rawStream, proxy };
+                const settled = new Promise<void>((resolve) => {
+                    let done = false;
+                    const finish = () => {
+                        if (done) return;
+                        done = true;
+                        activeAudioStreams.delete(stream);
+                        resolve();
+                    };
+                    rawStream.once("error", (err) => {
+                        entry.audio = {
+                            included: false,
+                            path: null,
+                            reason: publishedOnly
+                                ? "Audio stream interrupted"
+                                : `Audio stream interrupted: ${err instanceof Error ? err.message : String(err)}`,
+                        };
+                        // Gracefully end the proxy instead of letting the
+                        // error propagate into archiver -- archiver treats
+                        // a source-stream error as fatal to the whole
+                        // archive. Ending early just truncates this one
+                        // entry.
+                        proxy.end();
+                        finish();
+                    });
+                    proxy.once("error", finish);
+                    proxy.once("close", finish);
+                    proxy.once("end", finish);
+                });
+                audioSettled.push(settled);
+                activeAudioStreams.add(stream);
+                rawStream.pipe(proxy);
+
+                // Audio is already compressed (mp3/opus/etc.) -- deflating
+                // it again wastes CPU for near-zero size benefit. `store:
+                // true` writes it uncompressed into the zip.
+                archive.append(proxy, { name: audioPath, store: true });
+                entry.audio = { included: true, path: audioPath };
+            } catch (error) {
+                entry.audio = {
+                    included: false,
+                    path: null,
+                    reason: publishedOnly
+                        ? "Audio could not be read"
+                        : error instanceof Error
+                          ? error.message
+                          : String(error),
+                };
+            }
+        } else {
+            entry.audio = {
+                included: false,
+                path: null,
+                reason: "Audio file not found in storage",
+            };
+        }
+    }
+
+    // Wait for every audio entry to actually settle (archiver finished
+    // draining it, or it errored and was gracefully truncated) before
+    // serializing the manifest, so `entry.audio` reflects reality
+    // instead of the optimistic guess made when the stream was appended.
+    //
+    // Raced against `signal` rather than awaited bare: if an abort
+    // fires while this is pending, `onAbort` destroys the in-flight
+    // audio streams above, but there's still a window where archiver
+    // itself has simply stopped draining a stream without formally
+    // ending it. Without this race, that would hang here forever
+    // instead of rejecting -- defeating the whole point of the worker's
+    // stall/max-duration guard, which needs this promise to actually
+    // settle to stop the job.
+    function waitForAudio() {
+        const waitSignal = publishedOnly ? writerAbort.signal : signal;
+        return new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const onAbortWhileWaiting = () => {
+                if (settled) return;
+                settled = true;
+                reject(
+                    new Error(
+                        "Export aborted while waiting for audio entries to settle",
+                    ),
+                );
+            };
+            if (waitSignal?.aborted) {
+                onAbortWhileWaiting();
+                return;
+            }
+            waitSignal?.addEventListener("abort", onAbortWhileWaiting, {
+                once: true,
+            });
+            Promise.all(audioSettled.splice(0)).then(
+                () => {
+                    if (settled) return;
+                    settled = true;
+                    waitSignal?.removeEventListener(
+                        "abort",
+                        onAbortWhileWaiting,
+                    );
+                    resolve();
+                },
+                (err) => {
+                    if (settled) return;
+                    settled = true;
+                    waitSignal?.removeEventListener(
+                        "abort",
+                        onAbortWhileWaiting,
+                    );
+                    reject(err);
+                },
+            );
+        });
+    }
+
+    const plannedAudio: {
+        entry: ManifestRecording;
+        recording: ArchiveAudio;
+        folder: string;
+    }[] = [];
+    const collect = (executor: ArchiveExecutor) =>
+        collectArchiveEntries(input, executor, {
+            startUpload,
+            appendEntry,
+            appendAudio: async (entry, recording, folder) => {
+                if (!publishedOnly) {
+                    await appendAudio(entry, recording.storagePath, folder);
+                } else if (recording.audioReapedAt) {
+                    entry.audio = UNAVAILABLE_AUDIO;
+                    onProgress?.();
+                } else {
+                    plannedAudio.push({ entry, recording, folder });
+                }
+            },
+            waitForAudio,
+        });
+    try {
+        const { manifest, mask } = publishedOnly
+            ? await db.transaction(collect, {
+                  isolationLevel: "repeatable read",
+                  accessMode: "read only",
+              })
+            : await collect(db);
+        for (const { entry, recording, folder } of plannedAudio) {
+            writerAbort.signal.throwIfAborted();
+            if (await stillPublishedAudio(scope, recording)) {
+                writerAbort.signal.throwIfAborted();
+                await appendAudio(entry, recording.storagePath, folder);
+                await waitForAudio();
+            } else {
+                entry.audio = UNAVAILABLE_AUDIO;
+            }
+            onProgress?.();
+        }
+        await appendEntry(
+            "manifest.json",
+            Buffer.from(stringifyArchiveJson(manifest, mask)),
+        );
+        await archive.finalize();
+        await uploadPromise;
+        return { recordingCount: manifest.recordings.length, fileSize };
+    } catch (error) {
+        onAbort();
+        await uploadPromise?.catch(() => {});
+        throw error;
+    } finally {
+        signal?.removeEventListener("abort", onAbort);
+    }
+}
+
+type ArchiveExecutor =
+    | typeof db
+    | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function stringifyArchiveJson(value: unknown, mask?: (text: string) => string) {
+    return JSON.stringify(
+        value,
+        mask
+            ? (_key, field: unknown) =>
+                  typeof field === "string" ? mask(field) : field
+            : undefined,
+        2,
+    );
+}
+
+function archivedCalendarLink(
+    recording: Pick<
+        typeof recordings.$inferSelect,
+        "calendarEventId" | "calendarSeriesId"
+    >,
+    agenda?: ArchivedMeeting,
+) {
+    return {
+        ...(recording.calendarEventId &&
+        recording.calendarEventId === agenda?.calendarEventId
+            ? { calendarEventId: agenda.calendarEventId }
+            : {}),
+        ...(recording.calendarSeriesId &&
+        recording.calendarSeriesId === agenda?.calendarSeriesId
+            ? { calendarSeriesId: agenda.calendarSeriesId }
+            : {}),
+    };
+}
+
+async function collectArchiveEntries(
+    {
+        scope,
+        sourceStorage,
+        signal,
+        onProgress,
+    }: Parameters<typeof buildAndUploadExportArchive>[0],
+    executor: ArchiveExecutor,
+    writer: {
+        startUpload: () => void;
+        appendEntry: (name: string, value: Buffer) => Promise<void>;
+        appendAudio: (
+            entry: ManifestRecording,
+            recording: ArchiveAudio,
+            folder: string,
+        ) => Promise<void>;
+        waitForAudio: () => Promise<void>;
+    },
+) {
+    const userId = scopeUserId(scope);
+    const publishedOnly = isPublishedArchive(scope);
+    const userRecordings = await executor
         .select({
             ...audioItemColumns,
             ownerName: users.name,
@@ -190,18 +608,30 @@ export async function buildAndUploadExportArchive(input: {
         .from(recordings)
         .innerJoin(chatterItems, recordingItemJoin)
         .innerJoin(users, eq(users.id, recordings.userId))
-        .where(archivedRecordingCondition(scope));
+        .where(liveArchiveRecordingCondition(scope));
 
     const recordingIds = userRecordings.map((r) => r.id);
+    const transcriptRecordingIds = publishedOnly
+        ? userRecordings
+              .filter((row) => row.contentReapedAt === null)
+              .map((row) => row.id)
+        : recordingIds;
+    const summaryRecordingIds = publishedOnly
+        ? userRecordings
+              .filter((row) => row.summaryReapedAt === null)
+              .map((row) => row.id)
+        : recordingIds;
     const trimProposals = await collectTrimProposals(scope, recordingIds);
     const trimByRecording = new Map(
         trimProposals.map((trim) => [trim.recordingId, trim]),
     );
 
-    const userUsage = await db
-        .select()
-        .from(aiUsageEvents)
-        .where(eq(aiUsageEvents.payerUserId, userId));
+    const userUsage = publishedOnly
+        ? []
+        : await executor
+              .select()
+              .from(aiUsageEvents)
+              .where(eq(aiUsageEvents.payerUserId, userId));
     const usageMap = new Map<string, typeof userUsage>();
     for (const usage of userUsage) {
         if (scope.kind !== "personal" || usage.itemId === null) continue;
@@ -212,8 +642,8 @@ export async function buildAndUploadExportArchive(input: {
 
     // The rows the recordings' owners hold.
     const userTranscriptions =
-        recordingIds.length > 0
-            ? await db
+        transcriptRecordingIds.length > 0
+            ? await executor
                   .select(getTableColumns(transcriptions))
                   .from(transcriptions)
                   .innerJoin(
@@ -223,7 +653,15 @@ export async function buildAndUploadExportArchive(input: {
                           eq(recordings.userId, transcriptions.userId),
                       ),
                   )
-                  .where(archivedRecordingCondition(scope))
+                  .where(
+                      publishedOnly
+                          ? archiveIdsCondition(
+                                transcriptions.recordingId,
+                                transcriptRecordingIds,
+                                true,
+                            )
+                          : archivedRecordingCondition(scope),
+                  )
             : [];
     // Grouped, not keyed: `transcriptions_recording_user_source_unique` lets a
     // Plaud import and the user's own provider coexist for one recording, and
@@ -237,8 +675,8 @@ export async function buildAndUploadExportArchive(input: {
     }
 
     const userEnhancements =
-        recordingIds.length > 0
-            ? await db
+        summaryRecordingIds.length > 0
+            ? await executor
                   .select(getTableColumns(aiEnhancements))
                   .from(aiEnhancements)
                   .innerJoin(
@@ -248,7 +686,15 @@ export async function buildAndUploadExportArchive(input: {
                           eq(recordings.userId, aiEnhancements.userId),
                       ),
                   )
-                  .where(archivedRecordingCondition(scope))
+                  .where(
+                      publishedOnly
+                          ? archiveIdsCondition(
+                                aiEnhancements.itemId,
+                                summaryRecordingIds,
+                                true,
+                            )
+                          : archivedRecordingCondition(scope),
+                  )
             : [];
     // `summary` is a `text` column (encryptText); `actionItems`/`keyPoints`
     // are `jsonb` envelopes (encryptJsonField) -- same at-rest scheme the
@@ -275,17 +721,115 @@ export async function buildAndUploadExportArchive(input: {
         enhancementMap.set(enhancement.itemId, group);
     }
 
-    // Proposals and the follow-ups heard come along: a review half done is
-    // part of the work, as Learn's open items are.
-    const taskMap = await tasksForArchive(scope, recordingIds, {
-        proposals: true,
-    });
-    const archivedMail = await collectArchivedMail(scope);
-    const archivedMeetings = await collectArchivedMeetings(scope);
+    const taskMap = await tasksForArchive(
+        scope,
+        recordingIds,
+        {
+            proposals: !publishedOnly,
+        },
+        executor,
+    );
+    const archivedMail = await collectArchivedMail(scope, executor);
+    const archivedMeetings = await collectArchivedMeetings(scope, executor);
+    const agendaByRecording = new Map(
+        archivedMeetings.flatMap((agenda) =>
+            agenda.recordingItemId
+                ? [[agenda.recordingItemId, agenda] as const]
+                : [],
+        ),
+    );
+    const archivedTranscriptIds = publishedOnly
+        ? userTranscriptions.map((transcript) => transcript.id)
+        : undefined;
     const mailIds = archivedMail.map((mail) => mail.id);
-    const mailTasks = await tasksForArchive(scope, mailIds, {
-        proposals: true,
-    });
+    const containedItemIds = new Set([
+        ...archivedMeetings.flatMap((meeting) =>
+            meeting.meetingItemId ? [meeting.meetingItemId] : [],
+        ),
+        ...recordingIds,
+        ...mailIds,
+    ]);
+    const storedChoices = publishedOnly
+        ? await collectProcessingChoices(scope, executor, containedItemIds)
+        : undefined;
+    const runReferences = [
+        ...userTranscriptions,
+        ...userEnhancements,
+        ...archivedMail.flatMap((mail) => mail.summaries),
+    ];
+    const processingProjection = storedChoices
+        ? await createArchiveProcessingProjection(
+              userId,
+              new Set(
+                  [...runReferences, ...storedChoices.itemChoices].flatMap(
+                      ({ profileRevisionId }) =>
+                          profileRevisionId ? [profileRevisionId] : [],
+                  ),
+              ),
+              executor,
+          )
+        : undefined;
+    const projectedChoices =
+        processingProjection && storedChoices
+            ? {
+                  ...storedChoices,
+                  folderDefaults: storedChoices.folderDefaults.map(
+                      (choice) => ({
+                          ...choice,
+                          profileId: processingProjection.readableProfileId(
+                              choice.profileId,
+                          ),
+                      }),
+                  ),
+                  itemChoices: storedChoices.itemChoices.map((choice) => ({
+                      ...choice,
+                      profileId: processingProjection.readableProfileId(
+                          choice.profileId,
+                      ),
+                      profileRevisionId:
+                          processingProjection.readableRevisionId(
+                              choice.profileRevisionId,
+                          ),
+                  })),
+              }
+            : undefined;
+    const writtenRunRevisions = new Set<string>();
+    async function runFields(
+        run: ArchiveRunReference & {
+            builtinPromptsVersion: string | null;
+            producedByUserId: string | null;
+            payerUserId: string | null;
+        },
+        itemId: string,
+        ownerUserId: string,
+    ) {
+        if (processingProjection) {
+            const readable = await processingProjection.project(
+                run,
+                itemId,
+                ownerUserId,
+            );
+            if (readable.profileRevisionId)
+                writtenRunRevisions.add(readable.profileRevisionId);
+            return readable;
+        }
+        return {
+            profileRevisionId: run.profileRevisionId,
+            builtinPromptsVersion: run.builtinPromptsVersion,
+            inputs: run.inputs,
+            producedByUserId: run.producedByUserId,
+            payerUserId: run.payerUserId,
+        };
+    }
+
+    const mailTasks = await tasksForArchive(
+        scope,
+        mailIds,
+        {
+            proposals: !publishedOnly,
+        },
+        executor,
+    );
     const [personalTasks, taskFollows] = await Promise.all([
         personalTasksForArchive(scope),
         followsForArchive(scope),
@@ -295,97 +839,45 @@ export async function buildAndUploadExportArchive(input: {
             .flat()
             .map((task) => task.id),
     );
-    const taskUpdateMap = await taskUpdatesForArchive(
-        scope,
-        recordingIds,
-        archivedTaskIds,
-    );
-    const mailTaskUpdateMap = await taskUpdatesForArchive(
-        scope,
-        mailIds,
-        archivedTaskIds,
-    );
+    const taskUpdateMap = publishedOnly
+        ? new Map<string, ArchivedTaskUpdate[]>()
+        : await taskUpdatesForArchive(scope, recordingIds, archivedTaskIds);
+    const mailTaskUpdateMap = publishedOnly
+        ? new Map<string, ArchivedTaskUpdate[]>()
+        : await taskUpdatesForArchive(scope, mailIds, archivedTaskIds);
 
-    const archive = new ZipArchive({ zlib: { level: 6 } });
-    // Count bytes as they flow through rather than re-reading the
-    // finished archive back out of storage just to learn its size. In the
-    // transform, not a `data` listener: that would start the stream
-    // flowing before the storage attaches its writer (LocalStorage checks
-    // its directory first), and whatever came out in between was counted
-    // but never stored -- a corrupt archive whose download promised more
-    // bytes than the file had.
-    let fileSize = 0;
-    const passthrough = new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-            fileSize += chunk.length;
-            onProgress?.();
-            callback(null, chunk);
-        },
-    });
-    archive.pipe(passthrough);
-
-    // Surface archiver-level errors (e.g. a mid-stream audio read failure)
-    // on the passthrough so the upload promise below rejects instead of
-    // hanging forever waiting for a stream that will never finish.
-    archive.on("error", (err: Error) => passthrough.destroy(err));
-    archive.on("warning", (err: Error) => {
-        console.warn(`[export] archiver warning for user ${userId}:`, err);
-    });
-
-    // Audio streams currently in flight, so an abort can actively tear
-    // them down instead of leaving them half-open. Without this, a
-    // proxy stream that archiver has stopped draining (post-abort)
-    // would never emit `end`/`close`/`error` on its own, and the
-    // per-entry `settled` promise it backs would never resolve --
-    // exactly the hang this `onAbort` handler exists to prevent.
-    const activeAudioStreams: { rawStream: Readable; proxy: PassThrough }[] =
-        [];
-
-    const onAbort = () => {
-        archive.abort();
-        passthrough.destroy(new Error("Export aborted"));
-        for (const { rawStream, proxy } of activeAudioStreams) {
-            rawStream.destroy(new Error("Export aborted"));
-            proxy.destroy(new Error("Export aborted"));
-        }
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-
-    const uploadPromise = destinationStorage.uploadStream(
-        storageKey,
-        passthrough,
-        "application/zip",
-    );
-    // `uploadPromise` is only *awaited* much later (after the
-    // audio-settled wait and `archive.finalize()`), but it starts
-    // rejecting the moment `passthrough` errors -- including from
-    // `onAbort` firing while this function is still stuck earlier (e.g.
-    // the audio-settled race below). Without this passive catch, that
-    // earlier path throws first and the function returns without ever
-    // reaching the real `await uploadPromise` below, leaving this
-    // rejection unhandled. The actual error is still surfaced through
-    // whichever path threw first; this only prevents an unobserved
-    // rejection from the one that lost the race.
-    uploadPromise.catch(() => {});
+    writer.startUpload();
+    const maskArchive = publishedOnly
+        ? createSharedArchiveMasker(executor, signal)
+        : undefined;
+    async function appendJson(name: string, value: unknown) {
+        await writer.appendEntry(
+            name,
+            Buffer.from(
+                stringifyArchiveJson(value, await maskArchive?.(value)),
+            ),
+        );
+    }
 
     const manifest: {
         version: string;
         /** Whose content it carries; a restore must not mix the two. */
         scope: ArchiveScope["kind"];
+        limitations?: string[];
         createdAt: string;
         userId: string;
         recordings: ManifestRecording[];
         knowledge?: {
             people: number;
             attributions: number;
-            rejections: number;
+            rejections?: number;
             corrections: number;
         };
         organization?: { folders: number; assignments: number };
         vocabulary?: {
             entityTypes: number;
             relationTypes: number;
-            suggestedPhrases: number;
+            suggestedPhrases?: number;
         };
         entities?: { entities: number; aliases: number; notes: number };
         facts?: { facts: number; evidence: number };
@@ -436,17 +928,26 @@ export async function buildAndUploadExportArchive(input: {
     } = {
         version: "2.5",
         scope: scope.kind,
+        ...(publishedOnly
+            ? {
+                  limitations: [
+                      "Only content published in open Organization folders and the Organization Almanac is included.",
+                      "Restricted folders, their audiences and withheld placements, and unpublished Organization-account items are omitted.",
+                      "Raw mail and attachment files are omitted. Attachment metadata is included and secret mail addresses are masked.",
+                      "Unaccepted tasks, task reviews, update proposals and task home-move history are omitted.",
+                      "Account AI usage, provider rates and Learn review history are omitted.",
+                      "Erased audio and reaped recording content are omitted.",
+                      "Processing references, recording calendar links, task evidence and Almanac records follow the Organization reader's visibility.",
+                      "Private Almanac notes, additional person email addresses, and Almanac review decisions are omitted.",
+                      "Profiles include the current revision and revisions used by included items. Deleted profiles are omitted.",
+                      "Learned facts require supported evidence from a published item in this archive.",
+                  ],
+              }
+            : {}),
         createdAt: new Date().toISOString(),
         userId,
         recordings: [],
     };
-
-    // Resolves once each recording's audio entry has fully settled
-    // (archiver finished draining it, or it errored and was ended
-    // gracefully) -- awaited below, before the manifest is serialized,
-    // so `entry.audio` reflects what actually landed in the archive
-    // rather than an optimistic guess made before the stream ran.
-    const audioSettled: Promise<void>[] = [];
 
     for (const recording of userRecordings) {
         // Per-recording DB/metadata work has no byte-stream progress of
@@ -463,8 +964,15 @@ export async function buildAndUploadExportArchive(input: {
                 : {}),
             confirmedLanguage: recording.confirmedLanguage ?? null,
             cutAt: recording.cutAt?.toISOString() ?? null,
-            calendarEventId: recording.calendarEventId,
-            calendarSeriesId: recording.calendarSeriesId,
+            ...(!publishedOnly
+                ? {
+                      calendarEventId: recording.calendarEventId,
+                      calendarSeriesId: recording.calendarSeriesId,
+                  }
+                : archivedCalendarLink(
+                      recording,
+                      agendaByRecording.get(recording.id),
+                  )),
             ...(scope.kind === "organization"
                 ? {
                       owner: {
@@ -488,76 +996,13 @@ export async function buildAndUploadExportArchive(input: {
             aiUsage: { included: false, path: null, count: 0 },
         };
 
-        const audioExists = await sourceStorage
-            .exists(recording.storagePath)
-            .catch(() => false);
-        if (audioExists) {
-            try {
-                const rawStream = await sourceStorage.downloadStream(
-                    recording.storagePath,
-                );
-                const audioPath = `${folder}/audio.${audioExtension(recording.storagePath)}`;
-
-                // Proxy the raw storage stream through our own PassThrough
-                // instead of appending it to the archive directly. A
-                // mid-stream error on the raw stream (network drop,
-                // storage hiccup) would otherwise surface as an archiver
-                // `error` event and abort the *entire* archive -- the
-                // try/catch above only covers stream *creation*, not
-                // errors emitted while archiver is draining it. Ending
-                // the proxy gracefully on such an error instead leaves
-                // this one entry truncated (or empty) while every other
-                // recording still makes it into the archive.
-                const proxy = new PassThrough();
-                const settled = new Promise<void>((resolve) => {
-                    let done = false;
-                    const finish = () => {
-                        if (done) return;
-                        done = true;
-                        resolve();
-                    };
-                    rawStream.once("error", (err) => {
-                        entry.audio = {
-                            included: false,
-                            path: null,
-                            reason: `Audio stream interrupted: ${err instanceof Error ? err.message : String(err)}`,
-                        };
-                        // Gracefully end the proxy instead of letting the
-                        // error propagate into archiver -- archiver treats
-                        // a source-stream error as fatal to the whole
-                        // archive. Ending early just truncates this one
-                        // entry.
-                        proxy.end();
-                        finish();
-                    });
-                    proxy.once("error", finish);
-                    proxy.once("close", finish);
-                    proxy.once("end", finish);
-                });
-                audioSettled.push(settled);
-                activeAudioStreams.push({ rawStream, proxy });
-                rawStream.pipe(proxy);
-
-                // Audio is already compressed (mp3/opus/etc.) -- deflating
-                // it again wastes CPU for near-zero size benefit. `store:
-                // true` writes it uncompressed into the zip.
-                archive.append(proxy, { name: audioPath, store: true });
-                entry.audio = { included: true, path: audioPath };
-            } catch (error) {
-                entry.audio = {
-                    included: false,
-                    path: null,
-                    reason:
-                        error instanceof Error ? error.message : String(error),
-                };
-            }
-        } else {
-            entry.audio = {
-                included: false,
-                path: null,
-                reason: "Audio file not found in storage",
-            };
-        }
+        const { id, userId, storagePath, fileMd5, filesize, audioReapedAt } =
+            recording;
+        await writer.appendAudio(
+            entry,
+            { id, userId, storagePath, fileMd5, filesize, audioReapedAt },
+            folder,
+        );
 
         const recordingTranscripts = transcriptionMap.get(recording.id) ?? [];
         // `transcript.txt` is the readable one and holds a single transcript,
@@ -571,9 +1016,10 @@ export async function buildAndUploadExportArchive(input: {
         );
         if (primary) {
             const transcriptPath = `${folder}/transcript.txt`;
-            archive.append(Buffer.from(decryptText(primary.text), "utf-8"), {
-                name: transcriptPath,
-            });
+            await writer.appendEntry(
+                transcriptPath,
+                Buffer.from(decryptText(primary.text), "utf-8"),
+            );
             entry.transcript = { included: true, path: transcriptPath };
         }
 
@@ -583,33 +1029,30 @@ export async function buildAndUploadExportArchive(input: {
         // find, and the turns it would be projected onto are gone too.
         if (recordingTranscripts.length > 0) {
             const transcriptsPath = `${folder}/transcripts.json`;
-            archive.append(
-                Buffer.from(
-                    JSON.stringify(
-                        recordingTranscripts.map((transcript) => ({
-                            id: transcript.id,
-                            recordingId: transcript.recordingId,
-                            source: transcript.source,
-                            provider: transcript.provider,
-                            model: transcript.model,
-                            detectedLanguage: transcript.detectedLanguage,
-                            profileRevisionId: transcript.profileRevisionId,
-                            builtinPromptsVersion:
-                                transcript.builtinPromptsVersion,
-                            inputs: transcript.inputs,
-                            producedByUserId: transcript.producedByUserId,
-                            payerUserId: transcript.payerUserId,
-                            revision: transcript.revision,
-                            audioMd5: transcript.audioMd5,
-                            text: decryptText(transcript.text),
-                            turns: readTranscriptTurns(transcript),
-                            createdAt: transcript.createdAt.toISOString(),
-                        })),
-                        null,
-                        2,
-                    ),
+            await appendJson(
+                transcriptsPath,
+                await Promise.all(
+                    recordingTranscripts.map(async (transcript) => ({
+                        id: transcript.id,
+                        recordingId: transcript.recordingId,
+                        source: transcript.source,
+                        provider: transcript.provider,
+                        model: transcript.model,
+                        detectedLanguage: transcript.detectedLanguage,
+                        ...(await runFields(
+                            transcript,
+                            recording.id,
+                            recording.userId,
+                        )),
+                        revision: transcript.revision,
+                        ...(!publishedOnly
+                            ? { audioMd5: transcript.audioMd5 }
+                            : {}),
+                        text: decryptText(transcript.text),
+                        turns: readTranscriptTurns(transcript),
+                        createdAt: transcript.createdAt.toISOString(),
+                    })),
                 ),
-                { name: transcriptsPath },
             );
             entry.transcripts = {
                 included: true,
@@ -625,92 +1068,85 @@ export async function buildAndUploadExportArchive(input: {
             recordingEnhancements[0];
         if (enhancement) {
             const summaryPath = `${folder}/summary.json`;
-            archive.append(
-                Buffer.from(
-                    JSON.stringify(
-                        {
-                            summary: enhancement.summary,
-                            editedAt:
-                                enhancement.editedAt?.toISOString() ?? null,
-                            editedByUserId: enhancement.editedByUserId ?? null,
-                            revision: enhancement.revision ?? 0,
-                            ...(scope.kind === "personal"
-                                ? {
-                                      remarksAppliedCount:
-                                          enhancement.remarksAppliedCount ?? 0,
-                                  }
-                                : {
-                                      correctedWithRemarks:
-                                          enhancement.remarksAppliedCount > 0,
-                                  }),
-                            actionItems: enhancement.actionItems,
-                            keyPoints: enhancement.keyPoints,
-                            source: enhancement.source,
-                            transcriptionId: enhancement.transcriptionId,
-                            provider: enhancement.provider,
-                            model: enhancement.model,
-                            profileRevisionId: enhancement.profileRevisionId,
-                            builtinPromptsVersion:
-                                enhancement.builtinPromptsVersion,
-                            inputs: enhancement.inputs,
-                            outputLanguage: enhancement.outputLanguage,
-                            outputFormatLocale: enhancement.outputFormatLocale,
-                            producedByUserId: enhancement.producedByUserId,
-                            payerUserId: enhancement.payerUserId,
-                            createdAt: enhancement.createdAt.toISOString(),
-                        },
-                        null,
-                        2,
-                    ),
-                ),
-                { name: summaryPath },
-            );
+            await appendJson(summaryPath, {
+                summary: enhancement.summary,
+                editedAt: enhancement.editedAt?.toISOString() ?? null,
+                editedByUserId: enhancement.editedByUserId ?? null,
+                revision: enhancement.revision ?? 0,
+                ...(scope.kind === "personal"
+                    ? {
+                          remarksAppliedCount:
+                              enhancement.remarksAppliedCount ?? 0,
+                      }
+                    : {
+                          correctedWithRemarks:
+                              enhancement.remarksAppliedCount > 0,
+                      }),
+                actionItems: enhancement.actionItems,
+                keyPoints: enhancement.keyPoints,
+                source: enhancement.source,
+                transcriptionId: enhancement.transcriptionId,
+                provider: enhancement.provider,
+                model: enhancement.model,
+                ...(await runFields(
+                    enhancement,
+                    recording.id,
+                    recording.userId,
+                )),
+                ...(!publishedOnly
+                    ? {
+                          outputLanguage: enhancement.outputLanguage,
+                          outputFormatLocale: enhancement.outputFormatLocale,
+                      }
+                    : {}),
+                createdAt: enhancement.createdAt.toISOString(),
+            });
             entry.summary = { included: true, path: summaryPath };
         }
         if (recordingEnhancements.length > 0) {
             const summariesPath = `${folder}/summaries.json`;
-            archive.append(
-                Buffer.from(
-                    JSON.stringify(
-                        recordingEnhancements.map((item) => ({
-                            id: item.id,
-                            recordingId: item.itemId,
-                            transcriptionId: item.transcriptionId,
-                            source: item.source,
-                            summary: item.summary,
-                            editedAt: item.editedAt?.toISOString() ?? null,
-                            editedByUserId: item.editedByUserId ?? null,
-                            revision: item.revision ?? 0,
-                            ...(scope.kind === "personal"
-                                ? {
-                                      remarksAppliedCount:
-                                          item.remarksAppliedCount ?? 0,
-                                  }
-                                : {
-                                      correctedWithRemarks:
-                                          item.remarksAppliedCount > 0,
-                                  }),
-                            actionItems: item.actionItems,
-                            keyPoints: item.keyPoints,
-                            provider: item.provider,
-                            model: item.model,
-                            profileRevisionId: item.profileRevisionId,
-                            builtinPromptsVersion: item.builtinPromptsVersion,
-                            inputs: item.inputs,
-                            outputLanguage: item.outputLanguage,
-                            outputFormatLocale: item.outputFormatLocale,
-                            multiPassRounds: item.multiPassRounds,
-                            multiPassUsed: item.multiPassUsed,
-                            multiPassMerged: item.multiPassMerged,
-                            producedByUserId: item.producedByUserId,
-                            payerUserId: item.payerUserId,
-                            createdAt: item.createdAt.toISOString(),
-                        })),
-                        null,
-                        2,
-                    ),
+            await appendJson(
+                summariesPath,
+                await Promise.all(
+                    recordingEnhancements.map(async (item) => ({
+                        id: item.id,
+                        recordingId: item.itemId,
+                        transcriptionId: item.transcriptionId,
+                        source: item.source,
+                        summary: item.summary,
+                        editedAt: item.editedAt?.toISOString() ?? null,
+                        editedByUserId: item.editedByUserId ?? null,
+                        revision: item.revision ?? 0,
+                        ...(scope.kind === "personal"
+                            ? {
+                                  remarksAppliedCount:
+                                      item.remarksAppliedCount ?? 0,
+                              }
+                            : {
+                                  correctedWithRemarks:
+                                      item.remarksAppliedCount > 0,
+                              }),
+                        actionItems: item.actionItems,
+                        keyPoints: item.keyPoints,
+                        provider: item.provider,
+                        model: item.model,
+                        ...(await runFields(
+                            item,
+                            recording.id,
+                            recording.userId,
+                        )),
+                        ...(!publishedOnly
+                            ? {
+                                  outputLanguage: item.outputLanguage,
+                                  outputFormatLocale: item.outputFormatLocale,
+                              }
+                            : {}),
+                        multiPassRounds: item.multiPassRounds,
+                        multiPassUsed: item.multiPassUsed,
+                        multiPassMerged: item.multiPassMerged,
+                        createdAt: item.createdAt.toISOString(),
+                    })),
                 ),
-                { name: summariesPath },
             );
             entry.summaries = {
                 included: true,
@@ -722,18 +1158,12 @@ export async function buildAndUploadExportArchive(input: {
         const recordingUsage = usageMap.get(recording.id) ?? [];
         if (recordingUsage.length > 0) {
             const usagePath = `${folder}/ai-usage.json`;
-            archive.append(
-                Buffer.from(
-                    JSON.stringify(
-                        recordingUsage.map((usage) => ({
-                            ...usage,
-                            createdAt: usage.createdAt.toISOString(),
-                        })),
-                        null,
-                        2,
-                    ),
-                ),
-                { name: usagePath },
+            await appendJson(
+                usagePath,
+                recordingUsage.map((usage) => ({
+                    ...usage,
+                    createdAt: usage.createdAt.toISOString(),
+                })),
             );
             entry.aiUsage = {
                 included: true,
@@ -745,10 +1175,7 @@ export async function buildAndUploadExportArchive(input: {
         const recordingTaskList = taskMap.get(recording.id) ?? [];
         if (recordingTaskList.length > 0) {
             const tasksPath = `${folder}/tasks.json`;
-            archive.append(
-                Buffer.from(JSON.stringify(recordingTaskList, null, 2)),
-                { name: tasksPath },
-            );
+            await appendJson(tasksPath, recordingTaskList);
             entry.tasks = {
                 included: true,
                 path: tasksPath,
@@ -758,10 +1185,7 @@ export async function buildAndUploadExportArchive(input: {
         const recordingTaskUpdates = taskUpdateMap.get(recording.id) ?? [];
         if (recordingTaskUpdates.length > 0) {
             const updatesPath = `${folder}/task-updates.json`;
-            archive.append(
-                Buffer.from(JSON.stringify(recordingTaskUpdates, null, 2)),
-                { name: updatesPath },
-            );
+            await appendJson(updatesPath, recordingTaskUpdates);
             entry.taskUpdates = {
                 included: true,
                 path: updatesPath,
@@ -772,50 +1196,7 @@ export async function buildAndUploadExportArchive(input: {
         manifest.recordings.push(entry);
     }
 
-    // Wait for every audio entry to actually settle (archiver finished
-    // draining it, or it errored and was gracefully truncated) before
-    // serializing the manifest, so `entry.audio` reflects reality
-    // instead of the optimistic guess made when the stream was appended.
-    //
-    // Raced against `signal` rather than awaited bare: if an abort
-    // fires while this is pending, `onAbort` destroys the in-flight
-    // audio streams above, but there's still a window where archiver
-    // itself has simply stopped draining a stream without formally
-    // ending it. Without this race, that would hang here forever
-    // instead of rejecting -- defeating the whole point of the worker's
-    // stall/max-duration guard, which needs this promise to actually
-    // settle to stop the job.
-    await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        const onAbortWhileWaiting = () => {
-            if (settled) return;
-            settled = true;
-            reject(
-                new Error(
-                    "Export aborted while waiting for audio entries to settle",
-                ),
-            );
-        };
-        if (signal?.aborted) {
-            onAbortWhileWaiting();
-            return;
-        }
-        signal?.addEventListener("abort", onAbortWhileWaiting, { once: true });
-        Promise.all(audioSettled).then(
-            () => {
-                if (settled) return;
-                settled = true;
-                signal?.removeEventListener("abort", onAbortWhileWaiting);
-                resolve();
-            },
-            (err) => {
-                if (settled) return;
-                settled = true;
-                signal?.removeEventListener("abort", onAbortWhileWaiting);
-                reject(err);
-            },
-        );
-    });
+    await writer.waitForAudio();
 
     // The knowledge base rides along as data, decrypted like everything else
     // in the archive. Export parity is the proof a user can leave, so a
@@ -824,20 +1205,22 @@ export async function buildAndUploadExportArchive(input: {
     const knowledge = await collectKnowledgeBase(
         scope,
         archivedAssigneeIds(taskMap.values()),
+        executor,
+        archivedTranscriptIds,
     );
     if (
         knowledge.people.length > 0 ||
         knowledge.attributions.length > 0 ||
-        knowledge.rejections.length > 0 ||
+        (knowledge.rejections?.length ?? 0) > 0 ||
         knowledge.corrections.length > 0
     ) {
-        archive.append(Buffer.from(JSON.stringify(knowledge, null, 2)), {
-            name: "knowledge/people.json",
-        });
+        await appendJson("knowledge/people.json", knowledge);
         manifest.knowledge = {
             people: knowledge.people.length,
             attributions: knowledge.attributions.length,
-            rejections: knowledge.rejections.length,
+            ...(knowledge.rejections
+                ? { rejections: knowledge.rejections.length }
+                : {}),
             corrections: knowledge.corrections.length,
         };
     }
@@ -851,8 +1234,26 @@ export async function buildAndUploadExportArchive(input: {
             occurredAt: new Date(mail.occurredAt),
         })}`;
         const { rawStoragePath, ...rest } = mail;
+        const summaries = processingProjection
+            ? await projectArchivedMailSummaries(mail, processingProjection)
+            : rest.summaries;
+        if (publishedOnly) {
+            for (const summary of summaries) {
+                if (summary.profileRevisionId)
+                    writtenRunRevisions.add(summary.profileRevisionId);
+            }
+        }
         const meta = {
             ...rest,
+            summaries,
+            segments: publishedOnly
+                ? rest.segments.map((segment) =>
+                      segment.knownItemId &&
+                      !containedItemIds.has(segment.knownItemId)
+                          ? { ...segment, knownItemId: null }
+                          : segment,
+                  )
+                : rest.segments,
             tasks: mailTasks.get(mail.id) ?? [],
             taskUpdates: mailTaskUpdateMap.get(mail.id) ?? [],
         };
@@ -860,13 +1261,18 @@ export async function buildAndUploadExportArchive(input: {
             included: false,
             reason: "The message was not kept",
         };
-        if (rawStoragePath) {
+        if (publishedOnly) {
+            raw = {
+                included: false,
+                reason: "Raw mail is limited to the owner",
+            };
+        } else if (rawStoragePath) {
             try {
-                archive.append(
+                await writer.appendEntry(
+                    `${directory}/message.eml`,
                     decryptBuffer(
                         await sourceStorage.downloadFile(rawStoragePath),
                     ),
-                    { name: `${directory}/message.eml` },
                 );
                 raw = { included: true };
             } catch (error) {
@@ -879,9 +1285,7 @@ export async function buildAndUploadExportArchive(input: {
                 raw = { included: false, reason };
             }
         }
-        archive.append(Buffer.from(JSON.stringify(meta, null, 2)), {
-            name: `${directory}/mail.json`,
-        });
+        await appendJson(`${directory}/mail.json`, meta);
         manifest.mail ??= [];
         manifest.mail.push({
             id: mail.id,
@@ -895,46 +1299,30 @@ export async function buildAndUploadExportArchive(input: {
     if (scope.kind === "personal") {
         if (personalTasks.length) {
             const path = "tasks/personal.json";
-            archive.append(
-                Buffer.from(JSON.stringify(personalTasks, null, 2)),
-                { name: path },
-            );
+            await appendJson(path, personalTasks);
             manifest.personalTasks = { count: personalTasks.length, path };
         }
         if (taskFollows.length) {
             const path = "tasks/follows.json";
-            archive.append(Buffer.from(JSON.stringify(taskFollows, null, 2)), {
-                name: path,
-            });
+            await appendJson(path, taskFollows);
             manifest.taskFollows = { count: taskFollows.length, path };
         }
     }
     if (archivedMeetings.length) {
         const path = "meetings/agendas.json";
-        archive.append(Buffer.from(JSON.stringify(archivedMeetings, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, archivedMeetings);
         manifest.meetings = { count: archivedMeetings.length, path };
     }
-    const containedItemIds = new Set([
-        ...archivedMeetings.flatMap((meeting) =>
-            meeting.meetingItemId ? [meeting.meetingItemId] : [],
-        ),
-        ...recordingIds,
-        ...archivedMail.map((mail) => mail.id),
-    ]);
-    const taskReviews = await taskReviewsForArchive(scope, [
-        ...containedItemIds,
-    ]);
+    const taskReviews = publishedOnly
+        ? []
+        : await taskReviewsForArchive(scope, [...containedItemIds]);
     if (taskReviews.length) {
         const path = "tasks/reviews.json";
-        archive.append(Buffer.from(JSON.stringify(taskReviews, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, taskReviews);
         manifest.taskReviews = { count: taskReviews.length, path };
     }
     if (scope.kind === "personal" && containedItemIds.size > 0) {
-        const remarks = await db
+        const remarks = await executor
             .select()
             .from(summaryRemarks)
             .where(
@@ -945,19 +1333,13 @@ export async function buildAndUploadExportArchive(input: {
             );
         if (remarks.length > 0) {
             const path = "summaries/remarks.json";
-            archive.append(
-                Buffer.from(
-                    JSON.stringify(
-                        remarks.map((remark) => ({
-                            ...remark,
-                            text: decryptText(remark.text),
-                            createdAt: remark.createdAt.toISOString(),
-                        })),
-                        null,
-                        2,
-                    ),
-                ),
-                { name: path },
+            await appendJson(
+                path,
+                remarks.map((remark) => ({
+                    ...remark,
+                    text: decryptText(remark.text),
+                    createdAt: remark.createdAt.toISOString(),
+                })),
             );
             manifest.summaryRemarks = { count: remarks.length, path };
         }
@@ -968,45 +1350,38 @@ export async function buildAndUploadExportArchive(input: {
     );
     if (personShares.length > 0) {
         const path = "sharing/people.json";
-        archive.append(Buffer.from(JSON.stringify(personShares, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, personShares);
         manifest.personShares = { count: personShares.length, path };
     }
     const folderShares = await collectArchivedFolderShares(scope);
     if (folderShares.length > 0) {
         const path = "sharing/folders.json";
-        archive.append(Buffer.from(JSON.stringify(folderShares, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, folderShares);
         manifest.folderShares = { count: folderShares.length, path };
     }
-    const restrictedFolders = await collectRestrictedFolderArchive(scope);
+    const restrictedFolders = publishedOnly
+        ? { folders: [], placements: [] }
+        : await collectRestrictedFolderArchive(scope);
     if (
         restrictedFolders.folders.length ||
         restrictedFolders.placements.length
     ) {
-        archive.append(
-            Buffer.from(JSON.stringify(restrictedFolders, null, 2)),
-            { name: "organization/restrictions.json" },
-        );
+        await appendJson("organization/restrictions.json", restrictedFolders);
         manifest.restrictedFolders = {
             folders: restrictedFolders.folders.length,
             placements: restrictedFolders.placements.length,
             path: "organization/restrictions.json",
         };
     }
-    const processingChoices = await collectProcessingChoices(scope);
+    const processingChoices =
+        projectedChoices ?? (await collectProcessingChoices(scope, executor));
     if (
         processingChoices.folderDefaults.length > 0 ||
         processingChoices.itemChoices.length > 0 ||
         processingChoices.pendingOrganizationPlacements.length > 0
     ) {
         const path = "processing/choices.json";
-        archive.append(
-            Buffer.from(JSON.stringify(processingChoices, null, 2)),
-            { name: path },
-        );
+        await appendJson(path, processingChoices);
         manifest.processing = {
             folderDefaults: processingChoices.folderDefaults.length,
             itemChoices: processingChoices.itemChoices.length,
@@ -1016,8 +1391,15 @@ export async function buildAndUploadExportArchive(input: {
         };
     }
     const [taskMentions, taskHomeMoves] = await Promise.all([
-        taskMentionsForArchive(scope, archivedTaskIds, containedItemIds),
-        taskHomeMovesForArchive(scope, archivedTaskIds, containedItemIds),
+        taskMentionsForArchive(
+            scope,
+            archivedTaskIds,
+            containedItemIds,
+            executor,
+        ),
+        publishedOnly
+            ? []
+            : taskHomeMovesForArchive(scope, archivedTaskIds, containedItemIds),
     ]);
     if (taskMentions.length > 0 || taskHomeMoves.length > 0) {
         const mentionsPath =
@@ -1025,17 +1407,10 @@ export async function buildAndUploadExportArchive(input: {
         const homeMovesPath =
             taskHomeMoves.length > 0 ? "tasks/home-moves.json" : null;
         if (mentionsPath) {
-            archive.append(Buffer.from(JSON.stringify(taskMentions, null, 2)), {
-                name: mentionsPath,
-            });
+            await appendJson(mentionsPath, taskMentions);
         }
         if (homeMovesPath) {
-            archive.append(
-                Buffer.from(JSON.stringify(taskHomeMoves, null, 2)),
-                {
-                    name: homeMovesPath,
-                },
-            );
+            await appendJson(homeMovesPath, taskHomeMoves);
         }
         manifest.taskEvidence = {
             mentions: { count: taskMentions.length, path: mentionsPath },
@@ -1046,11 +1421,10 @@ export async function buildAndUploadExportArchive(input: {
     const organization = await collectFolderOrganization(
         scope,
         containedItemIds,
+        executor,
     );
     if (organization.folders.length > 0) {
-        archive.append(Buffer.from(JSON.stringify(organization, null, 2)), {
-            name: "organization/folders.json",
-        });
+        await appendJson("organization/folders.json", organization);
         manifest.organization = {
             folders: organization.folders.length,
             assignments: organization.assignments.length,
@@ -1059,19 +1433,19 @@ export async function buildAndUploadExportArchive(input: {
 
     // The user's own vocabulary, and the phrases they suggested to the
     // Organization (only the phrase went there).
-    const vocabulary = await collectVocabulary(userId);
+    const vocabulary = await collectVocabulary(userId, executor, publishedOnly);
     if (
         vocabulary.entityTypes.length > 0 ||
         vocabulary.relationTypes.length > 0 ||
         vocabulary.suggestedPhrases.length > 0
     ) {
-        archive.append(Buffer.from(JSON.stringify(vocabulary, null, 2)), {
-            name: "knowledge/vocabulary.json",
-        });
+        await appendJson("knowledge/vocabulary.json", vocabulary);
         manifest.vocabulary = {
             entityTypes: vocabulary.entityTypes.length,
             relationTypes: vocabulary.relationTypes.length,
-            suggestedPhrases: vocabulary.suggestedPhrases.length,
+            ...(!publishedOnly
+                ? { suggestedPhrases: vocabulary.suggestedPhrases.length }
+                : {}),
         };
     }
 
@@ -1081,15 +1455,15 @@ export async function buildAndUploadExportArchive(input: {
     const entities = await collectEntities(
         scope,
         new Set(knowledge.people.map((person) => person.id)),
+        executor,
+        archivedTranscriptIds,
     );
     if (
         entities.entities.length > 0 ||
         entities.aliases.length > 0 ||
         entities.notes.length > 0
     ) {
-        archive.append(Buffer.from(JSON.stringify(entities, null, 2)), {
-            name: "knowledge/entities.json",
-        });
+        await appendJson("knowledge/entities.json", entities);
         manifest.entities = {
             entities: entities.entities.length,
             aliases: entities.aliases.length,
@@ -1099,17 +1473,23 @@ export async function buildAndUploadExportArchive(input: {
 
     // Facts and where they were said, with the quotes; the Organization's
     // people and entities they name that the files above do not carry.
-    const facts = await collectFacts(userId, {
-        people: new Set([
-            ...knowledge.people.map((person) => person.id),
-            ...entities.people.map((person) => person.id),
-        ]),
-        entities: new Set(entities.entities.map((entity) => entity.id)),
-    });
+    const scopedEvidenceItemIds = publishedOnly
+        ? [...containedItemIds]
+        : undefined;
+    const facts = await collectFacts(
+        userId,
+        {
+            people: new Set([
+                ...knowledge.people.map((person) => person.id),
+                ...entities.people.map((person) => person.id),
+            ]),
+            entities: new Set(entities.entities.map((entity) => entity.id)),
+        },
+        executor,
+        scopedEvidenceItemIds,
+    );
     if (facts.facts.length > 0) {
-        archive.append(Buffer.from(JSON.stringify(facts, null, 2)), {
-            name: "knowledge/facts.json",
-        });
+        await appendJson("knowledge/facts.json", facts);
         manifest.facts = {
             facts: facts.facts.length,
             evidence: facts.evidence.length,
@@ -1119,67 +1499,73 @@ export async function buildAndUploadExportArchive(input: {
     // The user's Learn runs and what they proposed, the decisions taken
     // so far included. Dismissals are keyed hashes of this instance, which
     // no restore could match, so they stay behind.
-    const learn = await collectLearn(userId);
+    const learn = publishedOnly
+        ? { runs: [], items: [] }
+        : await collectLearn(userId);
     if (learn.runs.length > 0) {
-        archive.append(Buffer.from(JSON.stringify(learn, null, 2)), {
-            name: "knowledge/learn.json",
-        });
+        await appendJson("knowledge/learn.json", learn);
         manifest.learn = {
             runs: learn.runs.length,
             items: learn.items.length,
         };
     }
 
-    const care = await collectCareArchive(scope);
+    const care = publishedOnly ? null : await collectCareArchive(scope);
     if (care) {
         const path = "knowledge/care-decisions.json";
-        archive.append(Buffer.from(JSON.stringify(care, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, care);
         manifest.careDecisions = { path, provenance: "not-included" };
     }
-    if (scope.kind === "organization") {
-        const dismissals = await db
+    if (scope.kind === "organization" && !publishedOnly) {
+        const dismissals = await executor
             .select()
             .from(almanacDuplicateDismissals)
             .where(eq(almanacDuplicateDismissals.userId, scope.orgUserId));
         if (dismissals.length > 0) {
             const path = "knowledge/duplicate-dismissals.json";
-            archive.append(Buffer.from(JSON.stringify(dismissals, null, 2)), {
-                name: path,
-            });
+            await appendJson(path, dismissals);
             manifest.duplicateDismissals = { count: dismissals.length, path };
         }
     }
 
-    const profiles = await collectProfiles(scope, {
-        profileIds: new Set(
-            [
-                ...processingChoices.folderDefaults,
-                ...processingChoices.itemChoices,
-            ].flatMap((choice) => (choice.profileId ? [choice.profileId] : [])),
-        ),
-        revisionIds: new Set([
-            ...trimProposals.flatMap((trim) =>
-                trim.proposal
-                    ? [trim.proposal.profileRevisionId]
-                    : trim.marker?.profileRevisionId
-                      ? [trim.marker.profileRevisionId]
-                      : [],
+    const profiles = await collectProfiles(
+        scope,
+        {
+            profileIds: new Set(
+                [
+                    ...processingChoices.folderDefaults,
+                    ...processingChoices.itemChoices,
+                ].flatMap((choice) =>
+                    choice.profileId ? [choice.profileId] : [],
+                ),
             ),
-            ...[
-                ...userTranscriptions,
-                ...userEnhancements,
-                ...learn.runs,
-                ...archivedMail.flatMap((mail) => mail.summaries),
-            ].flatMap((run) =>
-                run.profileRevisionId ? [run.profileRevisionId] : [],
-            ),
-            ...processingChoices.itemChoices.flatMap((choice) =>
-                choice.profileRevisionId ? [choice.profileRevisionId] : [],
-            ),
-        ]),
-    });
+            revisionIds: new Set([
+                ...trimProposals.flatMap((trim) =>
+                    trim.proposal
+                        ? [trim.proposal.profileRevisionId]
+                        : trim.marker?.profileRevisionId
+                          ? [trim.marker.profileRevisionId]
+                          : [],
+                ),
+                ...(publishedOnly
+                    ? writtenRunRevisions
+                    : [...runReferences, ...learn.runs].flatMap((run) =>
+                          run.profileRevisionId ? [run.profileRevisionId] : [],
+                      )),
+                ...processingChoices.itemChoices.flatMap((choice) =>
+                    choice.profileRevisionId ? [choice.profileRevisionId] : [],
+                ),
+            ]),
+        },
+        publishedOnly
+            ? await collectArchivePanelRevisionIds(
+                  scope,
+                  containedItemIds,
+                  executor,
+              )
+            : new Set<string>(),
+        executor,
+    );
     if (
         profiles.profiles.length > 0 ||
         profiles.revisions.length > 0 ||
@@ -1187,9 +1573,7 @@ export async function buildAndUploadExportArchive(input: {
         profiles.externalRevisionIds.length > 0
     ) {
         const path = "profiles/profiles.json";
-        archive.append(Buffer.from(JSON.stringify(profiles, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, profiles);
         manifest.profiles = {
             profiles: profiles.profiles.length,
             revisions: profiles.revisions.length,
@@ -1198,55 +1582,42 @@ export async function buildAndUploadExportArchive(input: {
     }
 
     // API keys stay out of the archive.
-    const priced = await db
-        .select({
-            provider: apiCredentials.provider,
-            model: apiCredentials.defaultModel,
-            maxOutputTokens: apiCredentials.maxOutputTokens,
-            baseUrl: apiCredentials.baseUrl,
-            inputUsdPerMillion: apiCredentials.inputUsdPerMillion,
-            outputUsdPerMillion: apiCredentials.outputUsdPerMillion,
-            audioUsdPerHour: apiCredentials.audioUsdPerHour,
-        })
-        .from(apiCredentials)
-        .where(
-            and(
-                eq(apiCredentials.userId, userId),
-                or(
-                    isNotNull(apiCredentials.inputUsdPerMillion),
-                    isNotNull(apiCredentials.audioUsdPerHour),
-                    isNotNull(apiCredentials.maxOutputTokens),
-                ),
-            ),
-        );
+    const priced = publishedOnly
+        ? []
+        : await executor
+              .select({
+                  provider: apiCredentials.provider,
+                  model: apiCredentials.defaultModel,
+                  maxOutputTokens: apiCredentials.maxOutputTokens,
+                  baseUrl: apiCredentials.baseUrl,
+                  inputUsdPerMillion: apiCredentials.inputUsdPerMillion,
+                  outputUsdPerMillion: apiCredentials.outputUsdPerMillion,
+                  audioUsdPerHour: apiCredentials.audioUsdPerHour,
+              })
+              .from(apiCredentials)
+              .where(
+                  and(
+                      eq(apiCredentials.userId, userId),
+                      or(
+                          isNotNull(apiCredentials.inputUsdPerMillion),
+                          isNotNull(apiCredentials.audioUsdPerHour),
+                          isNotNull(apiCredentials.maxOutputTokens),
+                      ),
+                  ),
+              );
     if (priced.length > 0) {
         const path = "ai/provider-rates.json";
-        archive.append(Buffer.from(JSON.stringify(priced, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, priced);
         manifest.aiProviderRates = { count: priced.length, path };
     }
 
     if (userUsage.length > 0) {
         const path = "ai/usage.json";
-        archive.append(Buffer.from(JSON.stringify(userUsage, null, 2)), {
-            name: path,
-        });
+        await appendJson(path, userUsage);
         manifest.aiUsage = { count: userUsage.length, path };
     }
 
-    archive.append(Buffer.from(JSON.stringify(manifest, null, 2)), {
-        name: "manifest.json",
-    });
-
-    try {
-        await archive.finalize();
-        await uploadPromise;
-    } finally {
-        signal?.removeEventListener("abort", onAbort);
-    }
-
-    return { recordingCount: userRecordings.length, fileSize };
+    return { manifest, mask: await maskArchive?.(manifest) };
 }
 
 interface ArchivedFolderOrganization {
@@ -1262,7 +1633,7 @@ interface ArchivedFolderOrganization {
         recordingId: string;
         folderId: string;
         withheld: boolean;
-        releasedAt: string | null;
+        releasedAt?: string | null;
     }[];
 }
 
@@ -1290,11 +1661,14 @@ interface ArchivedProcessingChoices {
 
 async function collectProcessingChoices(
     scope: ArchiveScope,
+    executor: ArchiveExecutor,
+    itemIds?: ReadonlySet<string>,
 ): Promise<ArchivedProcessingChoices> {
     const userId = scopeUserId(scope);
+    const publishedOnly = isPublishedArchive(scope);
     const [folderDefaults, itemChoices, pendingOrganizationPlacements] =
         await Promise.all([
-            db
+            executor
                 .select({
                     folderId: folderDefaultProfiles.folderId,
                     channel: folderDefaultProfiles.channel,
@@ -1306,8 +1680,18 @@ async function collectProcessingChoices(
                     recordingFolders,
                     eq(recordingFolders.id, folderDefaultProfiles.folderId),
                 )
-                .where(eq(recordingFolders.userId, userId)),
-            db
+                .where(
+                    and(
+                        eq(recordingFolders.userId, userId),
+                        publishedOnly
+                            ? isNull(recordingFolders.restrictedAt)
+                            : undefined,
+                        publishedOnly
+                            ? isNull(recordingFolders.restrictingAt)
+                            : undefined,
+                    ),
+                ),
+            executor
                 .select({
                     itemId: itemProcessing.itemId,
                     view: itemProcessing.view,
@@ -1326,6 +1710,13 @@ async function collectProcessingChoices(
                 .where(
                     and(
                         archivedItemCondition(scope),
+                        itemIds
+                            ? archiveIdsCondition(
+                                  itemProcessing.itemId,
+                                  [...itemIds],
+                                  publishedOnly,
+                              )
+                            : undefined,
                         eq(
                             itemProcessing.view,
                             scope.kind === "personal" ? "private" : "org",
@@ -1338,7 +1729,7 @@ async function collectProcessingChoices(
                     ),
                 ),
             scope.kind === "personal"
-                ? db
+                ? executor
                       .select({
                           itemId: mailPendingShares.itemId,
                           folderId: mailPendingShares.folderId,
@@ -1380,10 +1771,12 @@ async function collectProcessingChoices(
 async function collectFolderOrganization(
     scope: ArchiveScope,
     activeRecordingIds: Set<string>,
+    executor: ArchiveExecutor,
 ): Promise<ArchivedFolderOrganization> {
     const userId = scopeUserId(scope);
+    const publishedOnly = isPublishedArchive(scope);
     const [folderRows, assignmentRows] = await Promise.all([
-        db
+        executor
             .select({
                 id: recordingFolders.id,
                 parentId: recordingFolders.parentId,
@@ -1393,8 +1786,18 @@ async function collectFolderOrganization(
                 createdAt: recordingFolders.createdAt,
             })
             .from(recordingFolders)
-            .where(eq(recordingFolders.userId, userId)),
-        db
+            .where(
+                and(
+                    eq(recordingFolders.userId, userId),
+                    publishedOnly
+                        ? isNull(recordingFolders.restrictedAt)
+                        : undefined,
+                    publishedOnly
+                        ? isNull(recordingFolders.restrictingAt)
+                        : undefined,
+                ),
+            ),
+        executor
             .select({
                 recordingId: recordingFolderAssignments.itemId,
                 folderId: recordingFolderAssignments.folderId,
@@ -1412,19 +1815,21 @@ async function collectFolderOrganization(
                           eq(recordingFolderAssignments.userId, userId),
                           eq(recordingFolders.userId, userId),
                       )
-                    : and(
-                          eq(recordingFolders.userId, userId),
-                          or(
-                              eq(recordingFolderAssignments.userId, userId),
-                              and(
-                                  eq(
-                                      recordingFolderAssignments.withheld,
-                                      false,
-                                  ),
-                                  isNull(recordingFolders.restrictedAt),
-                              ),
-                          ),
-                      ),
+                    : publishedOnly
+                      ? publishedArchivePlacementCondition(userId)
+                      : and(
+                            eq(recordingFolders.userId, userId),
+                            or(
+                                eq(recordingFolderAssignments.userId, userId),
+                                and(
+                                    eq(
+                                        recordingFolderAssignments.withheld,
+                                        false,
+                                    ),
+                                    isNull(recordingFolders.restrictedAt),
+                                ),
+                            ),
+                        ),
             ),
     ]);
 
@@ -1439,9 +1844,11 @@ async function collectFolderOrganization(
         })),
         assignments: assignmentRows
             .filter((row) => activeRecordingIds.has(row.recordingId))
-            .map((row) => ({
+            .map(({ releasedAt, ...row }) => ({
                 ...row,
-                releasedAt: row.releasedAt?.toISOString() ?? null,
+                ...(!publishedOnly
+                    ? { releasedAt: releasedAt?.toISOString() ?? null }
+                    : {}),
             })),
     };
 }
@@ -1471,7 +1878,7 @@ interface ArchivedKnowledgeBase {
         confirmedByUserId: string | null;
     }[];
     /** "This speaker is not that person", as said by a human. */
-    rejections: {
+    rejections?: {
         transcriptionId: string;
         label: string;
         personId: string;
@@ -1489,15 +1896,15 @@ interface ArchivedKnowledgeBase {
         targetPersonId: string | null;
         targetEntityId: string | null;
         replacement: string | null;
-        preTicked: boolean;
-        createdAt: string;
+        preTicked?: boolean;
+        createdAt?: string;
     }[];
 }
 
 // The transcripts an archive carries: those of its live recordings, as
 // their owners hold them.
-function archivedTranscriptIds(scope: ArchiveScope) {
-    return db
+function archivedTranscriptIds(scope: ArchiveScope, executor: ArchiveExecutor) {
+    return executor
         .select({ id: transcriptions.id })
         .from(transcriptions)
         .innerJoin(
@@ -1514,14 +1921,24 @@ function archivedTranscriptIds(scope: ArchiveScope) {
 // Organization's on their own transcripts only those they made -- a
 // recording they shared is still theirs, a colleague's work on it is not.
 // The Organization's: its own, on the shared transcripts.
-function exportedCorrections(scope: ArchiveScope) {
+function exportedCorrections(
+    scope: ArchiveScope,
+    executor: ArchiveExecutor,
+    included?: string[],
+) {
     if (scope.kind === "organization") {
         return and(
             eq(transcriptCorrections.userId, scope.orgUserId),
-            inArray(
-                transcriptCorrections.transcriptionId,
-                archivedTranscriptIds(scope),
-            ),
+            included
+                ? archiveIdsCondition(
+                      transcriptCorrections.transcriptionId,
+                      included,
+                      true,
+                  )
+                : inArray(
+                      transcriptCorrections.transcriptionId,
+                      archivedTranscriptIds(scope, executor),
+                  ),
         );
     }
     return or(
@@ -1540,10 +1957,30 @@ function exportedCorrections(scope: ArchiveScope) {
 function exportedSpeakerRows(
     scope: ArchiveScope,
     table: typeof transcriptSpeakers | typeof transcriptSpeakerRejections,
+    executor: ArchiveExecutor,
+    included?: string[],
 ): SQL | undefined {
     if (scope.kind === "personal") return eq(table.userId, scope.userId);
     return and(
-        inArray(table.transcriptionId, archivedTranscriptIds(scope)),
+        included
+            ? archiveIdsCondition(table.transcriptionId, included, true)
+            : inArray(
+                  table.transcriptionId,
+                  archivedTranscriptIds(scope, executor),
+              ),
+        included
+            ? exists(
+                  executor
+                      .select({ id: transcriptions.id })
+                      .from(transcriptions)
+                      .where(
+                          and(
+                              eq(transcriptions.id, table.transcriptionId),
+                              eq(transcriptions.userId, table.userId),
+                          ),
+                      ),
+              )
+            : undefined,
         or(
             isNull(table.personId),
             sql`${table.personId} in (select ${people.id} from ${people} where ${orgOwnedCondition(people.userId)})`,
@@ -1559,9 +1996,12 @@ function exportedSpeakerRows(
 async function collectKnowledgeBase(
     scope: ArchiveScope,
     /** People the archive names elsewhere: its tasks' assignees. */
-    referencedPeople: readonly string[] = [],
+    referencedPeople: readonly string[],
+    executor: ArchiveExecutor,
+    included?: string[],
 ): Promise<ArchivedKnowledgeBase> {
     const userId = scopeUserId(scope);
+    const publishedOnly = isPublishedArchive(scope);
     const personColumns = {
         id: people.id,
         displayName: people.displayName,
@@ -1573,11 +2013,11 @@ async function collectKnowledgeBase(
     };
     const [peopleRows, attributionRows, rejectionRows, correctionRows] =
         await Promise.all([
-            db
+            executor
                 .select(personColumns)
                 .from(people)
                 .where(eq(people.userId, userId)),
-            db
+            executor
                 .select({
                     transcriptionId: transcriptSpeakers.transcriptionId,
                     label: transcriptSpeakers.label,
@@ -1590,18 +2030,33 @@ async function collectKnowledgeBase(
                     confirmedByUserId: transcriptSpeakers.confirmedByUserId,
                 })
                 .from(transcriptSpeakers)
-                .where(exportedSpeakerRows(scope, transcriptSpeakers)),
-            db
-                .select({
-                    transcriptionId:
-                        transcriptSpeakerRejections.transcriptionId,
-                    label: transcriptSpeakerRejections.label,
-                    personId: transcriptSpeakerRejections.personId,
-                    createdAt: transcriptSpeakerRejections.createdAt,
-                })
-                .from(transcriptSpeakerRejections)
-                .where(exportedSpeakerRows(scope, transcriptSpeakerRejections)),
-            db
+                .where(
+                    exportedSpeakerRows(
+                        scope,
+                        transcriptSpeakers,
+                        executor,
+                        included,
+                    ),
+                ),
+            publishedOnly
+                ? []
+                : executor
+                      .select({
+                          transcriptionId:
+                              transcriptSpeakerRejections.transcriptionId,
+                          label: transcriptSpeakerRejections.label,
+                          personId: transcriptSpeakerRejections.personId,
+                          createdAt: transcriptSpeakerRejections.createdAt,
+                      })
+                      .from(transcriptSpeakerRejections)
+                      .where(
+                          exportedSpeakerRows(
+                              scope,
+                              transcriptSpeakerRejections,
+                              executor,
+                          ),
+                      ),
+            executor
                 .select({
                     transcriptionId: transcriptCorrections.transcriptionId,
                     transcriptRevision:
@@ -1618,7 +2073,7 @@ async function collectKnowledgeBase(
                     createdAt: transcriptCorrections.createdAt,
                 })
                 .from(transcriptCorrections)
-                .where(exportedCorrections(scope)),
+                .where(exportedCorrections(scope, executor, included)),
         ]);
 
     // Organization people the archive's rows name: a restore must still
@@ -1642,19 +2097,23 @@ async function collectKnowledgeBase(
     ];
     const sharedRows =
         sharedIds.length > 0
-            ? await db
+            ? await executor
                   .select(personColumns)
                   .from(people)
                   .where(
                       and(
-                          inArray(people.id, sharedIds),
+                          archiveIdsCondition(
+                              people.id,
+                              sharedIds,
+                              publishedOnly,
+                          ),
                           orgOwnedCondition(people.userId),
                       ),
                   )
             : [];
     const overlay =
-        sharedRows.length > 0
-            ? await db
+        !publishedOnly && sharedRows.length > 0
+            ? await executor
                   .select({
                       personId: personNotes.personId,
                       notes: personNotes.notes,
@@ -1687,8 +2146,8 @@ async function collectKnowledgeBase(
     // A person's other addresses, as this scope knows them: a member's
     // knowledge that an address is an Organization person's stays theirs.
     const emailRows =
-        archivedRows.length > 0
-            ? await db
+        !publishedOnly && archivedRows.length > 0
+            ? await executor
                   .select({
                       personId: personEmails.personId,
                       email: personEmails.email,
@@ -1720,10 +2179,10 @@ async function collectKnowledgeBase(
                 ? decryptText(row.primaryEmail)
                 : null,
             ...(emailsOf.has(row.id) ? { emails: emailsOf.get(row.id) } : {}),
-            notes: row.notes ? decryptText(row.notes) : null,
+            notes: !publishedOnly && row.notes ? decryptText(row.notes) : null,
             mergedIntoId: row.mergedIntoId,
             organization: scope.kind === "organization" || row.organization,
-            ...(scope.kind === "organization"
+            ...(scope.kind === "organization" && !publishedOnly
                 ? { createdByUserId: row.createdByUserId }
                 : {}),
             createdAt: row.createdAt.toISOString(),
@@ -1737,17 +2196,27 @@ async function collectKnowledgeBase(
                           row.confirmedByUserId === userId ? userId : null,
                   }))
                 : attributionRows,
-        rejections: rejectionRows.map((row) => ({
-            ...row,
-            createdAt: row.createdAt.toISOString(),
-        })),
-        corrections: correctionRows.map(({ personId, ...row }) => ({
-            ...row,
-            targetPersonId: personId,
-            heard: decryptText(row.heard),
-            replacement: row.replacement ? decryptText(row.replacement) : null,
-            createdAt: row.createdAt.toISOString(),
-        })),
+        ...(!publishedOnly
+            ? {
+                  rejections: rejectionRows.map((row) => ({
+                      ...row,
+                      createdAt: row.createdAt.toISOString(),
+                  })),
+              }
+            : {}),
+        corrections: correctionRows.map(
+            ({ personId, preTicked, createdAt, ...row }) => ({
+                ...row,
+                targetPersonId: personId,
+                heard: decryptText(row.heard),
+                replacement: row.replacement
+                    ? decryptText(row.replacement)
+                    : null,
+                ...(!publishedOnly
+                    ? { preTicked, createdAt: createdAt.toISOString() }
+                    : {}),
+            }),
+        ),
     };
 }
 
@@ -1768,14 +2237,18 @@ interface ArchivedVocabulary {
         adoptedAsKey: string | null;
         createdAt: string;
     }[];
-    suggestedPhrases: { phrase: string; status: string }[];
+    suggestedPhrases: { phrase: string; status: string; count?: number }[];
 }
 
 // The user's private vocabulary, decrypted. The entity types it relates are
 // core keys, the user's own, or the Organization's, whose keys stay stable.
-async function collectVocabulary(userId: string): Promise<ArchivedVocabulary> {
-    const [entityRows, relationRows, phraseRows] = await Promise.all([
-        db
+async function collectVocabulary(
+    userId: string,
+    executor: ArchiveExecutor,
+    publishedOnly: boolean,
+): Promise<ArchivedVocabulary> {
+    const [entityRows, relationRows, suggestedPhrases] = await Promise.all([
+        executor
             .select({
                 key: knowledgeEntityTypes.key,
                 label: knowledgeEntityTypes.label,
@@ -1784,7 +2257,7 @@ async function collectVocabulary(userId: string): Promise<ArchivedVocabulary> {
             })
             .from(knowledgeEntityTypes)
             .where(eq(knowledgeEntityTypes.userId, userId)),
-        db
+        executor
             .select({
                 key: knowledgeRelationTypes.key,
                 label: knowledgeRelationTypes.label,
@@ -1797,20 +2270,34 @@ async function collectVocabulary(userId: string): Promise<ArchivedVocabulary> {
             })
             .from(knowledgeRelationTypes)
             .where(eq(knowledgeRelationTypes.userId, userId)),
-        db
-            .select({
-                phrase: knowledgeVocabularyProposals.phrase,
-                status: knowledgeVocabularyProposals.status,
-            })
-            .from(knowledgeVocabularyProposalVotes)
-            .innerJoin(
-                knowledgeVocabularyProposals,
-                eq(
-                    knowledgeVocabularyProposals.id,
-                    knowledgeVocabularyProposalVotes.proposalId,
-                ),
-            )
-            .where(eq(knowledgeVocabularyProposalVotes.userId, userId)),
+        publishedOnly
+            ? readVocabularyProposalInbox(executor).then((rows) =>
+                  rows.map(({ phrase, count, status }) => ({
+                      phrase,
+                      count,
+                      status,
+                  })),
+              )
+            : executor
+                  .select({
+                      phrase: knowledgeVocabularyProposals.phrase,
+                      status: knowledgeVocabularyProposals.status,
+                  })
+                  .from(knowledgeVocabularyProposalVotes)
+                  .innerJoin(
+                      knowledgeVocabularyProposals,
+                      eq(
+                          knowledgeVocabularyProposals.id,
+                          knowledgeVocabularyProposalVotes.proposalId,
+                      ),
+                  )
+                  .where(eq(knowledgeVocabularyProposalVotes.userId, userId))
+                  .then((rows) =>
+                      rows.map((row) => ({
+                          phrase: decryptText(row.phrase),
+                          status: row.status,
+                      })),
+                  ),
     ]);
     return {
         entityTypes: entityRows.map((row) => ({
@@ -1823,10 +2310,7 @@ async function collectVocabulary(userId: string): Promise<ArchivedVocabulary> {
             label: decryptText(row.label),
             createdAt: row.createdAt.toISOString(),
         })),
-        suggestedPhrases: phraseRows.map((row) => ({
-            phrase: decryptText(row.phrase),
-            status: row.status,
-        })),
+        suggestedPhrases,
     };
 }
 
@@ -1876,6 +2360,8 @@ function exportedAliases(scope: ArchiveScope) {
 async function collectEntities(
     scope: ArchiveScope,
     archivedPeople: ReadonlySet<string>,
+    executor: ArchiveExecutor,
+    included?: string[],
 ): Promise<ArchivedEntities> {
     const userId = scopeUserId(scope);
     const entityColumns = {
@@ -1888,11 +2374,11 @@ async function collectEntities(
         createdAt: knowledgeEntities.createdAt,
     };
     const [ownRows, aliasRows, noteRows, correctionRows] = await Promise.all([
-        db
+        executor
             .select(entityColumns)
             .from(knowledgeEntities)
             .where(eq(knowledgeEntities.userId, userId)),
-        db
+        executor
             .select({
                 personId: knowledgeAliases.personId,
                 entityId: knowledgeAliases.entityId,
@@ -1904,19 +2390,21 @@ async function collectEntities(
             })
             .from(knowledgeAliases)
             .where(exportedAliases(scope)),
-        db
-            .select({
-                entityId: knowledgeEntityNotes.entityId,
-                notes: knowledgeEntityNotes.notes,
-            })
-            .from(knowledgeEntityNotes)
-            .where(eq(knowledgeEntityNotes.userId, userId)),
-        db
+        isPublishedArchive(scope)
+            ? []
+            : executor
+                  .select({
+                      entityId: knowledgeEntityNotes.entityId,
+                      notes: knowledgeEntityNotes.notes,
+                  })
+                  .from(knowledgeEntityNotes)
+                  .where(eq(knowledgeEntityNotes.userId, userId)),
+        executor
             .select({ entityId: transcriptCorrections.targetEntityId })
             .from(transcriptCorrections)
             .where(
                 and(
-                    exportedCorrections(scope),
+                    exportedCorrections(scope, executor, included),
                     isNotNull(transcriptCorrections.targetEntityId),
                 ),
             ),
@@ -1932,12 +2420,16 @@ async function collectEntities(
     ];
     const referencedRows =
         referencedIds.length > 0
-            ? await db
+            ? await executor
                   .select(entityColumns)
                   .from(knowledgeEntities)
                   .where(
                       and(
-                          inArray(knowledgeEntities.id, referencedIds),
+                          archiveIdsCondition(
+                              knowledgeEntities.id,
+                              referencedIds,
+                              isPublishedArchive(scope),
+                          ),
                           orgOwnedCondition(knowledgeEntities.userId),
                       ),
                   )
@@ -1953,7 +2445,7 @@ async function collectEntities(
     ];
     const personRows =
         personIds.length > 0
-            ? await db
+            ? await executor
                   .select({
                       id: people.id,
                       displayName: people.displayName,
@@ -1962,7 +2454,11 @@ async function collectEntities(
                   .from(people)
                   .where(
                       and(
-                          inArray(people.id, personIds),
+                          archiveIdsCondition(
+                              people.id,
+                              personIds,
+                              isPublishedArchive(scope),
+                          ),
                           orgOwnedCondition(people.userId),
                       ),
                   )
@@ -1987,7 +2483,7 @@ async function collectEntities(
                 : null,
         mergedIntoId: row.mergedIntoId,
         organization: scope.kind === "organization" || organization,
-        ...(scope.kind === "organization"
+        ...(scope.kind === "organization" && !isPublishedArchive(scope)
             ? { createdByUserId: row.createdByUserId }
             : {}),
         createdAt: row.createdAt.toISOString(),
@@ -2126,21 +2622,21 @@ interface ArchivedProfiles {
         name: string;
         description: string | null;
         isDefault: boolean;
-        currentRevisionId: string | null;
+        currentRevisionId?: string | null;
         version: number;
-        createdBy: string | null;
-        updatedBy: string | null;
-        createdAt: string;
+        createdBy?: string | null;
+        updatedBy?: string | null;
+        createdAt?: string;
         updatedAt: string;
         archivedAt: string | null;
-        deletedAt: string | null;
+        deletedAt?: string | null;
     }[];
     revisions: {
         id: string;
         profileId: string;
         settings: unknown;
-        createdBy: string | null;
-        createdAt: string;
+        createdBy?: string | null;
+        createdAt?: string;
     }[];
     externalProfileIds: string[];
     /** Revisions referenced by runs but owned by another archive scope. */
@@ -2153,8 +2649,16 @@ async function collectProfiles(
         profileIds: ReadonlySet<string>;
         revisionIds: ReadonlySet<string>;
     },
+    panelRevisionIds: ReadonlySet<string>,
+    executor: ArchiveExecutor,
 ): Promise<ArchivedProfiles> {
-    const profileRows = await db
+    const publishedOnly = isPublishedArchive(scope);
+    const allRevisions = scope.kind === "organization" && !publishedOnly;
+    const profileCondition = and(
+        archivedProfileCondition(scope),
+        publishedOnly ? isNull(processingProfiles.deletedAt) : undefined,
+    );
+    const profileRows = await executor
         .select({
             id: processingProfiles.id,
             scope: processingProfiles.scope,
@@ -2172,21 +2676,28 @@ async function collectProfiles(
             deletedAt: processingProfiles.deletedAt,
         })
         .from(processingProfiles)
-        .where(archivedProfileCondition(scope));
+        .where(profileCondition);
     const revisionIds = [
         ...new Set([
             ...referenced.revisionIds,
+            ...panelRevisionIds,
             ...profileRows.flatMap((profile) =>
-                profile.currentRevisionId ? [profile.currentRevisionId] : [],
+                profile.currentRevisionId &&
+                (!publishedOnly || profile.archivedAt === null)
+                    ? [profile.currentRevisionId]
+                    : [],
             ),
         ]),
     ];
     const revisionRows =
-        revisionIds.length > 0
-            ? await db
+        allRevisions || revisionIds.length > 0
+            ? await executor
                   .select({
                       id: processingProfileRevisions.id,
                       profileId: processingProfileRevisions.profileId,
+                      channel: processingProfiles.channel,
+                      currentRevisionId: processingProfiles.currentRevisionId,
+                      archivedAt: processingProfiles.archivedAt,
                       settings: processingProfileRevisions.settings,
                       createdBy: processingProfileRevisions.createdBy,
                       createdAt: processingProfileRevisions.createdAt,
@@ -2201,14 +2712,21 @@ async function collectProfiles(
                   )
                   .where(
                       and(
-                          or(
-                              inArray(
-                                  processingProfileRevisions.id,
-                                  revisionIds,
-                              ),
-                              isNotNull(processingProfiles.deletedAt),
-                          ),
-                          archivedProfileCondition(scope),
+                          profileCondition,
+                          allRevisions
+                              ? undefined
+                              : or(
+                                    archiveIdsCondition(
+                                        processingProfileRevisions.id,
+                                        revisionIds,
+                                        publishedOnly,
+                                    ),
+                                    publishedOnly
+                                        ? undefined
+                                        : isNotNull(
+                                              processingProfiles.deletedAt,
+                                          ),
+                                ),
                       ),
                   )
             : [];
@@ -2216,28 +2734,94 @@ async function collectProfiles(
         revisionRows.map((revision) => revision.id),
     );
     return {
-        profiles: profileRows.map((profile) => ({
-            ...profile,
-            name: decryptText(profile.name),
-            description: profile.description
-                ? decryptText(profile.description)
-                : null,
-            createdAt: profile.createdAt.toISOString(),
-            updatedAt: profile.updatedAt.toISOString(),
-            archivedAt: profile.archivedAt?.toISOString() ?? null,
-            deletedAt: profile.deletedAt?.toISOString() ?? null,
-        })),
-        revisions: revisionRows.map((revision) => ({
-            ...revision,
-            settings: JSON.parse(decryptText(revision.settings)) as unknown,
-            createdAt: revision.createdAt.toISOString(),
-        })),
-        externalProfileIds: [...referenced.profileIds]
-            .filter((id) => !profileRows.some((profile) => profile.id === id))
-            .sort(),
-        externalRevisionIds: [...referenced.revisionIds]
-            .filter((id) => !archivedRevisionIds.has(id))
-            .sort(),
+        profiles: profileRows.map(
+            ({
+                createdBy,
+                updatedBy,
+                currentRevisionId,
+                createdAt,
+                deletedAt,
+                ...profile
+            }) => ({
+                ...profile,
+                ...(!publishedOnly ? { createdBy, updatedBy } : {}),
+                ...(!publishedOnly || profile.archivedAt === null
+                    ? {
+                          currentRevisionId,
+                          createdAt: createdAt.toISOString(),
+                          deletedAt: deletedAt?.toISOString() ?? null,
+                      }
+                    : {}),
+                name: decryptText(profile.name),
+                description: profile.description
+                    ? decryptText(profile.description)
+                    : null,
+                updatedAt: profile.updatedAt.toISOString(),
+                archivedAt: profile.archivedAt?.toISOString() ?? null,
+            }),
+        ),
+        revisions: revisionRows.map(
+            ({
+                id,
+                profileId,
+                channel,
+                currentRevisionId,
+                archivedAt,
+                settings,
+                createdAt,
+                createdBy,
+            }) => {
+                if (!publishedOnly) {
+                    return {
+                        id,
+                        profileId,
+                        settings: JSON.parse(decryptText(settings)) as unknown,
+                        createdBy,
+                        createdAt: createdAt.toISOString(),
+                    };
+                }
+                const fullSettings =
+                    archivedAt === null && id === currentRevisionId;
+                if (!fullSettings && !panelRevisionIds.has(id)) {
+                    return { id, profileId, settings: null };
+                }
+                let readable: unknown = null;
+                try {
+                    const parsed = parseProfileSettings(
+                        channel,
+                        JSON.parse(decryptText(settings)),
+                    );
+                    readable = fullSettings
+                        ? parsed
+                        : {
+                              automatic:
+                                  processingProfilePanelAutomation(parsed),
+                          };
+                } catch (error) {
+                    if (!(error instanceof ZodError)) throw error;
+                }
+                return {
+                    id,
+                    profileId,
+                    settings: readable,
+                    ...(fullSettings
+                        ? { createdAt: createdAt.toISOString() }
+                        : {}),
+                };
+            },
+        ),
+        externalProfileIds: publishedOnly
+            ? []
+            : [...referenced.profileIds]
+                  .filter(
+                      (id) => !profileRows.some((profile) => profile.id === id),
+                  )
+                  .sort(),
+        externalRevisionIds: publishedOnly
+            ? []
+            : [...referenced.revisionIds]
+                  .filter((id) => !archivedRevisionIds.has(id))
+                  .sort(),
     };
 }
 
@@ -2265,12 +2849,12 @@ interface ArchivedFacts {
         charStart: number | null;
         charEnd: number | null;
         speakerLabel: string | null;
-        dependsOnSpeaker: boolean;
+        dependsOnSpeaker?: boolean;
         /** In a mail: "quoted" (an earlier writer's words) or "unverified". */
         provenance: string | null;
         quote: string;
         status: string;
-        confirmedAt: string;
+        confirmedAt?: string;
     }[];
     /** Organization people and entities the facts name, not archived elsewhere. */
     people: { id: string; displayName: string; mergedIntoId: string | null }[];
@@ -2285,9 +2869,11 @@ interface ArchivedFacts {
 async function collectFacts(
     userId: string,
     archived: { people: ReadonlySet<string>; entities: ReadonlySet<string> },
+    executor: ArchiveExecutor,
+    itemIds?: readonly string[],
 ): Promise<ArchivedFacts> {
-    const [factRows, evidenceRows] = await Promise.all([
-        db
+    const [storedFacts, evidenceRows] = await Promise.all([
+        executor
             .select({
                 id: knowledgeFacts.id,
                 subjectPersonId: knowledgeFacts.subjectPersonId,
@@ -2302,7 +2888,7 @@ async function collectFacts(
             })
             .from(knowledgeFacts)
             .where(eq(knowledgeFacts.userId, userId)),
-        db
+        executor
             .select({
                 factId: knowledgeFactEvidence.factId,
                 transcriptionId: knowledgeFactEvidence.transcriptionId,
@@ -2321,8 +2907,31 @@ async function collectFacts(
                 confirmedAt: knowledgeFactEvidence.confirmedAt,
             })
             .from(knowledgeFactEvidence)
-            .where(eq(knowledgeFactEvidence.userId, userId)),
+            .where(
+                and(
+                    eq(knowledgeFactEvidence.userId, userId),
+                    itemIds
+                        ? eq(knowledgeFactEvidence.status, "supported")
+                        : undefined,
+                    itemIds
+                        ? archiveIdsCondition(
+                              knowledgeFactEvidence.itemId,
+                              itemIds,
+                              true,
+                          )
+                        : undefined,
+                ),
+            ),
     ]);
+    const supportedFacts = new Set(evidenceRows.map((row) => row.factId));
+    const factRows = itemIds
+        ? storedFacts.filter(
+              (row) =>
+                  row.replacedByFactId === null &&
+                  (row.origin === "manual" || supportedFacts.has(row.id)),
+          )
+        : storedFacts;
+    const factIds = new Set(factRows.map((row) => row.id));
     const missing = (ids: (string | null)[], have: ReadonlySet<string>) => [
         ...new Set(ids.filter((id): id is string => !!id && !have.has(id))),
     ];
@@ -2336,7 +2945,7 @@ async function collectFacts(
     );
     const personRows =
         personIds.length > 0
-            ? await db
+            ? await executor
                   .select({
                       id: people.id,
                       displayName: people.displayName,
@@ -2345,14 +2954,18 @@ async function collectFacts(
                   .from(people)
                   .where(
                       and(
-                          inArray(people.id, personIds),
+                          archiveIdsCondition(
+                              people.id,
+                              personIds,
+                              itemIds !== undefined,
+                          ),
                           orgOwnedCondition(people.userId),
                       ),
                   )
             : [];
     const entityRows =
         entityIds.length > 0
-            ? await db
+            ? await executor
                   .select({
                       id: knowledgeEntities.id,
                       typeKey: knowledgeEntities.typeKey,
@@ -2362,7 +2975,11 @@ async function collectFacts(
                   .from(knowledgeEntities)
                   .where(
                       and(
-                          inArray(knowledgeEntities.id, entityIds),
+                          archiveIdsCondition(
+                              knowledgeEntities.id,
+                              entityIds,
+                              itemIds !== undefined,
+                          ),
                           orgOwnedCondition(knowledgeEntities.userId),
                       ),
                   )
@@ -2375,11 +2992,18 @@ async function collectFacts(
                 : null,
             createdAt: row.createdAt.toISOString(),
         })),
-        evidence: evidenceRows.map((row) => ({
-            ...row,
-            quote: decryptText(row.quote),
-            confirmedAt: row.confirmedAt.toISOString(),
-        })),
+        evidence: evidenceRows
+            .filter((row) => !itemIds || factIds.has(row.factId))
+            .map(({ dependsOnSpeaker, confirmedAt, ...row }) => ({
+                ...row,
+                quote: decryptText(row.quote),
+                ...(!itemIds
+                    ? {
+                          dependsOnSpeaker,
+                          confirmedAt: confirmedAt.toISOString(),
+                      }
+                    : {}),
+            })),
         people: personRows.map((row) => ({
             ...row,
             displayName: decryptText(row.displayName),

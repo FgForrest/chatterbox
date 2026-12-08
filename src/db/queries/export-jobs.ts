@@ -1,12 +1,15 @@
-import { and, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { exportJobs, userSettings } from "@/db/schema";
+import { PUBLISHED_BACKUP_CLAIM_PREFIX } from "@/lib/export/job-policy";
 
 export type ExportJobStatus = "pending" | "processing" | "completed" | "failed";
 
 export interface ExportJobRow {
     id: string;
     userId: string;
+    requestedByUserId: string | null;
+    claimToken: string | null;
     status: ExportJobStatus;
     storageKey: string | null;
     fileSize: number | null;
@@ -31,12 +34,11 @@ export const BACKUP_FREQUENCIES = ["daily", "weekly", "monthly"] as const;
  *
  * The whole decision lives in one statement so the scheduler cannot act
  * on a stale read: a user is due when they have chosen a cadence, have
- * no job already queued or building, and have not had *any* job created
- * within that cadence's window.
+ * no job already queued or building, and have not had an account backup
+ * created within that cadence's window.
  *
- * Note it looks at every job, not only completed ones. Counting failures
- * as "a backup happened" is deliberate: a job that fails for a durable
- * reason would otherwise be retried on every scheduler tick forever.
+ * Failed account backups count toward the cadence so a durable failure
+ * does not cause a retry on every scheduler tick.
  * The next window comes around soon enough.
  */
 export async function listUsersDueForScheduledBackup(
@@ -62,7 +64,7 @@ export async function listUsersDueForScheduledBackup(
                     where j.user_id = ${userSettings.userId}
                       and (
                         j.status in ('pending', 'processing')
-                        or j.created_at > now() - ${window}
+                        or (j.requested_by_user_id is null and j.created_at > now() - ${window})
                       )
                 )`,
             ),
@@ -149,11 +151,18 @@ export async function getRecentCompletedExportJobForUser(
  * existing active job instead of throwing, so callers (POST
  * /api/backup) get the same "here's your job" response either way.
  */
-export async function createExportJob(userId: string): Promise<ExportJobRow> {
+export async function createExportJob(
+    userId: string,
+    options: { requestedByUserId?: string } = {},
+): Promise<ExportJobRow> {
     try {
         const [row] = await db
             .insert(exportJobs)
-            .values({ userId, status: "pending" })
+            .values({
+                userId,
+                requestedByUserId: options.requestedByUserId,
+                status: "pending",
+            })
             .returning();
         return row as ExportJobRow;
     } catch (error) {
@@ -171,11 +180,19 @@ export async function createExportJob(userId: string): Promise<ExportJobRow> {
 export async function listExportJobsForUser(
     userId: string,
     limit = 10,
+    publishedOnly = false,
 ): Promise<ExportJobRow[]> {
     const rows = await db
         .select()
         .from(exportJobs)
-        .where(eq(exportJobs.userId, userId))
+        .where(
+            and(
+                eq(exportJobs.userId, userId),
+                publishedOnly
+                    ? isNotNull(exportJobs.requestedByUserId)
+                    : isNull(exportJobs.requestedByUserId),
+            ),
+        )
         .orderBy(desc(exportJobs.createdAt))
         .limit(limit);
     return rows as ExportJobRow[];
@@ -184,11 +201,20 @@ export async function listExportJobsForUser(
 export async function getExportJobForUser(
     jobId: string,
     userId: string,
+    publishedOnly = false,
 ): Promise<ExportJobRow | null> {
     const [row] = await db
         .select()
         .from(exportJobs)
-        .where(and(eq(exportJobs.id, jobId), eq(exportJobs.userId, userId)))
+        .where(
+            and(
+                eq(exportJobs.id, jobId),
+                eq(exportJobs.userId, userId),
+                publishedOnly
+                    ? isNotNull(exportJobs.requestedByUserId)
+                    : isNull(exportJobs.requestedByUserId),
+            ),
+        )
         .limit(1);
     return (row as ExportJobRow) ?? null;
 }
@@ -209,16 +235,21 @@ export async function getExportJobForUser(
  * it, its eventual write becomes a no-op instead of corrupting whatever
  * the new claim has done since.
  */
-export async function claimPendingExportJobs(
-    limit: number,
-): Promise<{ id: string; userId: string; claimToken: string }[]> {
+export async function claimPendingExportJobs(limit: number): Promise<
+    (Pick<ExportJobRow, "id" | "userId" | "requestedByUserId"> & {
+        claimToken: string;
+    })[]
+> {
     const result = await db.execute<{
         id: string;
         user_id: string;
+        requested_by_user_id: string | null;
         claim_token: string;
     }>(sql`
         update ${exportJobs}
-        set status = 'processing', started_at = now(), claim_token = gen_random_uuid()::text
+        set status = 'processing', started_at = now(),
+            claim_token = case when requested_by_user_id is not null
+                then ${PUBLISHED_BACKUP_CLAIM_PREFIX} else '' end || gen_random_uuid()::text
         where id in (
             select id from ${exportJobs}
             where status = 'pending'
@@ -226,18 +257,15 @@ export async function claimPendingExportJobs(
             limit ${limit}
             for update skip locked
         )
-        returning id, user_id, claim_token
+        returning id, user_id, requested_by_user_id, claim_token
     `);
     const rows = Array.isArray(result)
         ? result
-        : ((
-              result as {
-                  rows: { id: string; user_id: string; claim_token: string }[];
-              }
-          ).rows ?? []);
+        : ((result as { rows: (typeof result)[number][] }).rows ?? []);
     return rows.map((r) => ({
         id: r.id,
         userId: r.user_id,
+        requestedByUserId: r.requested_by_user_id,
         claimToken: r.claim_token,
     }));
 }
@@ -310,10 +338,10 @@ export async function recordExportJobFailure(
                 when attempts + 1 >= ${EXPORT_MAX_ATTEMPTS} then claim_token
                 else null
             end,
-            status = case
+            status = (case
                 when attempts + 1 >= ${EXPORT_MAX_ATTEMPTS} then 'failed'
                 else 'pending'
-            end,
+            end)::export_job_status,
             completed_at = case
                 when attempts + 1 >= ${EXPORT_MAX_ATTEMPTS} then now()
                 else null

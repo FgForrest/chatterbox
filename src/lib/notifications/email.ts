@@ -470,6 +470,7 @@ export async function sendExportReadyEmail(input: {
     email: string;
     jobId: string;
     downloadUrl: string;
+    publishedOnly?: boolean;
     locale?: AppLocale | null;
 }): Promise<boolean> {
     return sendClaimedEmail(
@@ -479,6 +480,7 @@ export async function sendExportReadyEmail(input: {
             const html = await renderEmailHtml(
                 React.createElement(ExportReadyEmail, {
                     downloadUrl: input.downloadUrl,
+                    publishedOnly: input.publishedOnly,
                 }),
                 locale,
             );

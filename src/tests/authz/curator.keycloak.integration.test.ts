@@ -14,11 +14,23 @@
  * Opt-in: `TEST_DATABASE_URL` and `KEYCLOAK_TEST_ISSUER`.
  */
 
-import { and, eq } from "drizzle-orm";
+import type { Readable } from "node:stream";
+import { and, eq, isNull } from "drizzle-orm";
+import unzipper from "unzipper";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
     aiEnhancements,
+    chatterItems,
+    exportJobs,
+    knowledgeFactEvidence,
+    knowledgeFacts,
+    mailAddresses,
+    mailMessages,
     people,
+    recordingFolderAssignments,
+    recordingFolders,
+    restrictedFolderMembers,
+    sessionIdpCredentials,
     transcriptions,
     transcriptSpeakers,
     users,
@@ -40,12 +52,16 @@ import {
     getTestDatabaseUrl,
     type TestPostgresDatabase,
 } from "@/tests/integration/postgres";
-import { insertRecording, shareRecording } from "@/tests/mcp/fixtures";
+import {
+    insertRecording,
+    insertTranscript,
+    shareRecording,
+} from "@/tests/mcp/fixtures";
 
 const REALM = "chb-curator-it";
 const REC = "rec-curated";
 
-const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
+const { dbProxy, dbRef, mockEnv, storage, upload } = vi.hoisted(() => {
     const ref: { current: Record<PropertyKey, unknown> | null } = {
         current: null,
     };
@@ -69,6 +85,16 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
     return {
         dbProxy: proxy,
         dbRef: ref,
+        upload: { bytes: Buffer.alloc(0) },
+        storage: {
+            exists: vi.fn().mockResolvedValue(false),
+            downloadFile: vi.fn(),
+            uploadStream: vi.fn(),
+            deleteFile: vi.fn().mockResolvedValue(undefined),
+            getSignedUrl: vi
+                .fn()
+                .mockResolvedValue("https://example.test/backup.zip"),
+        },
         mockEnv: {
             IS_HOSTED: false,
             BILLING_ENABLED: undefined as boolean | undefined,
@@ -89,6 +115,8 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
             DATABASE_URL: "postgres://unused",
             KNOWLEDGE_MEMORY_MB: 64,
+            MAIL_DOMAIN: "mail.example.test",
+            MAIL_ADDRESS_HASH_SECRET: "test-mail-secret-test-mail-secret",
             AUTHZ_MODE: "idp" as "idp" | "local",
             IDENTITY_PROVIDER: "keycloak" as const,
             KEYCLOAK_ROLES_CLIENT: undefined as string | undefined,
@@ -122,6 +150,7 @@ vi.mock("@/lib/notifications/email", () => ({
     sendEmailChangeConfirm: vi.fn(),
     sendPasswordResetEmail: vi.fn(),
     sendVerifyEmail: vi.fn(),
+    sendExportReadyEmail: vi.fn(),
 }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
@@ -129,19 +158,36 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock("@/lib/storage/factory", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    backupStorageType: () => "s3",
+    createBackupStorageProvider: () => storage,
+    createStorageProvider: () => storage,
+}));
 
 import {
     GET as accessDetailRoute,
     PATCH as changeAccessRoute,
 } from "@/app/api/access/subjects/[subject]/route";
+import { GET as downloadBackup } from "@/app/api/backup/[jobId]/download/route";
+import { GET as pollBackup } from "@/app/api/backup/[jobId]/route";
+import {
+    GET as listBackups,
+    POST as startBackup,
+} from "@/app/api/backup/route";
 import { POST as learnRoute } from "@/app/api/recordings/[id]/learn/route";
 import {
     PUT as speakerChangeRoute,
     GET as speakersRoute,
 } from "@/app/api/recordings/[id]/speakers/route";
 import { auth } from "@/lib/auth";
+import { loginRedirectPath } from "@/lib/auth/return-path";
+import { tick as runBackupWorker } from "@/lib/export/worker";
 import { ensureRootFolders } from "@/lib/folders/folders";
+import { adminPath } from "@/lib/identity/providers/keycloak/http";
 import { mayStillRun } from "@/lib/learn/learn-job-handler";
+import { localPartHash } from "@/lib/mail/hash";
+import { sendExportReadyEmail } from "@/lib/notifications/email";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { generateSummaryForRecording } from "@/lib/summary/generate-summary";
 import {
@@ -219,12 +265,37 @@ describeWithKeycloak("curators of the Organization (Keycloak)", () => {
         );
     }
 
+    async function removeCurator(username: string) {
+        const subject = realm.people[username]?.id ?? "";
+        const params = { params: Promise.resolve({ subject }) };
+        const path = `/api/access/subjects/${subject}`;
+        const detail = await accessDetailRoute(
+            recordingRequest("adam", path),
+            params,
+        );
+        const { access } = (await detail.json()) as {
+            access: { revision: string };
+        };
+        const change = await changeAccessRoute(
+            recordingRequest("adam", path, {
+                method: "PATCH",
+                body: JSON.stringify({
+                    remove: ["org.curate"],
+                    revision: access.revision,
+                }),
+            }),
+            params,
+        );
+        expect(change.status).toBe(200);
+    }
+
     beforeAll(async () => {
         realm = await provisionTestRealm(
             "curator",
             {
                 olga: ["use"],
                 cora: ["use", "org.curate"],
+                archivist: ["use", "org.curate"],
                 mia: ["use"],
                 adam: ["use", "access.manage"],
             },
@@ -404,6 +475,404 @@ describeWithKeycloak("curators of the Organization (Keycloak)", () => {
         expect(member.status).toBe(403);
     });
 
+    it("builds a published Organization archive with access shared by current curators", async () => {
+        const owner = await userId("olga");
+        const requester = await userId("archivist");
+        const [root] = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(
+                and(
+                    eq(recordingFolders.userId, orgUserId),
+                    isNull(recordingFolders.parentId),
+                ),
+            );
+        const [restricted, restricting] = await db()
+            .insert(recordingFolders)
+            .values([
+                {
+                    userId: orgUserId,
+                    parentId: root.id,
+                    name: encryptText("Restricted marker"),
+                    nameHash: "a".repeat(64),
+                    restrictedAt: new Date(),
+                },
+                {
+                    userId: orgUserId,
+                    parentId: root.id,
+                    name: encryptText("Restriction in progress"),
+                    nameHash: "b".repeat(64),
+                    restrictingAt: new Date(),
+                },
+            ])
+            .returning({ id: recordingFolders.id });
+        await db().insert(restrictedFolderMembers).values({
+            folderId: restricted.id,
+            userId: owner,
+            role: "manager",
+        });
+        await insertRecording(db(), {
+            id: "restricted-member-recording",
+            userId: owner,
+        });
+        await insertRecording(db(), {
+            id: "restricted-account-recording",
+            userId: orgUserId,
+        });
+        await insertRecording(db(), {
+            id: "unpublished-account-recording",
+            userId: orgUserId,
+        });
+        await insertRecording(db(), {
+            id: "restricting-recording",
+            userId: orgUserId,
+        });
+        const restrictedTranscript = await insertTranscript(
+            db(),
+            "restricted-account-recording",
+            orgUserId,
+            { text: "Restricted transcript marker" },
+        );
+        const personId = "almanac-person";
+        await db()
+            .insert(people)
+            .values({
+                id: personId,
+                userId: orgUserId,
+                displayName: encryptText("Published person"),
+                notes: encryptText("Private Organization note"),
+            });
+        const [restrictedFact] = await db()
+            .insert(knowledgeFacts)
+            .values([
+                {
+                    userId: orgUserId,
+                    subjectPersonId: personId,
+                    subjectKey: `p:${personId}`,
+                    relationKey: "role",
+                    objectKey: "l:private",
+                    objectLiteral: encryptText("Restricted fact marker"),
+                    origin: "recording",
+                },
+                {
+                    userId: orgUserId,
+                    subjectPersonId: personId,
+                    subjectKey: `p:${personId}`,
+                    relationKey: "role",
+                    objectKey: "l:public",
+                    objectLiteral: encryptText("Published manual fact"),
+                    origin: "manual",
+                },
+            ])
+            .returning({ id: knowledgeFacts.id });
+        await db()
+            .insert(knowledgeFactEvidence)
+            .values({
+                factId: restrictedFact.id,
+                userId: orgUserId,
+                itemId: "restricted-account-recording",
+                transcriptionId: restrictedTranscript,
+                transcriptRevision: 0,
+                startMs: 0,
+                endMs: 500,
+                quote: encryptText("Restricted evidence marker"),
+            });
+        await db()
+            .insert(recordingFolderAssignments)
+            .values([
+                {
+                    itemId: REC,
+                    userId: owner,
+                    folderId: restricted.id,
+                    withheld: true,
+                },
+                {
+                    itemId: "restricted-member-recording",
+                    userId: owner,
+                    folderId: restricted.id,
+                    withheld: true,
+                },
+                {
+                    itemId: "restricted-account-recording",
+                    userId: orgUserId,
+                    folderId: restricted.id,
+                    withheld: true,
+                },
+                {
+                    itemId: "restricting-recording",
+                    userId: orgUserId,
+                    folderId: restricting.id,
+                },
+            ]);
+        const mailId = "published-mail";
+        const localPart = "inbox.secret-token";
+        const secret = `${localPart}@mail.example.test`;
+        const [mailbox] = await db()
+            .insert(mailAddresses)
+            .values({
+                namespaceUserId: owner,
+                localPart: encryptText("inbox"),
+                localPartHash: localPartHash("inbox"),
+                kind: "mailbox",
+            })
+            .returning({ id: mailAddresses.id });
+        await db()
+            .insert(mailAddresses)
+            .values({
+                namespaceUserId: owner,
+                localPart: encryptText(localPart),
+                localPartHash: localPartHash(localPart),
+                kind: "secret",
+                baseAddressId: mailbox.id,
+            });
+        await db()
+            .insert(chatterItems)
+            .values({
+                id: mailId,
+                userId: owner,
+                kind: "mail",
+                title: encryptText(`Send a note to ${secret}`),
+                occurredAt: new Date(),
+            });
+        await db()
+            .insert(mailMessages)
+            .values({
+                id: mailId,
+                userId: owner,
+                rawHash: "c".repeat(64),
+                receivedAt: new Date(),
+                sizeBytes: 120,
+                rawStoragePath: "test/raw.eml",
+                auth: encryptJsonField({}),
+                senderVerified: true,
+            });
+        await db().insert(recordingFolderAssignments).values({
+            itemId: mailId,
+            userId: owner,
+            folderId: root.id,
+        });
+        const [fullAccount] = await db()
+            .insert(exportJobs)
+            .values({
+                userId: orgUserId,
+                status: "processing",
+            })
+            .returning();
+
+        const start = (as: string) =>
+            startBackup(
+                recordingRequest(as, "/api/backup?view=org", {
+                    method: "POST",
+                }),
+            );
+        const list = (as: string) =>
+            listBackups(recordingRequest(as, "/api/backup?view=org"));
+        const poll = (as: string, jobId: string) =>
+            pollBackup(recordingRequest(as, `/api/backup/${jobId}`), {
+                params: Promise.resolve({ jobId }),
+            });
+        const download = (as: string, jobId: string) =>
+            downloadBackup(
+                recordingRequest(as, `/api/backup/${jobId}/download`),
+                { params: Promise.resolve({ jobId }) },
+            );
+        expect((await start("mia")).status).toBe(403);
+        expect((await start("adam")).status).toBe(403);
+        expect((await start("cora")).status).toBe(409);
+        expect(await (await list("cora")).json()).toMatchObject({ jobs: [] });
+        await db()
+            .update(exportJobs)
+            .set({
+                status: "completed",
+                storageKey: "exports/account-only.zip",
+                completedAt: new Date(),
+            })
+            .where(eq(exportJobs.id, fullAccount.id));
+
+        const started = await start("archivist");
+        expect(started.status).toBe(202);
+        const { job } = (await started.json()) as { job: { id: string } };
+        expect(await (await start("cora")).json()).toMatchObject({
+            job: { id: job.id },
+        });
+        expect(await (await list("cora")).json()).toMatchObject({
+            scope: "organization",
+            jobs: [{ id: job.id, status: "pending" }],
+        });
+        const [stored] = await db()
+            .select()
+            .from(exportJobs)
+            .where(eq(exportJobs.id, job.id));
+        expect(stored).toMatchObject({
+            userId: orgUserId,
+            requestedByUserId: requester,
+        });
+        expect((await download("cora", fullAccount.id)).status).toBe(404);
+
+        storage.uploadStream.mockImplementationOnce(
+            async (key: string, stream: Readable) => {
+                const chunks: Buffer[] = [];
+                for await (const chunk of stream)
+                    chunks.push(Buffer.from(chunk));
+                upload.bytes = Buffer.concat(chunks);
+                return key;
+            },
+        );
+        await runBackupWorker();
+        const readyPath = `/settings?section=export&view=org&export=${job.id}`;
+        expect(sendExportReadyEmail).toHaveBeenCalledWith(
+            expect.objectContaining({
+                userId: requester,
+                email: "archivist@example.test",
+                jobId: job.id,
+                publishedOnly: true,
+                downloadUrl: `${TEST_APP_URL}${readyPath}`,
+            }),
+        );
+        const zip = await unzipper.Open.buffer(upload.bytes);
+        const entries = Object.fromEntries(
+            await Promise.all(
+                zip.files.map(async (file) => [
+                    file.path,
+                    (await file.buffer()).toString("utf8"),
+                ]),
+            ),
+        );
+        const manifest = JSON.parse(entries["manifest.json"]);
+        expect(manifest).toMatchObject({
+            scope: "organization",
+            limitations: expect.arrayContaining([
+                expect.stringContaining("Restricted folders"),
+            ]),
+        });
+        expect(
+            manifest.recordings.map((row: { id: string }) => row.id),
+        ).toEqual([REC]);
+        const contents = Object.values(entries).join("\n");
+        expect(contents).toContain("Hello everyone.");
+        expect(contents).not.toContain("restricted-account-recording");
+        expect(contents).not.toContain("restricted-member-recording");
+        expect(contents).not.toContain("unpublished-account-recording");
+        expect(contents).not.toContain("restricting-recording");
+        expect(contents).not.toContain("Restricted transcript marker");
+        expect(contents).not.toContain("Restricted evidence marker");
+        expect(contents).not.toContain("Restricted fact marker");
+        expect(contents).not.toContain("Private Organization note");
+        expect(contents).toContain("Published person");
+        expect(contents).toContain("Published manual fact");
+        expect(contents).not.toContain(restricted.id);
+        expect(Object.keys(entries)).not.toContain(
+            "organization/restrictions.json",
+        );
+        expect(contents).toContain("Send a note to inbox.");
+        expect(contents).not.toContain(secret);
+        expect(
+            Object.keys(entries).some((path) => path.endsWith("/message.eml")),
+        ).toBe(false);
+        expect(storage.downloadFile).not.toHaveBeenCalled();
+
+        expect((await download("cora", job.id)).status).toBe(307);
+        expect(storage.getSignedUrl).toHaveBeenLastCalledWith(
+            expect.stringContaining("-curator-v2-"),
+            300,
+        );
+        expect((await download("mia", job.id)).status).toBe(404);
+        expect(await (await poll("cora", job.id)).json()).toMatchObject({
+            job: { status: "completed" },
+        });
+
+        const [oldWorker] = await db()
+            .insert(exportJobs)
+            .values({
+                userId: orgUserId,
+                requestedByUserId: requester,
+                status: "completed",
+                storageKey: "exports/old-worker.zip",
+                claimToken: "legacy-token",
+            })
+            .returning();
+        storage.getSignedUrl.mockClear();
+        expect((await download("cora", oldWorker.id)).status).toBe(404);
+        expect(storage.getSignedUrl).not.toHaveBeenCalled();
+
+        const person = realm.people.archivist;
+        if (!person) throw new Error("Missing curator fixture");
+        const returnTo = new URL(
+            loginRedirectPath(readyPath),
+            TEST_APP_URL,
+        ).searchParams.get("returnTo");
+        const renewed = await keycloakLogin(
+            auth.handler,
+            person,
+            returnTo ?? "",
+        );
+        expect(renewed.location).toBe(readyPath);
+        cookies["archivist-renewed"] = renewed.cookie;
+        const secondSession = await auth.api.getSession({
+            headers: new Headers({ cookie: renewed.cookie }),
+        });
+        if (!secondSession) throw new Error("Missing second curator session");
+        expect(
+            await (await poll("archivist-renewed", job.id)).json(),
+        ).toMatchObject({
+            job: { status: "completed" },
+        });
+        const queued = await start("archivist");
+        expect(queued.status).toBe(202);
+        const { job: queuedJob } = (await queued.json()) as {
+            job: { id: string };
+        };
+        expect(queuedJob.id).not.toBe(job.id);
+
+        await realm.admin.http.delete(
+            adminPath`/users/${person.id}/groups/${realm.groupIds["org.curate"]}`,
+        );
+        await db()
+            .update(sessionIdpCredentials)
+            .set({ verifiedAt: new Date(0) })
+            .where(
+                eq(sessionIdpCredentials.sessionId, secondSession.session.id),
+            );
+        expect((await list("archivist-renewed")).status).toBe(403);
+        expect((await list("archivist")).status).toBe(403);
+        expect((await start("archivist")).status).toBe(403);
+        expect((await poll("archivist", job.id)).status).toBe(404);
+        expect((await download("archivist", job.id)).status).toBe(404);
+        expect(storage.getSignedUrl).not.toHaveBeenCalled();
+        expect(
+            (await listBackups(recordingRequest("archivist", "/api/backup")))
+                .status,
+        ).toBe(200);
+        storage.uploadStream.mockClear();
+        storage.exists.mockClear();
+        await runBackupWorker();
+        expect(storage.uploadStream).not.toHaveBeenCalled();
+        expect(storage.exists).not.toHaveBeenCalled();
+
+        await db().delete(users).where(eq(users.id, requester));
+        await runBackupWorker();
+        expect(storage.uploadStream).not.toHaveBeenCalled();
+        expect(storage.exists).not.toHaveBeenCalled();
+        const [refused] = await db()
+            .select()
+            .from(exportJobs)
+            .where(eq(exportJobs.id, queuedJob.id));
+        expect(refused).toMatchObject({
+            requestedByUserId: requester,
+            attempts: 2,
+            status: "pending",
+            storageKey: null,
+        });
+        await runBackupWorker();
+        const [failed] = await db()
+            .select()
+            .from(exportJobs)
+            .where(eq(exportJobs.id, queuedJob.id));
+        expect(failed).toMatchObject({ status: "failed", storageKey: null });
+        expect(storage.uploadStream).not.toHaveBeenCalled();
+        expect((await download("cora", job.id)).status).toBe(307);
+    }, 30_000);
+
     it("stops a curator whose curation was taken away, also in work queued before", async () => {
         const curator = await userId("cora");
         const owner = await userId("olga");
@@ -418,33 +887,7 @@ describeWithKeycloak("curators of the Organization (Keycloak)", () => {
             generateSummaryForRecording(curator, REC, { view: "org" }),
         ).rejects.not.toMatchObject({ code: "RECORDING_SHARED" });
 
-        const subject = realm.people.cora?.id ?? "";
-        const subjectParams = { params: Promise.resolve({ subject }) };
-        const detail = await accessDetailRoute(
-            new Request(`${TEST_APP_URL}/api/access/subjects/${subject}`, {
-                headers: { cookie: cookies.adam ?? "" },
-            }),
-            subjectParams,
-        );
-        const { access } = (await detail.json()) as {
-            access: { revision: string };
-        };
-        const change = await changeAccessRoute(
-            new Request(`${TEST_APP_URL}/api/access/subjects/${subject}`, {
-                method: "PATCH",
-                headers: {
-                    cookie: cookies.adam ?? "",
-                    origin: TEST_APP_URL,
-                    "content-type": "application/json",
-                },
-                body: JSON.stringify({
-                    remove: ["org.curate"],
-                    revision: access.revision,
-                }),
-            }),
-            subjectParams,
-        );
-        expect(change.status).toBe(200);
+        await removeCurator("cora");
 
         const before = await db()
             .select()
