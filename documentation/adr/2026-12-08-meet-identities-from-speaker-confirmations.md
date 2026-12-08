@@ -1,11 +1,11 @@
 ---
 title: Repeated speaker confirmations link Meet accounts in the Almanac
 date: 2026-12-08
-updated: 2026-12-08 14:25
-status: proposed
+updated: 2026-12-08 16:10
+status: accepted
 kind: feature
 issues: [517]
-prs: []
+prs: [522]
 areas: [src/lib/integrations/google, src/lib/knowledge, src/db/queries/meet-identities.ts, src/db/schema.ts, src/lib/export]
 supersedes: [2026-10-22-calendar-speaker-guesses-in-automatic-runs]
 superseded-by: []
@@ -135,4 +135,7 @@ membership check. The stale roster can keep voting until the next generation.
 
 ## Timeline
 
-- **2026-12-08** The maintainer chose repeated speaker confirmations and a person-level unlink.
+- **2026-12-08** The maintainer chose repeated speaker confirmations and a person-level unlink,
+  added the account-side coverage condition, chose that erasure removes only the erased
+  person's accounts from rosters, and chose to document rather than prevent the return of a
+  roster withdrawn before erasure.
