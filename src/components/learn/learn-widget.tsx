@@ -1434,19 +1434,19 @@ export function LearnWidget({
                       "Skips the rest of Learn, starts the summary now and skips its task proposals; you will find them under the summary.",
                   )
                 : i18n(
-                      "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. Skips the rest of Learn, starts the summary now and skips its task proposals. You will find them under the summary.",
+                      "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner. Skipped task proposals remain available under the summary.",
                   )
             : kind === "mail"
               ? i18n("Skips the rest of Learn and starts the summary now.")
               : i18n(
-                    "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. Skips the rest of Learn and starts the summary now.",
+                    "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. The automatic summary can wait up to 20 minutes for corrections to its transcript. If the review hold already expired, it can start sooner.",
                 )
         : kind === "mail"
           ? i18n(
                 "Skips the rest of Learn without rejecting its suggestions. You can run Learn again later.",
             )
           : i18n(
-                "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. Skips the rest of Learn without rejecting its suggestions. You can run Learn again later.",
+                "Applies your speaker choices, the recorder if still checked, and previously confirmed corrections. Learn checks the transcript again if transcript correction is enabled. Skipped suggestions can return when you run Learn again.",
             );
     if (
         deferred.hidden ||

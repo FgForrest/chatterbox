@@ -13,8 +13,11 @@ const { queriesMock, envMock, storageMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/db/queries/export-jobs", () => queriesMock);
+vi.mock("@/db", () => ({ db: {} }));
 vi.mock("@/lib/auth-server", () => ({
-    requireApiSession: vi.fn().mockResolvedValue({ user: { id: "user-1" } }),
+    requireApiSessionActor: vi.fn().mockResolvedValue({
+        session: { user: { id: "user-1" } },
+    }),
 }));
 vi.mock("@/lib/env", () => ({ env: envMock }));
 vi.mock("@/lib/storage/factory", () => ({

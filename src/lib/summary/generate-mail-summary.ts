@@ -322,6 +322,7 @@ export async function generateMailSummary(
         settings: userSettingsRow,
         trigger: opts.trigger,
     });
+    await opts.admit?.();
     const { payload, multiPass } = await runSummary({
         model: summaryModel,
         usage: {

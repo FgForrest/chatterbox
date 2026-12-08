@@ -21,7 +21,12 @@ import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 vi.mock("@/lib/summary/replacement", () => ({
     mayAutomaticallyReplaceSummary: vi.fn().mockResolvedValue(true),
 }));
-vi.mock("@/db", () => ({ db: {} }));
+vi.mock("@/db", () => ({
+    db: { transaction: (run: (tx: object) => Promise<unknown>) => run({}) },
+}));
+vi.mock("@/db/queries/trim-state", () => ({
+    lockTrimRecording: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@/lib/learn/hold", () => ({
     isHeldForLearn: vi.fn().mockResolvedValue(false),
 }));
@@ -56,7 +61,10 @@ import { summaryRefreshDue } from "@/lib/learn/summary-refresh";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import { allowManualArtifactGeneration } from "@/lib/recordings/erase";
 import { updateTitleAfterSummary } from "@/lib/recordings/title-after-summary";
-import { generateSummaryForRecording } from "@/lib/summary/generate-summary";
+import {
+    type GenerateSummaryOptions,
+    generateSummaryForRecording,
+} from "@/lib/summary/generate-summary";
 import { summaryJobHandler } from "@/lib/summary/summary-job-handler";
 import { emitEvent } from "@/lib/webhooks/emit";
 
@@ -173,6 +181,7 @@ describe("summaryJobHandler", () => {
                 presetId: "meeting-notes",
                 profileRevisionId: "revision-9",
                 trigger: "auto",
+                reading: null,
             }),
         );
     });
@@ -193,6 +202,7 @@ describe("summaryJobHandler", () => {
             ownerUserId: "user-1",
             recordingId: "rec-1",
             view: "private",
+            charge: false,
         });
         expect(generateSummaryForRecording).toHaveBeenCalledTimes(2);
         expect(
@@ -262,6 +272,14 @@ describe("summaryJobHandler", () => {
     });
 
     it("puts off a summary the hourly cap put off while the cap is still full", async () => {
+        const provider = vi.fn();
+        vi.mocked(generateSummaryForRecording).mockImplementationOnce(
+            async (_userId, _itemId, opts: GenerateSummaryOptions = {}) => {
+                await opts.admit?.();
+                provider();
+                return generated;
+            },
+        );
         (consumeRateLimitBucket as Mock).mockResolvedValueOnce({
             allowed: false,
             resetAt: new Date(Date.now() + 20 * 60_000),
@@ -281,7 +299,7 @@ describe("summaryJobHandler", () => {
         await expect(run).rejects.toMatchObject({
             delayMs: expect.any(Number),
         });
-        expect(generateSummaryForRecording).not.toHaveBeenCalled();
+        expect(provider).not.toHaveBeenCalled();
         expect(emitEvent).not.toHaveBeenCalled();
     });
 
@@ -290,7 +308,14 @@ describe("summaryJobHandler", () => {
             allowed: true,
             resetAt: new Date(),
         });
-        (generateSummaryForRecording as Mock).mockResolvedValue(generated);
+        const provider = vi.fn();
+        vi.mocked(generateSummaryForRecording).mockImplementationOnce(
+            async (_userId, _itemId, opts: GenerateSummaryOptions = {}) => {
+                await opts.admit?.();
+                provider();
+                return generated;
+            },
+        );
 
         await summaryJobHandler.run(
             context({
@@ -306,7 +331,7 @@ describe("summaryJobHandler", () => {
             "auto-summary:user:user-1",
             expect.objectContaining({ windowMs: 60 * 60 * 1000 }),
         );
-        expect(generateSummaryForRecording).toHaveBeenCalled();
+        expect(provider).toHaveBeenCalledOnce();
     });
 
     it("does not regenerate an erased summary from an automatic job", async () => {

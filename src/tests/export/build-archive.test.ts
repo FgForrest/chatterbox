@@ -17,6 +17,12 @@ const { dbMock, archivedTasks, archivedMeetings, archivedReviews } = vi.hoisted(
 
 vi.mock("@/db", () => ({ db: dbMock }));
 vi.mock("@/lib/pipeline/trigger", () => ({ requestAdvanceInTx: vi.fn() }));
+vi.mock("@/lib/export/processing-projection", () => ({
+    createArchiveProcessingProjection: vi.fn(),
+}));
+vi.mock("@/lib/knowledge/vocabulary", () => ({
+    readVocabularyProposalInbox: vi.fn(),
+}));
 vi.mock("@/lib/tasks/archive", () => ({
     tasksForArchive: vi.fn(async () => archivedTasks),
     personalTasksForArchive: vi.fn(async () => []),

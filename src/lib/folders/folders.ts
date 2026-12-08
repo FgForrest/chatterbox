@@ -62,6 +62,7 @@ import {
     publishKnowledgeInTx,
     withdrawKnowledgeInTx,
 } from "@/lib/knowledge/share-knowledge";
+import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { blockFolderAddressesInTx } from "@/lib/mail/address-blocking";
 import { ensureFolderAddress } from "@/lib/mail/addresses";
 import { mailShareProblems, shareMailInTx } from "@/lib/mail/share-gate";
@@ -2824,6 +2825,14 @@ export async function endSharingIfUnfiled(
         .limit(1);
     if (!owner) return new Set();
     await lockPlacementProfilesInTx(tx, recordingId, owner.userId, orgUserId);
+    await cancelRecordingCorrectionsInTx(
+        tx,
+        recordingId,
+        owner.userId,
+        ErrorCode.RECORDING_NOT_FOUND,
+        "Cancelled because the recording is no longer shared",
+        "org",
+    );
     const now = new Date();
     await tx
         .update(asyncJobs)

@@ -2215,6 +2215,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
         await database.db.insert(transcriptCorrectionPasses).values({
             id: "pass",
             userId: "owner",
+            actorUserId: "owner",
             scopeUserId: "owner",
             recordingId: "recording",
             transcriptionId: "plaud",

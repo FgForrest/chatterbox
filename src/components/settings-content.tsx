@@ -40,6 +40,7 @@ interface SettingsContentProps {
     initialProviders?: Provider[];
     isHosted?: boolean;
     isOrgAccount?: boolean;
+    organizationBackupView?: boolean;
     mailEnabled?: boolean;
     accessManagement?: boolean;
     /** Forwarded to `PlaudAccountSection`; see its prop doc. */
@@ -51,6 +52,7 @@ export function SettingsContent({
     initialProviders = EMPTY_PROVIDERS,
     isHosted = false,
     isOrgAccount = false,
+    organizationBackupView = false,
     mailEnabled = false,
     accessManagement = false,
     onPlaudReconnected,
@@ -93,7 +95,12 @@ export function SettingsContent({
         case "notifications":
             return <NotificationsSection />;
         case "export":
-            return <ExportSection />;
+            return (
+                <ExportSection
+                    key={organizationBackupView ? "org" : "account"}
+                    organizationBackupView={organizationBackupView}
+                />
+            );
         case "storage":
             return <StorageSection isHosted={isHosted} />;
         case "billing":

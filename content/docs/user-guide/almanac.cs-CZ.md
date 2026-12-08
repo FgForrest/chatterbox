@@ -26,7 +26,7 @@ Kliknutím na osobu otevřete její stránku:
 - **Co je známo**: fakta jako *pracuje pro Bluefin Logistics* nebo *má roli provozního ředitele*. **Přidat faktum** umožní zvolit vztah a druhou stranu z Almanachu, nebo použít prostý text. Klepna odmítá fakta o zdraví, rodině, osobnosti, výkonnosti nebo demografii.
 - **Nahrávky**: kde tato osoba mluví.
 - **To jsem já** určuje aplikaci Klepna, která osoba jste Vy. Učení pak ví, kdo nahrávku vytvořil, a Vaše úkoly se zobrazují pod záložkou **Moje**.
-- **Přejmenovat**, **Sloučit do…** (pokud dvě položky představují tutéž osobu) a **Smazat**.
+- **Přejmenovat**, **Sloučit do…** (pokud dvě položky představují tutéž osobu) a **Smazat**. Před smazáním osoby uvidíte, u kolika úkolů se zruší její přiřazení, z kolika čekajících změn úkolů zmizí jako navržený řešitel, z kolika nahrávek zmizí její jméno u mluvčího (do těchto počtů se nezahrnují smazané položky) a kolik aktuálních faktů se smaže.
 
 <span id="things" />
 
@@ -79,6 +79,8 @@ U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu ne
 ## Péče: možné duplicity
 
 Kurátoři Organizace najdou pod **Almanach → Péče → Možné duplicity** osoby a věci, které mohou být zapsané dvakrát. Fronta obsahuje pouze záznamy Organizace. U dvojice je vysoká, střední nebo nízká shoda a její důvody: podobná jména, přezdívky, české tvary příjmení, přeslechy nebo právní forma firmy. Důvody proti shodě jsou jantarové, například oba potvrzení mluvčí v jednom přepisu nebo různé e-maily na různých doménách. Chybějící e-mail je pouze informace, nikoli problém k nápravě.
+
+Jednoslovné jméno nebo přihlašovací jméno psané malými písmeny, které odpovídá příjmení, může odkazovat na osobu, pokud vyhovuje jen jedno celé jméno. U věcí stejného typu může Péče rozpoznat zkratku z velkých počátečních písmen všech slov druhého názvu nebo záměnu dvou sousedních písmen.
 
 **Sloučit…** otevře oba záznamy vedle sebe. Klepna navrhne ponechat záznam s hlavním e-mailem, poté ten s více doklady. Můžete vybrat jiný, zvolit jméno a u rozporných jednohodnotových faktů určit, která hodnota zůstane aktuální. E-maily, přezdívky, přeslechy a fakta obou záznamů se zachovají; druhé jméno se uloží jako přezdívka. Nahrazené hodnoty faktů zůstanou v historii s doklady. Mluvčí, úkoly a odkazy přejdou na ponechaný záznam, druhý na něj bude přesměrovávat. U věcí různých typů zůstane typ ponechaného záznamu; fakta, která by mu neodpovídala, je třeba nejprve opravit.
 

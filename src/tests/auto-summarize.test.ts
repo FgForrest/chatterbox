@@ -160,6 +160,7 @@ type UserSettingsRow = {
 };
 
 let pipelineFacts: PipelineFacts;
+let scheduled: { delayMs?: number; rateLimited?: boolean } | null;
 
 /**
  * Mount the standard select-chain mocks that `transcribeRecording` walks
@@ -396,9 +397,9 @@ describe("Auto-summarize integration with transcribeRecording", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         (enqueueSummaryJob as Mock).mockReset();
-        (enqueueSummaryJob as Mock).mockResolvedValue({
-            job: { id: "job-1" },
-            created: true,
+        (enqueueSummaryJob as Mock).mockImplementation(async (input) => {
+            scheduled = await input.schedule({});
+            return { job: { id: "job-1" }, created: true };
         });
         pipelineMocks.requestAdvance.mockResolvedValue({
             requestedGeneration: 1,
@@ -456,10 +457,6 @@ describe("Auto-summarize integration with transcribeRecording", () => {
             autoSummarizePreset: null,
         });
         mountInsertTransaction();
-        (enqueueSummaryJob as Mock).mockResolvedValue({
-            job: { id: "job-1" },
-            created: true,
-        });
 
         const result = await transcribeAndAdvance(mockUserId, mockRecordingId);
 
@@ -470,6 +467,8 @@ describe("Auto-summarize integration with transcribeRecording", () => {
             recordingId: mockRecordingId,
             presetId: undefined,
             trigger: "auto",
+            deferForCorrection: true,
+            schedule: expect.any(Function),
         });
         // `summary.completed` is the job handler's to emit now. Emitting it
         // here would mean announcing a summary that has not been written yet
@@ -489,10 +488,6 @@ describe("Auto-summarize integration with transcribeRecording", () => {
             autoSummarizePreset: "meeting-notes",
         });
         mountInsertTransaction();
-        (enqueueSummaryJob as Mock).mockResolvedValue({
-            job: { id: "job-1" },
-            created: true,
-        });
 
         const result = await transcribeAndAdvance(mockUserId, mockRecordingId);
 
@@ -502,6 +497,8 @@ describe("Auto-summarize integration with transcribeRecording", () => {
             recordingId: mockRecordingId,
             presetId: undefined,
             trigger: "auto",
+            deferForCorrection: true,
+            schedule: expect.any(Function),
         });
     });
 
@@ -557,10 +554,13 @@ describe("Auto-summarize integration with transcribeRecording", () => {
                 userId: mockUserId,
                 recordingId: mockRecordingId,
                 trigger: "auto",
-                rateLimited: true,
-                delayMs: expect.any(Number),
+                schedule: expect.any(Function),
             }),
         );
+        expect(scheduled).toMatchObject({
+            rateLimited: true,
+            delayMs: expect.any(Number),
+        });
         expect(emitEvent).not.toHaveBeenCalledWith(
             "summary.failed",
             expect.anything(),
@@ -619,10 +619,13 @@ describe("Auto-summarize integration with transcribeRecording", () => {
                 userId: mockUserId,
                 recordingId: mockRecordingId,
                 trigger: "auto",
-                rateLimited: true,
-                delayMs: expect.any(Number),
+                schedule: expect.any(Function),
             }),
         );
+        expect(scheduled).toMatchObject({
+            rateLimited: true,
+            delayMs: expect.any(Number),
+        });
         expect(emitEvent).toHaveBeenCalledWith(
             "transcription.completed",
             mockUserId,

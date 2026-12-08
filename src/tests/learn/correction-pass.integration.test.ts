@@ -310,7 +310,7 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
         expect(result).toMatchObject({
             status: "finished",
             written: 3,
-            outcome: { kind: "done", reason: "released" },
+            outcome: { kind: "done", reason: "correction_finished" },
         });
 
         const corrections = await listCorrections(OWNER, transcriptId);
@@ -389,7 +389,7 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
             written: 0,
             outcome:
                 status === "finished"
-                    ? { kind: "done", reason: "released" }
+                    ? { kind: "done", reason: "correction_finished" }
                     : { kind: "skipped", reason: status },
         });
         expect(await listCorrections(OWNER, transcriptId)).toEqual([]);

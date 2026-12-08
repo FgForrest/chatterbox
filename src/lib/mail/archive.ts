@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
     aiEnhancements,
@@ -7,13 +7,21 @@ import {
     mailMessages,
     mailParticipants,
 } from "@/db/schema";
+import type { ContentSegment } from "@/lib/content/types";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
 import {
     type ArchiveScope,
     archivedItemCondition,
+    archiveIdsCondition,
+    isPublishedArchive,
 } from "@/lib/export/archive-scope";
+import type { createArchiveProcessingProjection } from "@/lib/export/processing-projection";
+import type { resolveLocalPart } from "@/lib/mail/addresses";
 import type { MailAuth } from "@/lib/mail/dkim";
 import type { AttachmentMeta } from "@/lib/mail/parse";
+import { secretAddressMasker } from "@/lib/mail/redact";
+
+type ArchivedMailSegment = Omit<ContentSegment, "at"> & { at: string | null };
 
 /** A mail as an archive carries it, beside its raw message. */
 export interface ArchivedMail {
@@ -36,7 +44,7 @@ export interface ArchivedMail {
         address: string | null;
         authenticated: boolean;
     }[];
-    segments: unknown[];
+    segments: ArchivedMailSegment[];
     /** Its summaries, one per source. */
     summaries: {
         id: string;
@@ -68,6 +76,57 @@ export interface ArchivedMail {
     rawStoragePath: string | null;
 }
 
+function collectStrings(value: unknown, strings: string[]): void {
+    if (typeof value === "string") {
+        strings.push(value);
+    } else if (value && typeof value === "object") {
+        for (const entry of Object.values(value))
+            collectStrings(entry, strings);
+    }
+}
+
+/** Resolve secret address masks through the archive's metadata snapshot. */
+export function createSharedArchiveMasker(
+    executor: NonNullable<Parameters<typeof resolveLocalPart>[1]>,
+    signal?: AbortSignal,
+) {
+    const knownAddresses = new Map<string, boolean>();
+    return async (value: unknown) => {
+        const strings: string[] = [];
+        collectStrings(value, strings);
+        return secretAddressMasker(strings, signal, knownAddresses, executor);
+    };
+}
+
+/** Mail summary processing fields visible to a delegated backup reader. */
+export function projectArchivedMailSummaries(
+    mail: ArchivedMail,
+    projection: Awaited<ReturnType<typeof createArchiveProcessingProjection>>,
+) {
+    return Promise.all(
+        mail.summaries.map(async (summary) => {
+            const {
+                profileRevisionId,
+                inputs,
+                builtinPromptsVersion: _prompts,
+                producedByUserId: _producer,
+                payerUserId: _payer,
+                outputLanguage: _language,
+                outputFormatLocale: _locale,
+                ...readable
+            } = summary;
+            return {
+                ...readable,
+                ...(await projection.project(
+                    { profileRevisionId, inputs },
+                    mail.id,
+                    mail.ownerUserId,
+                )),
+            };
+        }),
+    );
+}
+
 /**
  * The mail an archive of `scope` carries: a person's own (whether shared
  * or not), or the Organization's (what was shared into its folders).
@@ -75,8 +134,9 @@ export interface ArchivedMail {
  */
 export async function collectArchivedMail(
     scope: ArchiveScope,
+    executor: Pick<typeof db, "select"> = db,
 ): Promise<ArchivedMail[]> {
-    const rows = await db
+    const rows = await executor
         .select({
             id: chatterItems.id,
             userId: chatterItems.userId,
@@ -110,20 +170,29 @@ export async function collectArchivedMail(
         .orderBy(asc(chatterItems.occurredAt), asc(chatterItems.id));
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
+    const publishedOnly = isPublishedArchive(scope);
     const [participants, contents, summaries] = await Promise.all([
-        db
+        executor
             .select()
             .from(mailParticipants)
-            .where(inArray(mailParticipants.itemId, ids))
+            .where(
+                archiveIdsCondition(
+                    mailParticipants.itemId,
+                    ids,
+                    publishedOnly,
+                ),
+            )
             .orderBy(asc(mailParticipants.position)),
-        db
+        executor
             .select({
                 itemId: mailContents.itemId,
                 segments: mailContents.segments,
             })
             .from(mailContents)
-            .where(inArray(mailContents.itemId, ids)),
-        db
+            .where(
+                archiveIdsCondition(mailContents.itemId, ids, publishedOnly),
+            ),
+        executor
             .select({
                 id: aiEnhancements.id,
                 itemId: aiEnhancements.itemId,
@@ -158,12 +227,14 @@ export async function collectArchivedMail(
                     eq(chatterItems.userId, aiEnhancements.userId),
                 ),
             )
-            .where(inArray(aiEnhancements.itemId, ids)),
+            .where(
+                archiveIdsCondition(aiEnhancements.itemId, ids, publishedOnly),
+            ),
     ]);
     const segmentsOf = new Map(
         contents.map((content) => [
             content.itemId,
-            decryptJsonField<unknown[]>(content.segments) ?? [],
+            decryptJsonField<ArchivedMailSegment[]>(content.segments) ?? [],
         ]),
     );
     return rows.map((row) => ({

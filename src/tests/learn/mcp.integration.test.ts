@@ -1,3 +1,4 @@
+import * as language from "@/lib/recordings/read-language";
 /**
  * The MCP endpoint a Learn run's model calls, against a real PostgreSQL:
  * only a running run's token opens it, and it answers from that run's
@@ -348,6 +349,7 @@ describeWithDatabase("the Learn MCP endpoint (PostgreSQL)", () => {
             .select({ id: transcriptions.id })
             .from(transcriptions)
             .where(eq(transcriptions.recordingId, REC));
+        const startedAt = new Date(Date.now() - 1000);
         const [pass] = await db()
             .insert(transcriptCorrectionPasses)
             .values({
@@ -359,9 +361,13 @@ describeWithDatabase("the Learn MCP endpoint (PostgreSQL)", () => {
                 view: "private",
                 actorUserId: ALICE,
                 status: "running",
+                startedAt,
             })
             .returning({ id: transcriptCorrectionPasses.id });
-        const passToken = issueCorrectionPassToken(pass?.id ?? "");
+        const passToken = issueCorrectionPassToken(
+            pass?.id ?? "",
+            startedAt.getTime(),
+        );
         const lookup = {
             jsonrpc: "2.0",
             id: 7,
@@ -386,10 +392,43 @@ describeWithDatabase("the Learn MCP endpoint (PostgreSQL)", () => {
             (await mcp(lookup, issueCorrectionPassToken(runId))).status,
         ).toBe(401);
 
+        const nextStartedAt = new Date();
+        const restart = vi
+            .spyOn(language, "readConfirmedLanguage")
+            .mockImplementationOnce(async () => {
+                await db()
+                    .update(transcriptCorrectionPasses)
+                    .set({ startedAt: nextStartedAt, stats: {} })
+                    .where(eq(transcriptCorrectionPasses.id, pass.id));
+                return null;
+            });
+        try {
+            const stale = await mcp(lookup, passToken);
+            expect(stale.status).toBe(200);
+            await expect(stale.json()).resolves.toMatchObject({
+                result: { isError: true },
+            });
+            const [restarted] = await db()
+                .select({ stats: transcriptCorrectionPasses.stats })
+                .from(transcriptCorrectionPasses)
+                .where(eq(transcriptCorrectionPasses.id, pass.id));
+            expect(restarted.stats).toEqual({});
+        } finally {
+            restart.mockRestore();
+        }
+        expect((await mcp(lookup, passToken)).status).toBe(401);
+        const freshToken = issueCorrectionPassToken(
+            pass.id,
+            nextStartedAt.getTime(),
+        );
+        await expect(
+            payloadOf(await mcp(lookup, freshToken)),
+        ).resolves.toMatchObject({ name: "Orion" });
+
         await db()
             .update(transcriptCorrectionPasses)
             .set({ status: "finished" })
             .where(eq(transcriptCorrectionPasses.id, pass?.id ?? ""));
-        expect((await mcp(lookup, passToken)).status).toBe(401);
+        expect((await mcp(lookup, freshToken)).status).toBe(401);
     });
 });

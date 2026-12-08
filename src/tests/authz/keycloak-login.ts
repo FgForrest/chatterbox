@@ -18,6 +18,7 @@ function cookiesFrom(response: Response): string {
 export async function keycloakLogin(
     handler: (request: Request) => Promise<Response>,
     person: { username: string; password: string },
+    callbackURL = "/dashboard",
 ): Promise<{ location: string; cookie: string }> {
     const start = await handler(
         new Request(`${TEST_APP_URL}/api/auth/sign-in/social`, {
@@ -28,7 +29,7 @@ export async function keycloakLogin(
             },
             body: JSON.stringify({
                 provider: "oidc",
-                callbackURL: "/dashboard",
+                callbackURL,
                 errorCallbackURL: "/login",
             }),
         }),

@@ -25,6 +25,7 @@ import {
     asyncJobs,
     chatterItems,
     itemProcessing,
+    learnRuns,
     processingProfileRevisions,
     processingProfiles,
     recordingFolderAssignments,
@@ -958,6 +959,19 @@ describe.skipIf(!dbUrl)(
             await queuePlaud("summary refresh");
             await terminalFailure();
             const rows = await plaudJobs();
+            await db().insert(learnRuns).values({
+                userId: OWNER,
+                scopeUserId: OWNER,
+                actorUserId: OWNER,
+                itemId: ITEM,
+                transcriptionId: CONTENT.contentId,
+                transcriptRevision: CONTENT.contentRevision,
+                vocabularyVersion: 0,
+                view: "private",
+                trigger: "auto",
+                status: "finished",
+                finishedAt: new Date(),
+            });
             await db()
                 .update(chatterItems)
                 .set({

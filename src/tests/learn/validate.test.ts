@@ -1240,3 +1240,14 @@ describe("occurrences", () => {
         expect(occurrences("Tavesy", turnOf("e\u0301Tavesy dnes"))).toEqual([]);
     });
 });
+
+it("round 1 keeps opaque full language tags and distinguishes null and auto", () => {
+    const key = (language: string | null) =>
+        heardAsKey({ entityId: "e-acme" }, "Ackme", language, "provider");
+    expect(key("x-custom-a")).not.toBe(key("x-custom-b"));
+    expect(key("x-custom-a")).not.toBe(key("x"));
+    expect(JSON.parse(key(null))[2]).toBe("");
+    expect(JSON.parse(key("auto"))[2]).toBe("auto");
+    expect(key(null)).not.toBe(key("auto"));
+    expect(key("ces")).toBe(key("cs"));
+});

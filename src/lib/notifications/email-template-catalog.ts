@@ -30,6 +30,9 @@ export async function extractEmailTemplateMessages(): Promise<void> {
     i18n("Download export");
     i18n("Your export is ready");
     i18n(
+        "Your backup of published Organization content is ready. Sign in as a current curator to download it.",
+    );
+    i18n(
         "We finished building your full data archive: every recording's audio, transcript, and AI summary, zipped up and ready to download.",
     );
     i18n("The download link stays active for 7 days.");

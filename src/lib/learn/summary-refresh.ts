@@ -14,12 +14,18 @@ import { aiEnhancements, itemProcessing } from "@/db/schema";
 import { env } from "@/lib/env";
 import { llmRendering } from "@/lib/learn/llm-input";
 import { effectiveManualOnly } from "@/lib/pipeline/effective-profile";
+import type { ContentRevisionInput } from "@/lib/pipeline/types";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import type { RecordingView } from "@/lib/sharing/view";
 import { summaryEditState } from "@/lib/summary/corrections";
 import { mayAutomaticallyReplaceSummary } from "@/lib/summary/replacement";
 import { enqueueSummaryJob } from "@/lib/summary/summary-job";
+
+type CorrectedInput = Pick<
+    ContentRevisionInput,
+    "contentId" | "contentRevision"
+>;
 
 /**
  * Whether the recording's summary was made from a reading of its
@@ -30,6 +36,7 @@ import { enqueueSummaryJob } from "@/lib/summary/summary-job";
 export async function isSummaryStale(
     ownerUserId: string,
     recordingId: string,
+    correctedInput?: CorrectedInput,
 ): Promise<boolean> {
     const [summary] = await db
         .select({
@@ -42,6 +49,12 @@ export async function isSummaryStale(
                 eq(aiEnhancements.itemId, recordingId),
                 eq(aiEnhancements.userId, ownerUserId),
                 eq(aiEnhancements.source, "riffado"),
+                correctedInput
+                    ? eq(
+                          aiEnhancements.transcriptionId,
+                          correctedInput.contentId,
+                      )
+                    : undefined,
             ),
         )
         .limit(1);
@@ -73,6 +86,7 @@ export async function refreshSummaryAfterCorrections(input: {
     ownerUserId: string;
     recordingId: string;
     view: RecordingView;
+    correctedInput?: CorrectedInput;
 }): Promise<void> {
     try {
         await refresh(input);
@@ -88,14 +102,18 @@ async function refresh(input: {
     ownerUserId: string;
     recordingId: string;
     view: RecordingView;
+    correctedInput?: CorrectedInput;
 }): Promise<void> {
-    const due = await summaryRefreshDue(input);
+    const due = await summaryRefreshDue({ ...input, charge: false });
     if (!due) return;
     await enqueueSummaryJob({
         userId: input.ownerUserId,
         recordingId: input.recordingId,
         presetId: due.presetId,
         trigger: "auto",
+        expectedInput: input.correctedInput,
+        schedule: async (tx) =>
+            (await chargeSummaryRefresh(input.ownerUserId, tx)) ? {} : null,
     });
 }
 
@@ -108,6 +126,8 @@ export async function summaryRefreshDue(input: {
     ownerUserId: string;
     recordingId: string;
     view: RecordingView;
+    charge?: boolean;
+    correctedInput?: CorrectedInput;
 }): Promise<{ presetId?: string } | null> {
     if (input.view !== "private") return null;
     if (
@@ -121,7 +141,13 @@ export async function summaryRefreshDue(input: {
         (await summaryEditState(input.ownerUserId, input.recordingId))?.editedAt
     )
         return null;
-    if (!(await isSummaryStale(input.ownerUserId, input.recordingId))) {
+    if (
+        !(await isSummaryStale(
+            input.ownerUserId,
+            input.recordingId,
+            input.correctedInput,
+        ))
+    ) {
         return null;
     }
     const [processing] = await db
@@ -146,14 +172,26 @@ export async function summaryRefreshDue(input: {
     );
     const summary = profile.settings.steps.summary;
     if (!summary.automatic) return null;
+    if (
+        input.charge !== false &&
+        !(await chargeSummaryRefresh(input.ownerUserId))
+    )
+        return null;
+    return {};
+}
+
+/** Debit the hourly bucket once an eligible automatic refresh can start. */
+export async function chargeSummaryRefresh(
+    ownerUserId: string,
+    executor?: Parameters<typeof consumeRateLimitBucket>[2],
+): Promise<boolean> {
     const allowed = await consumeRateLimitBucket(
-        `auto-summary:user:${input.ownerUserId}`,
+        `auto-summary:user:${ownerUserId}`,
         {
             limit: env.AUTO_SUMMARY_RATE_LIMIT_PER_HOUR,
             windowMs: 60 * 60 * 1000,
         },
+        executor,
     );
-    // Over the cap: the summary says it may be stale instead.
-    if (!allowed.allowed) return null;
-    return {};
+    return allowed.allowed;
 }

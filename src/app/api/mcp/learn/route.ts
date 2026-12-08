@@ -73,8 +73,8 @@ async function runOf(token: string): Promise<McpRun | null> {
               }
             : null;
     }
-    const passId = verifyCorrectionPassToken(token);
-    if (!passId) return null;
+    const attempt = verifyCorrectionPassToken(token);
+    if (!attempt) return null;
     const passes = transcriptCorrectionPasses;
     const [pass] = await db
         .select({
@@ -90,7 +90,13 @@ async function runOf(token: string): Promise<McpRun | null> {
             transcriptions,
             eq(transcriptions.id, passes.transcriptionId),
         )
-        .where(and(eq(passes.id, passId), eq(passes.status, "running")))
+        .where(
+            and(
+                eq(passes.id, attempt.passId),
+                eq(passes.status, "running"),
+                eq(passes.startedAt, attempt.startedAt),
+            ),
+        )
         .limit(1);
     return pass
         ? {
@@ -99,6 +105,7 @@ async function runOf(token: string): Promise<McpRun | null> {
                   (await readConfirmedLanguage(pass.userId, pass.itemId)) ??
                   pass.language,
               kind: "correction",
+              attemptStartedAt: attempt.startedAt,
           }
         : null;
 }

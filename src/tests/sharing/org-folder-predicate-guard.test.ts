@@ -27,7 +27,7 @@ const ALLOWED: Record<string, string> = {
     "db/queries/restricted-agenda-sources.ts":
         "Agenda inputs cannot widen the audience of withheld source placements.",
     "lib/sharing/shared.ts":
-        "Canonical viewer-independent publication predicates exclude withheld placements.",
+        "Canonical publication predicates exclude withheld placements and may exclude a restriction in progress for curator backups.",
     "lib/knowledge/org-people.ts":
         "Role-based publication predicate excludes withheld placements.",
     "db/queries/restricted-folders.ts":
@@ -89,7 +89,7 @@ const ALLOWED: Record<string, string> = {
     "lib/folder-exports/jobs.ts":
         "Scheduling finds configuration writers by tree ownership, without returning content.",
     "lib/export/build-archive.ts":
-        "Organization archives include published member items and every item owned by the Organization account.",
+        "Full Organization archives include owned content. Curator backups use the publication predicate for their items and placements.",
     "lib/export/restricted-folders.ts":
         "Owner archives carry Organization placements with withholding and release metadata; the Organization also archives its audience.",
     "lib/export/meetings.ts":

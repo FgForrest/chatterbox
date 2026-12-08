@@ -149,6 +149,7 @@ export function markPhasesOutdatedForInputs(
     const learn = phases.learn;
     if (
         learn?.inputs &&
+        !(learn.jobId && learn.reason === "correcting") &&
         !sameInput(learn.inputs, input) &&
         !(learn.state === "outdated" && learn.reason === "content_changed")
     ) {

@@ -26,46 +26,57 @@ import type { PipelineJobResult } from "@/lib/pipeline/outcome";
 
 import {
     and,
+    desc,
     eq,
     inArray,
     isNotNull,
     isNull,
     lte,
-    ne,
     notExists,
     or,
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { setLocalLockTimeoutInTx } from "@/db/queries/pipeline";
+import { lockTrimRecording } from "@/db/queries/trim-state";
 import {
-    asyncJobs,
     chatterItems,
     itemProcessing,
     learnRuns,
+    mailContents,
     mailMessages,
+    transcriptions,
 } from "@/db/schema";
 import { ALL_ITEM_KINDS } from "@/lib/content/item-kinds";
+import { hasSqlState } from "@/lib/deadlock-retry";
 import { env } from "@/lib/env";
 import { nudge } from "@/lib/jobs/nudge";
 import { JobDeferredError } from "@/lib/jobs/retryable";
 import { InvalidJobPayloadError, type JobHandler } from "@/lib/jobs/types";
 import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
-import { LEARN_CORRECT_JOB_KIND } from "@/lib/learn/correction-pass-queue";
-import { settleDeadLearnRuns, startLearnRun } from "@/lib/learn/learn-job";
+import { readSummaryCorrectionBlocker } from "@/lib/learn/correction-liveness";
+import {
+    settleDeadLearnRuns,
+    settleDeadLearnRunsInTx,
+    startLearnRun,
+} from "@/lib/learn/learn-job";
 import { learnRunCurrentScope, learnRunOpen } from "@/lib/learn/learn-open";
 import { learnScopeRestartPending } from "@/lib/learn/sharing";
 import { getOrgUserId } from "@/lib/org/config";
 import { effectiveManualOnly } from "@/lib/pipeline/effective-profile";
 import { markLearnReleasedInTx } from "@/lib/pipeline/state";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
+import type { ContentRevisionInput } from "@/lib/pipeline/types";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import { resolveRecordingAccess } from "@/lib/sharing/access";
-import { recordingJobSubject } from "@/lib/sharing/view";
+import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 
 /** How long the title, summary and topics wait for Learn's review. */
 export const AUTO_LEARN_HOLD_MS = 72 * 60 * 60 * 1000;
+
+const SWEEP_LOCK_TIMEOUT_MS = 100;
 
 export const LEARN_RELEASE_JOB_KIND = "learn.release";
 
@@ -211,35 +222,6 @@ export async function startAutomaticLearn(input: {
 }
 
 /**
- * A correction pass on the recording still to run: a job
- * queued or running, other than `exceptJobId` (the pass that asks).
- */
-function correctionPending(
-    recordingId: string | typeof chatterItems.id,
-    exceptJobId?: string,
-) {
-    return db
-        .select({ id: asyncJobs.id })
-        .from(asyncJobs)
-        .where(
-            and(
-                eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND),
-                or(
-                    eq(asyncJobs.subjectId, recordingId),
-                    eq(
-                        asyncJobs.subjectId,
-                        typeof recordingId === "string"
-                            ? recordingJobSubject(recordingId, "org")
-                            : sql`'org:' || ${recordingId}`,
-                    ),
-                ),
-                inArray(asyncJobs.status, ["pending", "processing"]),
-                exceptJobId ? ne(asyncJobs.id, exceptJobId) : undefined,
-            ),
-        );
-}
-
-/**
  * Release a recording's hold when no run in its current scope is open and
  * no correction pass is still to run (`expired`: when its time is up,
  * whatever is open). Exactly once: the hold is cleared by the statement
@@ -251,16 +233,20 @@ export async function releaseAutoLearnHold(
     {
         expired = false,
         now = new Date(),
-        exceptJobId,
+        quickFinish,
+        reviewed,
+        skipLocked = false,
     }: {
         expired?: boolean;
         now?: Date;
-        /** The correction pass releasing it, still running as it asks. */
-        exceptJobId?: string;
+        /** The finished input, for settlement when there was no automatic hold. */
+        quickFinish?: boolean;
+        reviewed?: { transcriptionId: string | null; revision: number };
+        skipLocked?: boolean;
     } = {},
 ): Promise<boolean> {
     try {
-        if (!expired) await settleDeadLearnRuns(recordingId);
+        if (!expired && !skipLocked) await settleDeadLearnRuns(recordingId);
         const orgUserId = await getOrgUserId();
         const open = db
             .select({ id: learnRuns.id })
@@ -274,13 +260,122 @@ export async function releaseAutoLearnHold(
                 ),
             );
         const released = await db.transaction(async (tx) => {
+            if (skipLocked)
+                await setLocalLockTimeoutInTx(tx, SWEEP_LOCK_TIMEOUT_MS);
+            const [item] = await tx
+                .select({
+                    kind: chatterItems.kind,
+                    userId: chatterItems.userId,
+                })
+                .from(chatterItems)
+                .where(
+                    and(
+                        eq(chatterItems.id, recordingId),
+                        quickFinish
+                            ? undefined
+                            : isNotNull(chatterItems.summaryDueAt),
+                    ),
+                )
+                .limit(1);
+            if (!item) return false;
+            if (
+                item.kind === "audio" &&
+                !(await lockTrimRecording(
+                    tx,
+                    item.userId,
+                    recordingId,
+                    skipLocked,
+                ))
+            )
+                return false;
+            if (skipLocked || item.kind === "mail") {
+                const [locked] = await tx
+                    .select({ id: chatterItems.id })
+                    .from(chatterItems)
+                    .where(
+                        and(
+                            eq(chatterItems.id, recordingId),
+                            eq(chatterItems.userId, item.userId),
+                            isNull(chatterItems.deletedAt),
+                        ),
+                    )
+                    .for("update", skipLocked ? { skipLocked: true } : {});
+                if (!locked) return false;
+            }
+            let reviewedContent: ContentRevisionInput | undefined;
+            if (reviewed) {
+                const [content] = reviewed.transcriptionId
+                    ? await tx
+                          .select({
+                              id: transcriptions.id,
+                              source: transcriptions.source,
+                              revision: transcriptions.revision,
+                          })
+                          .from(transcriptions)
+                          .where(
+                              and(
+                                  eq(
+                                      transcriptions.id,
+                                      reviewed.transcriptionId,
+                                  ),
+                                  eq(transcriptions.recordingId, recordingId),
+                                  eq(transcriptions.userId, item.userId),
+                              ),
+                          )
+                          .limit(1)
+                    : await tx
+                          .select({
+                              id: mailContents.id,
+                              source: sql<string>`'mail'`,
+                              revision: mailContents.revision,
+                          })
+                          .from(mailContents)
+                          .where(
+                              and(
+                                  eq(mailContents.itemId, recordingId),
+                                  eq(mailContents.userId, item.userId),
+                              ),
+                          )
+                          .limit(1);
+                if (content?.revision === reviewed.revision) {
+                    reviewedContent = {
+                        contentId: content.id,
+                        contentSourceId: content.source,
+                        contentRevision: content.revision,
+                    };
+                } else if (quickFinish) return false;
+            }
+            const preferred =
+                item.kind === "audio"
+                    ? await readPreferredTranscriptInput(
+                          recordingId,
+                          item.userId,
+                          tx,
+                      )
+                    : null;
+            if (
+                !expired &&
+                item.kind === "audio" &&
+                (await readSummaryCorrectionBlocker(
+                    tx,
+                    recordingId,
+                    item.userId,
+                    orgUserId,
+                    preferred ?? undefined,
+                    now,
+                ))
+            )
+                return false;
             const [row] = await tx
                 .update(chatterItems)
                 .set({ summaryDueAt: null })
                 .where(
                     and(
                         eq(chatterItems.id, recordingId),
-                        isNotNull(chatterItems.summaryDueAt),
+                        eq(chatterItems.userId, item.userId),
+                        quickFinish && !expired
+                            ? undefined
+                            : isNotNull(chatterItems.summaryDueAt),
                         // A renewed hold is not the one whose time was up.
                         expired
                             ? lte(chatterItems.summaryDueAt, now)
@@ -289,23 +384,52 @@ export async function releaseAutoLearnHold(
                                   notExists(
                                       learnScopeRestartPending(recordingId),
                                   ),
-                                  notExists(
-                                      correctionPending(
-                                          recordingId,
-                                          exceptJobId,
-                                      ),
-                                  ),
                               ),
                     ),
                 )
                 .returning({ userId: chatterItems.userId });
             if (!row) return false;
-            await requestLearnReleaseInTx(tx, recordingId, row.userId, expired);
+            if (!expired && skipLocked)
+                await settleDeadLearnRunsInTx(tx, recordingId, item.userId);
+            const settled =
+                !expired && !reviewed
+                    ? await settledReviewInput(
+                          tx,
+                          recordingId,
+                          item,
+                          orgUserId,
+                          preferred,
+                      )
+                    : undefined;
+            const skipped = settled
+                ? settled.status !== "finished"
+                : !expired &&
+                  !reviewed &&
+                  (await isOrphanedHold(tx, recordingId, item.userId));
+            const advance = await requestAdvanceInTx(tx, {
+                itemId: recordingId,
+                userId: row.userId,
+                view: "private",
+                reason: "learn-released",
+            });
+            if (advance && (expired || reviewedContent || settled || skipped))
+                await markLearnReleasedInTx(tx, {
+                    itemId: recordingId,
+                    userId: row.userId,
+                    generation: advance.requestedGeneration,
+                    timedOut: expired,
+                    content: reviewedContent ?? settled?.content,
+                    skipped,
+                    replaceJobId: skipped
+                        ? (settled?.jobId ?? undefined)
+                        : undefined,
+                });
             return true;
         });
         if (released) nudge();
         return released;
     } catch (error) {
+        if (skipLocked && hasSqlState(error, "55P03")) return false;
         console.error(
             `Could not release what waited for Learn on recording ${recordingId}:`,
             error,
@@ -316,27 +440,106 @@ export async function releaseAutoLearnHold(
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-async function requestLearnReleaseInTx(
+async function settledReviewInput(
     tx: Tx,
-    recordingId: string,
-    userId: string,
-    timedOut = false,
-): Promise<Awaited<ReturnType<typeof requestAdvanceInTx>>> {
-    const requested = await requestAdvanceInTx(tx, {
-        itemId: recordingId,
-        userId,
-        view: "private",
-        reason: "learn-released",
-    });
-    if (!requested) return null;
+    itemId: string,
+    item: { kind: typeof chatterItems.$inferSelect.kind; userId: string },
+    orgUserId: string | null,
+    preferred: ContentRevisionInput | null,
+) {
+    const settled = and(
+        eq(learnRuns.itemId, itemId),
+        eq(learnRuns.userId, item.userId),
+        inArray(learnRuns.status, [
+            "finished",
+            "failed",
+            "cancelled",
+            "superseded",
+        ]),
+        learnRunCurrentScope(orgUserId),
+    );
+    const order = [
+        desc(sql`coalesce(${learnRuns.finishedAt}, ${learnRuns.updatedAt})`),
+        desc(learnRuns.id),
+    ];
+    const preferredInput = preferred
+        ? sql<boolean>`(${transcriptions.id} = ${preferred.contentId} and ${transcriptions.revision} = ${preferred.contentRevision})`
+        : undefined;
+    const run = { status: learnRuns.status, jobId: learnRuns.jobId };
+    const [review] =
+        item.kind === "audio"
+            ? await tx
+                  .select({
+                      ...run,
+                      content: {
+                          contentId: transcriptions.id,
+                          contentSourceId: transcriptions.source,
+                          contentRevision: transcriptions.revision,
+                      },
+                  })
+                  .from(learnRuns)
+                  .innerJoin(
+                      transcriptions,
+                      and(
+                          eq(transcriptions.id, learnRuns.transcriptionId),
+                          eq(transcriptions.recordingId, learnRuns.itemId),
+                          eq(transcriptions.userId, learnRuns.userId),
+                          eq(
+                              transcriptions.revision,
+                              learnRuns.transcriptRevision,
+                          ),
+                      ),
+                  )
+                  .where(
+                      and(
+                          settled,
+                          or(eq(learnRuns.status, "finished"), preferredInput),
+                      ),
+                  )
+                  .orderBy(
+                      ...(preferredInput
+                          ? [desc(preferredInput), ...order]
+                          : order),
+                  )
+                  .limit(1)
+            : await tx
+                  .select({
+                      ...run,
+                      content: {
+                          contentId: mailContents.id,
+                          contentSourceId: sql<string>`'mail'`,
+                          contentRevision: mailContents.revision,
+                      },
+                  })
+                  .from(learnRuns)
+                  .innerJoin(
+                      mailContents,
+                      and(
+                          eq(mailContents.itemId, learnRuns.itemId),
+                          eq(mailContents.userId, learnRuns.userId),
+                          eq(
+                              mailContents.revision,
+                              learnRuns.transcriptRevision,
+                          ),
+                      ),
+                  )
+                  .where(and(settled, isNull(learnRuns.transcriptionId)))
+                  .orderBy(...order)
+                  .limit(1);
+    return review;
+}
 
-    await markLearnReleasedInTx(tx, {
-        itemId: recordingId,
-        userId,
-        generation: requested.requestedGeneration,
-        timedOut,
-    });
-    return requested;
+async function isOrphanedHold(
+    tx: Tx,
+    itemId: string,
+    userId: string,
+): Promise<boolean> {
+    const [run] = await tx
+        .select({ id: learnRuns.id })
+        .from(learnRuns)
+        .where(and(eq(learnRuns.itemId, itemId), eq(learnRuns.userId, userId)))
+        .limit(1);
+    return !run;
 }
 
 export interface LearnReleasePayload {
@@ -384,17 +587,17 @@ export const learnReleaseJobHandler: JobHandler<LearnReleasePayload> = {
     },
 };
 
-/**
- * Release the holds whose time is up, and those nothing holds any more (a
- * run whose job died is settled first: its hold would otherwise wait out
- * the 72 h), a batch at a time. Only those: holds still waiting for their
- * review are never read, so however many there are, none of them keeps a
- * releasable one out of the batch.
- */
+interface LearnHoldSweep {
+    cursor?: { id: string; dueAt: string };
+}
+
+/** Release one bounded page of eligible holds and advance the sweep cursor. */
 export async function sweepAutoLearnHolds(
     now = new Date(),
     limit = 500,
+    progress: LearnHoldSweep = {},
 ): Promise<number> {
+    if (limit <= 0) return 0;
     const orgUserId = await getOrgUserId();
     const open = db
         .select({ id: learnRuns.id })
@@ -407,29 +610,37 @@ export async function sweepAutoLearnHolds(
                 learnRunOpen(),
             ),
         );
+    const cursor = progress.cursor;
+    const expired = sql<boolean>`${chatterItems.summaryDueAt} <= ${now.toISOString()}::timestamp`;
     const held = await db
-        .select({ id: chatterItems.id, dueAt: chatterItems.summaryDueAt })
+        .select({
+            id: chatterItems.id,
+            dueAt: sql<string>`${chatterItems.summaryDueAt}::text`,
+            expired,
+        })
         .from(chatterItems)
         .where(
             and(
                 isNotNull(chatterItems.summaryDueAt),
                 or(
-                    lte(chatterItems.summaryDueAt, now),
+                    expired,
                     and(
                         notExists(open),
                         notExists(learnScopeRestartPending(chatterItems.id)),
-                        notExists(correctionPending(chatterItems.id)),
                     ),
                 ),
+                cursor
+                    ? sql`(${chatterItems.summaryDueAt}, ${chatterItems.id}) > (${cursor.dueAt}::timestamp, ${cursor.id})`
+                    : undefined,
             ),
         )
-        .orderBy(chatterItems.summaryDueAt)
+        .orderBy(chatterItems.summaryDueAt, chatterItems.id)
         .limit(limit);
     let released = 0;
-    for (const { id, dueAt } of held) {
-        const expired = dueAt !== null && dueAt <= now;
-        if (await releaseAutoLearnHold(id, { expired, now })) released++;
-    }
+    for (const { id, expired } of held)
+        if (await releaseAutoLearnHold(id, { expired, now, skipLocked: true }))
+            released++;
+    progress.cursor = held.length === limit ? held.at(-1) : undefined;
     return released;
 }
 
@@ -439,10 +650,18 @@ let sweeper: ReturnType<typeof setInterval> | undefined;
 /** Idempotent. The timeout is in hours; a few minutes late is fine. */
 export function startAutoLearnSweeper(): void {
     if (sweeper) return;
+    const progress: LearnHoldSweep = {};
+    let running = false;
     sweeper = setInterval(() => {
-        void sweepAutoLearnHolds().catch((error) =>
-            console.error("[auto-learn] sweep failed:", error),
-        );
+        if (running) return;
+        running = true;
+        void sweepAutoLearnHolds(new Date(), undefined, progress)
+            .catch((error) =>
+                console.error("[auto-learn] sweep failed:", error),
+            )
+            .finally(() => {
+                running = false;
+            });
     }, SWEEP_MS);
     sweeper.unref?.();
 }

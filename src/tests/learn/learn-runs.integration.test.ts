@@ -3302,7 +3302,13 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
         }, 30_000);
 
-        it("pre-ticks a heard form only where the person's correction wrote the name itself", async () => {
+        it.each([
+            { written: "Tavesiho", preTicked: false },
+            { written: "Tavesi", preTicked: true },
+        ])('matches ces and cs when the confirmed rewrite "$written" names the record exactly', async ({
+            written,
+            preTicked,
+        }) => {
             const tavesi = (
                 await createEntity(OWNER, {
                     typeKey: "organization",
@@ -3312,6 +3318,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             await db()
                 .update(transcriptions)
                 .set({
+                    detectedLanguage: "ces",
                     turns: encryptJsonField([
                         {
                             speaker: "speaker_0",
@@ -3367,9 +3374,12 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 return items.map((item) => item.preTicked);
             };
 
-            // Accepted in another form: nothing learned about the name.
-            await confirm("Tavesiho");
-            expect(await proposeSecond()).toEqual([false]);
+            await confirm(written);
+            await db()
+                .update(transcriptions)
+                .set({ detectedLanguage: "cs" })
+                .where(eq(transcriptions.id, transcriptId));
+            expect(await proposeSecond()).toEqual([preTicked]);
         });
 
         it("does not pre-tick on an acceptance in another provider's transcripts", async () => {
@@ -4110,6 +4120,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
 
             it("summarizes again when the corrections change and auto-summarize is on", async () => {
+                await setAutomaticSummary({ correctAfterLearn: false });
                 await readyRun();
                 const { items } = (await (
                     await route(getReviewRoute, OWNER, "review")
@@ -4154,7 +4165,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     );
                 };
 
-                await setAutomaticSummary();
                 await undoLast();
                 expect(await summaryJobs()).toMatchObject([
                     { userId: OWNER, status: "pending" },

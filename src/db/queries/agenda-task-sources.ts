@@ -13,11 +13,15 @@ import {
     chatterItems,
     recordingTasks,
 } from "@/db/schema";
+import { sharedItemCondition } from "@/lib/sharing/shared";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Missing historical references do not hide a point. Existing sources must be visible. */
-export function agendaPointTaskSourcesVisible(viewer: TaskViewer) {
+export function agendaPointTaskSourcesVisible(
+    viewer: TaskViewer,
+    publishedOrgId?: string,
+) {
     return sql`not exists (
         select 1 from jsonb_array_elements_text(${agendaPoints.sources}->'taskIds') source(task_id)
         inner join ${recordingTasks} on ${recordingTasks.id} = source.task_id
@@ -25,7 +29,21 @@ export function agendaPointTaskSourcesVisible(viewer: TaskViewer) {
         where (${recordingTasks.status} <> 'proposed'
             and ${chatterItems.deletedAt} is null
             and (${chatterItems.id} is null or ${chatterItems.kind} in ('audio', 'mail'))
-            and ${taskVisible(viewer, ANY_TASK_ITEM, true)}) is not true
+            and ${
+                publishedOrgId
+                    ? sharedItemCondition(publishedOrgId, chatterItems.id, true)
+                    : taskVisible(viewer, ANY_TASK_ITEM, true)
+            }) is not true
+    )`;
+}
+
+/** Existing source items must be published. Missing historical references do not hide a point. */
+export function agendaPointItemSourcesPublished(orgUserId: string) {
+    return sql`not exists (
+        select 1 from jsonb_array_elements_text(${agendaPoints.sources}->'itemIds') source(item_id)
+        inner join ${chatterItems} on ${chatterItems.id} = source.item_id
+        where (${chatterItems.deletedAt} is null
+            and ${sharedItemCondition(orgUserId, chatterItems.id, true)}) is not true
     )`;
 }
 

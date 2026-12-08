@@ -11,6 +11,7 @@ import {
     transcriptions,
 } from "@/db/schema";
 import { pipelineDriver } from "@/lib/pipeline/driver";
+import { learnReviewTimeouts } from "@/lib/pipeline/learn-timeout";
 import { outcomeRecord, type StepOutcome } from "@/lib/pipeline/outcome";
 import { automaticTitleSettled } from "@/lib/pipeline/title-step";
 import type {
@@ -356,6 +357,39 @@ export async function bindPipelineJobInTx(
             };
         }
     }
+    if (
+        job.kind === "learn.correct" &&
+        typeof job.payload.passId === "string"
+    ) {
+        const [pass] = await tx
+            .select({
+                contentId: transcriptCorrectionPasses.transcriptionId,
+                contentRevision: transcriptCorrectionPasses.transcriptRevision,
+                contentSourceId: transcriptions.source,
+            })
+            .from(transcriptCorrectionPasses)
+            .innerJoin(
+                transcriptions,
+                and(
+                    eq(
+                        transcriptions.id,
+                        transcriptCorrectionPasses.transcriptionId,
+                    ),
+                    eq(transcriptions.userId, userId),
+                ),
+            )
+            .where(
+                and(
+                    eq(transcriptCorrectionPasses.id, job.payload.passId),
+                    eq(transcriptCorrectionPasses.recordingId, itemId),
+                    eq(transcriptCorrectionPasses.userId, userId),
+                    eq(transcriptCorrectionPasses.actorUserId, job.userId),
+                ),
+            )
+            .limit(1);
+        if (!pass) return;
+        content = pass;
+    }
     if ((selected.step || selected.phase === "learn") && !content) {
         const [transcript] = await tx
             .select({
@@ -406,6 +440,9 @@ export async function bindPipelineJobInTx(
     const record: PhaseRecord = {
         ...previous,
         ...selected.record,
+        ...(selected.phase === "learn"
+            ? { reviewTimeouts: learnReviewTimeouts(previous) }
+            : {}),
         state: "running",
         replannedAt: undefined,
         replanAttempts: undefined,
@@ -487,11 +524,32 @@ export async function bindPipelineJobInTx(
         .where(and(eq(asyncJobs.id, job.id), eq(asyncJobs.userId, job.userId)));
 }
 
+/** Bring one owner-scoped pending pipeline driver out of deferred backoff. */
+export async function wakePendingPipelineAdvanceInTx(
+    tx: Tx,
+    userId: string,
+    subjectId: string,
+): Promise<boolean> {
+    const rows = await tx.execute<{ updated: number }>(sql`
+        update async_jobs
+        set next_attempt_at = now(),
+            updated_at = now()
+        where user_id = ${userId}
+          and kind = 'pipeline.advance'
+          and subject_id = ${subjectId}
+          and status = 'pending'
+          and next_attempt_at > now()
+        returning 1 as updated
+    `);
+    return rows.length > 0;
+}
+
 /** Persist a planner wake-up alongside a settled step. */
 export async function wakePipelineInTx(
     tx: Tx,
     itemId: string,
     userId: string,
+    wakePending = false,
 ): Promise<void> {
     await tx.execute(sql`
         update item_processing set requested_generation = requested_generation + 1, updated_at = now()
@@ -510,6 +568,7 @@ export async function wakePipelineInTx(
             target: [asyncJobs.kind, asyncJobs.subjectId],
             where: sql`${asyncJobs.status} in ('pending', 'processing')`,
         });
+    if (wakePending) await wakePendingPipelineAdvanceInTx(tx, userId, itemId);
 }
 
 /** Apply an outcome only to the exact job and generation still named by a step. */
@@ -518,6 +577,7 @@ export async function settlePipelineBindingInTx(
     binding: PipelineJobBinding,
     jobId: string,
     outcome: StepOutcome,
+    recoverOutdatedLearn = false,
 ): Promise<boolean> {
     const driver = pipelineDriver(binding.userId);
     const [processing] = await tx
@@ -534,11 +594,16 @@ export async function settlePipelineBindingInTx(
         .limit(1);
     const phase = processing?.phases[binding.phase];
     const step = binding.step ? phase?.steps?.[binding.step] : phase;
+    const outdatedLearn =
+        recoverOutdatedLearn &&
+        binding.phase === "learn" &&
+        !binding.step &&
+        phase?.state === "outdated";
     if (
         !processing ||
         !phase ||
         step?.jobId !== jobId ||
-        step.generation !== binding.generation
+        (step.generation !== binding.generation && !outdatedLearn)
     ) {
         console.debug("[pipeline] superseded step settlement", {
             jobId,
@@ -594,7 +659,14 @@ export async function settlePipelineBindingInTx(
             at: new Date().toISOString(),
         };
     } else {
-        next = { ...phase, ...settled, at: new Date().toISOString() };
+        next = outdatedLearn
+            ? {
+                  ...phase,
+                  jobId: undefined,
+                  outcome: undefined,
+                  waitingFor: undefined,
+              }
+            : { ...phase, ...settled, at: new Date().toISOString() };
     }
     const phases: PipelinePhases = {
         ...processing.phases,
@@ -632,7 +704,12 @@ export async function settlePipelineBindingInTx(
         )
     )
         return true;
-    await wakePipelineInTx(tx, binding.itemId, binding.userId);
+    await wakePipelineInTx(
+        tx,
+        binding.itemId,
+        binding.userId,
+        recoverOutdatedLearn,
+    );
     return true;
 }
 
@@ -677,7 +754,7 @@ export async function bindAvailableCorrectionInTx(
         )
         .for("update")
         .limit(1);
-    if (!processing?.phases.learn || processing.phases.learn.jobId) return;
+    if (!processing || processing.phases.learn?.jobId) return;
     const [next] = await tx
         .select({ job: asyncJobs })
         .from(asyncJobs)
@@ -744,7 +821,16 @@ export async function retryLostPipelineStepsInTx(
                 }
             if (changed) phases[name] = { ...phase, steps, state: "pending" };
         } else if (phase.state === "failed" && phase.reason === "lost") {
-            delete phases[name];
+            const reviewTimeouts =
+                name === "learn" ? learnReviewTimeouts(phase) : undefined;
+            if (reviewTimeouts)
+                phases[name] = {
+                    state: "outdated",
+                    generation: phase.generation,
+                    at: phase.at,
+                    reviewTimeouts,
+                };
+            else delete phases[name];
             cleared++;
         }
     }

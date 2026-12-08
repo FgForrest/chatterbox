@@ -151,5 +151,25 @@ folder's settings sees its exports and who writes each one; a curator changes
 only their own and may remove anyone's, and removing an export leaves the
 exported files where they are. When the writer stops being a curator, their
 export stops at its next run. Files it already wrote stay in that person's Drive.
-Curators can also create an Organization backup; the archive records each item's
-owner.
+
+Curator backups require identity-provider authorization, and in local
+authorization mode the organization account backs itself up.
+
+Open the Organization view, then choose **Settings → Export/Backup → Create
+Organization backup**. Chatterbox records who requested the backup. Any current
+curator can see its progress and download it from the same screen for seven
+days. Losing `use` or `org.curate` removes access to these backups. The ready
+email opens the archive in Settings after sign-in. In your private view, the
+same settings section backs up your personal content.
+
+A curator's archive includes items published in open Organization folders,
+their owners, accepted tasks, and the Organization Almanac. It includes non-deleted
+Organization profiles with their current revisions and revisions used by
+included items. The archive's `manifest.json` lists the omissions, including
+restricted folders and their audiences, unpublished items, task proposals and
+review history, Learn reviews, the account AI usage ledger and provider rates, original mail
+messages and mail attachment files. Attachment metadata such as filenames is
+included. Secret addresses are masked in mail-derived content throughout the
+archive. Audio and recording content removed by retention or erasure are
+omitted. Full backups created by the organization account
+also include its own content and remain available to that account.

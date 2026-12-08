@@ -19,12 +19,63 @@ import {
     transcriptCorrectionPasses,
     transcriptions,
 } from "@/db/schema";
-import { recordingJobSubject } from "@/lib/sharing/view";
+import {
+    correctionJobSubject,
+    LEARN_CORRECT_JOB_KIND,
+    liveCorrectionJobs,
+} from "@/lib/learn/correction-liveness";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-export const LEARN_CORRECT_JOB_KIND = "learn.correct";
+export { LEARN_CORRECT_JOB_KIND };
 export const LEARN_CORRECT_MAX_ATTEMPTS = 2;
+
+/** Settle active corrections for an owner recording, optionally in one view. */
+export async function cancelRecordingCorrectionsInTx(
+    tx: Tx,
+    recordingId: string,
+    ownerUserId: string,
+    code: string,
+    message: string,
+    view?: "private" | "org",
+): Promise<void> {
+    const jobs = await tx
+        .select({ id: asyncJobs.id, actor: asyncJobs.userId })
+        .from(transcriptCorrectionPasses)
+        .innerJoin(
+            asyncJobs,
+            and(
+                eq(asyncJobs.userId, transcriptCorrectionPasses.actorUserId),
+                eq(
+                    transcriptCorrectionPasses.id,
+                    sql`${asyncJobs.payload} ->> 'passId'`,
+                ),
+            ),
+        )
+        .where(
+            and(
+                eq(transcriptCorrectionPasses.recordingId, recordingId),
+                eq(transcriptCorrectionPasses.userId, ownerUserId),
+                view ? eq(transcriptCorrectionPasses.view, view) : undefined,
+                eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND),
+                inArray(asyncJobs.status, ["pending", "processing"]),
+            ),
+        );
+    for (const job of jobs)
+        await settleTerminalJobInTx(tx, {
+            jobId: job.id,
+            cancelForUserId: job.actor,
+            status: "failed",
+            code,
+            message,
+            result: {
+                outcome: {
+                    kind: "skipped",
+                    reason: code === "scope_changed" ? code : "cancelled",
+                },
+            },
+        });
+}
 
 /** Supersede correction work that belongs to an older transcript revision. */
 export async function supersedeCorrectionPassesInTx(
@@ -122,8 +173,8 @@ export async function supersedeCorrectionPassesInTx(
 
 /**
  * Queue the correction pass after `run` finished, unless the person who
- * ran it turned it off (it is on by default) or a pass on the recording's
- * view is already queued or running. Returns whether one was queued.
+ * ran it turned it off (it is on by default) or a pass for the same
+ * transcript revision and view is already queued or running. Returns whether one was queued.
  */
 export async function queueCorrectionPassInTx(
     tx: Tx,
@@ -142,9 +193,23 @@ export async function queueCorrectionPassInTx(
 ): Promise<boolean> {
     if (!run.actorUserId) return false;
     if (!correctAfterLearn) return false;
-    await lockPipelineTargetsInTx(tx, [
-        { itemId: run.itemId, userId: run.userId },
-    ]);
+    await lockPipelineTargetsInTx(
+        tx,
+        [{ itemId: run.itemId, userId: run.userId }],
+        true,
+    );
+    const input = {
+        contentId: run.transcriptionId,
+        contentRevision: run.transcriptRevision,
+    };
+    const [existing] = await liveCorrectionJobs(
+        tx,
+        run.itemId,
+        run.userId,
+        run.view,
+        input,
+    ).limit(1);
+    if (existing) return false;
     const [pass] = await tx
         .insert(transcriptCorrectionPasses)
         .values({
@@ -162,7 +227,7 @@ export async function queueCorrectionPassInTx(
     const queued = await enqueueJobInTx(tx, {
         userId: run.actorUserId,
         kind: LEARN_CORRECT_JOB_KIND,
-        subjectId: recordingJobSubject(run.itemId, run.view),
+        subjectId: correctionJobSubject(run.itemId, run.view, input),
         maxAttempts: LEARN_CORRECT_MAX_ATTEMPTS,
         payload: { passId: pass.id },
     });
