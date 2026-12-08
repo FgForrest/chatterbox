@@ -62,6 +62,8 @@ Click **Preview** to see what will be added before anything is saved:
 
 Organization curators use **Almanac → Care → Possible duplicates** to find the same person or thing recorded twice. The queue covers Organization records only. Each pair shows a high, medium or low match and the reasons: similar names, nicknames, Czech surname forms, heard-as forms or legal company suffixes. Contrary evidence appears in amber, such as two confirmed speakers in the same transcription or different email domains. Missing email is information, not a problem to fix.
 
+A one-word name or a lowercase login that matches a surname can suggest a person when just one full name matches. For things of the same type, Care can match a capital-letter abbreviation to the initials of every word in another name or spot two neighboring letters written in reverse order.
+
 **Merge…** opens both records side by side. The proposed survivor has a primary email, then more evidence. You can change it, choose the name, and choose which value stays for each conflicting single-valued fact. Both records' emails, nicknames, heard-as forms and facts are kept; the other name becomes a nickname. Replaced fact values retain their evidence in history. Speakers, tasks and links move to the survivor; the other record redirects to it. For things with different types, the survivor's type stays; facts that would not fit that type must be corrected first.
 
 **Not the same** remembers the ordered pair for the Organization, including when another curator opens the queue. **Later** only hides it for this browser tab's session. The merge picker on a person's or thing's page also puts likely matches first.
