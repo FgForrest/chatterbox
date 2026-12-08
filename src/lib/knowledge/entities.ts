@@ -238,14 +238,12 @@ function alreadyNamed(existingId: string): AppError {
  * the Organization's, or their own. Never `person`: people live in
  * `people`, and an entity of type person would split one human in two.
  */
-async function assertTypeUsable(
+export async function entityTypeUsable(
     executor: Executor,
     ownerUserId: string,
     typeKey: string,
-): Promise<void> {
-    if (typeKey === "person") {
-        throw invalid("People are not entities", "typeKey");
-    }
+): Promise<boolean> {
+    if (typeKey === "person") return false;
     const [row] = await executor
         .select({ key: knowledgeEntityTypes.key })
         .from(knowledgeEntityTypes)
@@ -263,7 +261,20 @@ async function assertTypeUsable(
             ),
         )
         .limit(1);
-    if (!row) throw invalid("Unknown entity type", "typeKey");
+    return Boolean(row);
+}
+
+async function assertTypeUsable(
+    executor: Executor,
+    ownerUserId: string,
+    typeKey: string,
+): Promise<void> {
+    if (typeKey === "person") {
+        throw invalid("People are not entities", "typeKey");
+    }
+    if (!(await entityTypeUsable(executor, ownerUserId, typeKey))) {
+        throw invalid("Unknown entity type", "typeKey");
+    }
 }
 
 /**

@@ -4,13 +4,22 @@ import { ChevronRight, Plus, Search, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import {
+    PersonNameNotice,
+    personNameIssueFromApi,
+} from "@/components/people/person-name-notice";
 import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { InlineEditorTrigger } from "@/components/ui/inline-editor-trigger";
 import { Input } from "@/components/ui/input";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import { parseApiError } from "@/lib/api-errors";
+import type {
+    PersonNameIssue,
+    SuggestedEntityType,
+} from "@/lib/knowledge/person-name-check";
 import { initials } from "@/lib/utils";
 
 export interface PersonSummary {
@@ -35,8 +44,18 @@ export function PeopleList({ people }: { people: PersonSummary[] }) {
     const [query, setQuery] = useState("");
     const [creating, setCreating] = useState(false);
     const createTrigger = useRef<HTMLButtonElement>(null);
+    const nameInput = useRef<HTMLInputElement>(null);
+    const nameAlternatives = useRef<HTMLDivElement>(null);
+    const nameReasonId = useId();
     const [saving, setSaving] = useState(false);
     const [newName, setNewName] = useState("");
+    const [nameIssue, setNameIssue] = useState<PersonNameIssue | null>(null);
+
+    useEffect(() => {
+        if (nameIssue?.status === "reject") nameInput.current?.focus();
+        if (nameIssue?.status === "warn")
+            nameAlternatives.current?.querySelector("button")?.focus();
+    }, [nameIssue]);
 
     const filtered = useMemo(() => {
         const needle = query.trim().toLowerCase();
@@ -51,22 +70,50 @@ export function PeopleList({ people }: { people: PersonSummary[] }) {
         );
     }, [people, query]);
 
-    async function createPerson() {
+    async function addRecord(choice?: "person" | SuggestedEntityType) {
         const displayName = newName.trim();
         if (!displayName || saving) return;
 
         setSaving(true);
         try {
-            const response = await fetch("/api/people", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ displayName }),
-            });
+            const typeKey = choice === "person" ? undefined : choice;
+            const response = await fetch(
+                typeKey ? "/api/knowledge/entities" : "/api/people",
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(
+                        typeKey
+                            ? { name: displayName, typeKey }
+                            : {
+                                  displayName,
+                                  ...(choice === "person" && {
+                                      confirmedPerson: true,
+                                  }),
+                              },
+                    ),
+                },
+            );
             if (!response.ok) {
-                throw new Error(i18n("Could not add this person"));
+                const error = await parseApiError(response);
+                const issue = personNameIssueFromApi(error);
+                if (issue) {
+                    setNameIssue(issue);
+                    return;
+                }
+                if (
+                    response.status === 409 &&
+                    error.details?.reason === "name_conflict"
+                ) {
+                    throw new Error(
+                        i18n("An entity of that type already has that name"),
+                    );
+                }
+                throw new Error(
+                    typeKey ? error.error : i18n("Could not add this person"),
+                );
             }
 
-            setNewName("");
             closeCreator();
             router.refresh();
             toast.success(i18n("{name} added", { name: displayName }));
@@ -84,15 +131,16 @@ export function PeopleList({ people }: { people: PersonSummary[] }) {
     function closeCreator() {
         setCreating(false);
         setNewName("");
+        setNameIssue(null);
         createTrigger.current?.focus();
     }
 
     const creatorForm = (
         <form
-            className="flex w-full flex-col gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] p-4 text-left shadow-sm sm:flex-row sm:items-end"
+            className="grid w-full gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] p-4 text-left shadow-sm sm:grid-cols-[1fr_auto]"
             onSubmit={(event) => {
                 event.preventDefault();
-                void createPerson();
+                if (!nameIssue) void addRecord();
             }}
         >
             <label className="min-w-0 flex-1" htmlFor="person-display-name">
@@ -101,24 +149,51 @@ export function PeopleList({ people }: { people: PersonSummary[] }) {
                 </span>
                 <Input
                     id="person-display-name"
+                    ref={nameInput}
                     autoFocus
                     value={newName}
-                    onChange={(event) => setNewName(event.target.value)}
+                    disabled={saving}
+                    onChange={(event) => {
+                        setNewName(event.target.value);
+                        setNameIssue(null);
+                    }}
                     onKeyDown={(event) => {
                         if (event.key === "Escape") closeCreator();
                     }}
                     placeholder={i18n("Full name")}
                     aria-label={i18n("Name of the person to add")}
+                    aria-describedby={nameIssue ? nameReasonId : undefined}
+                    aria-invalid={nameIssue?.status === "reject" || undefined}
                     className="bg-background"
                 />
             </label>
-            <div className="flex gap-2">
-                <Button type="button" variant="ghost" onClick={closeCreator}>
+            <div className="flex items-end gap-2">
+                <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={saving}
+                    onClick={closeCreator}
+                >
                     {i18n("Cancel")}
                 </Button>
-                <Button type="submit" disabled={!newName.trim() || saving}>
+                <Button
+                    type="submit"
+                    disabled={!newName.trim() || saving || !!nameIssue}
+                >
                     {saving ? i18n("Adding…") : i18n("Add person")}
                 </Button>
+            </div>
+            <div
+                ref={nameAlternatives}
+                className="min-h-32 sm:col-span-2 sm:min-h-28"
+            >
+                <PersonNameNotice
+                    issue={nameIssue}
+                    reasonId={nameReasonId}
+                    pending={saving}
+                    onConfirm={() => void addRecord("person")}
+                    onAddThing={(typeKey) => void addRecord(typeKey)}
+                />
             </div>
         </form>
     );

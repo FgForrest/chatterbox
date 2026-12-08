@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { db } from "@/db";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import {
@@ -8,6 +9,7 @@ import {
     listPeople,
     MAX_DISPLAY_NAME_LENGTH,
 } from "@/lib/knowledge/people";
+import { assertPersonName } from "@/lib/knowledge/person-name-write";
 import { isOwnPerson } from "@/lib/knowledge/person-self";
 import { assertOwnScopeWritable, isOrgAccount } from "@/lib/org/config";
 
@@ -33,6 +35,7 @@ export const POST = apiHandler(async (request: Request) => {
         displayName?: unknown;
         primaryEmail?: unknown;
         notes?: unknown;
+        confirmedPerson?: unknown;
     } | null;
 
     const displayName = readString(
@@ -56,6 +59,12 @@ export const POST = apiHandler(async (request: Request) => {
     const notes = readString(body?.notes, MAX_NOTES_LENGTH, "notes");
 
     await assertOwnScopeWritable(session.user.id);
+    await assertPersonName(
+        db,
+        session.user.id,
+        displayName,
+        body?.confirmedPerson === true,
+    );
 
     // Two people with one address is always a mistake rather than an intent,
     // and catching it here is friendlier than surfacing a unique violation.

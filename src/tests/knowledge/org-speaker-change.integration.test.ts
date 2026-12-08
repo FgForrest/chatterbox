@@ -126,8 +126,14 @@ import {
     GET as getSpeakersRoute,
     PUT as putSpeakerRoute,
 } from "@/app/api/recordings/[id]/speakers/route";
-import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
+import {
+    decryptText,
+    encryptJsonField,
+    encryptText,
+} from "@/lib/encryption/fields";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
+import { listEntities } from "@/lib/knowledge/entities";
+import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import { insertRecordings } from "@/tests/integration/items";
@@ -340,7 +346,6 @@ describeWithDatabase(
                 .select({ id: people.id, displayName: people.displayName })
                 .from(people)
                 .where(eq(people.userId, orgUserId));
-            const { decryptText } = await import("@/lib/encryption/fields");
             return rows.filter(
                 (row) => decryptText(row.displayName) === displayName,
             );
@@ -350,6 +355,91 @@ describeWithDatabase(
             turn("speaker_0", 0, 10_000, "I am Jana."),
             turn("speaker_1", 10_000, 20_000, "I am Petr."),
         ];
+
+        it("saves a thing suggested on a shared recording in its member owner's own scope", async () => {
+            await seedCoreVocabulary();
+            const named = await namedTranscript();
+            await share();
+            const response = await put(
+                OWNER,
+                await shownVersion(OWNER, "private"),
+                {
+                    label: "speaker_0",
+                    displayName: "Acme Platform",
+                    entityTypeKey: "product",
+                },
+                "private",
+            );
+            expect(response.status).toBe(200);
+            expect(await listEntities(OWNER)).toMatchObject([
+                {
+                    name: "Acme Platform",
+                    typeKey: "product",
+                    scope: "personal",
+                },
+            ]);
+            expect(await listEntities(orgUserId)).toEqual([]);
+            expect((await byLabel(named.transcriptionId)).speaker_0.name).toBe(
+                named.jana,
+            );
+        });
+
+        it("checks a new speaker and saves a suggested thing for the Organization account", async () => {
+            await seedCoreVocabulary();
+            const named = await namedTranscript();
+            await share();
+            const seen = await shownVersion(orgUserId);
+            const pending = {
+                label: "speaker_0",
+                displayName: "Acme Platform",
+            };
+            const refused = await put(orgUserId, seen, pending);
+            expect(refused.status).toBe(422);
+            expect(await refused.json()).toMatchObject({
+                code: "PERSON_NAME_CHECK",
+                details: {
+                    reason: "product",
+                    suggestion: { kind: "entity", typeKey: "product" },
+                },
+            });
+            expect(await orgPeopleNamed(pending.displayName)).toEqual([]);
+            expect(
+                (
+                    await put(orgUserId, seen, {
+                        ...pending,
+                        entityTypeKey: "product",
+                    })
+                ).status,
+            ).toBe(200);
+            expect(await listEntities(orgUserId)).toMatchObject([
+                { name: pending.displayName, typeKey: "product", scope: "org" },
+            ]);
+            expect((await byLabel(named.transcriptionId)).speaker_0.name).toBe(
+                named.jana,
+            );
+
+            expect(
+                (
+                    await put(orgUserId, seen, {
+                        ...pending,
+                        confirmedPerson: true,
+                    })
+                ).status,
+            ).toBe(200);
+            const [person] = await orgPeopleNamed(pending.displayName);
+            expect(person).toBeDefined();
+            expect((await byLabel(named.transcriptionId)).speaker_0.name).toBe(
+                person?.id,
+            );
+            expect(
+                (
+                    await put(orgUserId, seen, {
+                        label: "speaker_0",
+                        personId: named.jana,
+                    })
+                ).status,
+            ).toBe(200);
+        });
 
         it("lands the organization account's change on the owner's transcript, with Organization people", async () => {
             const named = await namedTranscript();
@@ -362,6 +452,7 @@ describeWithDatabase(
                     await put(orgUserId, seen, {
                         label: "speaker_0",
                         displayName: "Karel",
+                        confirmedPerson: true,
                     })
                 ).status,
             ).toBe(200);

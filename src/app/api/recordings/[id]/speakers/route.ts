@@ -155,6 +155,13 @@ type SpeakerChange = SeenVersion &
               label: string;
               personId?: string;
               displayName?: string;
+              confirmedPerson?: boolean;
+          }
+        | {
+              kind: "entity";
+              label: string;
+              displayName: string;
+              typeKey: string;
           }
         | { kind: "unknown"; label: string }
         | { kind: "clear"; label: string }
@@ -217,6 +224,8 @@ function readChange(body: unknown): SpeakerChange {
         label?: unknown;
         personId?: unknown;
         displayName?: unknown;
+        confirmedPerson?: unknown;
+        entityTypeKey?: unknown;
         unknown?: unknown;
         reject?: unknown;
         transcriptionId?: unknown;
@@ -253,8 +262,19 @@ function readChange(body: unknown): SpeakerChange {
     }
     if (value.unknown === true) return { ...seen, kind: "unknown", label };
     if (personId) return { ...seen, kind: "name", label, personId };
-    if (typeof value.displayName === "string" && value.displayName.trim()) {
-        const displayName = value.displayName.trim();
+    const displayName =
+        typeof value.displayName === "string" ? value.displayName.trim() : "";
+    if (
+        value.entityTypeKey !== undefined &&
+        (!displayName || typeof value.entityTypeKey !== "string")
+    ) {
+        throw new AppError(
+            ErrorCode.INVALID_INPUT,
+            "A thing needs a type and a name",
+            400,
+        );
+    }
+    if (displayName) {
         if (displayName.length > MAX_DISPLAY_NAME_LENGTH) {
             throw new AppError(
                 ErrorCode.INVALID_INPUT,
@@ -263,7 +283,22 @@ function readChange(body: unknown): SpeakerChange {
                 { field: "displayName" },
             );
         }
-        return { ...seen, kind: "name", label, displayName };
+        if (typeof value.entityTypeKey === "string") {
+            return {
+                ...seen,
+                kind: "entity",
+                label,
+                displayName,
+                typeKey: value.entityTypeKey,
+            };
+        }
+        return {
+            ...seen,
+            kind: "name",
+            label,
+            displayName,
+            confirmedPerson: value.confirmedPerson === true,
+        };
     }
     return { ...seen, kind: "clear", label };
 }
@@ -348,6 +383,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         orgUserId: access.orgUserId,
         actsForOrganization: curates,
     });
+    if (change.kind === "entity") return NextResponse.json({ added: true });
 
     // A suggestion is never shown outside this panel, so taking one back
     // changes nothing anyone else reads.
@@ -398,13 +434,23 @@ function answerOf(
         case "name":
             if (personId) return { kind: "name", personId };
             if (change.displayName) {
-                return { kind: "name", displayName: change.displayName };
+                return {
+                    kind: "name",
+                    displayName: change.displayName,
+                    confirmedPerson: change.confirmedPerson,
+                };
             }
             throw new AppError(
                 ErrorCode.MISSING_REQUIRED_FIELD,
                 "personId or displayName is required",
                 400,
             );
+        case "entity":
+            return {
+                kind: "entity",
+                displayName: change.displayName,
+                typeKey: change.typeKey,
+            };
         case "reject":
             return { kind: "reject", personId: change.personId };
         case "unknown":
