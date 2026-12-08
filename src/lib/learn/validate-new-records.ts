@@ -258,7 +258,7 @@ function thingWordMatches(
 export function sameInflectedThingName(
     name: string,
     previous: string,
-    language: string | null = "cs",
+    language: string | null,
 ): boolean {
     if (recordNameKey(name) === recordNameKey(previous)) return true;
     if (!language) return false;
@@ -277,8 +277,13 @@ export function sameInflectedThingName(
     });
 }
 
-function sameSeenName(name: string, previous: string): boolean {
-    if (sameInflectedThingName(name, previous)) return true;
+function sameSeenName(
+    name: string,
+    previous: string,
+    language: string | null,
+): boolean {
+    if (sameInflectedThingName(name, previous, language)) return true;
+    if (!language) return false;
     const parts = thingNameParts(name);
     const previousParts = thingNameParts(previous);
     if (parts.length === 0 || parts.length !== previousParts.length)
@@ -290,8 +295,8 @@ function sameSeenName(name: string, previous: string): boolean {
             (!significantPart(word) &&
                 !significantPart(previousWord) &&
                 close(word, previousWord, false) &&
-                stemVariants(word, "cs").some((form) =>
-                    stemVariants(previousWord, "cs").includes(form),
+                stemVariants(word, language).some((form) =>
+                    stemVariants(previousWord, language).includes(form),
                 ))
         );
     });
@@ -557,7 +562,7 @@ export function validateNewRecords(
             ? exact
             : [...frame.entities].flatMap(([id, entity]) =>
                   [entity.name, ...(entity.aliases ?? [])].some((name) =>
-                      sameInflectedThingName(record.name, name),
+                      sameInflectedThingName(record.name, name, language),
                   )
                       ? [{ id, typeKey: entity.typeKey }]
                       : [],
@@ -746,7 +751,7 @@ export function validateNewRecords(
                           hit.itemId !== memory.itemId &&
                           hit.kind === record.kind &&
                           hit.typeKey === typeKey &&
-                          sameSeenName(record.name, hit.name),
+                          sameSeenName(record.name, hit.name, language),
                   )
                 : undefined;
         const payload: NewRecordPayload = {

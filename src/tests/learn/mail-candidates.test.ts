@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ContentParticipant } from "@/lib/content/types";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
 import {
+    combineMailParticipantProposals,
     mailParticipantDismissal,
     participantProposals,
 } from "@/lib/learn/mail-candidates";
@@ -122,6 +124,61 @@ describe("new people from mail headers", () => {
                 { knownPerson: "Known person", newPerson: "New person" },
             ),
         ).toMatchObject([{ payload: { name: "Velor, Mira" } }]);
+    });
+
+    it("keeps a full header proposal when the labeled body name differs", () => {
+        const participants: ContentParticipant[] = [
+            {
+                ref: "p1",
+                displayName: "Jitka Dvořáková",
+                address: "jitka@example.com",
+                roles: ["from"],
+            },
+        ];
+        const headers = participantProposals(
+            participants,
+            new Map(),
+            (address) => address,
+            { knownPerson: "Known person", newPerson: "Mail participant" },
+        );
+        const body = {
+            ref: "n1",
+            kind: "person" as const,
+            typeKey: null,
+            name: "Jitka",
+            speakerLabel: "p1",
+            reason: "Signed the mail",
+        };
+        expect(
+            combineMailParticipantProposals(
+                [
+                    {
+                        kind: "new_record",
+                        fingerprint: "body",
+                        preTicked: false,
+                        payload: {
+                            ...body,
+                            evidence: [
+                                { segmentIndex: 0, charStart: 0, charEnd: 5 },
+                            ],
+                        },
+                    },
+                ],
+                headers,
+                [{ ...body, evidence: ["00:00"] }],
+                participants,
+            ),
+        ).toMatchObject({
+            body: [{ payload: { ref: "n1", name: "Jitka" } }],
+            headers: [
+                {
+                    payload: {
+                        name: "Jitka Dvořáková",
+                        address: "jitka@example.com",
+                    },
+                },
+            ],
+        });
     });
 });
 

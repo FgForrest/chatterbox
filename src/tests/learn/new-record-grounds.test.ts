@@ -521,6 +521,61 @@ describe("grounds for a new Almanac record", () => {
         expect(proposals).toMatchObject([name]);
     });
 
+    it("does not borrow a Czech word form for an English recurrence", () => {
+        const { proposals } = validate(
+            "We discussed googly.",
+            [thing("googly")],
+            {
+                sightings: [{ ...thing("google"), itemId: "previous-item" }],
+                overrides: { language: "en" },
+            },
+        );
+        expect(proposals).toEqual([]);
+    });
+
+    it.each([
+        "en",
+        "de",
+    ])("keeps literal recurrence when the item language is %s", (language) => {
+        const name = thing("Verinox");
+        expect(
+            validate("Verinox.", [name], {
+                sightings: [{ ...name, itemId: "previous-item" }],
+                overrides: { language },
+            }).proposals,
+        ).toMatchObject([name]);
+    });
+
+    it("keeps an English link when the names differ by a Czech ending", () => {
+        const text = "We discussed googly.";
+        const { result } = validate(text, [], {
+            overrides: {
+                language: "en",
+                entities: new Map([["known", thing("google")]]),
+            },
+            additions: {
+                corrections: [
+                    {
+                        ...correct(text, "googly", ""),
+                        kind: "link",
+                        replacement: null,
+                        target: { entityId: "known" },
+                    },
+                ],
+            },
+        });
+        expect(result.items).toMatchObject([
+            {
+                kind: "correction",
+                payload: {
+                    kind: "link",
+                    heard: "googly",
+                    target: { entityId: "known" },
+                },
+            },
+        ]);
+    });
+
     it("does not use memory from the same item, another type or another kind", () => {
         const name = thing("Pathfinder");
         const { proposals } = validate("Změna v Pathfinderu.", [name], {
@@ -697,6 +752,43 @@ describe("prevention of spurious person records", () => {
         );
     });
 
+    it("does not bind an English proposal to a known thing using Czech endings", () => {
+        const name = thing("googly", "organization");
+        const { proposals, result } = validate(
+            "Mira Tavel works for googly. googly, googly.",
+            [name],
+            {
+                overrides: {
+                    language: "en",
+                    people: new Map([["person", { name: "Mira Tavel" }]]),
+                    entities: new Map([
+                        ["known", thing("google", "organization")],
+                    ]),
+                },
+                additions: {
+                    facts: [
+                        {
+                            subject: { personId: "person" },
+                            relationKey: "works_for",
+                            object: { newRef: "n1" },
+                            start: "00:00",
+                            end: "00:00",
+                            speakerLabel: null,
+                            sensitivity: "none",
+                        },
+                    ],
+                },
+            },
+        );
+        expect(proposals).toMatchObject([name]);
+        expect(result.items).toContainEqual(
+            expect.objectContaining({
+                kind: "fact",
+                payload: expect.objectContaining({ object: { newRef: "n1" } }),
+            }),
+        );
+    });
+
     it("keeps roles out even when typed as terms", () => {
         const role = "Graphic Designer";
         const { proposals } = validate(`${role}, ${role}, ${role}.`, [
@@ -705,11 +797,24 @@ describe("prevention of spurious person records", () => {
         expect(proposals).toEqual([]);
     });
 
-    it("keeps the clean name before a company or role in parentheses", () => {
-        const { proposals } = validate("Přišla Jitka Dvořáková.", [
-            person("Jitka Dvořáková (Acme)"),
+    it.each([
+        "(Acme)",
+        "(Acme (Czech))",
+        "(Acme",
+    ])("keeps the clean name before an affiliation %s", (affiliation) => {
+        const { proposals } = validate("Přišel Jan Novák.", [
+            person(`Jan Novák ${affiliation}`),
         ]);
-        expect(proposals).toMatchObject([person("Jitka Dvořáková")]);
+        expect(proposals).toMatchObject([person("Jan Novák")]);
+    });
+
+    it.each([
+        "Tým Velora",
+        "Velora Team",
+    ])("recognizes the department %s by its prefix or suffix", (name) => {
+        expect(
+            validate(`${name}. ${name}. ${name}.`, [person(name)]).proposals,
+        ).toMatchObject([thing(name, "team")]);
     });
 
     it.each([

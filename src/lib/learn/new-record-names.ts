@@ -137,11 +137,16 @@ const EVERYDAY_FORMS = new Set(
 
 /** Removes a trailing affiliation from a person name and folds spacing. */
 export function cleanNewPersonName(name: string): string {
-    return name
-        .normalize("NFC")
-        .replace(/(?:\s*\([^()]*\))+\s*$/u, "")
-        .trim()
-        .replace(/\s+/gu, " ");
+    const normalized = name.normalize("NFC");
+    let depth = 0;
+    let end = 0;
+    for (let index = 0; index < normalized.length; index++) {
+        const char = normalized.charAt(index);
+        if (char === "(") depth++;
+        else if (char === ")" && depth > 0) depth--;
+        else if (depth === 0 && /\S/u.test(char)) end = index + 1;
+    }
+    return normalized.slice(0, end).trim().replace(/\s+/gu, " ");
 }
 
 /** Name tokens with compounds intact and titles and initials omitted. */
@@ -163,7 +168,7 @@ function isDepartment(label: string): boolean {
     const unnumbered = label.replace(/ \d+$/u, "");
     return (
         LEARN_NAME_LEXICON_V1.teams.has(unnumbered) ||
-        /^(?:tym|oddeleni) .+|.+ (?:team|department|oddeleni|tym)$/u.test(
+        /^(?:(?:tym|oddeleni) .+|.+ (?:team|department|oddeleni|tym))$/u.test(
             unnumbered,
         )
     );

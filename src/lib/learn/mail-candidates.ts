@@ -288,7 +288,7 @@ export function combineMailParticipantProposals(
             proposal,
         ]),
     );
-    const represented = new Map<string, string | null>();
+    const represented = new Map<string, string>();
     const redirects = new Map<string, string>();
     const body = items.flatMap((item): MailReviewCandidate[] => {
         if (item.kind !== "new_record" || item.payload.kind !== "person")
@@ -299,13 +299,13 @@ export function combineMailParticipantProposals(
         );
         if (!participant) return [item];
         const header = byLabel.get(participant.ref);
-        if (!header) return [item];
+        if (
+            !header ||
+            mailNameKey(item.payload.name) !== mailNameKey(participant.name)
+        )
+            return [item];
         const headerRef = header.payload.ref;
         const firstRef = represented.get(headerRef);
-        if (mailNameKey(item.payload.name) !== mailNameKey(participant.name)) {
-            if (!represented.has(headerRef)) represented.set(headerRef, null);
-            return [item];
-        }
         if (firstRef) {
             redirects.set(item.payload.ref, firstRef);
             return [];
