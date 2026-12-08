@@ -170,6 +170,23 @@ describe("rankAlmanacTerms", () => {
         ]);
     });
 
+    it.each([
+        ["cs", "ces"],
+        ["sk", "slk"],
+        ["en", "eng"],
+        ["de", "deu"],
+        ["de", "ger"],
+        ["pl", "pol"],
+    ])("keeps %s heard-as forms stored as %s", (language, stored) => {
+        const [term] = rankAlmanacTerms({
+            items: [item("z", "Zefira", [heard("Zefyra", stored)])],
+            usage: [],
+            recorderId: null,
+            language,
+        });
+        expect(term?.soundsLike).toEqual(["Zefyra"]);
+    });
+
     it("keeps every misheard form when the language is not known", () => {
         const [term] = rankAlmanacTerms({
             items: [

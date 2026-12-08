@@ -16,6 +16,7 @@ import {
     compareScopeUsage,
 } from "@/lib/knowledge/scope-ranking";
 import { getOrgUserId } from "@/lib/org/config";
+import { transcriptionBaseLanguageKey } from "@/lib/transcription/language-key";
 
 /** A name the transcription provider should expect to hear. */
 export interface AlmanacTerm {
@@ -50,10 +51,6 @@ export function cleanTerm(text: string): string | null {
     if (!trimmed || trimmed.length > MAX_TERM_CHARS) return null;
     if (trimmed.split(" ").length > MAX_TERM_WORDS) return null;
     return trimmed;
-}
-
-function baseLanguage(language: string | null | undefined): string | null {
-    return language ? (language.toLowerCase().split(/[-_]/)[0] ?? null) : null;
 }
 
 export interface AlmanacTermRankingInput {
@@ -99,12 +96,13 @@ function rankTerms(input: AlmanacTermRankingInput, includeOverflow: boolean) {
     const limit = input.limit ?? MAX_ALMANAC_TERMS;
     const usage = almanacUsageById(input.usage);
     const scopeUsage = almanacUsageById(input.scopeUsage ?? []);
-    const language = baseLanguage(input.language);
+    const language = transcriptionBaseLanguageKey(input.language);
     const misheard = (item: ViewItem) =>
         item.names.filter(
             (name) =>
                 name.kind === "heard_as" &&
-                (!language || baseLanguage(name.language) === language),
+                (!language ||
+                    transcriptionBaseLanguageKey(name.language) === language),
         );
     const ranked = [...input.items].sort((a, b) => {
         const recorder =

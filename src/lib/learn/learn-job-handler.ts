@@ -119,6 +119,7 @@ import {
     contentWriterScope,
     sharingOrgUserId,
 } from "@/lib/sharing/writer";
+import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import "@/lib/learn/review-message-catalog";
 
@@ -370,7 +371,7 @@ function heardFormKey(
         "personId" in target ? target.personId : target.entityId,
         fold(heard),
         fold(wrote),
-        language ?? "",
+        transcriptionLanguageKey(language),
         provider ?? "",
     ]);
 }
