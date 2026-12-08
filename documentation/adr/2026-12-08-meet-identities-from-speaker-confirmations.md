@@ -83,7 +83,13 @@ A person still confirms each ordinary speaker suggestion.
   Organization copy leaves a marker with no members or evidence for that generation.
 - A full account archive carries a portable sidecar. Restore trusts a caller's archive
   within its scope, fills empty sources only, and keeps imported recorder provenance in
-  scoped evidence. Curator archives, ordinary exports and model inputs omit account resources.
+  scoped evidence. A roster from a personal restore can reach the Organization after
+  Google verifies the conference and the full membership. The server marks Google
+  captures on the encrypted conference value and excludes the marker from archives.
+  If a personal restore contains a pruned subset, it stays personal while Google
+  reports additional members. Personal erasure prunes a shared copy only when the
+  personal roster and link are supported by Google captures. Curator archives,
+  ordinary exports and model inputs omit account resources.
 - Both deployment modes receive the additive schema. The feature uses the existing
   self-hosted Google consent and requires no configuration change. Roster names and
   email addresses retain their transient treatment.
@@ -107,10 +113,14 @@ Seven against five fail coverage. An off-roster speaker can also be linked to a 
 account that consistently accompanies them. A reused account can retain its suggestion until the
 evidence changes, ages out or someone unlinks it. Coverage and precision have yet to be measured
 with live Google conferences. Full archives include account identifiers for eligible attendees,
-including people who did not speak.
+including people who did not speak. Roster data follows the recording's retention and stays in
+full backups after it leaves the 180-day inference window. When erasure identifies a linked
+account, it removes that account from affected historical rosters too.
 
 Undo deletes the chosen unlink. Restoring an older archive again re-applies the unlinks it carries.
-An unlink suppresses a suggestion, and the person can undo it again.
+An unlink suppresses a suggestion, and the person can undo it again. A merge within one scope
+preserves active unlinks. A personal unlink cannot veto an Organization link when a member
+merges their personal duplicate into a shared person.
 
 Erasure applies to roster copies that exist at the time. A recording withdrawn from the
 Organization before erasure can bring its roster back when it is published again, as it brings

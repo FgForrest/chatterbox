@@ -6,6 +6,7 @@ import {
     googleMeetAccountHash,
     isMeetOrgOwner,
     liveMeetSnapshot,
+    MEET_CAPTURED_CONFERENCE_PREFIX,
     type MeetScope,
     type MeetTx,
     meetConferenceHash,
@@ -55,6 +56,26 @@ export interface MeetSourceVersion {
 }
 
 type Snapshot = typeof meetRosterSnapshots.$inferSelect;
+
+/** Reads the encrypted resource and the capture provenance assigned by the server. */
+export function readMeetSnapshotConference(
+    snapshot: Pick<Snapshot, "conferenceName">,
+) {
+    const stored = snapshot.conferenceName;
+    const captured = stored.startsWith(MEET_CAPTURED_CONFERENCE_PREFIX);
+    return {
+        name: decryptText(
+            captured
+                ? stored.slice(MEET_CAPTURED_CONFERENCE_PREFIX.length)
+                : stored,
+        ),
+        captured,
+    };
+}
+
+function encryptCapturedConference(name: string) {
+    return MEET_CAPTURED_CONFERENCE_PREFIX + encryptText(name);
+}
 
 /** Reads the live source with an exclusive recording lock for snapshot writers. */
 export async function lockMeetSource(tx: MeetTx, key: MeetSourceKey) {
@@ -132,7 +153,13 @@ export async function insertMeetSnapshot(
         "generation" | "audioMd5" | "start" | "end"
     >,
     capture: MeetRosterCapture,
-    { state, pruned }: Pick<Snapshot, "state" | "pruned"> = {
+    {
+        state,
+        pruned,
+        restored,
+    }: Pick<Snapshot, "state" | "pruned"> & {
+        restored?: boolean;
+    } = {
         state: "valid",
         pruned: false,
     },
@@ -167,7 +194,9 @@ export async function insertMeetSnapshot(
             audioMd5: source.audioMd5,
             recordingStart: source.start,
             recordingEnd: source.end,
-            conferenceName: encryptText(capture.conferenceName),
+            conferenceName: restored
+                ? encryptText(capture.conferenceName)
+                : encryptCapturedConference(capture.conferenceName),
             conferenceHash: meetConferenceHash(scopeId, capture.conferenceName),
             conferenceEnd: capture.conferenceEnd,
             state,
@@ -192,6 +221,22 @@ export async function insertMeetSnapshot(
 async function deleteSnapshot(tx: MeetTx, snapshot: Snapshot) {
     await tx
         .delete(meetRosterSnapshots)
+        .where(
+            and(
+                eq(meetRosterSnapshots.userId, snapshot.userId),
+                eq(meetRosterSnapshots.id, snapshot.id),
+            ),
+        );
+}
+
+async function markMeetSnapshotCaptured(
+    tx: MeetTx,
+    snapshot: Snapshot,
+    name: string,
+) {
+    await tx
+        .update(meetRosterSnapshots)
+        .set({ conferenceName: encryptCapturedConference(name) })
         .where(
             and(
                 eq(meetRosterSnapshots.userId, snapshot.userId),
@@ -341,6 +386,9 @@ export async function captureMeetRoster(
             return false;
         const previous = await meetSnapshotFor(tx, input.ownerId, input);
         const sameSource = previous && sameGeneration(previous, current);
+        const previouslyCaptured = previous?.conferenceName.startsWith(
+            MEET_CAPTURED_CONFERENCE_PREFIX,
+        );
         let snapshot: Snapshot;
         if (previous?.generation === current.generation && previous.pruned) {
             if (
@@ -350,13 +398,18 @@ export async function captureMeetRoster(
             )
                 return false;
             const fetched = new Set(input.capture.googleUserIds);
-            const matches = (await meetSnapshotMembers(tx, previous)).every(
-                (id) => fetched.has(id),
-            );
+            const members = await meetSnapshotMembers(tx, previous);
+            const matches = members.every((id) => fetched.has(id));
             if (!matches)
                 await markMeetSnapshotsConflicting(tx, previous.userId, [
                     previous.id,
                 ]);
+            else if (!previouslyCaptured && members.length === fetched.size)
+                await markMeetSnapshotCaptured(
+                    tx,
+                    previous,
+                    input.capture.conferenceName,
+                );
             snapshot = matches
                 ? previous
                 : { ...previous, state: "conflicting" };
@@ -368,6 +421,7 @@ export async function captureMeetRoster(
                 return false;
             if (
                 sameSource &&
+                previouslyCaptured &&
                 previous.state === "conflicting" &&
                 previous.id !== input.observedSnapshotId
             )
@@ -378,6 +432,12 @@ export async function captureMeetRoster(
                 (await sameMeetCapture(tx, previous, input.capture))
             ) {
                 snapshot = previous;
+                if (!previouslyCaptured)
+                    await markMeetSnapshotCaptured(
+                        tx,
+                        previous,
+                        input.capture.conferenceName,
+                    );
             } else {
                 if (previous) await deleteSnapshot(tx, previous);
                 snapshot = await insertMeetSnapshot(
@@ -387,7 +447,10 @@ export async function captureMeetRoster(
                     current,
                     input.capture,
                     {
-                        state: wasValid ? "conflicting" : "valid",
+                        state:
+                            wasValid && previouslyCaptured
+                                ? "conflicting"
+                                : "valid",
                         pruned: false,
                     },
                 );
@@ -452,11 +515,13 @@ export async function publishMeetRosterInTx(
     reconcileExisting = true,
 ) {
     if (env.IS_HOSTED) return;
+    if (key.orgId === key.ownerId) return;
     if (!(await isPublished(tx, key, key.orgId))) return;
     const source = await meetSnapshotFor(tx, key.ownerId, key);
     if (!source) return;
+    const conference = readMeetSnapshotConference(source);
+    if (!conference.captured) return;
     const projection = await meetSnapshotFor(tx, key.orgId, key);
-    if (key.orgId === key.ownerId) return;
     if (projection?.generation === source.generation) {
         if (projection.state === "erased") return;
         if (projection.pruned) {
@@ -481,7 +546,7 @@ export async function publishMeetRosterInTx(
         }
     }
     const capture = {
-        conferenceName: decryptText(source.conferenceName),
+        conferenceName: conference.name,
         conferenceEnd: source.conferenceEnd,
         googleUserIds: await meetSnapshotMembers(tx, source),
     };
@@ -889,9 +954,6 @@ export async function eraseMeetPersonInTx(
     const now = new Date();
     const bindings = await readMeetBindings(scope, { personId, now }, tx);
     if (!bindings.length) return;
-    const accounts = bindings.map(({ googleUserId }) =>
-        decryptText(googleUserId),
-    );
     const accountHashes = bindings.map(({ googleIdHash }) => googleIdHash);
     type AffectedCopy = Pick<
         Snapshot,
@@ -904,6 +966,7 @@ export async function eraseMeetPersonInTx(
         .selectDistinct({
             recordingId: meetRosterSnapshots.recordingId,
             ownerId: meetRosterSnapshots.recordingOwnerId,
+            conferenceName: meetRosterSnapshots.conferenceName,
         })
         .from(meetRosterMembers)
         .innerJoin(
@@ -920,6 +983,9 @@ export async function eraseMeetPersonInTx(
         .orderBy(meetRosterSnapshots.recordingId);
     for (const key of sources) {
         await lockMeetSource(tx, key);
+        const canPruneSharedCopies =
+            scope.organization ||
+            key.conferenceName.startsWith(MEET_CAPTURED_CONFERENCE_PREFIX);
         const copies = await tx
             .select({
                 id: meetRosterSnapshots.id,
@@ -933,6 +999,9 @@ export async function eraseMeetPersonInTx(
                 and(
                     eq(meetRosterSnapshots.recordingId, key.recordingId),
                     eq(meetRosterSnapshots.recordingOwnerId, key.ownerId),
+                    canPruneSharedCopies
+                        ? undefined
+                        : eq(meetRosterSnapshots.userId, scope.userId),
                 ),
             )
             .orderBy(meetRosterSnapshots.userId);
@@ -942,7 +1011,28 @@ export async function eraseMeetPersonInTx(
             affectedScopes.set(copy.userId, affected);
         }
     }
+    let sharedAccounts: string[] = [];
+    if (affectedScopes.size > 1) {
+        const sharedBindings = scope.organization
+            ? bindings
+            : await readMeetBindings(
+                  scope,
+                  { personId, now, capturedOnly: true },
+                  tx,
+              );
+        const sharedHashes = new Set(
+            sharedBindings.map(({ googleIdHash }) => googleIdHash),
+        );
+        sharedAccounts = bindings
+            .filter(({ googleIdHash }) => sharedHashes.has(googleIdHash))
+            .map(({ googleUserId }) => decryptText(googleUserId));
+    }
     for (const [userId, copies] of affectedScopes) {
+        const hashes =
+            userId === scope.userId
+                ? accountHashes
+                : sharedAccounts.map((id) => googleMeetAccountHash(userId, id));
+        if (!hashes.length) continue;
         const conferences = [
             ...new Set(copies.map(({ conferenceHash }) => conferenceHash)),
         ];
@@ -959,10 +1049,6 @@ export async function eraseMeetPersonInTx(
             );
             await markMeetSnapshotsConflicting(tx, userId, snapshotIds);
         }
-        const hashes =
-            userId === scope.userId
-                ? accountHashes
-                : accounts.map((id) => googleMeetAccountHash(userId, id));
         for (const copy of copies) {
             await tx
                 .delete(meetRosterMembers)
@@ -984,13 +1070,5 @@ export async function eraseMeetPersonInTx(
                         ),
                     );
         }
-        await tx
-            .delete(meetPersonUnlinks)
-            .where(
-                and(
-                    eq(meetPersonUnlinks.userId, userId),
-                    inArray(meetPersonUnlinks.googleIdHash, hashes),
-                ),
-            );
     }
 }

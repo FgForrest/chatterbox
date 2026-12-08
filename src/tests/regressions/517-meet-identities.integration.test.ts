@@ -2172,6 +2172,36 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
         expect(await links()).toEqual(["pat"]);
     });
 
+    it("keeps a personal unlink from becoming an Organization veto on merge", async () => {
+        await votes(3);
+        await changePersonMeetAccount(OWNER, "jitka", { action: "unlink" });
+        for (let i = 0; i < 3; i++) await publish(`meeting-${i}`);
+
+        await mergePeople(OWNER, "org-person", "jitka");
+
+        expect(await links(CEDAR, orgScope)).toEqual(["org-person"]);
+        expect(
+            (await personMeetAccountStatus(ORG, "org-person"))?.undos,
+        ).toEqual([]);
+    });
+
+    it("preserves a member's unlink when the Organization erases its linked person", async () => {
+        await votes(3);
+        const unlink = await changePersonMeetAccount(OWNER, "jitka", {
+            action: "unlink",
+        });
+        for (let i = 0; i < 3; i++)
+            await addOrganizationVote(`org-vote-${i}`, "org-person", [CEDAR]);
+        expect(await links(CEDAR, orgScope)).toEqual(["org-person"]);
+
+        await deletePerson(ORG, "org-person");
+
+        expect(await personMeetAccountStatus(OWNER, "jitka")).toEqual(unlink);
+        expect(await links()).toEqual([]);
+        await undoLatest(OWNER, "jitka");
+        expect(await links()).toEqual(["jitka"]);
+    });
+
     it.each([
         true,
         false,
@@ -2691,7 +2721,13 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
         expect(await links(REED, orgScope)).toEqual([]);
     });
 
-    it("publishes the surviving members and confirmed evidence after a pruned recapture", async () => {
+    it.each([
+        { fetched: [CEDAR, REED], verified: false },
+        { fetched: [REED], verified: true },
+    ])("publishes a restored pruned roster only when Google confirms the full membership ($verified)", async ({
+        fetched,
+        verified,
+    }) => {
         await votes(4, "jitka", [CEDAR], "erased-account");
         const old = await add("old-pruned", [CEDAR, REED]);
         await deletePerson(OWNER, "jitka");
@@ -2729,20 +2765,132 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
         expect(
             await collectMeetIdentityArchive(db, org, [dest], transcripts),
         ).toBeNull();
-        expect(await recaptureRoster(dest, old, [CEDAR, REED], ORG)).toBe(true);
+        expect(await recaptureRoster(dest, old, fetched, ORG)).toBe(true);
         const projected = await collectMeetIdentityArchive(
             db,
             org,
             [dest],
             transcripts,
         );
-        expect(projected?.sources[0]).toMatchObject({
-            state: "valid",
-            pruned: true,
-            googleUserIds: [REED],
-            answers: [{ personId: "org-person" }],
+        if (verified) {
+            expect(projected?.sources[0]).toMatchObject({
+                state: "valid",
+                pruned: true,
+                googleUserIds: [REED],
+                answers: [{ personId: "org-person" }],
+            });
+        } else {
+            expect(projected).toBeNull();
+        }
+    });
+
+    it.each([
+        CEDAR,
+        REED,
+    ])("publishes the fresh Google roster after personal restore (%s)", async (fetched) => {
+        const personal = { kind: "personal" as const, userId: OWNER };
+        const org = { kind: "organization" as const, orgUserId: ORG };
+        const original = await add("original");
+        const archive = await collectMeetIdentityArchive(
+            db,
+            personal,
+            [original],
+            [],
+        );
+        if (!archive) throw new Error("Missing test archive");
+        const restored = await add("restored", null);
+        expect(
+            await restoreMeetIdentityArchive(personal, {
+                archive,
+                recordingIds: { [original]: restored },
+                personIds: {},
+                transcriptionIds: {},
+            }),
+        ).toMatchObject({ sources: 1 });
+        await publish(restored);
+        await answer(
+            restored,
+            { kind: "name", personId: "org-person" },
+            LABEL,
+            OWNER,
+            true,
+        );
+        const transcripts = await db.select().from(transcriptions);
+        expect(
+            await collectMeetIdentityArchive(db, org, [restored], transcripts),
+        ).toBeNull();
+
+        expect(await recaptureRoster(restored, original, [fetched], ORG)).toBe(
+            true,
+        );
+
+        expect(
+            await collectMeetIdentityArchive(db, org, [restored], transcripts),
+        ).toMatchObject({
+            sources: [
+                {
+                    googleUserIds: [fetched],
+                    answers: [{ personId: "org-person" }],
+                },
+            ],
         });
     });
+
+    it("keeps a published roster when a personal link depends on restored evidence", async () => {
+        await votes(2);
+        const personal = { kind: "personal" as const, userId: OWNER };
+        const ids = ["meeting-0", "meeting-1"];
+        const archive = await collectMeetIdentityArchive(
+            db,
+            personal,
+            ids,
+            await db.select().from(transcriptions),
+        );
+        if (!archive) throw new Error("Missing test archive");
+        for (const id of ids) {
+            await db
+                .delete(meetRosterSnapshots)
+                .where(
+                    and(
+                        eq(meetRosterSnapshots.userId, OWNER),
+                        eq(meetRosterSnapshots.recordingId, id),
+                    ),
+                );
+        }
+        expect(
+            await restoreMeetIdentityArchive(personal, {
+                archive,
+                recordingIds: {
+                    "meeting-0": "meeting-0",
+                    "meeting-1": "meeting-1",
+                },
+                personIds: { jitka: "jitka" },
+                transcriptionIds: {
+                    "transcript-meeting-0": "transcript-meeting-0",
+                    "transcript-meeting-1": "transcript-meeting-1",
+                },
+            }),
+        ).toMatchObject({ sources: 2, answers: 2 });
+        const shared = await add("shared-0");
+        await answer(shared, { kind: "name", personId: "jitka" }, "speaker_1");
+        await publish(shared);
+        await answer(
+            shared,
+            { kind: "name", personId: "org-person" },
+            LABEL,
+            OWNER,
+            true,
+        );
+        for (let i = 1; i < 3; i++)
+            await addOrganizationVote(`shared-${i}`, "org-person", [CEDAR]);
+        expect(await links()).toEqual(["jitka"]);
+        expect(await links(CEDAR, orgScope)).toEqual(["org-person"]);
+
+        await deletePerson(OWNER, "jitka");
+
+        expect(await links(CEDAR, orgScope)).toEqual(["org-person"]);
+    });
+
     async function addOrganizationVote(
         id: string,
         personId: string,

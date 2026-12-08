@@ -2,6 +2,7 @@ import type { MeetRosterCapture } from "@/lib/knowledge/meet-identities";
 
 const MEET_API = "https://meet.googleapis.com/v2";
 const MAX_CONFERENCE_PAGES = 2;
+const MAX_PARTICIPANT_PAGES = 8;
 const PAGE_SIZE = 100;
 const REQUEST_TIMEOUT_MS = 5_000;
 const MATCH_MARGIN_MS = 15 * 60_000;
@@ -176,7 +177,11 @@ export async function getMeetParticipantContext(
         const pages = new Set<string>();
         let eligible = true;
         pageToken = undefined;
-        do {
+        for (
+            let pageNumber = 0;
+            pageNumber < MAX_PARTICIPANT_PAGES;
+            pageNumber++
+        ) {
             if (pageToken) {
                 if (pages.has(pageToken))
                     return { status: "unavailable", reason: "incomplete" };
@@ -224,7 +229,9 @@ export async function getMeetParticipantContext(
             pageToken = page.nextPageToken;
             if (pageToken !== undefined && typeof pageToken !== "string")
                 return { status: "unavailable", reason: "incomplete" };
-        } while (pageToken);
+            if (!pageToken) break;
+        }
+        if (pageToken) return { status: "unavailable", reason: "incomplete" };
         const conferenceEnd = new Date(matched.endTime ?? "");
         const overlaps =
             Date.parse(matched.startTime ?? "") <=

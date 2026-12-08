@@ -182,6 +182,63 @@ describe("getMeetParticipantContext", () => {
         expect(fetchImpl).toHaveBeenCalledTimes(4);
     });
 
+    it("bounds participant pagination even when every token is fresh", async () => {
+        let pages = 0;
+        const fetchImpl = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(response({ conferenceRecords: [record] }))
+            .mockImplementation(async () =>
+                response({
+                    participants: [{ anonymousUser: { displayName: "Pat" } }],
+                    nextPageToken: String(++pages),
+                }),
+            );
+        await expect(
+            getMeetParticipantContext(input(fetchImpl)),
+        ).resolves.toEqual({
+            status: "unavailable",
+            reason: "incomplete",
+        });
+        expect(pages).toBe(8);
+    });
+
+    it("keeps candidate names for a conference that only matches within the time margin", async () => {
+        const fetchImpl = vi
+            .fn<typeof fetch>()
+            .mockResolvedValueOnce(
+                response({
+                    conferenceRecords: [
+                        { ...record, endTime: "2026-10-08T09:59:00.000Z" },
+                    ],
+                }),
+            )
+            .mockResolvedValueOnce(
+                response({
+                    participants: [
+                        {
+                            signedinUser: {
+                                user: "users/Cedar",
+                                displayName: "Pat",
+                            },
+                        },
+                    ],
+                }),
+            );
+        await expect(
+            getMeetParticipantContext(input(fetchImpl)),
+        ).resolves.toEqual({
+            status: "available",
+            conferenceRecord: record.name,
+            participants: [
+                {
+                    displayName: "Pat",
+                    source: "signed_in",
+                    googleUserId: "users/Cedar",
+                },
+            ],
+        });
+    });
+
     it.each([
         { signedinUser: { user: "malformed", displayName: "Jitka Dvořáková" } },
         { unexpectedUser: {} },

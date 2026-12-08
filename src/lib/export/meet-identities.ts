@@ -34,8 +34,9 @@ import {
     type MeetSourceVersion,
     meetRecorderEmailHash,
     meetSnapshotFor,
+    readMeetSnapshotConference,
 } from "@/lib/knowledge/meet-identities";
-import { lockOrgPeople } from "@/lib/knowledge/org-people";
+import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { transcriptSpeakerLabels } from "@/lib/knowledge/speaker-labels";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
@@ -296,7 +297,7 @@ export async function collectMeetIdentityArchive(
             start,
             end,
         }),
-        conferenceName: decryptText(snapshot.conferenceName),
+        conferenceName: readMeetSnapshotConference(snapshot).name,
         conferenceEnd: snapshot.conferenceEnd.toISOString(),
         googleUserIds: (memberLists.get(snapshot.id) ?? []).sort(),
         state: snapshot.state,
@@ -369,6 +370,7 @@ async function restoreSource(
         googleUserIds: row.googleUserIds,
     };
     if (
+        capture.conferenceEnd < current.start ||
         capture.conferenceEnd > new Date() ||
         (row.state !== "valid" && row.answers.length)
     )
@@ -388,7 +390,7 @@ async function restoreSource(
         userId,
         current,
         capture,
-        row,
+        { state: row.state, pruned: row.pruned, restored: true },
     );
     const transcriptIds = [
         ...new Set(
@@ -523,7 +525,7 @@ export async function restoreMeetIdentityArchive(
         );
     const userId = scopeUserId(scope);
     return db.transaction(async (tx) => {
-        await lockOrgPeople(tx);
+        await lockOrgPeopleShared(tx);
         const result = {
             sources: 0,
             skippedSources: 0,
@@ -556,8 +558,8 @@ export async function restoreMeetIdentityArchive(
                   ).map(({ id }) => id)
                 : [],
         );
-        const unlinks = input.archive.unlinks.flatMap(
-            ({ personId, googleUserId }) => {
+        const unlinks = input.archive.unlinks
+            .flatMap(({ personId, googleUserId }) => {
                 const destination = mapped(input.personIds, personId);
                 return destination && live.has(destination)
                     ? [
@@ -572,8 +574,12 @@ export async function restoreMeetIdentityArchive(
                           },
                       ]
                     : [];
-            },
-        );
+            })
+            .sort(
+                (a, b) =>
+                    a.personId.localeCompare(b.personId) ||
+                    a.googleIdHash.localeCompare(b.googleIdHash),
+            );
         for (let offset = 0; offset < unlinks.length; offset += 4000) {
             const inserted = await tx
                 .insert(meetPersonUnlinks)

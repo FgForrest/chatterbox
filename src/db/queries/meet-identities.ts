@@ -17,6 +17,7 @@ import { sharedItemCondition } from "@/lib/sharing/shared";
 
 export type MeetTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type MeetScope = { userId: string; organization: boolean };
+export const MEET_CAPTURED_CONFERENCE_PREFIX = "google:";
 
 function scopedHash(domain: string, scope: string, value: string) {
     return domainLookupHash(
@@ -141,6 +142,7 @@ export async function readMeetBindings(
         hashes?: readonly string[];
         personId?: string;
         excludingConference?: string;
+        capturedOnly?: boolean;
         now?: Date;
     },
     executor: Pick<typeof db, "execute"> = db,
@@ -153,17 +155,26 @@ export async function readMeetBindings(
     const excluded = input.excludingConference
         ? meetConferenceHash(scopeId, input.excludingConference)
         : null;
+    const capturedConferencePattern = `${MEET_CAPTURED_CONFERENCE_PREFIX}%`;
     const result = await executor.execute<{
         personId: string;
         googleIdHash: string;
         googleUserId: string;
     }>(sql`
-        with requested as materialized (
+        with window_snapshots as not materialized (
+            select id, user_id, conference_hash
+            from ${meetRosterSnapshots}
+            where user_id = ${scopeId}
+                and conference_end between ${since.toISOString()}::timestamp and ${now.toISOString()}::timestamp
+                ${excluded ? sql`and conference_hash <> ${excluded}` : sql``}
+                ${input.capturedOnly ? sql`and conference_name like ${capturedConferencePattern}` : sql``}
+        ), requested as materialized (
             ${
                 input.hashes
                     ? sql`select jsonb_array_elements_text(${JSON.stringify(input.hashes)}::jsonb) as account`
                     : sql`select distinct m.google_id_hash as account
                         from ${meetSpeakerEvidence} e
+                        join window_snapshots s on s.id = e.snapshot_id and s.user_id = e.user_id
                         join ${meetRosterMembers} m on m.snapshot_id = e.snapshot_id and m.user_id = e.user_id
                         where e.user_id = ${scopeId} and e.person_id = ${input.personId} and not e.recorder`
             }
@@ -175,23 +186,20 @@ export async function readMeetBindings(
                 where m.user_id = ${scopeId} and m.google_id_hash = r.account
                 offset 0
             ) m
-            join ${meetRosterSnapshots} s on s.id = m.snapshot_id and s.user_id = ${scopeId}
-            where s.conference_end between ${since.toISOString()}::timestamp and ${now.toISOString()}::timestamp
-                ${excluded ? sql`and s.conference_hash <> ${excluded}` : sql``}
+            join window_snapshots s on s.id = m.snapshot_id
         ), candidates as materialized (
             select distinct e.person_id
             from matched_conferences m
-            join ${meetRosterSnapshots} s on s.user_id = ${scopeId} and s.conference_hash = m.conference_hash
+            join window_snapshots s on s.conference_hash = m.conference_hash
             join ${meetSpeakerEvidence} e on e.snapshot_id = s.id and e.user_id = s.user_id
             where not e.recorder
         ), candidate_votes as materialized (
-            select e.*
+            select e.*, s.conference_hash
             from candidates c
             join ${meetSpeakerEvidence} e on e.user_id = ${scopeId} and e.person_id = c.person_id
+            join window_snapshots s on s.id = e.snapshot_id and s.user_id = e.user_id
         ), affected_conferences as (
-            select distinct s.conference_hash
-            from (select distinct snapshot_id from candidate_votes) v
-            join ${meetRosterSnapshots} s on s.id = v.snapshot_id and s.user_id = ${scopeId}
+            select distinct conference_hash from candidate_votes
         ), snapshots as materialized (
             select ${meetRosterSnapshots.id} as id,
                 ${meetRosterSnapshots.userId} as user_id,
@@ -207,6 +215,7 @@ export async function readMeetBindings(
             join ${recordings} on ${recordings.id} = ${meetRosterSnapshots.recordingId}
             join ${chatterItems} on ${chatterItems.id} = ${recordings.id}
             where ${liveMeetSource(scope, since, now, excluded)}
+                ${input.capturedOnly ? sql`and ${meetRosterSnapshots.conferenceName} like ${capturedConferencePattern}` : sql``}
         ), candidate_answers as materialized (
             select ${meetRosterSnapshots.conferenceHash} as conference_hash,
                 ${meetSpeakerEvidence.personId} as person_id
