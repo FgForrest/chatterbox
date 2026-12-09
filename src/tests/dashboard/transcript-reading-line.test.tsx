@@ -5,6 +5,7 @@ import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     type PlaybackState,
+    type TranscriptJump,
     type TranscriptPlayback,
     transcriptReadingLine,
     useTranscriptFollow,
@@ -108,20 +109,24 @@ describe("transcript follow offsets", () => {
                 };
             },
         };
-        renderHook(() =>
-            useTranscriptFollow({
-                rootRef,
-                scrollRef,
-                playback,
-                startsMs: [0, 10000],
-                holdScroll: false,
-            }),
+        const initialProps: { jump: TranscriptJump | null } = { jump: null };
+        const { rerender } = renderHook(
+            ({ jump }) =>
+                useTranscriptFollow({
+                    rootRef,
+                    scrollRef,
+                    playback,
+                    startsMs: [0, 10000],
+                    jump,
+                }),
+            { initialProps },
         );
         return {
             box,
             sentences,
             playback,
             emit: (state: PlaybackState) => act(() => listener?.(state)),
+            jumpToTopic: () => rerender({ jump: { kind: "topic", index: 1 } }),
         };
     }
 
@@ -149,6 +154,21 @@ describe("transcript follow offsets", () => {
 
     it("seeks the reader's sentence at the reading line below the bar", () => {
         const { box, playback } = harness();
+        fireEvent.wheel(box);
+        fireEvent.scroll(box);
+        act(() => vi.advanceTimersByTime(180));
+        expect(playback.seek).toHaveBeenCalledWith(10000);
+    });
+
+    it("discards pending reader scrolls when a chapter jump starts", () => {
+        const { box, playback, jumpToTopic } = harness();
+        fireEvent.wheel(box);
+        fireEvent.scroll(box);
+        jumpToTopic();
+        fireEvent.scroll(box);
+        act(() => vi.advanceTimersByTime(180));
+        expect(playback.seek).not.toHaveBeenCalled();
+
         fireEvent.wheel(box);
         fireEvent.scroll(box);
         act(() => vi.advanceTimersByTime(180));

@@ -28,7 +28,10 @@ import {
     CutParagraphBoundary,
     useRecordingCut,
 } from "@/components/recordings/recording-cut";
-import { useTranscriptFollow } from "@/hooks/use-transcript-follow";
+import {
+    type TranscriptJump,
+    useTranscriptFollow,
+} from "@/hooks/use-transcript-follow";
 import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { speakerPositions } from "@/lib/knowledge/speaker-groups";
 import {
@@ -73,10 +76,8 @@ export interface TranscriptViewProps {
      * turn its start falls in; they need `storedTurns` to be placed.
      */
     topics?: TranscriptTopic[] | null;
-    /** Topic to highlight briefly, after a jump to it. */
-    highlightedTopic?: number | null;
-    /** Turn selected by speaker playback navigation. */
-    highlightedTurnIndex?: number | null;
+    /** Chapter or turn to highlight briefly after a jump. */
+    jump?: TranscriptJump | null;
     /**
      * A ready Learn review's proposals, shown in place for its reviewer:
      * provisional speaker names and underlined corrections, each ticked or
@@ -266,8 +267,7 @@ export function TranscriptView({
     speakerAttributions = {},
     scrollRef,
     topics,
-    highlightedTopic = null,
-    highlightedTurnIndex = null,
+    jump = null,
     learnMarks = null,
     corrections = null,
 }: TranscriptViewProps) {
@@ -404,8 +404,10 @@ export function TranscriptView({
         scrollRef,
         playback: bySentence ? playback : null,
         startsMs,
-        holdScroll: highlightedTopic !== null || highlightedTurnIndex !== null,
+        jump,
     });
+    const highlightedTopic = jump?.kind === "topic" ? jump.index : null;
+    const highlightedTurnIndex = jump?.kind === "speaker" ? jump.index : null;
     const topicsByParagraph = new Map<number, number[]>();
     topicParagraphs.forEach((paragraphIndex, topicIndex) => {
         topicsByParagraph.set(paragraphIndex, [
