@@ -56,21 +56,25 @@ describe("AI usage estimates", () => {
         expect(result.cost).toBeCloseTo(0.04 * (10 / 3600));
     });
 
-    it("adds ElevenLabs' keyterm surcharge and its 20-second minimum", () => {
-        const hour = estimateAiUsage(context("ElevenLabs", "scribe_v2"), {
+    it.each([
+        "scribe_v2+diarize",
+        "scribe_v3+diarize",
+    ])("adds the keyterm surcharge and its 20-second minimum for %s", (model) => {
+        const usageContext = context("ElevenLabs", model);
+        const hour = estimateAiUsage(usageContext, {
             audioSeconds: 3600,
             keytermCount: 40,
         });
-        expect(hour.cost).toBeCloseTo(0.27);
-        const short = estimateAiUsage(context("ElevenLabs", "scribe_v2"), {
+        expect(hour.cost).toBeCloseTo(0.25);
+        const short = estimateAiUsage(usageContext, {
             audioSeconds: 5,
             keytermCount: 101,
         });
-        expect(short.cost).toBeCloseTo(0.27 * (20 / 3600));
-        const plain = estimateAiUsage(context("ElevenLabs", "scribe_v2"), {
+        expect(short.cost).toBeCloseTo(0.25 * (20 / 3600));
+        const plain = estimateAiUsage(usageContext, {
             audioSeconds: 5,
         });
-        expect(plain.cost).toBeCloseTo(0.22 * (5 / 3600));
+        expect(plain.cost).toBeCloseTo(0.2 * (5 / 3600));
     });
 
     it("prefers a provider-reported price and leaves unknown rates unpriced", () => {
