@@ -8,7 +8,17 @@ export interface AiRate {
 }
 
 /** Version tag stored on usage events priced from this catalog. */
-export const PRICE_SOURCE = "catalog_2026_10_01";
+export const PRICE_SOURCE = "catalog_2026_11_17";
+
+const ELEVENLABS_BATCH_MODELS = [
+    "scribe_v3",
+    "scribe_v2",
+    "scribe_v2_medical",
+    "scribe_v1",
+    "scribe_v1_base",
+    "scribe_v1_turbo",
+    "scribe_v1_experimental",
+];
 
 /**
  * Whether requests to `baseUrl` reach the vendor's own API, the only
@@ -51,7 +61,12 @@ function audioHourlyRate(provider: string, model: string): number | null {
     if (provider === "OpenAI" && model === "whisper-1") return 0.36;
     if (provider === "Groq" && model === "whisper-large-v3-turbo") return 0.04;
     if (provider === "Groq" && model === "whisper-large-v3") return 0.111;
-    if (provider === "ElevenLabs" && model.startsWith("scribe_")) return 0.22;
+    if (
+        provider === "ElevenLabs" &&
+        ELEVENLABS_BATCH_MODELS.includes(model.trim().replace(/\+diarize$/, ""))
+    ) {
+        return 0.2;
+    }
     return null;
 }
 

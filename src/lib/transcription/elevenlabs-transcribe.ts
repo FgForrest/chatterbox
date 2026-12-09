@@ -76,9 +76,10 @@ export function parseElevenLabsModel(model: string): ParsedElevenLabsModel {
     return { modelId: trimmed, diarize: false };
 }
 
-/** Whether a Scribe model takes `keyterms` (Scribe v2 and its variants). */
+/** Whether a Scribe model accepts `keyterms` in the batch API. */
 export function elevenLabsTakesKeyterms(model: string): boolean {
-    return parseElevenLabsModel(model).modelId.startsWith("scribe_v2");
+    const { modelId } = parseElevenLabsModel(model);
+    return modelId === "scribe_v3" || modelId.startsWith("scribe_v2");
 }
 
 /**

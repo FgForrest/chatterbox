@@ -91,13 +91,17 @@ describe("provider-presets", () => {
             expect(preset?.defaultModel).toBe("scribe_v2");
         });
 
-        it("offers diarization as a model variant", () => {
+        it.each([
+            "scribe_v2",
+            "scribe_v3",
+        ])("offers %s with and without speaker labels", (model) => {
             const preset = findPreset("ElevenLabs");
+            expect(preset?.knownTranscriptionModels).toContain(model);
             expect(preset?.knownTranscriptionModels).toContain(
-                "scribe_v2+diarize",
+                `${model}+diarize`,
             );
-            expect(preset?.modelLabels?.["scribe_v2+diarize"]).toBe(
-                "scribe_v2 (speaker labels)",
+            expect(preset?.modelLabels?.[`${model}+diarize`]).toBe(
+                `${model} (speaker labels)`,
             );
         });
     });

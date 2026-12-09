@@ -361,7 +361,10 @@ describe("ElevenLabs credentials route to Scribe, not the OpenAI SDK", () => {
         expect(form.get("diarize")).toBe("true");
     });
 
-    it("sends the Almanac's names as keyterms to Scribe v2", async () => {
+    it.each([
+        "scribe_v2+diarize",
+        "scribe_v3+diarize",
+    ])("sends the Almanac's names as keyterms to %s", async (model) => {
         vi.mocked(almanacTermsFor).mockResolvedValueOnce([
             { text: "Zefira", soundsLike: ["Zefyra"] },
             { text: "Blue Harbor", soundsLike: [] },
@@ -369,7 +372,7 @@ describe("ElevenLabs credentials route to Scribe, not the OpenAI SDK", () => {
         mockDbForCredential({
             provider: "ElevenLabs",
             baseUrl: null,
-            defaultModel: "scribe_v2+diarize",
+            defaultModel: model,
         });
 
         await transcribeRecording("user-el", "rec-el");
