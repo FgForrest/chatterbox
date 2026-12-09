@@ -2,7 +2,7 @@
 
 import { ChevronDown, Loader2, RefreshCw, Sparkles, Tag } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { WorkflowWidget } from "@/components/pipeline/workflow-widget";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,6 +42,8 @@ export function TranscriptTopicsMenu({
     const i18n = useExtracted();
     const [open, setOpen] = useState(false);
     const [runOpen, setRunOpen] = useState(false);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const selectedTopic = useRef(false);
     const runDetect = () => {
         onDetect();
     };
@@ -151,6 +153,7 @@ export function TranscriptTopicsMenu({
             <DropdownMenu open={open} onOpenChange={setOpen}>
                 <DropdownMenuTrigger asChild>
                     <button
+                        ref={triggerRef}
                         type="button"
                         className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-sm text-sm font-medium hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
@@ -166,6 +169,12 @@ export function TranscriptTopicsMenu({
                 <DropdownMenuContent
                     align="start"
                     collisionPadding={16}
+                    onCloseAutoFocus={(event) => {
+                        if (!selectedTopic.current) return;
+                        selectedTopic.current = false;
+                        event.preventDefault();
+                        triggerRef.current?.focus({ preventScroll: true });
+                    }}
                     className="max-h-[60vh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto"
                 >
                     <DropdownMenuLabel>
@@ -177,7 +186,10 @@ export function TranscriptTopicsMenu({
                             aria-current={
                                 index === activeIndex ? "location" : undefined
                             }
-                            onSelect={() => onSelect(index)}
+                            onSelect={() => {
+                                selectedTopic.current = true;
+                                onSelect(index);
+                            }}
                             className={`items-baseline gap-3 ${index === activeIndex ? "bg-primary/10 text-primary" : ""}`}
                         >
                             <span className="w-5 shrink-0 text-right font-semibold tabular-nums text-primary">

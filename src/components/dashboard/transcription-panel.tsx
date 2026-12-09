@@ -63,6 +63,7 @@ import {
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useItemPartFetch } from "@/hooks/use-item-part-fetch";
 import { useLearnFollowUps } from "@/hooks/use-learn-follow-ups";
+import type { TranscriptJump } from "@/hooks/use-transcript-follow";
 import { useTranscriptTopics } from "@/hooks/use-transcript-topics";
 import type { SummarySource } from "@/hooks/use-transcription-summary";
 import { getApiErrorMessage } from "@/lib/api-errors";
@@ -388,11 +389,7 @@ export function TranscriptionPanel({
         speaker: string;
         index: number;
     } | null>(null);
-    const [speakerJump, setSpeakerJump] = useState<{ index: number } | null>(
-        null,
-    );
-    // A fresh object triggers a scroll even when the topic index repeats.
-    const [topicJump, setTopicJump] = useState<{ index: number } | null>(null);
+    const [jump, setJump] = useState<TranscriptJump | null>(null);
     const reviewKey = `${recording.id}:${activeTranscript?.source}:${activeTranscriptKey}`;
     const [learnMarks, setLearnMarks] = useState<{
         key: string;
@@ -484,26 +481,19 @@ export function TranscriptionPanel({
         if (!topic) return;
         playback?.seek(topic.fromMs);
         setTranscriptExpanded(true);
-        setTopicJump({ index });
+        setJump({ kind: "topic", index });
     };
     useEffect(() => {
-        if (!topicJump || !transcriptExpanded) return;
+        if (!jump || !transcriptExpanded) return;
         scrollToTranscriptElement(
             transcriptSectionRef.current,
-            `[data-topic-index="${topicJump.index}"]`,
+            jump.kind === "topic"
+                ? `[data-topic-index="${jump.index}"]`
+                : `[data-turn-index="${jump.index}"]`,
         );
-        const timer = setTimeout(() => setTopicJump(null), 2000);
+        const timer = setTimeout(() => setJump(null), 2000);
         return () => clearTimeout(timer);
-    }, [topicJump, transcriptExpanded]);
-    useEffect(() => {
-        if (!speakerJump || !transcriptExpanded) return;
-        scrollToTranscriptElement(
-            transcriptSectionRef.current,
-            `[data-turn-index="${speakerJump.index}"]`,
-        );
-        const timer = setTimeout(() => setSpeakerJump(null), 2000);
-        return () => clearTimeout(timer);
-    }, [speakerJump, transcriptExpanded]);
+    }, [jump, transcriptExpanded]);
     const attributionKey = activeTranscript
         ? `${expectedScope}:${reviewKey}`
         : "";
@@ -552,7 +542,7 @@ export function TranscriptionPanel({
         speakerCursorRef.current = { transcript, speaker, index };
         const { startMs, endMs } = turns[index];
         if (!once) setTranscriptExpanded(true);
-        if (!once || transcriptOpen) setSpeakerJump({ index });
+        if (!once || transcriptOpen) setJump({ kind: "speaker", index });
         return {
             ms: startMs,
             endMs:
@@ -1185,12 +1175,7 @@ export function TranscriptionPanel({
                                             }
                                             scrollRef={transcriptSectionRef}
                                             topics={topics}
-                                            highlightedTopic={
-                                                topicJump?.index ?? null
-                                            }
-                                            highlightedTurnIndex={
-                                                speakerJump?.index ?? null
-                                            }
+                                            jump={jump}
                                             // A mix is not the transcript
                                             // Learn read.
                                             corrections={
