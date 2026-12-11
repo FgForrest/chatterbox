@@ -72,14 +72,15 @@ Run Chromium from [`browser/`](browser) on the stack's network and attach `agent
 
 ```bash
 docker build -t chatterbox-capture-browser docs/user-guide/demo/browser
+devtools=127.0.0.1   # or the Docker daemon's IP address, see below
 docker run -d --name user-guide-browser --network riffado-user-guide_default \
-  --add-host docker:127.0.0.1 -e FORWARD="3312:app:3000" -p 9223:9223 --shm-size=1g \
+  --add-host docker:127.0.0.1 -e FORWARD="3312:app:3000" -p "$devtools:9223:9223" --shm-size=1g \
   chatterbox-capture-browser
-agent-browser --session riffado-user-guide connect http://<docker host IP>:9223
+agent-browser --session riffado-user-guide connect "http://$devtools:9223"
 docs/user-guide/demo/capture.sh
 ```
 
-On a workstation, publish DevTools on loopback only (`-p 127.0.0.1:9223:9223`): the browser is signed in to the demo stack. DevTools accepts only an IP address or `localhost` as the host. `capture.sh` ends with `close`, so attach again before the next run.
+DevTools has no authentication, and the browser is signed in to the demo stack: anyone who reaches the published port can drive it. Keep it on loopback when the Docker daemon runs on your machine. When the daemon runs elsewhere, as in this repository's Docker-in-Docker environment, set `devtools` to the daemon's own IP address (`getent hosts docker`), as `capture-recorder.mjs` does. That narrows the port to the daemon's network; it does not protect it. DevTools accepts only an IP address or `localhost` as the host. `capture.sh` ends with `close`, so attach again before the next run.
 
 ## How the capture works
 

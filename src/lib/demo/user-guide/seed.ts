@@ -1271,6 +1271,9 @@ async function seedTaskGraph(
 
     const priyaTaskId = requiredTaskId(taskIds, "next-prototype-test");
     const testQuoteStart = fixtures.mail.text.indexOf(testComplete);
+    if (testQuoteStart < 0) {
+        throw new Error(`"${testComplete}" is not in the demo mail`);
+    }
     const testQuoteRange = {
         charStart: testQuoteStart,
         charEnd: testQuoteStart + testComplete.length,

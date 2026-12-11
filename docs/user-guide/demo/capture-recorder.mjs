@@ -264,9 +264,10 @@ document.querySelector("button").onclick = event => {
             --remote-debugging-port=9222 --user-data-dir=/tmp/profile --window-size=1440,900 \\
             --lang="$BROWSER_LANG" --accept-lang="$BROWSER_LANG" --use-fake-device-for-media-stream \\
             --load-extension=/ext --disable-extensions-except=/ext "$@" about:blank`;
-    // A local daemon keeps DevTools on loopback; a remote one must publish it.
-    const publish = process.env.DOCKER_HOST ? "9223" : "127.0.0.1::9223";
-    docker("create", "--name", browser, "--network", `${project}_default`, "-p", publish,
+    // DevTools is published only on the address the daemon is reached at: loopback for a local one.
+    const host = new URL(process.env.DOCKER_HOST || "tcp://localhost:2375").hostname || "localhost";
+    const { address } = await lookup(host, { family: 4 });
+    docker("create", "--name", browser, "--network", `${project}_default`, "-p", `${address}::9223`,
         "--add-host", "meet.google.com:127.0.0.1",
         "-e", `APP_PORT=${appPort}`, "-e", `BROWSER_LANG=${browserLanguage}`,
         "-e", `LANGUAGE=${browserLanguage.replace("-", "_")}`,
@@ -278,8 +279,6 @@ document.querySelector("button").onclick = event => {
     docker("cp", copy, `${browser}:/ext`);
     docker("cp", meet, `${browser}:/meet`);
     docker("start", browser);
-    const host = new URL(process.env.DOCKER_HOST || "tcp://localhost:2375").hostname || "localhost";
-    const { address } = await lookup(host, { family: 4 });
     const port = docker("port", browser, "9223/tcp").split("\n")[0].split(":").at(-1);
     devtools = `http://${address}:${port}`;
     try {
