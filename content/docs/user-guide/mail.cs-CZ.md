@@ -3,15 +3,15 @@ title: Pošta
 description: Posílání pošty do vašich Klepů.
 ---
 
-Když to váš správce nastaví, může se k nahrávkám přidat i pošta. Pošta poslaná na vaše adresy přistane zašifrovaná ve vašich **Klepech** vedle nahrávek. Nabídka filtrování a řazení nad seznamem umožňuje zobrazit **Nahrávky**, **Poštu** nebo obojí.
+Když to váš správce nastaví, může se k nahrávkám přidat i pošta. Pošta poslaná na vaše adresy přistane zašifrovaná v sekci **Klepy** vedle nahrávek. Nabídka filtrování a řazení nad seznamem umožňuje zobrazit **Nahrávky**, **Pošta** nebo obojí.
 
-Když máte otevřené **Klepy** a dorazí pošta, upozornění **Nový e-mail** ukáže předmět, odesílatele a čas. Výběr ani složka se nezmění. **Otevřít** otevře zprávu a tlačítko Zpět vás vrátí. Upozornění můžete zavřít a poštu si přečíst později v **Nedávných**. Novější příchozí položka upozornění nahradí. Pošta, kterou kolegové sdílejí do Organizace, ho nevyvolá.
+Když máte otevřené **Klepy** a dorazí pošta, upozornění **Nový e-mail** ukáže předmět, odesílatele a čas. Výběr ani složka se nezmění. **Otevřít** otevře zprávu a tlačítko Zpět vás vrátí. Upozornění můžete zavřít a poštu si přečíst později v seznamu **Nedávné**. Novější příchozí položka upozornění nahradí. Pošta, kterou kolegové sdílejí do Organizace, ho nevyvolá.
 
 Pošta vyžaduje jednotné přihlášení: adresy dostanete, jakmile se přihlásíte účtem své organizace. Když se tak dlouho nepřihlásíte, adresy se pozastaví a obnoví se při dalším přihlášení.
 
 ## Vaše adresy
 
-Najdete je v **Nastavení → Pošta**.
+Najdete je v **Nastavení** v sekci **Pošta**.
 
 - Vaše **schránka** (`zorven@…`) ukládá poštu do Klepů bez složky. Pruh pracovního postupu začíná krokem **Přijato** ve stavu **Hotovo** a krokem **Zařazení** ve stavu **Další**. Vložená karta **Zařadit e-mail** zobrazuje pole **Složka** a **Profil**, případně volbu **Bez automatického zpracování**. Žádný placený krok AI se nespustí, dokud nekliknete na **Zařadit e-mail**.
 - Každá složka má adresu (`zorven+weekly@…`), která poštu uloží rovnou do ní. Pošta přeskočí čekání a použije výchozí profil pošty dané složky.
@@ -32,7 +32,7 @@ Sdílet můžete i jakýkoli jiný svůj e-mail, když ho zařadíte do složky 
 
 ## Tajné adresy
 
-Pro poštu, kterou neposíláte sami, si v **Nastavení → Pošta** vytvořte **tajnou adresu**. Rozšiřuje Vaši schránku nebo adresu složky o náhodnou část (`zorven.k3x9…@…`) a ukládá poštu stejně, od kohokoli. Tajná adresa rozšiřující schránku nechá poštu čekat na zařazení; adresa rozšiřující složku čekání přeskočí. Psát na ni může každý, kdo ji zná: pojmenujte ji, ať ji poznáte, a když unikne, **vyměňte** ji nebo ji **zastavte**.
+Pro poštu, kterou neposíláte sami, si v **Nastavení** v sekci **Pošta** vytvořte **tajnou adresu**. Rozšiřuje Vaši schránku nebo adresu složky o náhodnou část (`zorven.k3x9…@…`) a ukládá poštu stejně, od kohokoli. Tajná adresa rozšiřující schránku nechá poštu čekat na zařazení; adresa rozšiřující složku čekání přeskočí. Psát na ni může každý, kdo ji zná: pojmenujte ji, ať ji poznáte, a pokud unikne, použijte **Nahradit** nebo **Zastavit adresu**.
 
 ### Filtry Gmailu a automatické přeposílání
 
@@ -47,14 +47,16 @@ Automatické přeposílání zachovává původního odesílatele, proto potřeb
 
 E-mail ukazuje odesílatele, s označením **Ověřeno**, když ho podepsala doména odesílatele, dále příjemce a datum. Citované a přeposlané zprávy jsou sbalené pod svým autorem. Šipka vedle názvu **Zpráva** sbalí a rozbalí její text. Ikona formátovaného zobrazení (**Zobrazit formátovaně** / **Zobrazit text**) přepíná mezi prostým textem a e-mailem tak, jak byl navržen, aniž by se cokoli načítalo z internetu. Ikony stažení a kopírování poskytují každému čtenáři zprávu jako Markdown (předmět, odesílatel, příjemci, datum a text včetně citovaných zpráv), i při formátovaném zobrazení. V úzkém zobrazení jsou tyto dvě akce v nabídce **Akce zprávy** (⋯). Samostatná ikona **Stáhnout původní zprávu** stáhne původní soubor `.eml` a je dostupná jen vám, vlastníkovi. Přílohy jdou jen stáhnout.
 
-Vyhledávání v Klepech najde slova i v přeposlaných a citovaných zprávách. Podpisy a doložky o důvěrnosti se neprohledávají.
+Vyhledávání v Klepech najde slova i v přeposlaných a citovaných zprávách. Pokud je původní zpráva v prohledávané knihovně, může se podle citovaného textu najít ona místo odpovědi. Podpisy a doložky o důvěrnosti se neprohledávají.
 
-S postupem zpracování se v tomto pořadí zobrazují vložené prvky kontroly Učení, **Shrnutí** a **Kontrola úkolů**. Probíhající kroky a kontroly zůstávají na místě. Dokončené výsledky Učení najdete ve **Znalostech**, pod ikonou knihy v záhlaví položky. Otevře stejný panel jako u nahrávek a složek, s údaji z pošty a bez záložky Mluvčí. **Zpět** vrátí zprávu. Shrnutí má stejné ikony záhlaví, tužku u profilu v zápatí a klíčové body jako shrnutí nahrávky.
+S postupem zpracování se v tomto pořadí zobrazují vložené prvky kontroly Učení, **Shrnutí** a **Kontrola úkolů**. Probíhající kroky a kontroly zůstávají na místě. Dokončené výsledky Učení najdete v panelu **Znalosti**, pod ikonou knihy v záhlaví položky. Otevře stejný panel jako u nahrávek a složek, s údaji z pošty a bez záložky Mluvčí. **Zpět** vrátí zprávu. Shrnutí má stejné ikony záhlaví, tužku u profilu v zápatí a klíčové body jako shrnutí nahrávky.
 
-Pošta odeslaná stroji (automatické odpovědi, konference, oznámení) se uchová, ale je označena **Nezpracováno**. Nespustí se pro ni žádný krok AI.
+![E-mail se shrnutím a úkoly, které v něm Klepna našla](images/cs-CZ/mail-item.png)
+
+Pracovní postup u automaticky odeslané pošty (automatické odpovědi, konference, oznámení) uvádí, že ji Klepna uchová bez zpracování. Nespustí se pro ni žádný krok AI.
 
 ## Záznam doručení
 
-**Nastavení → Pošta → Záznam doručení** ukazuje, co se za posledních 30 dní stalo s poštou poslanou na vaše adresy: přijato, už přijato, nebo odmítnuto a proč. Odmítnutá pošta se neuchovává.
+V **Nastavení** v sekci **Pošta** najdete **Záznam doručení**. Ukazuje, co se za posledních 30 dní stalo s poštou poslanou na vaše adresy: přijato, už přijato, nebo odmítnuto a proč. Odmítnutá pošta se neuchovává.
 
 Další: [Exporty, zálohy a retence](exports-backups-retention.md)

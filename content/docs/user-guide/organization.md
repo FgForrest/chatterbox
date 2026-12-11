@@ -35,7 +35,7 @@ When an item is published to the Organization with a private Learn run still ope
 
 ![A recording a colleague shared](images/organization-recording.png)
 
-Everyone can open and read a shared item, play or download shared audio, and file the item into other Organization folders. The header says who shared it, and read-only recording speakers say **Managed by the Organization**.
+Everyone can open and read a shared item, play or download shared audio, and file the item into other Organization folders. For a folder with limited access, see [Restricted folders](restricted-folders.md). The header says who shared it, and read-only recording speakers say **Managed by the Organization**.
 
 While an item is shared, its owner and Organization curators can change its title, transcript, speakers, summary, topics, and Learn review. Other members remain read-only. Only the item owner can hand-edit a generated summary or manage its private remarks; curators can regenerate it, with confirmation before replacing hand edits. See [Summary edits and remarks](summaries-and-tasks.md#edit-a-summary). Changes update the one version everyone reads, in the Organization scope, from either view. Runs use Organization settings and templates; speaker names come only from Organization people, and a new name becomes an Organization person. Sharing keeps the owner’s automatic pipeline running without marking finished steps outdated.
 

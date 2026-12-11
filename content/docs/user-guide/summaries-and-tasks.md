@@ -40,7 +40,7 @@ Open **Summary remarks** (the speech-bubble icon). The dialog lists **Stored rem
 
 ![Stored remarks and the model used for correction](images/summary-remarks.png)
 
-Write a **New remark** describing what the summary got wrong and click **Correct summary**. This saves the remark and starts one correction run using the source, current summary and all stored remarks. You can also run it with only the existing remarks. A correction of hand-edited text keeps the **Hand-edited** marker. If the model run fails, the remark stays saved for retrying.
+Write a **New remark** describing what the summary got wrong and click **Correct summary**. This saves the remark and starts one correction run using the source, current summary and all stored remarks. You can also run it with only the existing remarks. A correction of hand-edited text keeps the **Hand-edited** marker. If the model run fails, the remark stays saved for another attempt. If the summary fails to reload while the dialog is open, it stays open and correction actions are temporarily disabled.
 
 Stored remarks belong to the item and apply to every later summary run by you, including automatic runs and runs after explicit regeneration, in either your private or Organization view. Another actor's manual run, such as a curator's, does not use your remarks. **Delete remark** affects future runs; it does not rewrite the current summary or remove its provenance marker.
 
@@ -122,7 +122,7 @@ When the home item is deleted, the newest surviving mention in the same scope be
 
 ![Tasks you track](images/tasks-tracked.png)
 
-The filters show open, done or dropped tasks, tasks from one folder, and tasks that are overdue, due this week or have no date. Sort by newest or by due date. Each task offers the actions you have permission to use and **Where it was said** for every mention.
+The filters show open, done or dropped tasks, tasks in a folder, and tasks that are overdue, due this week or have no due date. The folder picker offers folders with tasks in the current tab and their parent folders. In **Followed** and **All**, the assignee picker lists people with tasks in the selected folder and its subfolders, sorted by surname. A task you change can stay visible until you change filters or reload the page, even if it no longer matches. Sort with **Newest first** or **By due date**. Each task offers the actions you have permission to use and **Where it was said** for every mention.
 
 In the library, **Folder tasks** (the checklist below a folder’s name) opens the same list in the right pane, grouped by folder, starting on **All**. **Open in Tasks** keeps the folder and list. See [Folder tasks](recordings.md#folder-tasks).
 
@@ -131,6 +131,8 @@ In the library, **Folder tasks** (the checklist below a folder’s name) opens t
 In **Mine**, **Followed** or **All**, **Add task** is at the top right of the list next to the sort order. The form opens as the first row. While it is open, **Add task** is inactive. Use **Add** or **Cancel** in the form.
 
 Enter up to 2,000 characters and an optional due date. Leave the assignee set to **Me** to create an own task visible only to you. Choose someone from the Organization to assign a direct task. You'll find it in **Followed**, and they'll find it in **Mine** with your name under **From**. They need a login email that matches their Almanac entry. If their entry has no email, the form shows a warning and the task is visible only to you. An own task does not raise an assignment badge. A direct assignment raises the assignee’s badge, as an assignment from a recording does. It never raises yours.
+
+![Assigning a task to a colleague without a recording](images/task-direct.png)
 
 To assign an existing own task or reassign a direct task, choose a colleague on the task row. Confirm that they can read its text, due date and note. Choose **Me** to make a direct task your own again. Both of you can mark a direct task done, reopen it, and write or clear its note. You control the text, due date, assignee, and whether to drop or restore the task. Own and direct tasks survive item retention and deletion.
 
@@ -152,7 +154,7 @@ On the Tasks page the source is a small button under the text. Under a recording
 
 ### Merging tasks
 
-Use **Merge into another task** for duplicate open tasks. The picker offers compatible open tasks across recordings, mail, own tasks and direct tasks. The dialog previews the server's result: the kept text followed by the other text on a new line, the notes joined in the same order, and the earlier due date. Both items' links and followers stay, and pending proposals move. A result over 2,000 characters is refused so no text is lost.
+Use **Merge into another task** for duplicate open tasks. The picker offers compatible open tasks across recordings, mail, own tasks and direct tasks. The dialog previews the server's result: the kept text followed by the other text on a new line, the notes joined in the same order, and the earlier due date. Both items' links and followers stay, and pending proposals move. If the preview fails to load, choose **Try again**. A result over 2,000 characters is refused so no text is lost.
 
 The picker starts with open tasks in the item's folder scope. Under **Outside this folder**, it searches the most recently updated open tasks you can merge into. Unfiled tasks and items show one list of matches. When you type, tasks containing the search words appear first. If similar results are available, **Similar tasks** appears below those matches.
 

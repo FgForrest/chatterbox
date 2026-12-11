@@ -3,7 +3,7 @@ title: Pro administrátory
 description: Co je potřeba zapnout pro jednotlivé funkce na instanci s vlastním hostingem.
 ---
 
-Většina funkcí Klepna funguje ihned po spuštění. Některé funkce však vyžadují nejprve určité nastavení instance. Zapínají se pomocí proměnných v `.env` (viz `.env.example`) a u některých z nich také pomocí dodatečných služeb v `docker-compose.yml`. Po změně libovolného z těchto nastavení vždy restartujte sadu služeb.
+Většina funkcí Klepny funguje ihned po spuštění. Některé funkce však vyžadují nejprve určité nastavení instance. Zapínají se pomocí proměnných v `.env` (viz `.env.example`) a u některých z nich také pomocí dodatečných služeb v `docker-compose.yml`. Po změně libovolného z těchto nastavení vždy restartujte sadu služeb.
 
 | Funkce | Co nastavit | Více informací |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ Odebráním těchto dvou proměnných se Organizace nastaví jako pouze pro čte
 
 ## Jednotné přihlašování
 
-Při zadání třech proměnných `OIDC_` nabídne přihlašovací stránka tlačítko **Přihlásit se pomocí …**; zároveň je vypnuto heslové přihlašování, registrace i reset hesla. Jako redirect URI u svého poskytovatele identity zaregistrujte `<APP_URL>/api/auth/oauth2/callback/oidc`. Stávající účty se propojí při prvním přihlášení, pokud poskytovatel ověří e-mailovou adresu.
+Při zadání třech proměnných `OIDC_` nabídne přihlašovací stránka tlačítko **Přihlásit se přes** s názvem poskytovatele. Tím se vypne heslové přihlašování, registrace i reset hesla. Jako redirect URI u svého poskytovatele identity zaregistrujte `<APP_URL>/api/auth/oauth2/callback/oidc`. Stávající účty se propojí při prvním přihlášení, pokud poskytovatel ověří e-mailovou adresu.
 
 Pokud přidáte i `DISABLE_REGISTRATION=true`, mohou se přihlásit pouze osoby, které již mají účet. Chcete-li povolit přístup nové osobě, tuto volbu dočasně vypněte, restartujte, nechte ji jednou přihlásit a poté znovu zapněte.
 
@@ -47,12 +47,12 @@ Pokud přidáte i `DISABLE_REGISTRATION=true`, mohou se přihlásit pouze osoby,
 S `AUTHZ_MODE=idp` rozhoduje váš poskytovatel identity o každé osobě tři
 věci:
 
-- **Přístup do Klepna** (`use`): bez něj se nikdo nepřihlásí a jeho API
+- **Přístup k aplikaci Klepna** (`use`): bez něj se nikdo nepřihlásí a jeho API
   klíče, záznamník schůzek i AI klienti přestanou fungovat.
-- **Spravuje Organizaci** (`org.curate`): mění sdílené nahrávky ve
+- **Spravuje obsah Organizace** (`org.curate`): mění sdílené nahrávky ve
   zobrazení Organizace (jména mluvčích, Učení, opravy, názvy, shrnutí,
   témata, přepisy) pod svým vlastním jménem.
-- **Spravuje přístup** (`access.manage`): vidí **Nastavení → Přístupy** a
+- **Spravuje přístupy** (`access.manage`): vidí **Nastavení → Přístupy** a
   přepíná tam ostatním tato tři práva.
 
 Práva jsou nezávislá: administrátor není kurátorem Organizace, pokud
@@ -102,7 +102,7 @@ echo "BRIDGE_TOKEN=$(openssl rand -hex 32)" >> .env
 docker compose --profile agent-bridge up -d --build agent-bridge
 ```
 
-Přihlaste můstek jednou ke službě Claude nebo Codex (viz `agent-bridge/README.md` v repozitáři). Poté v Klepna přidejte poskytovatele **Claude Code** nebo **Codex** a jako API klíč vložte token z můstku. Můstek nemá připravený obraz a neotevírá žádný port. Ve výchozím stavu zpracovává vždy jen jeden požadavek; pokud využíváte vícenásobné shrnování, zvyšte `BRIDGE_MAX_CONCURRENCY` na potřebný počet kol. Doporučujeme ponechat poskytovatele s API klíčem jako zálohu.
+Přihlaste můstek jednou ke službě Claude nebo Codex (viz `agent-bridge/README.md` v repozitáři). Poté v Klepně přidejte poskytovatele **Claude Code** nebo **Codex** a jako API klíč vložte token z můstku. Můstek nemá připravený obraz a neotevírá žádný port. Ve výchozím stavu zpracovává vždy jen jeden požadavek; pokud využíváte vícenásobné shrnování, zvyšte `BRIDGE_MAX_CONCURRENCY` na potřebný počet kol. Doporučujeme ponechat poskytovatele s API klíčem jako zálohu.
 
 <span id="claude-and-claude-code" />
 
@@ -130,7 +130,7 @@ Učení nepotřebuje žádné další nastavení kromě poskytovatele, který za
 
 ## Záznamník schůzek (meetrec)
 
-`meetrec` je malý linuxový nástroj pro záznam schůzek pořádaných v prohlížeči. Nahraje Váš mikrofon i ostatní účastníky do jednoho souboru Ogg/Opus, během nahrávání ukazuje hlasitost a končí po stisknutí `Ctrl`+`C`. Po dokončení nahrávku nahrajte do Klepna ručně. Vyžaduje PipeWire, `pactl`, FFmpeg s Opusem a Go pro sestavení:
+`meetrec` je malý linuxový nástroj pro záznam schůzek pořádaných v prohlížeči. Nahraje Váš mikrofon i ostatní účastníky do jednoho souboru Ogg/Opus, během nahrávání ukazuje hlasitost a končí po stisknutí `Ctrl`+`C`. Po dokončení nahrávku nahrajte do Klepny ručně. Vyžaduje PipeWire, `pactl`, FFmpeg s Opusem a Go pro sestavení:
 
 ```bash
 go build -o meetrec ./cmd/meetrec && ./meetrec

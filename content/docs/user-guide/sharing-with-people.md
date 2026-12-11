@@ -7,7 +7,7 @@ On a self-hosted instance showing the Organization, you can share a private reco
 
 ## Invite a colleague
 
-Open your item and choose **Share**, or **Share…** from its row menu. Search by name or email and choose **Add**. The dialog lists each recipient as **Waiting for acceptance**, **Accepted**, **Declined** or **Removed**. Everyone must accept their invitation. Waiting invitations do not expire.
+Open your item and choose **Share**, or **Share…** from its row menu. Search by name or email and choose **Add**. The list sorts by surname. The dialog lists each recipient as **Waiting for acceptance**, **Accepted**, **Declined** or **Removed**. Everyone must accept their invitation. Waiting invitations do not expire.
 
 You can cancel a waiting invitation, remove an accepted receiver, or invite again after a decline or removal. The plum names on the **Visible to** line under the item's folder chips open this list. Sharing keeps the item private to you and its accepted receivers; curators and other Organization members gain no access.
 
@@ -17,7 +17,7 @@ The link button explains who can open a private link before copying it. A waitin
 
 New invitations appear in a corner notice and under **Invitations** at the top of the folder tree. Email is sent only if you enabled email notifications in Settings. Before acceptance, the invitation shows the title and owner, without access to its content.
 
-Choose **Accept and file…**, then pick or create one of your private folders. Accepted items appear there and in **Recent**, marked **Shared by** the owner. The folder chip changes your filing only; it does not change the owner's folders or processing profile. The owner's folder names remain hidden.
+Choose **Accept…**, then pick or create a private folder and click **Accept**. If you already have access through a shared folder, **Accept** keeps the item there and **File elsewhere too…** adds a private placement. Accepted items appear there and in **Recent**, marked **Shared by** the owner. The folder chip changes your filing only; it does not change the owner's folders or processing profile. The owner's folder names remain hidden.
 
 You can read the item, play audio and download audio, transcripts and summaries. The owner's confirmed speaker names appear as text without Almanac links. Renaming, erasing, processing, speaker changes, Learn and further sharing remain the owner's actions. An assigned task whose person's primary email matches your login email appears in **Tasks → Mine** and can be closed or reopened. Other tasks are read-only.
 
@@ -37,9 +37,9 @@ A folder shared with people has no subfolders: move any subfolders elsewhere bef
 
 Sharing is live and covers only recordings and emails directly in the folder. Subfolders never inherit access. Adding an item shares it with accepted recipients immediately; removing or moving it out stops that access. An item shared both individually and through a folder appears once in Recent, lists, search and MCP.
 
-To accept a folder invitation, choose **Accept and attach…**. **Attach shared folder** asks for **Name in your tree**, prefilled with the owner's folder name, and **Place in**, limited to your private tree with its root allowed. The incoming-folder arrow and tooltip identify the owner and original name. Renaming the original does not change your chosen name; no other owner folder names become visible.
+To accept a folder invitation, choose **Accept…**. **Attach shared folder** asks for **Name in your tree**, prefilled with the owner's folder name, and **Place in**, limited to your private tree with its root allowed. Click **Attach** to confirm. The incoming-folder arrow and tooltip identify the owner and original name. Renaming the original does not change your chosen name; no other owner folder names become visible.
 
-The attachment has no subfolders. Its menu offers **Rename for me**, **Move**, the owner's name and **Remove and end sharing**, with confirmation. It cannot receive your items or move into the Organization. You can select it through the tree, folder search, recently used navigation and the command palette; filing pickers never offer it as a destination.
+The attachment has no subfolders. Its menu offers **Rename for me**, **Move**, the owner's name and **Remove and end sharing**, with confirmation. You can file your own recordings and mail into the attached folder. Its owner and everyone who accepted the folder can read them. The attachment stays in your private tree. You can select it through the tree, folder search, recently used navigation and the command palette.
 
 Moving the original within its owner's private tree keeps sharing. Deleting it ends the invitations and removes receiver attachments. Private folders cannot move or be filed into the Organization. An owner can remove a person share at any time. The plum outgoing marker on an item shows that it has a direct invitation or is directly in a shared folder; subfolder items do not inherit that marker or access.
 

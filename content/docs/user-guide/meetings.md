@@ -29,17 +29,17 @@ Ticking a task marks it done everywhere it appears. During the meeting, **Meetin
 
 ## Discussion points
 
-Points form an outline up to three levels deep. Type in **Add a point…** at the end of the list and press **Enter** to add the next point.
+Points form an outline up to three levels deep. Type in **Add a point…** at the end of the list and press **Enter** to add the next point. Web links in points, tasks and meeting notes are clickable.
 
 ![Discussion points with a sub-point](images/meeting-points.png)
 
 ### Draft an agenda
 
-Click **Draft agenda** above the outline. Chatterbox uses accessible summaries and tasks from the agenda's folders, starting from the previous meeting in the series when available, or from the last 30 days. The **Agenda draft** preview above the outline shows the date range and a reference to the previous meeting when you can see it.
+Click **Draft agenda** above the outline. Chatterbox uses accessible summaries and tasks from the agenda's folders, starting from the previous meeting in the series when available, or from the last 30 days. The **Agenda draft** preview above the outline shows the date range and a reference to the previous meeting when you can see it. It shows when drafting is queued or running and offers a retry if drafting fails.
 
-Each proposed topic is a numbered block. **Delivered** contains completed work and done tasks. **Missing** lists open tasks. **To discuss** contains points for the meeting. All lines start checked. Clear any you want to leave out, then use **Add block** on one block or **Add all** to add the entire selection. A block with no lines checked adds just its title. **Dismiss** discards one proposed block. The agenda changes only when you add a proposal.
+Each proposed topic is a numbered block. **Delivered** contains completed work and done tasks. **Missing** lists open tasks and any proposed task that has since been dropped. **To discuss** contains points for the meeting. All lines start checked. Clear any you want to leave out, then use **Add block** on one block or **Add all** to add the entire selection. A block with no lines checked adds just its title. **Dismiss** discards one proposed block. The agenda changes only when you add a proposal.
 
-Accepted tasks appear inside their blocks with their assignee, due date and completion checkbox. Marking a task done moves it from **Missing** to **Delivered**. Use **Remove from block** in its menu to leave it on the agenda under **Tasks by person**. Pressing **Enter** on a grouped point adds the next point in the same group.
+Accepted tasks appear inside their blocks with their assignee, due date and completion checkbox. Marking a task done moves it from **Missing** to **Delivered**. Dropped tasks remain under **Missing**, marked **Dropped**. In the editable agenda, use **Restore** to reopen one. Use **Remove from block** in its menu to leave it on the agenda under **Tasks by person**. Pressing **Enter** on a grouped point adds the next point in the same group. Moving a point under a different parent clears its previous group.
 
 Points left open last time can still appear under **Not covered last time**. Set the drafting provider in [Agenda settings](settings.md#agenda) or pin one in the processing profile.
 

@@ -32,7 +32,7 @@ Removing the two variables makes the Organization read-only: what was shared sta
 
 ## Single sign-on
 
-With the three `OIDC_` variables set, the sign-in page offers one **Sign in with …** button and password sign-in, registration and password reset are switched off. Register `<APP_URL>/api/auth/oauth2/callback/oidc` as the redirect URI at your identity provider. Existing accounts are linked on first sign-in when the provider confirms the email address.
+With the three `OIDC_` variables set, the sign-in page offers one button labeled **Sign in with** followed by the provider name. With single sign-on, password sign-in, registration and password reset are switched off. Register `<APP_URL>/api/auth/oauth2/callback/oidc` as the redirect URI at your identity provider. Existing accounts are linked on first sign-in when the provider confirms the email address.
 
 With `DISABLE_REGISTRATION=true` as well, only people who already have an account can sign in. To let someone new in, unset it, restart, let them sign in once, and set it again.
 
