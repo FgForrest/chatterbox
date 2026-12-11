@@ -9,9 +9,9 @@ Nové nahrávky a pošta čekají na zařazení, než Klepna spustí placený kr
 
 Otevřete položku. Prvním krokem pracovního postupu je vložená karta **Zařadit nahrávku** nebo **Zařadit e-mail**. V poli **Složka** začněte psát název nebo libovolnou část cesty a vyberte jednu složku, nebo pomocí **Nová složka…** vytvořte složku první úrovně v části **Soukromé** či **Organizace**. V poli **Profil** zvolte **Výchozí profil Organizace**, konkrétní profil Organizace nebo osobní profil, případně **Bez automatického zpracování**.
 
-![Zařazení nahrávky a výběr profilu zpracování](images/categorize-card.png)
+![Zařazení nahrávky a výběr profilu zpracování](images/cs-CZ/categorize-card.png)
 
-Karta ukazuje popis profilu a větu popisující, co se spustí samo, například **Po zařazení se samy spustí: přepis, Učení, shrnutí, název a témata.** Při volbě **Bez automatického zpracování** uvádí **Nic se nespustí automaticky. Každý krok spustíte sami.** Volbu uložte tlačítkem **Zařadit nahrávku** nebo **Zařadit e-mail**. U zvuku je k dispozici také **Přepsat nyní**, pokud potřebujete přepis ještě před zařazením.
+Karta ukazuje popis profilu a větu popisující, co se spustí samo, například přepis, Učení, shrnutí, název a témata. Při volbě **Bez automatického zpracování** uvádí **Nic se nespustí automaticky. Každý krok spustíte sami.** Volbu uložte tlačítkem **Zařadit nahrávku** nebo **Zařadit e-mail**. U zvuku je k dispozici také **Přepsat nyní**, pokud potřebujete přepis ještě před zařazením.
 
 Položku můžete také přetáhnout na složku ve stromu. Položky adresované nebo nahrané přímo do složky toto čekání přeskočí. Patří sem pošta poslaná na adresu složky a relace Nahrávání schůzek nebo nahrávání, u kterých jste vybrali složku.
 
@@ -27,7 +27,7 @@ Pro poštu neplatí podmínky sdílení. Pokud Učení pozastaví zpracování, 
 
 Profil zpracování je recept pro jeden druh položky. Profily zobrazíte a upravíte v **Nastavení → Profily**. Nový účet bez přístupu k Organizaci začíná se dvěma osobními profily: **Nahrávky** pro zvuk a **Pošta** pro poštu. Nový člen Organizace místo toho používá výchozí profily Organizace a začíná bez osobních profilů. Aktualizovaný účet si zachová stávající osobní výchozí profily a může mít další profily zkopírované z dřívějších šablon.
 
-![Seznam profilů zpracování](images/profiles.png)
+![Seznam profilů zpracování](images/cs-CZ/profiles.png)
 
 Každý profil obsahuje kroky pro daný druh položky. Profily nahrávek mohou přepisovat, navrhovat ořez okrajů, spouštět Učení, vytvářet název, psát shrnutí, hledat témata a úkoly. Profily pošty začínají Učením a kroky shrnutí. Kroky zpracování můžete spustit ručně nebo u nich zapnout volbu **Spouštět automaticky**, pokud ji nabízejí. Automatický název se vytvoří jen jednou, z prvního dokončeného shrnutí. Opakované shrnutí či přepis, oprava pomocí Učení, změna profilu ani volba **Zpracovat znovu** jej nenahradí.
 
@@ -35,7 +35,7 @@ Krok **Agenda** v pokročilém nastavení profilu nahrávek se spustí kliknutí
 
 Profil obsahuje také volby pro danou práci: poskytovatele a model, jazyk přepisu, instrukce shrnutí, jazyk a formát výstupu a nastavení funkce **Vícenásobné shrnování**. **Automaticky (podle obsahu)** zachová jazyk položky. Úprava profilu vytvoří novou revizi; rozpracované položky si ponechají revizi, se kterou začaly.
 
-![Úprava profilu Nahrávky](images/profile-editor.png)
+![Úprava profilu Nahrávky](images/cs-CZ/profile-editor.png)
 
 V horní části seznamu zvolíte samostatné výchozí profily pro nahrávky a poštu. Každý může sledovat aktuální výchozí profil Organizace, použít konkrétní profil Organizace nebo jeden z Vašich profilů. Osobní profily můžete vytvářet, duplikovat, mazat, archivovat a obnovovat. Smazání nepoužitého profilu jej odstraní natrvalo; pokud na něj odkazuje historie zpracování nebo úloha ve frontě, Klepna jej odebere ze seznamů, ale ponechá jej pod **Archivované**, aby mohla práce skončit a historie zůstala zachována. Ruční shrnutí může použít libovolný dostupný profil pro stejný druh položky. Výběr profilu shrnutí začíná profilem položky, poté Vaším účinným výchozím profilem, a v tomto prohlížeči si pamatuje poslední ruční volbu pro daný profil.
 
@@ -59,7 +59,7 @@ Návrh čeká čtyři hodiny od vytvoření. **Neořezávat** nebo vypršení lh
 
 U názvu složky nebo v nabídce **⋯** otevřete **Nastavení složky** a u řádku **Výchozí profil zpracování** zvolte **Změnit**. Řádek ukazuje aktuální názvy profilů nebo zděděné nastavení. Nahrávky a pošta mají samostatné výchozí hodnoty:
 
-![Výběr výchozích profilů složky](images/folder-default-profiles.png)
+![Výběr výchozích profilů složky](images/cs-CZ/folder-default-profiles.png)
 
 - **Dědit** použije nejbližšího předka s nastavenou volbou. Pokud ji nemá žádný, Klepna použije Váš výchozí profil pro daný druh položky.
 - Výběrem profilu přiřadíte položkám zařazeným do složky tento recept.
@@ -75,7 +75,7 @@ Pokud složky položky navrhují rozdílné výchozí profily, vložená karta *
 
 Pruh pod názvem položky zobrazuje všechny kroky v jednom řádku a potřebné zásahy:
 
-![Pruh pracovního postupu u položky čekající na kontrolu](images/workflow-strip.png)
+![Pruh pracovního postupu u položky čekající na kontrolu](images/cs-CZ/workflow-strip.png)
 
 | Fáze | Co dělá |
 | --- | --- |
@@ -91,7 +91,7 @@ U každého kroku je stav **Hotovo**, **Další**, **Ke kontrole**, **Běží**,
 
 Věta pod kroky začíná **Na vás.**, **Pracuje se.**, **Ve frontě.**, **Problém.** nebo **Čeká na ostatní.** Vysvětluje, co bude následovat, a nabízí jedinou očekávanou akci, například **Zkontrolovat poznatky**, **Zkontrolovat úkoly** nebo **Sdílet nyní**.
 
-S postupem práce se v tomto pořadí otevírají prvky **Přepis**, kontroly Učení, **Shrnutí** a **Kontrola úkolů**. Dokončené výsledky Učení se přesunou do **Znalostí** pod ikonou knihy v záhlaví položky; ostatní hotové prvky se během další práce skládají. Průběh, čekající kontrola, chyba nebo zastavení Učení zůstávají v detailu. Ručně spuštěný krok ukazuje svůj průběh na místě. **Zkontrolovat** nebo kontrolní akce v pruhu otevřou stávající kontrolu až na Vaše kliknutí. Přepis a shrnutí sbalíte šipkou vlevo od nadpisu.
+S postupem práce se v tomto pořadí otevírají prvky **Přepis**, kontroly Učení, **Shrnutí** a **Kontrola úkolů**. Dokončené výsledky Učení se přesunou do panelu **Znalosti** pod ikonou knihy v záhlaví položky; ostatní hotové prvky se během další práce skládají. Průběh, čekající kontrola, chyba nebo zastavení Učení zůstávají v detailu. Ručně spuštěný krok ukazuje svůj průběh na místě. **Kontrola** nebo kontrolní akce v pruhu otevřou stávající kontrolu až na Vaše kliknutí. Přepis a shrnutí sbalíte šipkou vlevo od nadpisu.
 
 U položky s volbou **Bez automatického zpracování** končí pracovní postup po kroku **Zařazení** a pruh zmizí. Výjimkou je zamýšlené umístění v Organizaci: pruh zůstane, dokud nepoužijete **Sdílet nyní** nebo umístění nezrušíte.
 

@@ -3,15 +3,15 @@ title: Organizace
 description: Sdílení položek, profilů, poskytovatelů a práv k úkolům s kolegy.
 ---
 
-Jakmile to Váš administrátor nastaví, všichni v instanci sdílejí **Organizaci**: strom složek vedle Vaší části **Soukromé**, kde lze sdílet nahrávky a poštu s kolegy. Nic se nekopíruje. Sdílená položka zůstává ve vlastnictví osoby, která ji přinesla; Organizace čte jeden sdílený pohled.
+Jakmile to Váš administrátor nastaví, všichni v instanci mají společnou část **Organizace**, strom složek vedle Vaší části **Soukromé**, kde lze sdílet nahrávky a poštu s kolegy. Nic se nekopíruje. Sdílená položka zůstává ve vlastnictví osoby, která ji přinesla; Organizace čte jeden sdílený pohled.
 
-![Strom složek Organizace a sdílená nahrávka](images/organization-folder.png)
+![Strom složek Organizace a sdílená nahrávka](images/cs-CZ/organization-folder.png)
 
 ## Sdílení položky
 
 Složku Organizace vyberte na vložené kartě **Zařadit nahrávku** nebo **Zařadit e-mail**. Po zařazení můžete přidat další umístění v Organizaci pomocí **Přidat do složky** v řádku složek. Položku lze také přetáhnout na složku.
 
-![Řádek složek a výběr Přidat do složky se složkami Organizace](images/add-to-folder.png)
+![Řádek složek a výběr Přidat do složky se složkami Organizace](images/cs-CZ/add-to-folder.png)
 
 Tím vytvoříte zamýšlené umístění v Organizaci. Před prvním sdílením nahrávky potřebuje Klepna:
 
@@ -33,9 +33,9 @@ Pokud je při sdílení položky s Organizací soukromý běh Učení ještě ot
 
 ## Sdílená položka
 
-![Nahrávka sdílená kolegou](images/organization-recording.png)
+![Nahrávka sdílená kolegou](images/cs-CZ/organization-recording.png)
 
-Každý může sdílenou položku otevřít a číst, přehrát nebo stáhnout sdílený zvuk a zařadit položku do dalších složek Organizace. V záhlaví je uvedeno, kdo ji sdílel, a u mluvčích nahrávky jen pro čtení je uvedeno **Spravuje Organizace**.
+Každý může sdílenou položku otevřít a číst, přehrát nebo stáhnout sdílený zvuk a zařadit položku do dalších složek Organizace. Omezení přístupu ke složce popisuje kapitola [Uzavřené složky](restricted-folders.md). V záhlaví je uvedeno, kdo ji sdílel, a u mluvčích nahrávky jen pro čtení je uvedeno **Spravuje Organizace**.
 
 Během sdílení mohou název, přepis, mluvčí, shrnutí, témata a kontrolu Učení měnit vlastník položky a kurátoři Organizace. Ostatní členové mají obsah jen pro čtení. Vygenerované shrnutí smí ručně upravit a jeho soukromé připomínky spravovat pouze vlastník položky; kurátoři je mohou znovu vygenerovat, po potvrzení nahrazení ručních úprav. Viz [Úpravy shrnutí a připomínky](summaries-and-tasks.md#edit-a-summary). Změny z obou pohledů upravují jednu společnou verzi v rozsahu Organizace. Zpracování používá nastavení a šablony Organizace; mluvčí lze vybírat jen z osob Organizace a nové jméno se stane osobou Organizace. Sdílení nechá automatické zpracování vlastníka pokračovat a neoznačí dokončené kroky jako zastaralé.
 

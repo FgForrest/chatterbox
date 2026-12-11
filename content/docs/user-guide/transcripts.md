@@ -30,7 +30,7 @@ Any service that speaks the OpenAI API works, and three more are built in. What 
 
 **Names from the Almanac.** ElevenLabs Scribe v3, v2, v2 Medical, and Speechmatics are sent up to 500 names from your [Almanac](almanac.md) with each recording: your own first, then meeting attendees from Calendar and Meet when connected, then people and things mentioned recently. They spell those names right much more often. The names are sent for every recording, including people who are not in it.
 
-**Recorder transcripts.** If your recorder's service made its own transcript and summary, Chatterbox can import them (Settings → Transcription → **Import Plaud transcripts and summaries**). A recording with both shows a switch between **Plaud** and **Custom**.
+**Recorder transcripts.** If your recorder's service made its own transcript and summary, Chatterbox can import them (Settings → Transcription → **Import Plaud transcripts and summaries**). A recording with both shows a switch between **Plaud** and **Custom**. With **Prefer Plaud with speaker labels** in the recording profile, a newly filed private recording with a timed Plaud transcript but no speaker labels goes through your provider when automatic transcription is enabled.
 
 ## Reading a transcript
 
@@ -44,13 +44,14 @@ The footer shows the language in effect: for example **Czech (detected)** until 
 
 An explicit output language in the profile or account settings takes precedence. Otherwise, the confirmed language guides summaries, titles and topics, and supplies language context for Learn, corrections and spelling. Without a confirmation, automatic output follows the transcript’s predominant language.
 
-Changing the language does not rerun anything. If existing output differs, the control offers **Re-summarize** using the existing summary action. When provider detection differs from your confirmation, **Re-transcribe in …** asks for the usual replacement confirmation and pins that language for this one run. Ordinary transcription keeps its existing profile or account language choice. Exports and backups preserve the confirmed language separately from provider detection.
+Changing the language does not rerun anything. If existing output differs, the control offers **Re-summarize** using the existing summary action. When provider detection differs from your confirmation, a button such as **Re-transcribe in Czech** asks for the usual replacement confirmation and applies that language to this run. Ordinary transcription keeps its existing profile or account language choice. Exports and backups preserve the confirmed language separately from provider detection.
 
 ### Naming speakers
 
 The chips above the transcript are the speakers.
 
 - Click the name on a chip such as **Speaker 2** and choose who it is from your [Almanac](almanac.md), create a new person, or mark the speaker **Unknown**.
+- Search the speaker picker by name or email. When available, your own Almanac entry appears first outside any **Likely** group and is marked **You**. Other people are sorted by surname.
 - A dashed chip ending in **?**, such as **Priya Raman?**, is a suggestion. Click **✓** to confirm it or **×** to reject it; a rejected name is never suggested for that speaker again. **▶** plays the moment the suggestion is based on, or the speaker’s next turn if there is no evidence clip.
 - Every chip has a coloured **▶**, including an unanswered one. Click it to hear that speaker’s next turn. Right-click remains a shortcut. Click a confirmed name to choose another person or **Open in Almanac**, or **×** to unlink it. An unknown speaker’s name opens the same picker.
 
@@ -64,7 +65,7 @@ Speaker suggestions show their source and, for a guess, the model's reason in th
 
 ![The topics menu](images/topics-menu.png)
 
-**Topics** splits a long transcript into chapters with titles. Click **Detect topics** to make them, then click the chapter bar pinned above the text. It shows the current topic’s number, the total and its title as you scroll or follow playback. Pick a topic from its list of numbers, titles and times to jump there: the transcript scrolls to the heading and the player moves to its start. A processing profile with **Run automatically** on for topics detects them after each new transcript. **Re-detect topics** stays in the list when you can run it. The bar remains available when the transcript is collapsed; choosing a topic expands it. While Learn needs a review, the bar says **Topics follow the Learn review**.
+**Topics** splits a long transcript into chapters with titles. Click **Detect topics** to make them, then click the chapter bar pinned above the text. It shows the current topic’s number, the total and its title as you scroll or follow playback. Pick a topic to scroll the transcript to its heading just below the pinned bar and move the player to the topic's start. A processing profile with **Run automatically** on for topics detects them after each new transcript. **Re-detect topics** stays in the list when you can run it. The bar remains available when the transcript is collapsed; choosing a topic expands it. While Learn needs a review, the bar says **Topics follow the Learn review**.
 
 ### Long talks
 

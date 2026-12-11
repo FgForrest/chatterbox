@@ -26,6 +26,8 @@ Click a person to open their page:
 - **This is me** tells Chatterbox which person is you. Learn then knows who made the recording, and your tasks show under **Mine**.
 - **Rename**, **Merge into…** (when two entries are the same person) and **Erase**. Before you erase a person, the confirmation shows how many tasks will be unassigned, how many pending task updates will lose their proposed assignee, how many recordings will no longer show the person as a speaker (these counts exclude deleted items), and how many current facts will be erased.
 
+If you can manage this person and Learn has linked a Meet account, the page shows **Google Meet account linked**. Use **Unlink** to remove the link from future suggestions or **Undo Meet unlink** to let Learn use it again.
+
 ## Things
 
 ![Things](images/almanac-things.png)

@@ -7,7 +7,7 @@ description: Příprava agendy, kontrola úkolů z minulé schůzky, body k proj
 
 Agenda obsahuje **Body k projednání** a **Úkoly podle lidí**. Kolegové, kteří mohou agendu upravovat, na ní pracují současně s Vámi a jejich změny se načítají samy.
 
-![Agenda s kontrolou úkolů a body k projednání](images/meeting-agenda.png)
+![Agenda s kontrolou úkolů a body k projednání](images/cs-CZ/meeting-agenda.png)
 
 <span id="task-review" />
 <span id="tasks-by-person" />
@@ -32,19 +32,19 @@ Zaškrtnutím úkolu ho označíte jako hotový všude, kde se objevuje. Během 
 
 ## Body k projednání
 
-Body tvoří osnovu až o třech úrovních. Napište text do pole **Přidat bod…** na konci seznamu a klávesou **Enter** přidáte další bod.
+Body tvoří osnovu až o třech úrovních. Napište text do pole **Přidat bod…** na konci seznamu a klávesou **Enter** přidáte další bod. Webové odkazy v bodech, úkolech a poznámkách ze schůzky lze otevřít kliknutím.
 
-![Body k projednání s pod-bodem](images/meeting-points.png)
+![Body k projednání s pod-bodem](images/cs-CZ/meeting-points.png)
 
 <span id="draft-an-agenda" />
 
 ### Návrh agendy
 
-Nad osnovou klikněte na **Navrhnout agendu**. Klepna využije dostupná shrnutí a úkoly ze složek agendy od předchozí schůzky v sérii, pokud ji najde, jinak z posledních 30 dnů. V části **Návrh agendy** nad osnovou uvidíte období i datum předchozí schůzky, pokud k ní máte přístup.
+Nad osnovou klikněte na **Navrhnout agendu**. Klepna využije dostupná shrnutí a úkoly ze složek agendy od předchozí schůzky v sérii, pokud ji najde, jinak z posledních 30 dnů. V části **Návrh agendy** nad osnovou uvidíte období i datum předchozí schůzky, pokud k ní máte přístup. Náhled ukazuje, zda je návrh ve frontě nebo se zpracovává, a při chybě nabídne nový pokus.
 
-Každé navržené téma tvoří očíslovaný blok. V části **Dodáno** je dokončená práce a hotové úkoly, v části **Chybí** jsou otevřené úkoly a v části **K diskusi** body k projednání. Všechny řádky jsou předem zaškrtnuté. Zrušte zaškrtnutí u těch, které chcete vynechat, a klikněte na **Přidat blok** nebo na **Přidat vše** pro celý návrh. Blok bez zaškrtnutých řádků se přidá jen s názvem. Volbou **Zahodit** zahodíte jeden navržený blok. Do agendy se návrhy zapíšou až po přidání.
+Každé navržené téma tvoří očíslovaný blok. V části **Dodáno** je dokončená práce a hotové úkoly. V části **Chybí** jsou otevřené úkoly i ty, které byly po vytvoření návrhu zahozeny. Část **K diskusi** obsahuje body k projednání. Všechny řádky jsou předem zaškrtnuté. Zrušte zaškrtnutí u těch, které chcete vynechat, a klikněte na **Přidat blok** nebo na **Přidat vše** pro celý návrh. Blok bez zaškrtnutých řádků se přidá jen s názvem. Volbou **Zahodit** zahodíte jeden navržený blok. Do agendy se návrhy zapíšou až po přidání.
 
-Přijaté úkoly se v blocích zobrazují s řešitelem, termínem a zaškrtávacím polem. Označením úkolu jako hotového jej přesunete z části **Chybí** do části **Dodáno**. Volba **Odebrat z bloku** v nabídce úkolu jej ponechá v agendě v části **Úkoly podle lidí**. Klávesou **Enter** na bodu ve skupině přidáte další bod do téže skupiny.
+Přijaté úkoly se v blocích zobrazují s řešitelem, termínem a zaškrtávacím polem. Označením úkolu jako hotového jej přesunete z části **Chybí** do části **Dodáno**. Zahozené úkoly zůstávají v části **Chybí** s označením **Zahozené**. V agendě, kterou můžete upravovat, je znovu otevřete volbou **Obnovit**. Volba **Odebrat z bloku** v nabídce úkolu jej ponechá v agendě v části **Úkoly podle lidí**. Klávesou **Enter** na bodu ve skupině přidáte další bod do téže skupiny. Přesunutím pod jiný nadřazený bod zrušíte původní zařazení bodu do skupiny.
 
 Body, které minule zůstaly otevřené, se mohou objevit pod **Neprobráno minule**. Poskytovatele pro návrh zvolíte v [nastavení agendy](settings.md#agenda) nebo jej připnete v profilu zpracování.
 
@@ -67,7 +67,7 @@ Body, které minule zůstaly otevřené, se mohou objevit pod **Neprobráno minu
 
 **Zahájit schůzku** v záhlaví přepne agendu do režimu schůzky: běží čas, u každého bodu je zaškrtávací pole pro označení jako probraný a ukazuje se počet probraných bodů a změněných úkolů. **Ukončit schůzku** ji ukončí.
 
-![Režim schůzky s časem a jedním probraným bodem](images/meeting-live.png)
+![Režim schůzky s časem a jedním probraným bodem](images/cs-CZ/meeting-live.png)
 
 U schůzky v prohlížeči ukazuje [rozšíření pro nahrávání schůzek](../guides/meeting-recorder.mdx#agendas) stejnou agendu v bočním panelu vedle schůzky, takže body odškrtáváte, zatímco nahráváte.
 

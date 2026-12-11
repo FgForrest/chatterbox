@@ -7,7 +7,9 @@ description: Signing in, the first-run wizard, and finding your way around.
 
 Open your Chatterbox address in a browser and sign in with your email and password. On a new self-hosted instance, the first account you register becomes the administrator.
 
-If your organization uses single sign-on, the sign-in page shows one button instead, such as **Sign in with Keycloak**. Your account is created the first time you sign in. Registration may be closed on your instance; in that case ask your administrator for access.
+If your organization uses single sign-on, the sign-in page shows one button instead, such as **Sign in with Keycloak**. Your account is created the first time you sign in. Registration may be closed on your instance. If so, ask your administrator for access.
+
+If too many password attempts temporarily lock your account, try again later.
 
 ## The first-run wizard
 
@@ -24,7 +26,7 @@ The Organization account's **Re-run setup** shows only shared AI providers, defa
 | ![AI provider](images/onboarding-ai-provider.png) | **Set up an AI provider.** Opens Settings, where you add the service that transcribes and summarizes. See [AI providers](settings.md#ai-providers). |
 | Google Calendar and Meet (when configured) | **Connect Google Calendar and Meet.** Read-only access helps identify meetings and suggest speakers from invited guests and Meet attendees. |
 | Meeting Recorder | **Set up Meeting Recorder:** install the extension, open its toolbar icon on this page, choose **Connect to** this server, then follow the three steps: consent, microphone, connection. This page connects automatically. Older servers offer **Connect** after the extension grants site access; [manual pairing](../guides/meeting-recorder.mdx#connect-it-to-chatterbox) remains available. |
-| Mail (when configured) | **Send mail to Chatterbox.** Your address needs no setup. Send or forward from your company address. Use a secret address in Settings → Mail for automatic forwarding from other senders. Folder addresses are generated per custom folder and changed in the folder header. Mail sent To or Cc an Organization folder waits for you to share it. The wizard shows paused or ineligible receiving states. |
+| Mail (when configured) | **Send mail to Chatterbox.** Your address needs no setup. Send or forward from your company address. Use a secret address in Settings → Mail for automatic forwarding from other senders. Folder addresses are generated per custom folder and changed in the folder header. Mail sent to an Organization folder in To or Cc starts private and can be filed automatically. See [Mail](mail.md). The wizard shows paused or ineligible receiving states. |
 | Claude (when configured) | **Connect Claude.** In Claude on claude.ai or desktop, open **Customize → Connectors**, find the company connector, click **Connect**, and sign in with your company account. Enable it in a conversation using **+ → Connectors**. Personal-plan and Claude Code instructions are under **Not in your list?**. **Already set up** records your acknowledgement, not a verified connection. See [Claude](claude.md). |
 | ![Done](images/onboarding-done.png) | **Setup complete.** Review which connections are ready or skipped, then click **Get started**. |
 
@@ -43,7 +45,7 @@ The bar at the top has three sections:
 On the right of the bar:
 
 - **Search Chatter**, **Search the Almanac** or **Search tasks** (or `Ctrl`/`⌘` + `K`) opens search for the current section.
-- **Upload** adds an audio or video file from your computer. It remains available on Tasks, Almanac, and Settings too. After an upload, Recordings opens with the new item selected and its workflow at the start.
+- **Upload** adds an audio or video file from your computer. It remains available on Tasks, Almanac, and Settings too. After an upload, **Chatter** opens with the new item selected and its workflow at the start.
 - The **≡** account menu is available in all three sections: **Settings**, **Keyboard shortcuts**, **Help**, **Re-run setup**, **Sync device**, the light/dark theme, and **Log out**. Organization settings appear when available. **Sync device** fetches new recordings now instead of waiting for automatic sync.
 
 On a narrow screen, Search, Upload and ≡ appear as icon buttons. All three section icons remain visible; only the current section keeps its label.
@@ -66,7 +68,7 @@ The whole guide is also at `/docs` on your Chatterbox address, under **User guid
 
 ![The command palette](images/command-palette.png)
 
-Search starts in the section you are viewing. Two pills below the search field show the current section and **Everywhere**. Press `Tab` to switch between them without closing the palette.
+Search starts in the section you are viewing. Use at least two characters to search item content. Two pills below the search field show the current section and **Everywhere**. Press `Tab` to switch between them without closing the palette.
 
 - **Chatter** searches recordings and transcripts and offers actions such as **Sync device**, **Upload** and **Open settings**. Press `⌘`/`Ctrl` + `Enter` to transcribe a listed recording that has no transcript yet.
 - **Almanac** finds people, things of every type, and taught misheard terms with their correct names. Results show the record type in your language; opening one takes you to its Almanac page.
