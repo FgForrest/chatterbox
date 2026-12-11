@@ -87,18 +87,14 @@ import {
     type TranscriptTurn,
 } from "@/lib/transcription/turns";
 import {
-    DEMO_FACTS,
-    DEMO_MAIL,
-    DEMO_MEETING,
     DEMO_ORG_FOLDERS,
-    DEMO_PEOPLE,
     DEMO_PRIVATE_FOLDERS,
     DEMO_PROVIDERS,
-    DEMO_RECORDINGS,
-    DEMO_THINGS,
-    DEMO_USERS,
     type DemoCorrection,
     type DemoFactRef,
+    type DemoFixtures,
+    type DemoFolderPath,
+    type DemoLanguage,
     type DemoLearnItem,
     type DemoMail,
     type DemoPersonKey,
@@ -107,6 +103,7 @@ import {
     type DemoTaskUpdate,
     type DemoThingKey,
     type DemoTurn,
+    type DemoUser,
     type DemoUserKey,
 } from "./fixtures";
 
@@ -141,6 +138,7 @@ interface Scope {
  * Deletes every account first: run it only against the guide's own stack.
  */
 export async function seedUserGuideDemo(
+    fixtures: DemoFixtures,
     now = new Date(),
 ): Promise<DemoSeedResult> {
     // The demo starts from nothing, mail addresses included.
@@ -153,14 +151,22 @@ export async function seedUserGuideDemo(
             "Set ORG_ACCOUNT_EMAIL and ORG_ACCOUNT_PASSWORD for the demo",
         );
     }
+    if (fixtures.uiLocale) {
+        await db
+            .update(users)
+            .set({ name: fixtures.companyName, uiLocale: fixtures.uiLocale })
+            .where(eq(users.id, orgUserId));
+    }
 
     const userIds = {} as Record<DemoUserKey, string>;
-    for (const user of DEMO_USERS) {
-        userIds[user.key] = await createUser(user);
+    for (const user of fixtures.users) {
+        userIds[user.key] = await createUser(user, fixtures.uiLocale);
     }
     const alex = userIds.alex;
 
-    const alexScope = await seedAlmanac(alex);
+    const alexScope = await seedAlmanac(alex, fixtures);
+    const priya = fixtures.users.find((user) => user.key === "priya");
+    if (!priya) throw new Error("No demo user priya");
     const priyaScope: Scope = {
         userId: userIds.priya,
         people: new Map([
@@ -169,8 +175,8 @@ export async function seedUserGuideDemo(
                 (
                     await createPerson({
                         userId: userIds.priya,
-                        displayName: "Priya Raman",
-                        primaryEmail: "priya@example.com",
+                        displayName: priya.name,
+                        primaryEmail: priya.email,
                     })
                 ).id,
             ],
@@ -201,6 +207,7 @@ export async function seedUserGuideDemo(
                 userId,
                 await rootFolderId(userId, "private"),
                 DEMO_PRIVATE_FOLDERS,
+                fixtures.folderNames,
             ),
         );
     }
@@ -208,6 +215,7 @@ export async function seedUserGuideDemo(
         alex,
         await rootFolderId(orgUserId, "public"),
         DEMO_ORG_FOLDERS,
+        fixtures.folderNames,
         true,
     );
     await db.insert(folderDefaultProfiles).values({
@@ -221,7 +229,7 @@ export async function seedUserGuideDemo(
 
     const recordingIds: Record<string, string> = {};
     const audio: DemoAudioFile[] = [];
-    for (const fixture of DEMO_RECORDINGS) {
+    for (const fixture of fixtures.recordings) {
         const scope = scopes[fixture.owner];
         const seeded = await seedRecording(fixture, scope, now);
         recordingIds[fixture.key] = seeded.recordingId;
@@ -244,22 +252,31 @@ export async function seedUserGuideDemo(
         }
     }
 
+    const mailFixture = fixtures.mail;
+    const recipient = fixtures.users.find(
+        (user) => user.key === mailFixture.owner,
+    );
+    if (!recipient) throw new Error(`No demo user ${mailFixture.owner}`);
     const mail = await seedMail(
-        DEMO_MAIL,
-        scopes[DEMO_MAIL.owner],
+        mailFixture,
+        recipient,
+        fixtures.language,
+        scopes[mailFixture.owner],
         now,
         privateFolders.get(alex),
         orgFolders,
     );
-    recordingIds[DEMO_MAIL.key] = mail.itemId;
+    recordingIds[mailFixture.key] = mail.itemId;
 
-    await seedTaskGraph(scopes, recordingIds, now);
+    await seedTaskGraph(fixtures, scopes, recordingIds, now);
+    const meetingFixture = fixtures.meeting;
     const meeting = await seedMeeting(
-        scopes[DEMO_MEETING.owner],
-        privateFolders.get(userIds[DEMO_MEETING.owner]),
+        meetingFixture,
+        scopes[meetingFixture.owner],
+        privateFolders.get(userIds[meetingFixture.owner]),
         recordingIds,
     );
-    await seedProcessingStates(scopes, recordingIds, profiles, now);
+    await seedProcessingStates(fixtures, scopes, recordingIds, profiles, now);
     await db.delete(asyncJobs);
 
     await db.transaction(async (tx) => {
@@ -284,8 +301,11 @@ interface DemoProfileRef {
  * The invented Calendar event behind the demo agenda, on the day of `now`.
  * The demo has no Google account, so the seed answers Calendar lookups with it.
  */
-export function demoCalendarEvent(now: Date): CalendarEventCandidate {
-    const fixture = DEMO_MEETING;
+export function demoCalendarEvent(
+    fixtures: DemoFixtures,
+    now: Date,
+): CalendarEventCandidate {
+    const fixture = fixtures.meeting;
     const start = new Date(now);
     start.setHours(fixture.hour, 0, 0, 0);
     const end = new Date(start.getTime() + fixture.durationMinutes * 60_000);
@@ -295,7 +315,7 @@ export function demoCalendarEvent(now: Date): CalendarEventCandidate {
         start: start.toISOString(),
         end: end.toISOString(),
         attendees: fixture.invitees.map((key) => {
-            const person = DEMO_PEOPLE.find((person) => person.key === key);
+            const person = fixtures.people.find((person) => person.key === key);
             if (!person?.email)
                 throw new Error(`No demo invitee email: ${key}`);
             return { name: person.name, email: person.email };
@@ -304,11 +324,11 @@ export function demoCalendarEvent(now: Date): CalendarEventCandidate {
 }
 
 async function seedMeeting(
+    fixture: DemoFixtures["meeting"],
     scope: Scope,
     folders: Map<string, string> | undefined,
     recordingIds: Record<string, string>,
 ): Promise<string> {
-    const fixture = DEMO_MEETING;
     const prepared = await prepareMeeting(scope.userId, {
         folderId: folderAt(folders, fixture.folder),
         calendarEventId: fixture.calendarEventId,
@@ -360,10 +380,18 @@ async function defaultProfiles(userId: string): Promise<DemoProfiles> {
     return { audio: profile("audio"), mail: profile("mail") };
 }
 
-async function createUser(user: (typeof DEMO_USERS)[number]): Promise<string> {
+async function createUser(
+    user: DemoUser,
+    uiLocale: DemoFixtures["uiLocale"],
+): Promise<string> {
     const [created] = await db
         .insert(users)
-        .values({ email: user.email, name: user.name, emailVerified: true })
+        .values({
+            email: user.email,
+            name: user.name,
+            emailVerified: true,
+            uiLocale,
+        })
         .returning({ id: users.id });
     if (!created) throw new Error(`User ${user.email} was not created`);
     await db.insert(accounts).values({
@@ -375,9 +403,12 @@ async function createUser(user: (typeof DEMO_USERS)[number]): Promise<string> {
     return created.id;
 }
 
-async function seedAlmanac(userId: string): Promise<Scope> {
+async function seedAlmanac(
+    userId: string,
+    fixtures: DemoFixtures,
+): Promise<Scope> {
     const scope: Scope = { userId, people: new Map(), things: new Map() };
-    for (const person of DEMO_PEOPLE) {
+    for (const person of fixtures.people) {
         const created = await createPerson({
             userId,
             displayName: person.name,
@@ -389,7 +420,7 @@ async function seedAlmanac(userId: string): Promise<Scope> {
             await addAlias(userId, { personId: created.id }, nickname);
         }
     }
-    for (const thing of DEMO_THINGS) {
+    for (const thing of fixtures.things) {
         const created = await createEntity(userId, {
             typeKey: thing.typeKey,
             name: thing.name,
@@ -400,7 +431,7 @@ async function seedAlmanac(userId: string): Promise<Scope> {
             await addAlias(userId, { entityId: created.id }, nickname);
         }
     }
-    for (const fact of DEMO_FACTS) {
+    for (const fact of fixtures.facts) {
         await confirmManualFact(userId, {
             subject: target(scope, fact.subject),
             relationKey: fact.relationKey,
@@ -513,7 +544,8 @@ async function rootFolderId(
 async function createFolderTree(
     actorUserId: string,
     rootId: string,
-    paths: readonly string[],
+    paths: readonly DemoFolderPath[],
+    names: DemoFixtures["folderNames"],
     canCurate = false,
 ): Promise<Map<string, string>> {
     const ids = new Map<string, string>([["", rootId]]);
@@ -526,7 +558,7 @@ async function createFolderTree(
         const folder = await createFolder({
             userId: actorUserId,
             parentId,
-            name: path.slice(slash + 1),
+            name: names[path],
             canCurate,
         });
         ids.set(path, folder.id);
@@ -840,6 +872,8 @@ function isoDay(date: Date): string {
 
 async function seedMail(
     fixture: DemoMail,
+    recipient: DemoUser,
+    language: DemoLanguage,
     scope: Scope,
     now: Date,
     privateFolders: Map<string, string> | undefined,
@@ -848,8 +882,6 @@ async function seedMail(
     const itemId = nanoid();
     const occurredAt = new Date(now.getTime() - fixture.daysAgo * DAY_MS);
     occurredAt.setHours(fixture.hour, 12, 0, 0);
-    const recipient = DEMO_USERS.find((user) => user.key === fixture.owner);
-    if (!recipient) throw new Error(`No demo user ${fixture.owner}`);
     const raw = Buffer.from(
         [
             `From: ${fixture.fromName} <${fixture.fromAddress}>`,
@@ -880,6 +912,7 @@ async function seedMail(
         ),
     );
     const contentId = nanoid();
+    const revision = 0;
     await db.transaction(async (tx) => {
         await tx.insert(chatterItems).values({
             id: itemId,
@@ -893,7 +926,7 @@ async function seedMail(
         await tx.insert(mailMessages).values({
             id: itemId,
             userId: scope.userId,
-            rawHash: `user-guide-demo-${DEMO_MAIL.key}`,
+            rawHash: `user-guide-demo-${fixture.key}`,
             sentAt: occurredAt,
             receivedAt: occurredAt,
             sizeBytes: raw.length,
@@ -907,10 +940,10 @@ async function seedMail(
             id: contentId,
             itemId,
             userId: scope.userId,
-            revision: 0,
+            revision,
             parserVersion: MAIL_PARSER_VERSION,
             segments: encryptJsonField(segmented.segments),
-            language: "en",
+            language,
             createdAt: occurredAt,
             updatedAt: occurredAt,
         });
@@ -939,6 +972,26 @@ async function seedMail(
             );
         }
     });
+    const summary = await upsertEnhancement({
+        userId: scope.userId,
+        recordingId: itemId,
+        kind: "mail",
+        transcriptionId: null,
+        summary: fixture.summary.markdown,
+        keyPoints: fixture.summary.keyPoints,
+        actionItems: [],
+        source: "riffado",
+        provider: fixture.summary.provider,
+        model: fixture.summary.model,
+        inputs: {
+            contentId,
+            contentSourceId: "mail",
+            contentRevision: revision,
+        },
+        pipeline: "legacy",
+    });
+    if (!summary.committed)
+        throw new Error(`Summary of ${fixture.key} refused`);
     for (const path of fixture.privateFolders ?? []) {
         await addRecordingToFolder({
             userId: scope.userId,
@@ -1026,6 +1079,7 @@ async function targetVersion(taskId: string): Promise<number> {
 }
 
 async function seedTaskGraph(
+    fixtures: DemoFixtures,
     scopes: Record<DemoUserKey, Scope>,
     itemIds: Record<string, string>,
     now: Date,
@@ -1036,7 +1090,7 @@ async function seedTaskGraph(
     };
     const taskIds = new Map<string, string>();
 
-    for (const fixture of DEMO_RECORDINGS) {
+    for (const fixture of fixtures.recordings) {
         const accepted = (fixture.tasks ?? []).filter(
             (task) => task.status !== "proposed",
         );
@@ -1116,7 +1170,7 @@ async function seedTaskGraph(
         dueDate: isoDay(new Date(now.getTime() - DAY_MS)),
     });
 
-    const reviewFixture = DEMO_RECORDINGS.find(
+    const reviewFixture = fixtures.recordings.find(
         (fixture) => fixture.key === "product-sync",
     );
     if (!reviewFixture?.transcript) throw new Error("No task-review fixture");
@@ -1159,13 +1213,18 @@ async function seedTaskGraph(
         }),
     );
 
-    const mailId = itemIds[DEMO_MAIL.key];
+    const mailId = itemIds[fixtures.mail.key];
     if (!mailId) throw new Error("No demo mail");
     const harborTaskId = requiredTaskId(taskIds, "harbor-proposal");
+    const { proposalReady, testComplete } = fixtures.mailQuotes;
     const mailEvidence = {
-        quote: "The revised Harbor proposal is ready to send.",
+        quote: proposalReady,
         evidenceStartMs: null,
-        evidenceText: { segmentIndex: 0, charStart: 0, charEnd: 45 },
+        evidenceText: {
+            segmentIndex: 0,
+            charStart: 0,
+            charEnd: proposalReady.length,
+        },
     };
     await db.transaction((tx) =>
         writeTaskProposalsInTx(tx, {
@@ -1211,6 +1270,15 @@ async function seedTaskGraph(
     });
 
     const priyaTaskId = requiredTaskId(taskIds, "next-prototype-test");
+    // Keep the original English evidence range for the existing screenshots.
+    const testQuoteStart = fixtures.mail.text.indexOf(testComplete);
+    const testQuoteRange =
+        fixtures.language === "en"
+            ? { charStart: 121, charEnd: 173 }
+            : {
+                  charStart: testQuoteStart,
+                  charEnd: testQuoteStart + testComplete.length,
+              };
     await db.transaction((tx) =>
         writeTaskProposalsInTx(tx, {
             recordingId: mailId,
@@ -1228,12 +1296,11 @@ async function seedTaskGraph(
                         kind: "done",
                         dueDate: null,
                         duePhrase: null,
-                        quote: "The next tracking-page test can be marked complete.",
+                        quote: testComplete,
                         evidenceStartMs: null,
                         evidenceText: {
                             segmentIndex: 0,
-                            charStart: 121,
-                            charEnd: 173,
+                            ...testQuoteRange,
                         },
                     },
                 ],
@@ -1299,6 +1366,7 @@ function phase(
 }
 
 async function seedProcessingStates(
+    fixtures: DemoFixtures,
     scopes: Record<DemoUserKey, Scope>,
     itemIds: Record<string, string>,
     profiles: Record<DemoUserKey, DemoProfiles>,
@@ -1307,7 +1375,7 @@ async function seedProcessingStates(
     const ids = Object.values(itemIds);
     await db.delete(itemProcessing).where(inArray(itemProcessing.itemId, ids));
     const at = now.toISOString();
-    for (const fixture of DEMO_RECORDINGS) {
+    for (const fixture of fixtures.recordings) {
         const itemId = itemIds[fixture.key];
         if (!itemId) throw new Error(`No demo item ${fixture.key}`);
         const unfiled =
@@ -1368,7 +1436,7 @@ async function seedProcessingStates(
             processedGeneration: 1,
         });
     }
-    const mailId = itemIds[DEMO_MAIL.key];
+    const mailId = itemIds[fixtures.mail.key];
     if (!mailId) throw new Error("No demo mail");
     const mailProfile = profiles.alex.mail;
     const [mailContent] = await db

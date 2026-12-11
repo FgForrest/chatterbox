@@ -6,6 +6,18 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 images="$repo/content/docs/user-guide/images"
+locale="${USER_GUIDE_LOCALE:-en}"
+case "$locale" in
+    en) ;;
+    cs-CZ) images="$images/cs-CZ" ;;
+    *) printf 'Unsupported USER_GUIDE_LOCALE: %s\n' "$locale" >&2; exit 1 ;;
+esac
+images="${USER_GUIDE_IMAGES:-$images}"
+scale="${USER_GUIDE_SCALE:-1}"
+if [[ ! "$scale" =~ ^[1-3]$ ]]; then
+    printf 'USER_GUIDE_SCALE must be 1, 2 or 3: %s\n' "$scale" >&2
+    exit 1
+fi
 app="${USER_GUIDE_APP_URL:-http://localhost:3312}"
 project="${USER_GUIDE_PROJECT:-riffado-user-guide}"
 session="${USER_GUIDE_BROWSER_SESSION:-riffado-user-guide}"
@@ -14,7 +26,100 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$images"
 cd "$repo"
 
+# App labels from messages/cs-CZ.json, including their rendered forms.
+# Fixture names come from src/lib/demo/user-guide/fixtures.ts.
+declare -A labels=()
+if [[ "$locale" == cs-CZ ]]; then
+    while IFS='|' read -r english czech; do
+        labels["$english"]="$czech"
+    done <<'CZECH'
+Email|E-mail
+Password|Heslo
+SIGN IN|PŘIHLÁSIT SE
+Account menu|Menu účtu
+Re-run setup|Spustit nastavení znovu
+Next|Další
+Skip|Přeskočit
+Setup complete|Nastavení je hotové
+Get started|Začít
+Current location|Aktuální umístění
+Needs review 1|Potřebuje zkontrolovat 1
+All · Newest|Vše · Nejnovější
+Erase recording artifacts|Vymazat artefakty nahrávky
+Add to folder|Přidat do složky
+Estimated AI spend|Odhadované výdaje za AI
+Categorize recording|Zařadit nahrávku
+Workflow|Průběh zpracování
+View transcript|Zobrazit přepis
+Transcription|Přepis
+Transcript speakers|Přepis mluvčích
+Pause|Pozastavit
+Original text|Původní znění
+Review Learn|Zkontrolovat poznatky
+View summary|Zobrazit shrnutí
+Summary|Shrnutí
+Change summary profile|Změnit profil shrnutí
+Processing profile|Profil
+Task review|Kontrola úkolů
+Keep as new|Ponechat jako nový
+Merge into an earlier task|Sloučit do dřívějšího úkolu
+Folder tasks|Úkoly ve složce
+Folder settings|Nastavení složky
+Change|Změnit
+Configure|Nastavit
+Add filesystem export|Přidat export do souborového systému
+Edit Recordings|Upravit Nahrávky
+Import a list|Importovat seznam
+Preview|Náhled
+Edit Claude Code · claude-sonnet-5|Upravit Claude Code · claude-sonnet-5
+Multi-pass summarization|Vícenásobné shrnování
+Auto-delete old data|Automaticky mazat stará data
+Help|Nápověda
+Search Chatter|Hledat v Klepech
+1 · Tasks by person|1 · Úkoly podle lidí
+2 · Discussion points|2 · Body k projednání
+Start meeting|Zahájit schůzku
+Collapse tasks by person|Sbalit úkoly podle lidí
+Discussed: Confirm the Pathfinder release checklist for Thursday|Probráno: Potvrdit seznam kroků ke čtvrtečnímu vydání Trasníku
+Nothing automatic|Bez automatického zpracování
+Knowledge|Znalosti
+Review|Kontrola
+Tick all: Speakers|Zaškrtnout vše: Mluvčí
+Tick all: New facts|Zaškrtnout vše: Nová fakta
+Finish review|Dokončit kontrolu
+Back|Zpět
+Item knowledge|Znalosti položky
+Edit summary|Upravit shrnutí
+Save|Uložit
+Summary remarks|Připomínky ke shrnutí
+Mine|Moje
+Add task|Přidat úkol
+Task text|Text úkolu
+Assigned to Me|Přiřazeno: Já
+Weekly product sync|Týdenní porada produktového týmu
+Ideas for the Q1 roadmap|Nápady do plánu na první čtvrtletí
+Design review: driver onboarding|Revize návrhu prvního spuštění pro řidiče
+Lecture: field research methods|Přednáška o metodách terénního výzkumu
+Call with Lena about pilot scope|Telefonát s Lenkou o rozsahu pilotu
+Usability test: tracking page|Test použitelnosti stránky pro sledování zásilek
+Harbor proposal follow-up|Přístav – doplnění k nabídce
+Weekly sync|Týdenní porada
+Morning.|Dobré ráno.
+Clients, 4 recordings|Klienti, 4 nahrávky
+Bluefin Logistics, 4 recordings|Parma Rozvoz, 4 nahrávky
+Usability studies, 1 recording|Testy použitelnosti, 1 nahrávka
+Lena Fischer|Lenka Křížová
+Priya Raman|Tereza Šimková
+Harbor|Přístav
+CZECH
+fi
+
+t() { printf '%s' "${labels[$1]:-$1}"; }
+
 ab() { agent-browser --session "$session" "$@"; }
+
+# Set the viewport in CSS pixels; USER_GUIDE_SCALE multiplies the image pixels.
+viewport() { ab set viewport "$1" "$2" "$scale" >/dev/null; }
 
 js() { ab eval -b "$(printf '%s' "$1" | base64 -w0)" | tr -d '"'; }
 
@@ -22,7 +127,7 @@ js() { ab eval -b "$(printf '%s' "$1" | base64 -w0)" | tr -d '"'; }
 # data-shot="$1", for `shot` and `crop` to find.
 tag() {
     js "(() => {
-        const name = \"$1\", text = \"$2\", closest = \"${3:-}\";
+        const name = \"$1\", text = \"$(t "$2")\", closest = \"${3:-}\";
         document.querySelectorAll('[data-shot=\"' + name + '\"]')
             .forEach((e) => e.removeAttribute('data-shot'));
         const owners = [...document.querySelectorAll('body *')].filter((e) =>
@@ -62,7 +167,7 @@ top() {
     ab screenshot "$work/viewport.png" >/dev/null
     docker compose -p "$project" -f docker-compose.e2e.yml \
         -f docs/user-guide/demo/docker-compose.demo.yml exec -T app \
-        ffmpeg -nostdin -loglevel error -f png_pipe -i pipe:0 -vf "crop=iw:$2:0:0" \
+        ffmpeg -nostdin -loglevel error -f png_pipe -i pipe:0 -vf "crop=iw:$(($2 * scale)):0:0" \
         -f image2pipe -c:v png pipe:1 <"$work/viewport.png" >"$images/$1.png"
     echo "  $1.png"
 }
@@ -84,7 +189,8 @@ crop() {
         const y = Math.max(0, Math.floor(Math.min(...rects.map((r) => r.top)) - m));
         const r = Math.min(W, Math.ceil(Math.max(...rects.map((r) => r.right)) + m));
         const b = Math.min(H, Math.ceil(Math.max(...rects.map((r) => r.bottom)) + m));
-        return [r - x, b - y, x, y].join(':');
+        const d = devicePixelRatio;
+        return [(r - x) * d, (b - y) * d, x * d, y * d].map(Math.round).join(':');
     })()")"
     ab screenshot "$work/viewport.png" >/dev/null
     docker compose -p "$project" -f docker-compose.e2e.yml \
@@ -107,8 +213,9 @@ open() {
     })()" >/dev/null
 }
 
-click_text() { ab find text "$1" click >/dev/null; ab wait "${2:-900}" >/dev/null; }
-click_button() { ab find role button click --name "$1" >/dev/null; ab wait "${2:-900}" >/dev/null; }
+click_text() { ab find text "$(t "$1")" click >/dev/null; ab wait "${2:-900}" >/dev/null; }
+click_role() { ab find role "$1" click --name "$(t "$2")" >/dev/null; }
+click_button() { click_role button "$1"; ab wait "${2:-900}" >/dev/null; }
 # Click the element holding the text `$1` from script, which no overlay
 # can intercept.
 click_js() {
@@ -119,6 +226,19 @@ click_js() {
     })()" >/dev/null
     ab wait "${2:-900}" >/dev/null
 }
+# Click the `$1` role element labelled `$2` from script, which no overlay can
+# intercept.
+click_labelled() {
+    local label
+    label="$(t "$2")"
+    js "(() => {
+        const target = document.querySelector('[role=\"$1\"][aria-label=\"$label\"]');
+        if (!target) throw new Error('No $1 labelled $label');
+        target.click();
+        return 'ok';
+    })()" >/dev/null
+    ab wait "${3:-900}" >/dev/null
+}
 blur() { js "(() => { document.activeElement?.blur(); return 'ok'; })()" >/dev/null; }
 dialog() { ab wait 1200 >/dev/null; blur; crop "$1" "css:[role=dialog]"; }
 escape() { ab press Escape >/dev/null; ab wait 700 >/dev/null; }
@@ -127,10 +247,10 @@ scroll_to() { ab scrollintoview "$(selector_of "$1")" >/dev/null; ab wait 500 >/
 sign_in() {
     ab open "$app/login" >/dev/null
     ab cookies clear >/dev/null
-    ab set viewport 1440 900 >/dev/null
+    viewport 1440 900
     ab open "$app/login" >/dev/null
-    ab find label "Email" fill "$1" >/dev/null
-    ab find label "Password" fill "$2" >/dev/null
+    ab find label "$(t "Email")" fill "$1" >/dev/null
+    ab find label "$(t "Password")" fill "$2" >/dev/null
     click_button "SIGN IN" 4000
     ab wait 4000 >/dev/null
 }
@@ -143,14 +263,14 @@ select_recording() {
 section_onboarding() {
     open "/dashboard"
     click_button "Account menu"
-    ab find role menuitem click --name "Re-run setup" >/dev/null
+    click_role menuitem "Re-run setup"
     ab wait 1500 >/dev/null
     page onboarding-welcome
     click_button "Next"
     page onboarding-plaud
     click_button "Skip"
     page onboarding-ai-provider
-    while [[ "$(js "(() => [...document.querySelectorAll('h3')].some((heading) => heading.textContent.trim() === 'Setup complete'))()")" != "true" ]]; do
+    while [[ "$(js "(() => [...document.querySelectorAll('h3')].some((heading) => heading.textContent.trim() === '$(t "Setup complete")'))()")" != "true" ]]; do
         click_button "Skip"
     done
     page onboarding-done
@@ -162,33 +282,34 @@ section_dashboard() {
     page dashboard
     needs_review
     tag row "Weekly product sync" "button"
-    crop recording-list-needs-review "css:[aria-label='Current location']" "css:[role=menu]" row
-    ab find role menuitemcheckbox click --name "Needs review 1" >/dev/null
+    crop recording-list-needs-review "css:[aria-label='$(t "Current location")']" "css:[role=menu]" row
+    click_role menuitemcheckbox "Needs review 1"
     escape
 }
 
 needs_review() {
     click_button "All · Newest"
-    ab find role menuitemcheckbox click --name "Needs review 1" >/dev/null
+    click_role menuitemcheckbox "Needs review 1"
     ab wait 900 >/dev/null
 }
 
 section_recording() {
     select_recording "Weekly product sync"
     click_button "Erase recording artifacts"
-    crop erase-menu "css:[role=menu]" "css:button[aria-label='Erase recording artifacts']"
+    crop erase-menu "css:[role=menu]" "css:button[aria-label='$(t "Erase recording artifacts")']"
     escape
-    click_button "Add to folder" 1200
-    dialog add-to-folder
+    click_role combobox "Add to folder"
+    ab wait 1200 >/dev/null
+    crop add-to-folder "css:[role=combobox][aria-label='$(t "Add to folder")']" "css:[data-combobox-popup]"
     escape
     ab click "[data-testid='profile-chip']" >/dev/null
     ab wait 1500 >/dev/null
     crop profile-chip-menu "css:[data-testid='processing-folder-row']" "css:[role=menu]"
     escape
-    ab click "button[aria-label^='Estimated AI spend']" >/dev/null
+    ab click "button[aria-label^='$(t "Estimated AI spend")']" >/dev/null
     ab wait 900 >/dev/null
     tag title "Weekly product sync" "h1"
-    crop ai-spend title "css:[role=dialog][aria-label='Estimated AI spend']"
+    crop ai-spend title "css:[role=dialog][aria-label='$(t "Estimated AI spend")']"
     escape
 }
 
@@ -201,15 +322,17 @@ section_filing() {
 
 section_workflow() {
     select_recording "Weekly product sync"
-    shot "css:section[aria-label='Workflow']" workflow-strip
+    shot "css:section[aria-label='$(t "Workflow")']" workflow-strip
 }
 
 section_transcript() {
+    local speakers
+    speakers="css:fieldset[aria-label='$(t "Transcript speakers")']"
     select_recording "Weekly product sync"
     click_button "View transcript" 1200
-    tag transcript "Transcription" ".bg-card"
-    scroll_to "css:fieldset[aria-label='Transcript speakers']"
-    crop transcript-speakers "css:fieldset[aria-label='Transcript speakers']" transcript
+    tag transcript "Transcription" ".bg-card[data-workflow-widget]"
+    if [[ "$locale" == cs-CZ ]]; then scroll_to transcript; else scroll_to "$speakers"; fi
+    crop transcript-speakers "$speakers" transcript
     ab click "[data-chapter-bar] button[aria-haspopup=menu]" >/dev/null
     ab wait 900 >/dev/null
     js "(() => { document.querySelector('[data-chapter-bar] button[aria-haspopup=menu]').setAttribute('data-shot', 'topics'); return 'ok'; })()" >/dev/null
@@ -220,16 +343,16 @@ section_transcript() {
     scroll_to transcript
     crop sentence-playback transcript
     select_recording "Design review: driver onboarding"
-    tag transcript "Transcription" ".bg-card"
+    tag transcript "Transcription" ".bg-card[data-workflow-widget]"
     scroll_to transcript
     crop transcript-corrected transcript
-    ab find role switch click --name "Original text" >/dev/null
+    click_labelled switch "Original text"
     ab wait 900 >/dev/null
     crop transcript-original transcript
-    ab find role switch click --name "Original text" >/dev/null
+    click_labelled switch "Original text"
     ab wait 900 >/dev/null
     select_recording "Lecture: field research methods"
-    tag transcript "Transcription" ".bg-card"
+    tag transcript "Transcription" ".bg-card[data-workflow-widget]"
     scroll_to transcript
     crop transcript-lecture transcript
 }
@@ -244,12 +367,12 @@ section_learn() {
 section_summary() {
     select_recording "Weekly product sync"
     click_button "View summary" 1200
-    tag summary "Summary" ".bg-card"
+    tag summary "Summary" ".bg-card[data-workflow-widget]"
     scroll_to summary
     tag summary-title "Summary"
     click_button "Change summary profile" 900
     js "(() => {
-        const trigger = document.querySelector('[aria-label=\"Processing profile\"]');
+        const trigger = document.querySelector('[aria-label=\"$(t "Processing profile")\"]');
         const actions = trigger?.parentElement;
         if (!actions) throw new Error('No summary profile actions');
         actions.setAttribute('data-shot', 'summary-actions');
@@ -259,7 +382,7 @@ section_summary() {
     escape
     crop summary summary
     select_recording "Design review: driver onboarding"
-    tag summary "Summary" ".bg-card"
+    tag summary "Summary" ".bg-card[data-workflow-widget]"
     scroll_to summary
     js "(() => {
         const box = document.querySelector('[data-shot=\"summary\"] section.overflow-y-auto');
@@ -270,7 +393,7 @@ section_summary() {
 }
 
 section_task_review() {
-    ab set viewport 1440 1700 >/dev/null
+    viewport 1440 1700
     select_recording "Weekly product sync"
     tag task-review "Task review" "[data-workflow-widget]"
     js "(() => {
@@ -279,13 +402,13 @@ section_task_review() {
         return 'ok';
     })()" >/dev/null
     crop task-review task-review
-    ab set viewport 1440 900 >/dev/null
+    viewport 1440 900
     tag candidate "Keep as new" "li"
     scroll_to candidate
     crop task-review-changes candidate
     js "(() => {
         const button = [...document.querySelectorAll('button')]
-            .find((candidate) => candidate.textContent.trim() === 'Merge into an earlier task');
+            .find((candidate) => candidate.textContent.trim() === '$(t "Merge into an earlier task")');
         if (!button) throw new Error('No merge-into-earlier button');
         button.click();
         return 'ok';
@@ -309,6 +432,31 @@ section_tasks() {
     top tasks-tracked 500
 }
 
+section_direct_task() {
+    local field task_text="Review the prototype notes before the next client call"
+    field="textarea[aria-label='$(t "Task text")']"
+    open "/tasks"
+    click_button "Mine"
+    click_button "Add task"
+    if [[ "$locale" == cs-CZ ]]; then
+        task_text="Projít poznámky k prototypu před dalším hovorem s klientem"
+    fi
+    ab fill "$field" "$task_text" >/dev/null
+    click_role combobox "Assigned to Me"
+    click_role option "Priya Raman"
+    blur
+    crop task-direct "css:main h1" "css:form:has($field)"
+}
+
+section_mail() {
+    viewport 1440 1400
+    select_recording "Harbor proposal follow-up"
+    tag mail-header "Harbor proposal follow-up" "header"
+    tag mail-summary "Summary" "[data-workflow-widget]"
+    crop mail-item mail-header mail-summary
+    viewport 1440 900
+}
+
 section_folders() {
     open "/dashboard"
     click_button "Clients, 4 recordings" 1500
@@ -330,13 +478,13 @@ section_folders() {
 }
 
 section_profiles() {
-    ab set viewport 1440 1200 >/dev/null
+    viewport 1440 1200
     setting profiles "" profiles
     click_button "Edit Recordings" 1200
     blur
     crop profile-editor "css:[role=dialog]:last-of-type"
     escape
-    ab set viewport 1440 900 >/dev/null
+    viewport 1440 900
 }
 
 section_organization() {
@@ -358,9 +506,15 @@ section_almanac() {
     page almanac-thing
     open "/almanac/things"
     click_button "Import a list" 1000
-    ab fill "[role=dialog] textarea" "project: Harbor phase 2
+    local entries="project: Harbor phase 2
 product: Pathfinder Lite (PF Lite)
-location: Rotterdam depot, Antwerp depot" >/dev/null
+location: Rotterdam depot, Antwerp depot"
+    if [[ "$locale" == cs-CZ ]]; then
+        entries="projekt: Druhá etapa Přístavu
+produkt: Trasník Lite (T Lite)
+místo: depo Rotterdam, depo Antverpy"
+    fi
+    ab fill "[role=dialog] textarea" "$entries" >/dev/null
     click_button "Preview" 1500
     dialog almanac-import
     escape
@@ -380,7 +534,7 @@ setting() {
 }
 
 section_settings() {
-    ab set viewport 1440 1200 >/dev/null
+    viewport 1440 1200
     setting providers
     click_button "Edit Claude Code · claude-sonnet-5" 1200
     blur
@@ -394,7 +548,7 @@ section_settings() {
     setting display
     setting storage "Auto-delete old data" settings-retention
     setting export
-    ab set viewport 1440 900 >/dev/null
+    viewport 1440 900
 }
 
 section_routed_inbox() {
@@ -403,21 +557,38 @@ section_routed_inbox() {
     top tasks-routed 700
 }
 
+help_page() {
+    if [[ "$locale" == en ]]; then
+        page "$1"
+        return
+    fi
+    # Frame the Czech guide text above the embedded screenshots.
+    local height
+    height="$(js "(() => {
+        const frame = document.querySelector('[role=dialog] iframe[src^=\"/help/\"]');
+        const image = frame?.contentDocument?.querySelector('[data-help-page] img');
+        if (!image) return innerHeight;
+        const y = frame.getBoundingClientRect().top + image.getBoundingClientRect().top;
+        return y > 0 ? Math.min(innerHeight, Math.floor(y)) : innerHeight;
+    })()")"
+    top "$1" "$height"
+}
+
 section_help() {
     select_recording "Weekly product sync"
     click_button "Help" 3500
     blur
-    page help-drawer
+    help_page help-drawer
     escape
     open "/settings#summary"
     js "(() => {
         [...document.querySelectorAll('[role=dialog] button')]
-            .find((b) => b.getAttribute('aria-label') === 'Help').click();
+            .find((b) => b.getAttribute('aria-label') === '$(t "Help")').click();
         return 'ok';
     })()" >/dev/null
     ab wait 3500 >/dev/null
     blur
-    page help-drawer-settings
+    help_page help-drawer-settings
     escape
     open "/docs/user-guide/transcripts"
     page docs-user-guide
@@ -426,26 +597,28 @@ section_help() {
 section_palette() {
     open "/dashboard"
     click_button "Search Chatter" 1000
-    ab keyboard type "clie" >/dev/null
+    local query="clie"
+    if [[ "$locale" == cs-CZ ]]; then query="klie"; fi
+    ab keyboard type "$query" >/dev/null
     ab wait 900 >/dev/null
     page command-palette
     escape
 }
 
 section_meetings() {
-    ab set viewport 1440 1500 >/dev/null
+    viewport 1440 1500
     select_recording "Weekly sync"
     ab wait "[data-agenda-variant='meeting']" >/dev/null
     tag meeting-header "Weekly sync" "header"
-    tag meeting-tasks "1 · Task review" "[data-workflow-widget]"
+    tag meeting-tasks "1 · Tasks by person" "[data-workflow-widget]"
     tag meeting-points "2 · Discussion points" "[data-workflow-widget]"
     crop meeting-agenda meeting-header meeting-tasks meeting-points
-    ab set viewport 1440 900 >/dev/null
+    viewport 1440 900
     scroll_to meeting-points
     crop meeting-points meeting-points
     click_button "Start meeting" 1500
-    click_button "Collapse task review"
-    ab find role checkbox click --name "Discussed: Confirm the Pathfinder release checklist for Thursday" >/dev/null
+    click_button "Collapse tasks by person"
+    click_role checkbox "Discussed: Confirm the Pathfinder release checklist for Thursday"
     ab wait 900 >/dev/null
     blur
     scroll_to meeting-header
@@ -457,29 +630,32 @@ section_learn_finish() {
     select_recording "Weekly product sync"
     ab click "[data-testid='profile-chip']" >/dev/null
     ab wait 900 >/dev/null
-    ab find role menuitemradio click --name "Nothing automatic" >/dev/null
+    click_role menuitemradio "Nothing automatic"
     ab wait 1200 >/dev/null
     click_button "Knowledge" 1500
     click_button "Review" 1500
-    ab find role checkbox click --name "Tick all: Speakers" >/dev/null
+    click_role checkbox "Tick all: Speakers"
     ab wait 900 >/dev/null
-    ab find role checkbox click --name "Tick all: New facts" >/dev/null
+    click_role checkbox "Tick all: New facts"
     ab wait 900 >/dev/null
     click_button "Finish review" 3000
-    click_button "Back"
     click_button "Knowledge" 1500
-    shot "css:section[aria-label='Item knowledge']" item-knowledge
+    shot "css:section[aria-label='$(t "Item knowledge")']" item-knowledge
     click_button "Back"
 }
 
 # After the read-only sections: saving the edit changes the summary.
 section_summary_corrections() {
-    ab set viewport 1440 1200 >/dev/null
+    viewport 1440 1200
     select_recording "Call with Lena about pilot scope"
-    tag summary "Summary" ".bg-card"
+    tag summary "Summary" ".bg-card[data-workflow-widget]"
     scroll_to summary
     click_button "Edit summary" 1200
-    ab fill "textarea[id$='-points']" $'- Pilot priced separately from rollout\n- Rotterdam only; Antwerp after the pilot, in summer at the earliest' >/dev/null
+    local points=$'- Pilot priced separately from rollout\n- Rotterdam only; Antwerp after the pilot, in summer at the earliest'
+    if [[ "$locale" == cs-CZ ]]; then
+        points=$'- Cena pilotu odděleně od ceny rozšíření\n- Pilot jen v Rotterdamu, Antverpy až po pilotu, nejdřív v létě'
+    fi
+    ab fill "textarea[id$='-points']" "$points" >/dev/null
     blur
     scroll_to summary
     crop summary-edit summary
@@ -490,12 +666,12 @@ section_summary_corrections() {
     click_button "Summary remarks" 1200
     dialog summary-remarks
     escape
-    ab set viewport 1440 900 >/dev/null
+    viewport 1440 900
 }
 
 sections=(onboarding dashboard recording filing workflow transcript learn summary
     task_review tasks folders organization almanac profiles settings help palette
-    meetings summary_corrections learn_finish routed_inbox)
+    mail direct_task meetings summary_corrections learn_finish routed_inbox)
 if [[ $# -gt 0 ]]; then sections=("$@"); fi
 
 sign_in alex@example.com demo-password-123
