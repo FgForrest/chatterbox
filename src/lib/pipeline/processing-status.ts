@@ -166,9 +166,7 @@ function projectRecord(
     }
     if (["pending", "running", "waiting"].includes(result.state)) {
         if (result.state === "running") result.state = "pending";
-        if (record || phase !== "taskReview") {
-            result.waitingFor ??= waitForReason(record?.reason);
-        }
+        result.waitingFor ??= waitForReason(record?.reason);
     }
     return result;
 }

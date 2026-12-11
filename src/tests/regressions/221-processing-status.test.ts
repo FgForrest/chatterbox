@@ -109,7 +109,7 @@ describe("#221 explicit processing response", () => {
         expect(firstRun.steps.taskReview).toMatchObject({
             state: "pending",
             reason: "pending",
-            waitingFor: null,
+            waitingFor: { kind: "pending" },
             actions: [],
         });
     });

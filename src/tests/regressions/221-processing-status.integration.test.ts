@@ -1057,10 +1057,11 @@ const itemId = "item-veln";
                 state: "working",
                 waitingFor: { kind: "job", jobId: job.id },
             });
+            const waitingFor = skipped ? null : { kind: "pending" };
             expect(processing.steps.taskReview).toMatchObject({
                 state: skipped ? "done" : "pending",
                 reason: skipped ? "reviewed" : "pending",
-                waitingFor: null,
+                waitingFor,
                 actions: [],
             });
             expect(
@@ -1068,7 +1069,7 @@ const itemId = "item-veln";
             ).toMatchObject({
                 state: skipped ? "done" : "waiting",
                 reason: skipped ? "reviewed" : "pending",
-                waitingFor: null,
+                waitingFor,
                 actions: [],
             });
         });
