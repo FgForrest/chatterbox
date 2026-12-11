@@ -1270,15 +1270,11 @@ async function seedTaskGraph(
     });
 
     const priyaTaskId = requiredTaskId(taskIds, "next-prototype-test");
-    // Keep the original English evidence range for the existing screenshots.
     const testQuoteStart = fixtures.mail.text.indexOf(testComplete);
-    const testQuoteRange =
-        fixtures.language === "en"
-            ? { charStart: 121, charEnd: 173 }
-            : {
-                  charStart: testQuoteStart,
-                  charEnd: testQuoteStart + testComplete.length,
-              };
+    const testQuoteRange = {
+        charStart: testQuoteStart,
+        charEnd: testQuoteStart + testComplete.length,
+    };
     await db.transaction((tx) =>
         writeTaskProposalsInTx(tx, {
             recordingId: mailId,

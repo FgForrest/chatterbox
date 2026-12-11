@@ -264,7 +264,9 @@ document.querySelector("button").onclick = event => {
             --remote-debugging-port=9222 --user-data-dir=/tmp/profile --window-size=1440,900 \\
             --lang="$BROWSER_LANG" --accept-lang="$BROWSER_LANG" --use-fake-device-for-media-stream \\
             --load-extension=/ext --disable-extensions-except=/ext "$@" about:blank`;
-    docker("create", "--name", browser, "--network", `${project}_default`, "-p", "9223",
+    // A local daemon keeps DevTools on loopback; a remote one must publish it.
+    const publish = process.env.DOCKER_HOST ? "9223" : "127.0.0.1::9223";
+    docker("create", "--name", browser, "--network", `${project}_default`, "-p", publish,
         "--add-host", "meet.google.com:127.0.0.1",
         "-e", `APP_PORT=${appPort}`, "-e", `BROWSER_LANG=${browserLanguage}`,
         "-e", `LANGUAGE=${browserLanguage.replace("-", "_")}`,

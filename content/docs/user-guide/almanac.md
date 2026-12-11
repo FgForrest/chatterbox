@@ -48,6 +48,8 @@ product: Pathfinder Lite (PF Lite)
 location: Rotterdam depot, Antwerp depot
 ```
 
+Types can be written in English or Czech (`projekt`, `produkt`, `místo`), singular or plural.
+
 Click **Preview** to see what will be added before anything is saved.
 
 ![Previewing an import](images/almanac-import.png)

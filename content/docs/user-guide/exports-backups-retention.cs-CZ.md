@@ -23,7 +23,7 @@ Klikněte na **Přidat export do souborového systému**, zadejte název složky
 
 - **Zvuk**: originální nahrávka.
 - **Přepis**: přepis, ve všech jeho formách.
-- **Shrnutí** ve všech dostupných podobách.
+- **Shrnutí**: shrnutí ve všech dostupných podobách.
 - **Pošta** (kde vaše instance přijímá poštu): každý e-mail tak, jak přišel (`message.eml` i s přílohami), a jako čitelný `mail.md` se souhrnem a úkoly. Je vypnutá, dokud ji nezapnete; export jen pošty je v pořádku.
 
 Klikněte na **Uložit export**. Export zahrnuje složku a všechny složky uvnitř ní. Soubory jsou pojmenovány podle názvů nahrávek.
@@ -32,7 +32,7 @@ Klikněte na **Uložit export**. Export zahrnuje složku a všechny složky uvni
 
 ### Do Google Drive
 
-Nejprve propojte svůj Google účet v **Nastavení → Účet Google**. Poté klikněte na **Přidat export na Google Disk**, vyberte složku na Drive a u přepisů i souhrnů si zvolte, zda má být exportován soubor ve formátu Markdown, Google Docs, nebo oba. Klepna má přístup právě jen k této složce a k souborům, které v ní sama vytvoří. Dokumenty Google jsou přepsány vždy, když se nahrávka změní, takže vaše úpravy budou přepsány.
+Nejprve propojte svůj Google účet v **Nastavení → Účet Google**. Poté klikněte na **Přidat export na Google Disk**, vyberte složku na Disku Google a u přepisů i souhrnů si zvolte, zda má být exportován soubor ve formátu Markdown, Google Docs, nebo oba. Klepna má přístup právě jen k této složce a k souborům, které v ní sama vytvoří. Dokumenty Google jsou přepsány vždy, když se nahrávka změní, takže vaše úpravy budou přepsány.
 
 <span id="how-an-export-stays-up-to-date" />
 
@@ -81,7 +81,7 @@ Archiv uchovává údaje o přílohách, například jejich názvy. Nezahrnuje z
 **Nastavení → Úložiště → Automatické mazání starých dat** maže staré kopie podle plánu. Každý druh má vlastní období, od 1 do 365 dní, a dokud jej nezapnete, je funkce vypnuta:
 
 - **Vzdálený originál**: přesune originální soubor v cloudu vašeho rekordéru do Koše, ale až poté, co má Klepna vlastní kopii.
-- **Lokální audio**: kopie zvuku uložená v Klepna.
+- **Lokální audio**: kopie zvuku uložená v Klepně.
 - **Lokální přepis** a **Lokální shrnutí**: lze je vytvořit znovu, pokud zůstává zvuk.
 
 Nahrávka zůstává ve vaší knihovně s poznámkou o tom, co bylo odstraněno, a Klepna ji sama znovu nestáhne. V horní části stránky Úložiště vidíte, kolik místa vaše nahrávky zabírají a které jsou největší.

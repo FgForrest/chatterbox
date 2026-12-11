@@ -35,6 +35,8 @@ docs/user-guide/demo/capture.sh
 docs/user-guide/demo/capture.sh transcript settings
 ```
 
+`seed.sh` restarts the app with `docker compose up` so the Organization account takes the demo's name, which the app sets from `ORG_ACCOUNT_NAME` at start. Run it with the same `USER_GUIDE_*` variables you started the stack with, or the app comes back on the default port and `APP_URL`.
+
 Set `USER_GUIDE_LOCALE=cs-CZ` for both `seed.sh` and `capture.sh` to seed Czech demo content, drive the Czech UI and save screenshots in `content/docs/user-guide/images/cs-CZ/`. Use a Czech browser for the sign-in page. The same credentials work in both languages. An unset locale or `en` uses English demo data and saves screenshots directly in `images/`. To keep both stacks, give the Czech one its own project, ports and browser session.
 
 The sections are `onboarding dashboard recording filing workflow transcript learn summary task_review tasks folders organization almanac profiles settings help palette mail direct_task meetings summary_corrections learn_finish routed_inbox`. The focused sections capture the folder row and profile menu, inline Categorize card, workflow strip, Learn review window, inline Task review and earlier-task chooser, processing-profile list and editor, folder defaults, and the routed-proposals inbox. `mail` captures the client follow-up and its summary and task area as `mail-item`. `direct_task` fills the Add task form on the Mine tab with a colleague as assignee and captures the unsubmitted form as `task-direct`.
@@ -77,7 +79,7 @@ agent-browser --session riffado-user-guide connect http://<docker host IP>:9223
 docs/user-guide/demo/capture.sh
 ```
 
-DevTools accepts only an IP address or `localhost` as the host. `capture.sh` ends with `close`, so attach again before the next run.
+On a workstation, publish DevTools on loopback only (`-p 127.0.0.1:9223:9223`): the browser is signed in to the demo stack. DevTools accepts only an IP address or `localhost` as the host. `capture.sh` ends with `close`, so attach again before the next run.
 
 ## How the capture works
 
@@ -104,7 +106,7 @@ USER_GUIDE_LOCALE=cs-CZ docs/user-guide/demo/seed.sh         # Czech data
 node docs/user-guide/demo/capture-recorder.mjs cs-CZ
 ```
 
-The script builds nothing: it starts and removes its own container from the `chatterbox-capture-browser` image, serves a stand-in meeting page under `meet.google.com` inside it, records a few seconds into the demo account and writes the PNGs to `content/docs/guides/images/` or its `cs-CZ/` folder. Each locale takes under half a minute after seeding.
+The script builds the extension into a temporary copy and no Docker image: it starts and removes its own container from the `chatterbox-capture-browser` image, serves a stand-in meeting page under `meet.google.com` inside it, records a few seconds into the demo account and writes the PNGs to `content/docs/guides/images/` or its `cs-CZ/` folder. Each locale takes under half a minute after seeding.
 
 ## Changing the demo data
 
