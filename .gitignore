@@ -1,0 +1,6 @@
+node_modules/
+_site/
+pdf/
+*.local.js
+*.local.md
+.DS_Store

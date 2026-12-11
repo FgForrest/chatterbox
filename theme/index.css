@@ -1,0 +1,79 @@
+@import url("../vendor/fonts/bungee/400.css");
+@import url("../vendor/fonts/lobster/400.css");
+@import url("../vendor/fonts/work-sans/400.css");
+@import url("../vendor/fonts/work-sans/600.css");
+
+:root {
+    --navy: #14263c;
+    --coral: #f35f6d;
+    --red: #c63b50;
+    --cream: #f6f1e4;
+    --paper: #fbf8f0;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--cream);
+    color: var(--navy);
+    font: 18px/1.5 "Work Sans", system-ui, sans-serif;
+}
+
+main {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 64px 24px;
+}
+
+header {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    margin-bottom: 40px;
+}
+
+h1 {
+    font: 400 44px/1.05 "Bungee", sans-serif;
+    margin: 0;
+}
+
+ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 24px;
+}
+
+li {
+    background: var(--paper);
+    border: 3px solid var(--navy);
+    border-radius: 16px;
+    padding: 20px 24px;
+    box-shadow: 8px 8px 0 var(--coral);
+}
+
+li a {
+    color: var(--navy);
+    font-size: 24px;
+    text-decoration: none;
+}
+
+li a:hover {
+    color: var(--red);
+}
+
+li span {
+    display: block;
+    font-family: "Lobster", cursive;
+    color: var(--red);
+    font-size: 20px;
+}
+
+li p {
+    margin: 8px 0 0;
+}
