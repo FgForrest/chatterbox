@@ -234,6 +234,8 @@
 
 .reveal .collage .shot:first-child img {
     width: 100%;
+    object-fit: cover;
+    object-position: top left;
 }
 
 .reveal .collage .shot:nth-child(2) {
@@ -324,6 +326,12 @@
 
 .reveal .card.coral {
     box-shadow: 12px 12px 0 var(--coral);
+}
+
+.reveal .card p.fine {
+    margin-top: 16px;
+    font-weight: 700;
+    color: var(--red);
 }
 
 .reveal .card.teal {
@@ -796,6 +804,7 @@ html.print-pdf .reveal .story p {
     width: 34px;
     height: 34px;
     margin: 0;
+    object-fit: contain;
 }
 
 .reveal .browser .ext.active {
@@ -827,20 +836,32 @@ html.print-pdf .reveal .story p {
     max-height: none;
 }
 
-/* Two workflow strips under each other. */
+/* Workflow strips under each other, each with its caption on the left. */
 .reveal .strips {
     display: flex;
     flex-direction: column;
-    gap: 30px;
-    margin-top: 28px;
+    gap: 22px;
+    margin-top: 12px;
+}
+
+.reveal .strips .shot.wide {
+    display: grid;
+    grid-template-columns: 1fr 1100px;
+    gap: 48px;
+    align-items: center;
+    justify-self: stretch;
 }
 
 .reveal .strips .shot.wide img {
-    width: 1320px;
+    width: 100%;
 }
 
 .reveal .strips .shot figcaption {
-    margin-top: 16px;
+    order: -1;
+    margin: 0;
+    font-size: 30px;
+    line-height: 1.3;
+    text-align: left;
 }
 
 /* Two screenshots side by side that share the width. */
