@@ -60,7 +60,7 @@
     font-weight: 400;
     text-transform: none;
     letter-spacing: 0.01em;
-    line-height: 1.02;
+    line-height: 1.14;
     margin: 0 0 0.45em;
     color: var(--navy);
 }
@@ -99,7 +99,7 @@
     font-size: 48px;
     line-height: 1;
     color: var(--red);
-    margin: 0 0 14px;
+    margin: 0 0 32px;
 }
 
 .reveal .lead {
@@ -151,7 +151,7 @@
     grid-template-columns: 0.85fr 1.6fr;
     gap: 64px;
     align-items: center;
-    height: calc(100% - 180px);
+    height: calc(100% - 200px);
 }
 
 .reveal .cols.even {
@@ -443,6 +443,7 @@
 .reveal section.s-divider h2 {
     color: var(--cream);
     font-size: 112px;
+    line-height: 1.24;
     margin: 0.15em 0 0.35em;
 }
 
@@ -535,4 +536,364 @@ html.print-pdf .reveal .slides section.s-divider {
     font-family: var(--script);
     font-size: 1.3em;
     color: var(--coral);
+}
+
+/* One-line conclusion under a before/after list. */
+.reveal .versus .verdict {
+    margin: 28px 0 0;
+    padding-top: 24px;
+    border-top: 3px dashed color-mix(in srgb, var(--navy) 35%, transparent);
+    font-size: 34px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.reveal .versus .after .verdict {
+    color: var(--red);
+}
+
+.reveal .card ul li {
+    font-size: 34px;
+}
+
+/* A closing line under cards. */
+.reveal .punchline {
+    margin: 64px 0 0;
+    font-size: 48px;
+    font-weight: 700;
+    color: var(--red);
+    text-align: center;
+}
+
+/* My experience: numbers on the left, rotating stories on the right. */
+.reveal .experience {
+    display: grid;
+    grid-template-columns: 290px 1fr;
+    gap: 72px;
+    align-items: center;
+    height: calc(100% - 200px);
+}
+
+.reveal .experience .bursts {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+}
+
+.reveal .experience .burst {
+    width: 236px;
+    height: 236px;
+    font-size: 48px;
+}
+
+.reveal .experience .burst small {
+    font-size: 20px;
+    max-width: 150px;
+}
+
+.reveal .stories {
+    display: grid;
+}
+
+.reveal .story {
+    grid-area: 1 / 1;
+    align-self: center;
+    background: var(--paper);
+    border: 4px solid var(--navy);
+    border-radius: 24px;
+    padding: 48px 60px;
+    box-shadow: 16px 16px 0 var(--coral);
+    opacity: 0;
+    animation: none;
+}
+
+/* Rotate only on the current slide, so the first story always comes first. */
+.reveal section.present .story {
+    animation: story-cycle 42s infinite backwards;
+}
+
+.reveal section.present .story:nth-child(2) { animation-delay: 7s; }
+.reveal .story:nth-child(2) { box-shadow: 16px 16px 0 var(--teal); }
+.reveal section.present .story:nth-child(3) { animation-delay: 14s; }
+.reveal .story:nth-child(3) { box-shadow: 16px 16px 0 var(--mustard); }
+.reveal section.present .story:nth-child(4) { animation-delay: 21s; }
+.reveal section.present .story:nth-child(5) { animation-delay: 28s; }
+.reveal .story:nth-child(5) { box-shadow: 16px 16px 0 var(--teal); }
+.reveal section.present .story:nth-child(6) { animation-delay: 35s; }
+.reveal .story:nth-child(6) { box-shadow: 16px 16px 0 var(--mustard); }
+
+@keyframes story-cycle {
+    0% { opacity: 0; transform: translateY(24px); }
+    2% { opacity: 1; transform: none; }
+    15.5% { opacity: 1; transform: none; }
+    17% { opacity: 0; transform: translateY(-12px); }
+    100% { opacity: 0; }
+}
+
+.reveal .story .tag {
+    display: block;
+    font-family: var(--script);
+    font-size: 46px;
+    line-height: 1;
+    color: var(--red);
+    margin-bottom: 24px;
+}
+
+.reveal .story p {
+    font-size: 46px;
+    line-height: 1.3;
+    margin: 0 0 0.4em;
+}
+
+.reveal .story .quote {
+    font-weight: 600;
+}
+
+.reveal .story .result {
+    color: var(--red);
+    font-weight: 700;
+    margin: 0;
+}
+
+html.print-pdf .reveal .stories {
+    grid-template-columns: 1fr 1fr;
+    gap: 22px 28px;
+}
+
+html.print-pdf .reveal section .story {
+    grid-area: auto;
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    padding: 20px 26px;
+    box-shadow: 8px 8px 0 var(--coral);
+}
+
+html.print-pdf .reveal .story .tag {
+    font-size: 26px;
+    margin-bottom: 8px;
+}
+
+html.print-pdf .reveal .story p {
+    font-size: 24px;
+}
+
+/* A highlighted box on a dark slide. */
+.reveal .callout {
+    border: 4px solid var(--coral);
+    border-radius: 20px;
+    padding: 24px 34px;
+    margin: 0 0 1em;
+    max-width: 30ch;
+}
+
+.reveal .callout h3 {
+    color: var(--coral);
+    font-size: 36px;
+    margin: 0 0 0.3em;
+}
+
+.reveal .callout p {
+    color: var(--cream);
+    font-size: 32px;
+    margin: 0;
+}
+
+/* Inline icons from the app's icon set (lucide). */
+.reveal .ico {
+    width: 1em;
+    height: 1em;
+    vertical-align: -0.14em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.reveal .ico.fill {
+    fill: currentColor;
+    stroke: none;
+}
+
+.reveal ul.icons .ico {
+    color: var(--red);
+    margin-right: 0.15em;
+}
+
+.reveal .center {
+    text-align: center;
+}
+
+.reveal ul.small-list li {
+    font-size: 34px;
+}
+
+/* A drawn browser toolbar with the real extension popup under its icon. */
+.reveal .browser-demo {
+    position: relative;
+    width: 100%;
+    height: 720px;
+}
+
+.reveal .browser {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 92%;
+    height: 560px;
+    border: 4px solid var(--navy);
+    border-radius: 18px;
+    background: #1f2834;
+    box-shadow: 16px 16px 0 var(--coral);
+    overflow: visible;
+}
+
+.reveal .browser .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    height: 72px;
+    padding: 0 22px;
+    background: #eceff3;
+    border-radius: 14px 14px 0 0;
+    border-bottom: 2px solid #cdd2da;
+}
+
+.reveal .browser .dots i {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: #c4c9d1;
+}
+
+.reveal .browser .omnibox {
+    flex: 1;
+    height: 44px;
+    line-height: 44px;
+    padding: 0 22px;
+    border-radius: 22px;
+    background: #fff;
+    color: #5b6472;
+    font-size: 22px;
+}
+
+.reveal .browser .ext {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    color: #5b6472;
+    font-size: 26px;
+}
+
+.reveal .browser .ext img {
+    width: 34px;
+    height: 34px;
+    margin: 0;
+}
+
+.reveal .browser .ext.active {
+    background: #fff;
+    box-shadow: 0 0 0 4px var(--coral);
+}
+
+.reveal .browser .popup {
+    position: absolute;
+    top: 84px;
+    right: 8px;
+    width: 410px;
+    margin: 0;
+    border: 2px solid #c9ced6;
+    border-radius: 12px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+    background: #fff;
+}
+
+.reveal .browser-demo .prompt {
+    position: absolute;
+    left: 24px;
+    bottom: 0;
+    width: 44%;
+}
+
+.reveal .browser-demo .prompt img {
+    width: 100%;
+    max-height: none;
+}
+
+/* Two workflow strips under each other. */
+.reveal .strips {
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    margin-top: 28px;
+}
+
+.reveal .strips .shot.wide img {
+    width: 1320px;
+}
+
+.reveal .strips .shot figcaption {
+    margin-top: 16px;
+}
+
+/* Two screenshots side by side that share the width. */
+.reveal .shots.pair {
+    margin-top: 24px;
+}
+
+.reveal .shots.pair .shot {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.reveal .shots.pair .shot img {
+    max-height: 470px;
+}
+
+.reveal .shot figcaption .ico {
+    color: var(--red);
+}
+
+/* Private versus Organization sharing. */
+.reveal .share-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 72px;
+    margin-top: 8px;
+}
+
+.reveal .share-pair h3 {
+    font-size: 40px;
+    margin-bottom: 0.2em;
+}
+
+.reveal .share-pair p {
+    font-size: 30px;
+    margin-bottom: 26px;
+}
+
+.reveal .share-pair .shot {
+    align-items: stretch;
+    margin-bottom: 30px;
+}
+
+.reveal .share-pair .shot img {
+    width: 100%;
+    max-height: none;
+}
+
+.reveal .share-pair .shot.short {
+    align-items: center;
+}
+
+.reveal .share-pair .shot.short img {
+    width: auto;
+    max-height: 330px;
 }
