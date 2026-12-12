@@ -1,11 +1,11 @@
 ---
 title: Preselect the recorder in Learn and rank likely speaker names
 date: 2026-12-07
-updated: 2026-12-12 09:11
+updated: 2026-12-12 09:18
 status: accepted
 kind: feature
 issues: [518, 519]
-prs: [520]
+prs: [520, 531]
 areas: [src/lib/learn, src/components/learn, src/components/people, src/lib/export]
 supersedes: [2026-09-30-learn, 2026-11-02-quick-finish-of-reviews]
 superseded-by: []
@@ -117,3 +117,4 @@ Other stale proposals from final-pass changes predate this decision and remain o
 - **2026-12-07** The maintainer chose the recorder default and likely candidates.
 - **2026-12-08** The maintainer chose publication as of the history query, confirmed the recorder
   default for quick finish, and kept the gender and address exclusions enabled.
+- **2026-12-12** #531 added the measurement tool for the one-month follow-up.
