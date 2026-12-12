@@ -1,7 +1,7 @@
 ---
 title: Preselect the recorder in Learn and rank likely speaker names
 date: 2026-12-07
-updated: 2026-12-08 12:05
+updated: 2026-12-12 09:11
 status: accepted
 kind: feature
 issues: [518, 519]
@@ -89,6 +89,9 @@ an accepted replacement after a person merge preserves the current fact ID. Firs
 validation and ranking tests cover padded and canonical answers for the same legacy label.
 
 ## Consequences & open follow-ups
+
+`pnpm --silent learn:measure-speakers` (`scripts/measure-speaker-candidates.ts`) computes recorder
+precision, shortlist rank and Czech exclusion counts from a personal and an Organization archive.
 
 Measure recorder precision again from the two archive scopes after one month. The address and
 gender exclusions removed no correct names where they fired in replay (8 and 40 labels) and
