@@ -278,17 +278,30 @@ export function paragraphsOf(
 ): { paragraphs: TranscriptParagraph[]; topicParagraphs: number[] } {
     const paragraphs: TranscriptParagraph[] = [];
     const topicParagraphs: number[] = [];
+    const headings = new Map<number, { ms: number; topicIndex: number }[]>();
+    const orderedTopics = topicStartsMs
+        .map((ms, topicIndex) => ({ ms, topicIndex }))
+        .sort((a, b) => a.ms - b.ms);
+    let containing = -1;
+    for (const topic of orderedTopics) {
+        while (
+            containing + 1 < turns.length &&
+            turns[containing + 1].startMs <= topic.ms
+        ) {
+            containing++;
+        }
+        const index = Math.max(0, containing);
+        const headed = headings.get(index);
+        if (headed) headed.push(topic);
+        else headings.set(index, [topic]);
+    }
 
     turns.forEach((turn, turnIndex) => {
         const duration = turn.endMs - turn.startMs;
         const first = paragraphs.length;
         const sentences = sentenceStarts(turn);
         paragraphs.push({ turnIndex, charStart: 0, startMs: sentences[0].ms });
-        const headed = topicStartsMs.flatMap((ms, topicIndex) =>
-            containingTurnIndex(turns, ms) === turnIndex
-                ? [{ ms, topicIndex }]
-                : [],
-        );
+        const headed = headings.get(turnIndex) ?? [];
         if (duration <= LONG_TURN_MS || !turn.text.trim()) {
             for (const { topicIndex } of headed) {
                 topicParagraphs[topicIndex] = first;
