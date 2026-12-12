@@ -53,7 +53,126 @@ function bound() {
         },
     };
 }
+const completed = {
+    state: "done",
+    generation: 1,
+    at: "2026-10-23T08:00:00.000Z",
+} as const;
+const processed: ProcessingInput = {
+    ...base,
+    outputs: { transcript: true, summary: true, learn: true },
+    taskReviewWaiting: 0,
+    learnFindingsWaiting: 0,
+    phases: {
+        learn: completed,
+        summary: completed,
+        taskReview: { ...completed, reason: "reviewed" },
+        share: { ...completed, reason: "shared" },
+    },
+};
+
 describe("#221 explicit processing response", () => {
+    it.each([
+        ["pending", false, "queued"],
+        ["processing", false, "running"],
+        ["processing", true, "stalled"],
+    ] as const)("shows first-run pending Task review while a replacement summary is %s (stale: %s)", (status, stale, state) => {
+        const summaryPhase = {
+            ...completed,
+            steps: {
+                summary: {
+                    ...bound().phases.learn,
+                    contentId: "content-veln",
+                    contentRevision: 1,
+                },
+            },
+        };
+        const jobs = [{ ...job(status, stale), kind: "summary" }];
+        const firstRun = projectProcessing(
+            { ...processed, phases: { summary: summaryPhase } },
+            jobs,
+            owner,
+            now,
+        );
+        const rerun = projectProcessing(
+            {
+                ...processed,
+                phases: { ...processed.phases, summary: summaryPhase },
+            },
+            jobs,
+            owner,
+            now,
+        );
+
+        expect(rerun.steps.summary.steps?.summary?.state).toBe(state);
+        expect(rerun.steps.taskReview).toEqual(firstRun.steps.taskReview);
+        expect(firstRun.steps.taskReview).toMatchObject({
+            state: "pending",
+            reason: "pending",
+            waitingFor: { kind: "pending" },
+            actions: [],
+        });
+    });
+
+    it.each([
+        ["title", "title.generate"],
+        ["topics", "topics"],
+    ] as const)("leaves Task review done when only the %s job is running", (step, kind) => {
+        const input = { contentId: "content-veln", contentRevision: 1 };
+        const { steps } = projectProcessing(
+            {
+                ...processed,
+                phases: {
+                    ...processed.phases,
+                    summary: {
+                        ...completed,
+                        steps: {
+                            summary: { ...completed, ...input },
+                            [step]: { ...bound().phases.learn, ...input },
+                        },
+                    },
+                },
+            },
+            [{ ...job("pending"), kind }],
+            owner,
+            now,
+        );
+        expect(steps.summary.state).toBe("queued");
+        expect(steps.summary.steps?.summary?.state).toBe("done");
+        expect(steps.taskReview.state).toBe("done");
+    });
+
+    it.each([
+        ["needs_review", "waiting", 1, false],
+        ["reviewed", "done", 0, true],
+    ] as const)("keeps Task review %s during Summary regeneration", (reason, state, taskReviewWaiting, taskReviewSkipped) => {
+        const data = {
+            ...processed,
+            taskReviewWaiting,
+            taskReviewSkipped,
+            phases: {
+                ...processed.phases,
+                summary: bound().phases.learn,
+                taskReview: { ...completed, reason, state },
+            },
+        };
+        const first = projectProcessing(data, [], owner, now);
+        const rerun = projectProcessing(
+            data,
+            [{ ...job("processing"), kind: "summary" }],
+            owner,
+            now,
+        );
+        expect(rerun.steps.summary.state).toBe("running");
+        expect(rerun.steps.taskReview).toEqual(first.steps.taskReview);
+        expect(rerun.steps.taskReview).toMatchObject({
+            state,
+            reason,
+            waitingFor: state === "waiting" ? { kind: "taskReview" } : null,
+            actions: state === "waiting" ? ["reviewTasks"] : [],
+        });
+    });
+
     it("checks again within five seconds while an advance is pending", () => {
         const idle = projectProcessing(base, [], owner, now);
         const permissions = { ...owner, advancePending: true };

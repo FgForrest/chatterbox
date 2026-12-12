@@ -13,6 +13,7 @@ import { GET as pendingReviews } from "@/app/api/learn/pending/route";
 import {
     chatterItems,
     itemProcessing,
+    mailContents,
     mailMessages,
     people,
     recordingFolders,
@@ -20,7 +21,7 @@ import {
     transcriptions,
     users,
 } from "@/db/schema";
-import { encryptText } from "@/lib/encryption/fields";
+import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addRecordingToFolder, ensureRootFolders } from "@/lib/folders/folders";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { ensureOrgAccount } from "@/lib/org/account";
@@ -200,6 +201,22 @@ describeWithDatabase("#224 owner Task review and sharing", () => {
                 auth: {},
                 senderVerified: true,
             });
+            await db.insert(mailContents).values({
+                id: "review-mail-content",
+                itemId: "review-item",
+                userId: "owner",
+                parserVersion: 1,
+                segments: encryptJsonField([
+                    {
+                        index: 0,
+                        role: "body",
+                        depth: 0,
+                        at: null,
+                        text: "Send the report.",
+                        participantRef: null,
+                    },
+                ]),
+            });
         }
         await ensureRootFolders("owner");
         const [privateRoot] = await db
@@ -268,6 +285,14 @@ describeWithDatabase("#224 owner Task review and sharing", () => {
             provider: "test",
             model: "test",
             allowReaped: true,
+            inputs:
+                kind === "mail"
+                    ? {
+                          contentId: "review-mail-content",
+                          contentSourceId: "mail",
+                          contentRevision: 0,
+                      }
+                    : undefined,
             tasks: {
                 source: "riffado",
                 reviewer: owner,
@@ -309,27 +334,28 @@ describeWithDatabase("#224 owner Task review and sharing", () => {
         ).toEqual({ count: 1 });
         const facts = await gatherFacts("review-item", "private", "owner");
         expect(facts.taskReview.proposals).toBe(1);
-        await pipelineAdvanceJobHandler.run({
-            jobId: "review-pipeline",
-            userId: "owner",
-            attempt: 1,
-            maxAttempts: 10,
-            payload: {
-                itemId: "review-item",
-                view: "private",
-                reason: "summary",
-            },
-            signal: new AbortController().signal,
-            reportProgress: vi.fn(),
-        });
-        const processing = await loadPrivateItemProcessing(
-            "owner",
-            "review-item",
-        );
-        if (!processing) throw new Error("workflow missing");
-        expect(deriveWorkflowStatus(processing, kind).steps).toContainEqual(
-            expect.objectContaining({ id: "taskReview", state: "review" }),
-        );
+        const advance = (reason: "summary" | "task-review") =>
+            pipelineAdvanceJobHandler.run({
+                jobId: "review-pipeline",
+                userId: "owner",
+                attempt: 1,
+                maxAttempts: 10,
+                payload: { itemId: "review-item", view: "private", reason },
+                signal: new AbortController().signal,
+                reportProgress: vi.fn(),
+            });
+        const taskReviewStep = async () => {
+            const processing = await loadPrivateItemProcessing(
+                "owner",
+                "review-item",
+            );
+            if (!processing) throw new Error("workflow missing");
+            return deriveWorkflowStatus(processing, kind).steps.find(
+                (step) => step.id === "taskReview",
+            );
+        };
+        await advance("summary");
+        expect(await taskReviewStep()).toMatchObject({ state: "review" });
 
         const share = () =>
             addRecordingToFolder({
@@ -366,6 +392,11 @@ describeWithDatabase("#224 owner Task review and sharing", () => {
         await expect(acceptReview(owner, "review-item")).resolves.toMatchObject(
             { accepted: 1 },
         );
+        await advance("task-review");
+        expect(await taskReviewStep()).toMatchObject({
+            state: "done",
+            actions: [],
+        });
         if (kind === "audio") await expect(share()).resolves.toBe("shared");
         expect(await listTasks(assignee, query)).toMatchObject([
             { text: "Send the report", status: "open", canClose: true },

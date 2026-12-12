@@ -44,7 +44,7 @@ export interface ProcessingQueueJob {
 export type ProcessingInput = Omit<
     ItemProcessingPresentation,
     "steps" | "nextCheckAt" | "nextCheckInMs"
->;
+> & { taskReviewSkipped?: boolean };
 
 export interface ProcessingPermissions {
     hasEligibleTranscript?: boolean;
@@ -183,7 +183,7 @@ function outputExists(data: ProcessingInput, phase: PhaseName): boolean {
 
 /** Project durable steps and authorized queue snapshots without inventing queued work. */
 export function projectProcessing(
-    data: ProcessingInput,
+    { taskReviewSkipped, ...data }: ProcessingInput,
     jobs: ProcessingQueueJob[],
     permissions: ProcessingPermissions,
     now = new Date(),
@@ -217,6 +217,15 @@ export function projectProcessing(
                 ),
             ]),
         ) as Partial<Record<SummaryStepName, ProcessingStep>>;
+        if (!children.summary) {
+            const unboundSummary = projectRecord(
+                undefined,
+                jobs,
+                "summary",
+                "summary",
+            );
+            if (isActive(unboundSummary)) children.summary = unboundSummary;
+        }
         const values = Object.values(children);
         const selected = [
             "stalled",
@@ -406,6 +415,15 @@ export function projectProcessing(
                 waitingFor: { kind: "trim" },
                 actions: [],
             };
+    }
+    const summaryStep = steps.summary.steps?.summary ?? steps.summary;
+    if (
+        steps.taskReview.state === "done" &&
+        data.taskReviewWaiting === 0 &&
+        !taskReviewSkipped &&
+        isActive(summaryStep)
+    ) {
+        steps.taskReview = projectRecord(undefined, [], "taskReview");
     }
     const allSteps = Object.values(steps).flatMap((step) => [
         step,
