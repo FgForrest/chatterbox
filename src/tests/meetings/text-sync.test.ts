@@ -172,7 +172,10 @@ describe("framework-free agenda text input binding", () => {
         expect(send).toHaveBeenCalledTimes(2);
         expect(onError).toHaveBeenCalledOnce();
     });
-    it("keeps a live rename refused through resync, blur and disposal", async () => {
+    it.each([
+        "input",
+        "focus",
+    ] as const)("keeps a refused live rename editable and retries only after %s", async (retry) => {
         const { input, binding, send, get, server, onError } = setup();
         input.focus();
         await vi.waitFor(() => expect(input.readOnly).toBe(false));
@@ -183,17 +186,36 @@ describe("framework-free agenda text input binding", () => {
             status: 409,
             code: "AGENDA_MEETING_LIVE",
         });
-        send.mockRejectedValue(error);
+        send.mockRejectedValueOnce(error);
         expect(await binding.flush()).toBe(false);
-        expect(input.readOnly).toBe(true);
+        expect(input.readOnly).toBe(false);
         expect(get).toHaveBeenCalledOnce();
         await vi.advanceTimersByTimeAsync(60000);
         expect(await binding.resync({ retryRefusal: true })).toBe(false);
-        input.blur();
-        await binding.destroy();
+        window.dispatchEvent(new Event("online"));
+        await binding.resync();
         expect(send).toHaveBeenCalledOnce();
         expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+        expect(input.value).toBe("Unsaved rename");
         expect(server.getText(AGENDA_TEXT_NAME).toString()).toBe("Planning");
+
+        if (retry === "input") {
+            input.value = "Revised rename";
+            input.dispatchEvent(new Event("input"));
+            await vi.advanceTimersByTimeAsync(10000);
+        } else {
+            input.blur();
+            expect(await binding.flush()).toBe(false);
+            expect(send).toHaveBeenCalledOnce();
+            input.focus();
+            await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+        }
+        expect(await binding.flush()).toBe(true);
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(onError).toHaveBeenCalledOnce();
+        expect(server.getText(AGENDA_TEXT_NAME).toString()).toBe(
+            retry === "input" ? "Revised rename" : "Unsaved rename",
+        );
     });
     it.each([
         undefined,

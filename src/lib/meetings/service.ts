@@ -2063,6 +2063,7 @@ export async function removeMeetingFromFolder(
 /** Delete a standalone meeting and its agenda, leaving real task changes intact. */
 export async function deleteMeeting(userId: string, id: string) {
     await editMeeting(userId, id, "manage", async (tx, { agenda }) => {
+        assertAgendaNotLive(agenda);
         await tx.delete(meetingAgendas).where(whereAgenda(agenda));
         if (agenda.meetingItemId)
             await tx
@@ -2122,7 +2123,7 @@ export async function addPoint(
                 parentId: input.parentId ?? null,
                 position: live
                     ? appendPosition
-                    : (input.position ?? points.length),
+                    : (input.position ?? appendPosition),
             };
             if (input.siblingIndex !== undefined) {
                 const ordered = moveAgendaPoint(

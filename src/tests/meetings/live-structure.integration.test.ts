@@ -9,6 +9,10 @@ import {
 } from "vitest";
 import * as Y from "yjs";
 import {
+    DELETE as deleteAgenda,
+    GET as webDetail,
+} from "@/app/api/meetings/[id]/route";
+import {
     GET as getText,
     POST as postText,
 } from "@/app/api/meetings/[id]/text/route";
@@ -447,5 +451,68 @@ describe.skipIf(!databaseUrl)("live agenda structure (PostgreSQL)", () => {
                 text: "Renamed",
             }),
         ).resolves.toMatchObject({ text: "Renamed" });
+    });
+
+    it("refuses to delete a live agenda and allows deletion once held", async () => {
+        const remove = () =>
+            deleteAgenda(new Request(webUrl, { method: "DELETE" }), context());
+        const refused = await remove();
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject(refusal);
+
+        await patchMeeting(owner, id, { state: "held" });
+        expect((await remove()).status).toBe(200);
+        expect((await webDetail(new Request(webUrl), context())).status).toBe(
+            404,
+        );
+    });
+
+    it("accepts the task-backed draft cursor in both detail routes", async () => {
+        await database.db.insert(agendaSuggestions).values({
+            id: "task-draft",
+            agendaId: id,
+            userId: owner,
+            kind: "block",
+            text: encryptText("Review task"),
+            payload: encryptJsonField({
+                v: 1,
+                order: 0,
+                lines: [{ key: "review", kind: "task", taskId: "task" }],
+            }),
+            sources: { itemIds: [], taskIds: ["task"] },
+        });
+        const detail = await getMeeting(owner, id);
+        expect(detail.cursor).toMatch(/:t[0-9a-f]{16}$/);
+
+        for (const [get, url] of [
+            [webDetail, webUrl],
+            [recorderDetail, recorderUrl],
+        ] as const) {
+            const response = await get(
+                new Request(
+                    `${url}?since=${encodeURIComponent(detail.cursor)}`,
+                ),
+                context(),
+            );
+            expect(response.status).toBe(200);
+            expect(await response.json()).toMatchObject({
+                unchanged: true,
+                cursor: detail.cursor,
+            });
+        }
+    });
+
+    it("appends a point without placement after sparse positions once held", async () => {
+        await patchMeeting(owner, id, { state: "held" });
+        const added = await addPoint(owner, id, { text: "Follow up" });
+        expect(added).toMatchObject({ parentId: null, position: 11 });
+        expect(await getMeeting(owner, id)).toMatchObject({
+            points: [
+                { id: "first", position: 0 },
+                { id: "second", position: 3 },
+                { id: "child", position: 10 },
+                { id: added.id, position: 11 },
+            ],
+        });
     });
 });

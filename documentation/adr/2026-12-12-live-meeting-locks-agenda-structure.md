@@ -1,13 +1,13 @@
 ---
 title: Live meetings lock agenda structure and allow top-level points to be appended
 date: 2026-12-12
-updated: 2026-12-12 07:10
+updated: 2026-12-12 08:21
 status: accepted
 kind: feature
 issues: [528]
 prs: []
 areas: [src/lib/meetings, src/components/meetings, src/lib/mcp/tools/meetings.ts, src/app/api/v1/recorder/agendas]
-supersedes: [2026-10-27-meeting-agendas]
+supersedes: [2026-10-27-meeting-agendas, 2026-11-08-recorder-live-agendas]
 superseded-by: []
 relates: [2026-11-10-recorder-meeting-companion]
 ---
@@ -53,6 +53,8 @@ Keep the append capability and enforce structural refusals in the shared meeting
 text services. Use the agenda state read under the transaction's agenda lock so writes and state
 transitions are ordered across processes. Keep `requireMeetingAccess` focused on access. Its edit
 permission also enables the recorder and web checkboxes, notes and recorder task-status writes.
+The server also refuses to delete a live agenda. The same lock protects against a
+deletion confirmed from a stale dialog after someone starts the meeting.
 
 ## Key technical details
 
@@ -68,11 +70,12 @@ permission also enables the recorder and web checkboxes, notes and recorder task
 
 ## Verification
 
-The four cases in `live-structure.integration.test.ts` cover PostgreSQL writes, recorder responses
-and reopening editing. `mcp.integration.test.ts` covers an append followed by a structural refusal
+The seven cases in `live-structure.integration.test.ts` cover PostgreSQL writes, recorder responses,
+task-backed draft cursors, and editing and deletion after the meeting ends.
+`mcp.integration.test.ts` covers an append followed by a structural refusal
 with one completed operation. `agenda-body.test.tsx` checks the live controls, end transition and
 accessible progress at 1 of 2 points (50%). `text-sync.test.ts` checks that a refused rename sends
-one POST and stays refused through resync and disposal.
+one POST and stays refused through resync until a new keystroke or focus.
 
 ## Consequences & open follow-ups
 
@@ -86,6 +89,8 @@ and require no migration.
 
 - [Meeting agendas](2026-10-27-meeting-agendas.md) is superseded for structural editing during a
   live meeting. Author and curator rules still govern structural editing before and after it.
+- [Recorder live agendas](2026-11-08-recorder-live-agendas.md) is superseded for collaborative
+  point-title writes during a live meeting. Collaborative notes remain available.
 - [Recorder meeting companion](2026-11-10-recorder-meeting-companion.md) established the live checklist
   and progress display that the web view now follows.
 

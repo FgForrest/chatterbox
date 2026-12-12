@@ -127,11 +127,7 @@ export function bindAgendaTextInput(
             })
             .finally(() => {
                 if (!disposed)
-                    input.readOnly =
-                        paused ||
-                        !initialized ||
-                        originalReadOnly ||
-                        refused === "live";
+                    input.readOnly = paused || !initialized || originalReadOnly;
                 connecting = null;
             });
         return connecting;
@@ -196,7 +192,6 @@ export function bindAgendaTextInput(
                 if (isLiveRefusal(error)) {
                     refused = "live";
                     clearTimeout(timer);
-                    if (!disposed) input.readOnly = true;
                 } else if (
                     status === undefined ||
                     status === 429 ||
@@ -219,14 +214,7 @@ export function bindAgendaTextInput(
     }
 
     function localInput() {
-        if (
-            !initialized ||
-            composing ||
-            disposed ||
-            paused ||
-            refused === "live"
-        )
-            return;
+        if (!initialized || composing || disposed || paused) return;
         const value = input.value.replace(/[\r\n]/gu, " ");
         localBlank = required && !value.trim();
         if (localBlank) return;
@@ -235,10 +223,14 @@ export function bindAgendaTextInput(
         edits++;
         schedule();
     }
-    function focus() {
+    function connectAndFlush() {
         void connect()
             .then(() => flush())
             .catch(() => {});
+    }
+    function focus() {
+        if (refused === "live") refused = null;
+        connectAndFlush();
     }
     function blur() {
         if (localBlank) {
@@ -266,7 +258,7 @@ export function bindAgendaTextInput(
     input.addEventListener("compositionstart", compositionStart);
     input.addEventListener("compositionend", compositionEnd);
     const window = input.ownerDocument.defaultView;
-    window?.addEventListener("online", focus);
+    window?.addEventListener("online", connectAndFlush);
     if (input.ownerDocument.activeElement === input) focus();
     return {
         flush,
@@ -275,11 +267,7 @@ export function bindAgendaTextInput(
             if (value && composing) compositionEnd();
             paused = value;
             if (paused) clearTimeout(timer);
-            input.readOnly =
-                paused ||
-                !initialized ||
-                originalReadOnly ||
-                refused === "live";
+            input.readOnly = paused || !initialized || originalReadOnly;
         },
         materializedVersion: () => materializedVersion,
         resync: ({ retryRefusal = false } = {}) =>
@@ -296,7 +284,7 @@ export function bindAgendaTextInput(
             input.removeEventListener("blur", blur);
             input.removeEventListener("compositionstart", compositionStart);
             input.removeEventListener("compositionend", compositionEnd);
-            window?.removeEventListener("online", focus);
+            window?.removeEventListener("online", connectAndFlush);
             clearTimeout(timer);
             const pending = flush();
             disposed = true;

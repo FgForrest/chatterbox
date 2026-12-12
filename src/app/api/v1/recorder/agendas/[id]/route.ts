@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { agendaSinceInput } from "@/lib/meetings/model";
 import { meetingRoute } from "@/lib/meetings/route";
 import { getMeeting } from "@/lib/meetings/service";
 export const GET = meetingRoute(async ({ userId, params, url }) => {
@@ -6,12 +6,7 @@ export const GET = meetingRoute(async ({ userId, params, url }) => {
         userId,
         params.id,
         url.searchParams.has("since")
-            ? z
-                  .string()
-                  .regex(
-                      /^\d+(?::(?:visible|hidden|standalone)(?::(?:queued|running|failed|idle))?)?(?::p[0-9a-f]{16})?$/,
-                  )
-                  .parse(url.searchParams.get("since"))
+            ? agendaSinceInput.parse(url.searchParams.get("since"))
             : undefined,
     );
     if (detail.unchanged) return detail;

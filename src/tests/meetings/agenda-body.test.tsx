@@ -635,6 +635,34 @@ it("offers the live checklist and append, then restores structural controls afte
         );
 });
 
+it("keeps the owner's direct-task audience label and only the status control while live", () => {
+    server = detail({
+        state: "live",
+        liveStartedAt: at,
+        tasks: [
+            task("Follow up", "Dana Nováková", {
+                source: "direct",
+                recordingId: null,
+                assignedBy: "Owner Example",
+                canEdit: true,
+                canClose: true,
+            }),
+        ],
+    });
+    render(<AgendaBody id="agenda" initial={server} userId="owner" />);
+
+    expect(screen.getByText("You and Dana Nováková")).toBeTruthy();
+    expect(screen.queryByText("From Owner Example")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Done" })).toHaveProperty(
+        "disabled",
+        false,
+    );
+    expect(screen.queryByRole("textbox", { name: "Task" })).toBeNull();
+    expect(screen.queryByLabelText("Assigned to Dana Nováková")).toBeNull();
+    expect(screen.queryByLabelText("Due date")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Drop" })).toBeNull();
+});
+
 it.each([
     "remove",
     "collaborative rename",

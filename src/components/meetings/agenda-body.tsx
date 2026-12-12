@@ -1574,19 +1574,10 @@ function AgendaTaskRow({
     return (
         <TaskRow
             {...rowProps}
-            task={
-                live
-                    ? {
-                          ...task,
-                          canEdit: false,
-                          canFollow: false,
-                          canMerge: false,
-                          canUndoMatch: false,
-                      }
-                    : task
-            }
+            task={task}
             pending={pending}
             readOnlyCheckbox
+            statusOnly={live}
             hideFolderControl
             notesReadOnly={live}
             badges={
