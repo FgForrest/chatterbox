@@ -1,14 +1,14 @@
 ---
 title: Recorder agendas use scoped Meet join links, PostgreSQL live invalidations and encrypted CRDT text with materialized archive fields
 date: 2026-11-08
-updated: 2026-12-04 18:59
+updated: 2026-12-12 08:21
 status: superseded
 kind: feature
 issues: []
 prs: [356]
 areas: [src/lib/meetings, src/db/queries/agenda-events.ts, src/db/schema.ts, src/lib/recording-sessions, src/app/api/v1/recorder, src/components/meetings, extensions/recorder]
 supersedes: [2026-10-27-meeting-agendas, 2026-10-22-meeting-recorder-banner]
-superseded-by: [2026-11-10-recorder-meeting-companion, 2026-11-28-recorder-room-names]
+superseded-by: [2026-11-10-recorder-meeting-companion, 2026-11-28-recorder-room-names, 2026-12-12-live-meeting-locks-agenda-structure]
 relates: [2026-11-11-recorder-panel-recording-block, 2026-12-04-recorder-agenda-choice-at-stop]
 ---
 
@@ -18,6 +18,10 @@ Agendas gain live invalidations and character-level text merging in the web edit
 The recorder can request the caller's next primary-calendar Meet event and announce the agenda of an
 active recording. PR #356 includes the server, web editor, recorder extension 0.9.2 and additive
 migration `0157_recorder_live_agendas.sql`.
+
+**Superseded in part:** [Live meetings lock agenda structure](2026-12-12-live-meeting-locks-agenda-structure.md)
+refuses collaborative point-title writes while the meeting is live. The author and management
+permission rules for point text apply outside the live state, and the remaining rules still hold.
 
 **Superseded in part:** [Recorder meeting companion](2026-11-10-recorder-meeting-companion.md)
 keeps preparation, point title editing and task dropping in the web app. The recorder panel becomes

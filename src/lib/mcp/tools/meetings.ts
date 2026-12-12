@@ -638,7 +638,7 @@ const update = defineTool({
     title: "Update agenda fields",
     anyOf: ["tasks:write"],
     description:
-        "Update title, planned time, Calendar event, state, task source or shared group order using the web editor's permissions and concurrency rules. Author or Organization curator required except a group-order-only change, which co-editors may make. Use previous for field comparisons or version for metadata concurrency; group order always requires previous.taskGroupOrder. Absorbed agendas are read-only. Read get_meeting after conflicts. Replacing fields can discard prior values.",
+        "Update title, planned time, Calendar event, state, task source or shared group order using the web editor's permissions and concurrency rules. While live, you can update title, planned time and state. Set state to held before changing the Calendar event, task source or group order. Author or Organization curator required except a group-order-only change, which co-editors may make. Use previous for field comparisons or version for metadata concurrency; group order always requires previous.taskGroupOrder. Absorbed agendas are read-only. Read get_meeting after conflicts. Replacing fields can discard prior values.",
     annotations: { ...write, destructiveHint: true },
     input: {
         meetingId,
@@ -769,7 +769,7 @@ const edit = defineTool({
     title: "Edit agenda",
     anyOf: ["tasks:write"],
     description:
-        "Add, update, move or remove agenda points, or add/remove tasks from the review. Point updates need their current version. Co-editors change their own point text; the author and Organization curators manage all points. Absorbed agendas are read-only. Operations run in order; an error reports how many completed. Every point update raises its version, so later operations on the same point in this batch need the new version. Manage task order, agenda task notes, restore removed tasks, and accept or dismiss suggestions. Task membership does not change real task status; use update_task.",
+        "Add, update, move or remove agenda points, or add/remove tasks from the review. While live, you can mark points discussed, write point and task notes, dismiss suggestions and append top-level points. End the meeting before making other agenda edits. Co-editors change their own point text; the author and Organization curators manage all points. Absorbed agendas are read-only. Operations run in order; an error reports how many completed. Every point update raises its version, so later operations on the same point in this batch need the new version. Manage task order, agenda task notes, restore removed tasks, and accept or dismiss suggestions. Task membership does not change real task status; use update_task.",
     annotations: { ...write, destructiveHint: true },
     input: {
         meetingId,

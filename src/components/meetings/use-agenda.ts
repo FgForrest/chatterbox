@@ -157,11 +157,11 @@ export function useAgenda(
             active && (pollEnabled || streamEnabled)
                 ? setInterval(poll, pollEnabled ? 15000 : 60000)
                 : null;
-        const textSaved = (event: Event) => {
+        const textRefresh = (event: Event) => {
             if (event instanceof CustomEvent && event.detail === id)
                 void reload(controller.signal).catch(() => {});
         };
-        if (active) window.addEventListener("agenda-text-saved", textSaved);
+        if (active) window.addEventListener("agenda-text-saved", textRefresh);
         if (timer !== null) document.addEventListener("visibilitychange", poll);
         return () => {
             mounted.current = false;
@@ -169,7 +169,7 @@ export function useAgenda(
             unsubscribe?.();
             events?.close();
             clearTimeout(reconnectTimer);
-            window.removeEventListener("agenda-text-saved", textSaved);
+            window.removeEventListener("agenda-text-saved", textRefresh);
             if (timer !== null) clearInterval(timer);
             document.removeEventListener("visibilitychange", poll);
         };
@@ -234,23 +234,30 @@ export function useAgenda(
                                               : undefined,
                                   }
                                 : null;
-                        const refusal = failure
-                            ? (folderRefusal(failure) ??
-                              shareRefusal(failure)?.message)
-                            : null;
+                        const refusal =
+                            failure?.code === "AGENDA_MEETING_LIVE"
+                                ? i18n(
+                                      "The meeting is in progress. End it to change the agenda structure.",
+                                  )
+                                : failure
+                                  ? (folderRefusal(failure) ??
+                                    shareRefusal(failure)?.message)
+                                  : null;
                         setConflict(conflicted && !staleSuggestion && !refusal);
-                        toast.error(
+                        const message =
                             refusal ??
-                                (staleSuggestion
-                                    ? i18n(
-                                          "This suggestion is no longer available. Suggestions have been refreshed.",
-                                      )
-                                    : conflicted
-                                      ? i18n(
-                                            "Someone else changed this agenda. Your input is kept. Review their changes and try again.",
-                                        )
-                                      : i18n("Could not save the agenda")),
-                        );
+                            (staleSuggestion
+                                ? i18n(
+                                      "This suggestion is no longer available. Suggestions have been refreshed.",
+                                  )
+                                : conflicted
+                                  ? i18n(
+                                        "Someone else changed this agenda. Your input is kept. Review their changes and try again.",
+                                    )
+                                  : i18n("Could not save the agenda"));
+                        if (failure?.code === "AGENDA_MEETING_LIVE")
+                            toast.error(message, { id: `agenda-live:${id}` });
+                        else toast.error(message);
                     }
                 }
                 if (returnedAgenda) {

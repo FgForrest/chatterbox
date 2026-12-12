@@ -841,6 +841,45 @@ describe.skipIf(!url)("agenda MCP service boundaries (PostgreSQL)", () => {
             { version: 1, discussedAt: expect.any(Date), note: null },
         ]);
     });
+    it("appends live points and explains a structural refusal with the completed count", async () => {
+        await run("update_agenda", { state: "live" });
+        await expect(
+            run("edit_agenda", {
+                operations: [
+                    {
+                        action: "add_point",
+                        text: "Raised today",
+                        origin: "manual",
+                    },
+                    {
+                        action: "update_point",
+                        pointId: "point",
+                        version: 0,
+                        text: "Rename",
+                    },
+                ],
+            }),
+        ).rejects.toMatchObject({
+            outcome: "conflict",
+            message: expect.stringMatching(
+                /meeting is in progress.*End the meeting/,
+            ),
+            details: { reason: "meeting_live", completed: 1 },
+        });
+        expect(await run("get_meeting", {})).toMatchObject({
+            meeting: {
+                points: [
+                    { text: "Original", position: 0 },
+                    {
+                        text: "Raised today",
+                        origin: "live",
+                        parentId: null,
+                        position: 1,
+                    },
+                ],
+            },
+        });
+    });
     it("uses meeting version and previous values exactly as the web patch does", async () => {
         await run("update_agenda", { title: "Renamed", version: 0 });
         await expect(

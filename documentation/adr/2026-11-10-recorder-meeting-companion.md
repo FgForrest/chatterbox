@@ -1,7 +1,7 @@
 ---
 title: The recorder panel accompanies a meeting while preparation stays in the web app, and Join binds the tab before matching
 date: 2026-11-10
-updated: 2026-12-04 14:04
+updated: 2026-12-12 07:10
 status: superseded
 kind: fix
 issues: [386]
@@ -9,7 +9,7 @@ prs: []
 areas: [extensions/recorder, src/lib/integrations/google/meet-code.ts, src/app/meetings/[id]/route.ts, src/app/api/v1/recorder/agendas]
 supersedes: [2026-10-27-meeting-agendas, 2026-11-08-recorder-live-agendas]
 superseded-by: [2026-11-11-recorder-panel-recording-block, 2026-12-04-recorder-capture-holds-agenda]
-relates: []
+relates: [2026-12-12-live-meeting-locks-agenda-structure]
 ---
 
 # The recorder panel accompanies a meeting while preparation stays in the web app, and Join binds the tab before matching
@@ -136,6 +136,8 @@ checks; the local fake-server browser pass does not claim to cover them.
 
 ## Related work
 
+- [Live meetings lock agenda structure](2026-12-12-live-meeting-locks-agenda-structure.md)
+  brings the web view in line with the panel's live checklist and preserves older panels' quick add.
 - [Meeting agendas](2026-10-27-meeting-agendas.md) is superseded only for recorder-panel preparation,
   title editing and Drop controls. The web editor, plan/evidence distinction, sharing, attachment and
   export rules remain in force.

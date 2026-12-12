@@ -10,6 +10,11 @@ export function pointSiblings<T extends TreePoint>(
         .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
 }
 
+/** The position that places a new point after every existing point. */
+export function appendPointPosition(points: readonly { position: number }[]) {
+    return points.reduce((max, point) => Math.max(max, point.position), -1) + 1;
+}
+
 /** Move a subtree root to an index in the destination siblings, renumbering both sibling lists. */
 export function moveAgendaPoint<T extends TreePoint>(
     points: readonly T[],
