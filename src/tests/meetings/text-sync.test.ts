@@ -172,6 +172,29 @@ describe("framework-free agenda text input binding", () => {
         expect(send).toHaveBeenCalledTimes(2);
         expect(onError).toHaveBeenCalledOnce();
     });
+    it("keeps a live rename refused through resync, blur and disposal", async () => {
+        const { input, binding, send, get, server, onError } = setup();
+        input.focus();
+        await vi.waitFor(() => expect(input.readOnly).toBe(false));
+        vi.useFakeTimers();
+        input.value = "Unsaved rename";
+        input.dispatchEvent(new Event("input"));
+        const error = Object.assign(new Error("End the meeting first"), {
+            status: 409,
+            code: "AGENDA_MEETING_LIVE",
+        });
+        send.mockRejectedValue(error);
+        expect(await binding.flush()).toBe(false);
+        expect(input.readOnly).toBe(true);
+        expect(get).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(await binding.resync({ retryRefusal: true })).toBe(false);
+        input.blur();
+        await binding.destroy();
+        expect(send).toHaveBeenCalledOnce();
+        expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+        expect(server.getText(AGENDA_TEXT_NAME).toString()).toBe("Planning");
+    });
     it.each([
         undefined,
         429,

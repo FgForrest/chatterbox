@@ -377,7 +377,7 @@ describe.skipIf(!url)("agenda ordering (PostgreSQL)", () => {
         );
         expect(await links()).toEqual(before);
     });
-    it("permits shared agenda editors to reorder during a live meeting", async () => {
+    it("lets shared agenda editors reorder after the meeting ends", async () => {
         await database.db.insert(folderShares).values({
             userId: "owner",
             receiverUserId: "stranger",
@@ -387,22 +387,23 @@ describe.skipIf(!url)("agenda ordering (PostgreSQL)", () => {
         await addAgendaTasks("owner", "agenda", ["one"]);
         await patchMeeting("owner", "agenda", { state: "live" });
         holder.caller = "stranger";
-        expect(
-            (
-                await call(patchAgenda, {
-                    taskGroupOrder: [groupKey],
-                    previous: { taskGroupOrder: [] },
-                })
-            ).status,
-        ).toBe(200);
-        expect(
-            (
-                await call(reorderTasks, {
-                    groupKey,
-                    taskIds: ["one", "existing"],
-                })
-            ).status,
-        ).toBe(200);
+        const groupOrder = {
+            taskGroupOrder: [groupKey],
+            previous: { taskGroupOrder: [] },
+        };
+        const taskOrder = { groupKey, taskIds: ["one", "existing"] };
+        for (const response of [
+            await call(patchAgenda, groupOrder),
+            await call(reorderTasks, taskOrder),
+        ]) {
+            expect(response.status).toBe(409);
+            expect(await response.json()).toMatchObject({
+                code: "AGENDA_MEETING_LIVE",
+            });
+        }
+        await patchMeeting("owner", "agenda", { state: "held" });
+        expect((await call(patchAgenda, groupOrder)).status).toBe(200);
+        expect((await call(reorderTasks, taskOrder)).status).toBe(200);
         expect((await links()).map((task) => task.taskId)).toEqual([
             "one",
             "existing",

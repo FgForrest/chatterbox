@@ -45,12 +45,16 @@ import {
 import { EditorActions } from "@/components/ui/editor-actions";
 import { InlineEditorTrigger } from "@/components/ui/inline-editor-trigger";
 import { LinkedText } from "@/components/ui/linked-text";
+import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useLiveNow } from "@/hooks/use-live-now";
 import { hasAgendaContributors } from "@/lib/meetings/attribution";
 import { inviteeNames } from "@/lib/meetings/invitee-names";
-import { moveAgendaPoint } from "@/lib/meetings/point-order";
+import {
+    appendPointPosition,
+    moveAgendaPoint,
+} from "@/lib/meetings/point-order";
 import { groupAgendaTasks } from "@/lib/meetings/task-groups";
 import type { TaskChange, TaskView } from "@/lib/tasks/tasks";
 import { cn } from "@/lib/utils";
@@ -153,6 +157,7 @@ export function AgendaBody({
     const [attachOpen, setAttachOpen] = useState(false);
     const suggestionsReasonId = useId();
     const suggestionsHeadingId = useId();
+    const progressLabelId = useId();
     const suggestionsSection = useRef<HTMLElement>(null);
     const suggestionsHeading = useRef<HTMLHeadingElement>(null);
     const revealSuggestions = useRef(false);
@@ -268,7 +273,10 @@ export function AgendaBody({
                 a.id.localeCompare(b.id),
         );
     }, [recordings, detail?.folderRecordingIds]);
-    const live = !readOnly && (variant === "live" || detail?.state === "live");
+    const live =
+        !readOnly &&
+        (detail?.state === "live" ||
+            (variant === "live" && detail?.state !== "held"));
     const now = useLiveNow(live && active, 1000);
     useEffect(() => {
         if (variant !== "recording" && detail?.redirectTo)
@@ -678,7 +686,8 @@ export function AgendaBody({
                                             recordings={sourceRecordings}
                                             canManage={
                                                 detail.permissions.manage &&
-                                                !readOnly
+                                                !readOnly &&
+                                                !live
                                             }
                                             busy={busy}
                                             mutate={mutate}
@@ -704,7 +713,7 @@ export function AgendaBody({
             >
                 <AgendaTaskGroups
                     detail={detail}
-                    canEdit={canEdit}
+                    canEdit={canEdit && !live}
                     mutate={mutate}
                     renderTask={renderAgendaTask}
                 />
@@ -715,7 +724,7 @@ export function AgendaBody({
                         })}
                     </p>
                 )}
-                {removed.length > 0 && canEdit && (
+                {removed.length > 0 && canEdit && !live && (
                     <div className="text-xs text-muted-foreground">
                         {i18n(
                             "{count, plural, one {# task removed from agenda} other {# tasks removed from agenda}}",
@@ -940,61 +949,71 @@ export function AgendaBody({
                         const saved = await mutate(
                             "/points",
                             "POST",
-                            {
-                                text,
-                                parentId,
-                                ...(siblingIndex === undefined
-                                    ? { position }
-                                    : { siblingIndex }),
-                                origin: point.origin,
-                                ...(groupKey ? { groupKey } : {}),
-                            },
+                            live
+                                ? { text }
+                                : {
+                                      text,
+                                      parentId,
+                                      ...(siblingIndex === undefined
+                                          ? { position }
+                                          : { siblingIndex }),
+                                      origin: point.origin,
+                                      ...(groupKey ? { groupKey } : {}),
+                                  },
                             (value) => ({
                                 ...value,
-                                points:
-                                    siblingIndex !== undefined
-                                        ? (
-                                              moveAgendaPoint(
-                                                  [...value.points, point],
-                                                  point.id,
-                                                  parentId,
-                                                  Math.min(
-                                                      siblingIndex,
-                                                      value.points.filter(
-                                                          (entry) =>
-                                                              entry.parentId ===
-                                                              parentId,
-                                                      ).length,
-                                                  ),
-                                              ) ?? [...value.points, point]
-                                          ).map((entry) =>
-                                              entry.id !== point.id &&
-                                              entry.position !==
-                                                  value.points.find(
-                                                      (before) =>
-                                                          before.id ===
-                                                          entry.id,
-                                                  )?.position
-                                                  ? {
-                                                        ...entry,
-                                                        version:
-                                                            entry.version + 1,
-                                                    }
-                                                  : entry,
-                                          )
-                                        : [
-                                              ...value.points.map((entry) =>
-                                                  entry.position >= position
-                                                      ? {
-                                                            ...entry,
-                                                            position:
-                                                                entry.position +
-                                                                1,
-                                                        }
-                                                      : entry,
+                                points: live
+                                    ? [
+                                          ...value.points,
+                                          {
+                                              ...point,
+                                              position: appendPointPosition(
+                                                  value.points,
                                               ),
-                                              point,
-                                          ],
+                                          },
+                                      ]
+                                    : siblingIndex !== undefined
+                                      ? (
+                                            moveAgendaPoint(
+                                                [...value.points, point],
+                                                point.id,
+                                                parentId,
+                                                Math.min(
+                                                    siblingIndex,
+                                                    value.points.filter(
+                                                        (entry) =>
+                                                            entry.parentId ===
+                                                            parentId,
+                                                    ).length,
+                                                ),
+                                            ) ?? [...value.points, point]
+                                        ).map((entry) =>
+                                            entry.id !== point.id &&
+                                            entry.position !==
+                                                value.points.find(
+                                                    (before) =>
+                                                        before.id === entry.id,
+                                                )?.position
+                                                ? {
+                                                      ...entry,
+                                                      version:
+                                                          entry.version + 1,
+                                                  }
+                                                : entry,
+                                        )
+                                      : [
+                                            ...value.points.map((entry) =>
+                                                entry.position >= position
+                                                    ? {
+                                                          ...entry,
+                                                          position:
+                                                              entry.position +
+                                                              1,
+                                                      }
+                                                    : entry,
+                                            ),
+                                            point,
+                                        ],
                             }),
                             (result) => {
                                 if (
@@ -1087,40 +1106,42 @@ export function AgendaBody({
                                             disabled={busy}
                                         />
                                     )}
-                                {detail.permissions.manage && !readOnly && (
-                                    <MeetingSettings
-                                        detail={detail}
-                                        recordings={recordings}
-                                        onSave={(change, optimistic) =>
-                                            mutate(
-                                                "",
-                                                "PATCH",
-                                                change,
-                                                (value) => ({
-                                                    ...value,
-                                                    ...optimistic,
-                                                }),
-                                            ).then((saved) => {
-                                                if (saved) onChanged?.();
-                                                return saved;
-                                            })
-                                        }
-                                        onDelete={() =>
-                                            mutate(
-                                                "",
-                                                "DELETE",
-                                                undefined,
-                                                (value) => value,
-                                            ).then((saved) => {
-                                                if (saved) {
-                                                    onDeleted?.();
-                                                    onChanged?.();
-                                                }
-                                                return saved;
-                                            })
-                                        }
-                                    />
-                                )}
+                                {detail.permissions.manage &&
+                                    !readOnly &&
+                                    !live && (
+                                        <MeetingSettings
+                                            detail={detail}
+                                            recordings={recordings}
+                                            onSave={(change, optimistic) =>
+                                                mutate(
+                                                    "",
+                                                    "PATCH",
+                                                    change,
+                                                    (value) => ({
+                                                        ...value,
+                                                        ...optimistic,
+                                                    }),
+                                                ).then((saved) => {
+                                                    if (saved) onChanged?.();
+                                                    return saved;
+                                                })
+                                            }
+                                            onDelete={() =>
+                                                mutate(
+                                                    "",
+                                                    "DELETE",
+                                                    undefined,
+                                                    (value) => value,
+                                                ).then((saved) => {
+                                                    if (saved) {
+                                                        onDeleted?.();
+                                                        onChanged?.();
+                                                    }
+                                                    return saved;
+                                                })
+                                            }
+                                        />
+                                    )}
                                 {detail.permissions.manage && !readOnly && (
                                     <Button
                                         size="sm"
@@ -1202,14 +1223,33 @@ export function AgendaBody({
                             <time className="font-mono tabular-nums">
                                 {elapsed(detail.liveStartedAt, now.getTime())}
                             </time>
+                            <div className="min-w-32 flex-1 space-y-1">
+                                <span id={progressLabelId}>
+                                    {i18n(
+                                        "Discussed {discussed, number} of {total, number}",
+                                        {
+                                            discussed,
+                                            total: topLevelPoints.length,
+                                        },
+                                    )}
+                                </span>
+                                <Progress
+                                    aria-labelledby={progressLabelId}
+                                    value={
+                                        topLevelPoints.length
+                                            ? Math.round(
+                                                  (discussed /
+                                                      topLevelPoints.length) *
+                                                      100,
+                                              )
+                                            : 0
+                                    }
+                                />
+                            </div>
                             <span>
                                 {i18n(
-                                    "{discussed, number} of {total, plural, one {# point discussed} other {# points discussed}} · {tasks, plural, one {# task changed} other {# tasks changed}}",
-                                    {
-                                        discussed,
-                                        total: topLevelPoints.length,
-                                        tasks: changedCount,
-                                    },
+                                    "{count, plural, one {# task changed} other {# tasks changed}}",
+                                    { count: changedCount },
                                 )}
                             </span>
                         </div>
@@ -1534,7 +1574,17 @@ function AgendaTaskRow({
     return (
         <TaskRow
             {...rowProps}
-            task={task}
+            task={
+                live
+                    ? {
+                          ...task,
+                          canEdit: false,
+                          canFollow: false,
+                          canMerge: false,
+                          canUndoMatch: false,
+                      }
+                    : task
+            }
             pending={pending}
             readOnlyCheckbox
             hideFolderControl
@@ -1593,7 +1643,7 @@ function AgendaTaskRow({
             actions={
                 <>
                     {orderActions}
-                    {canEdit && onUnplace && (
+                    {canEdit && !live && onUnplace && (
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
@@ -1642,7 +1692,8 @@ function AgendaTaskRow({
                 </>
             }
             corner={
-                canEdit && (
+                canEdit &&
+                !live && (
                     <ActionTooltip label={i18n("Remove from agenda")}>
                         <Button
                             type="button"

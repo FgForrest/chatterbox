@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
     type AgendaTextState,
     bindAgendaTextInput,
+    isLiveRefusal,
 } from "@/lib/meetings/text-sync";
 import { meetingRequest, meetingUrl } from "./api";
 
@@ -19,11 +20,18 @@ export function useAgendaText(
 ) {
     const i18n = useExtracted();
     const saveError = i18n("Could not save the agenda");
-    const callbacks = useRef({ onValue, saveError });
-    callbacks.current = { onValue, saveError };
+    const liveError = i18n(
+        "The meeting is in progress. End it to change the agenda structure.",
+    );
+    const callbacks = useRef({ onValue, saveError, liveError });
+    callbacks.current = { onValue, saveError, liveError };
     const binding = useRef<ReturnType<typeof bindAgendaTextInput> | null>(null);
     useEffect(() => {
         if (!enabled || !input.current) return;
+        const refresh = () =>
+            window.dispatchEvent(
+                new CustomEvent("agenda-text-saved", { detail: agendaId }),
+            );
         const current = bindAgendaTextInput(
             input.current,
             field,
@@ -44,13 +52,13 @@ export function useAgendaText(
             },
             {
                 onValue: (value) => callbacks.current.onValue(value),
-                onSaved: () =>
-                    window.dispatchEvent(
-                        new CustomEvent("agenda-text-saved", {
-                            detail: agendaId,
-                        }),
-                    ),
-                onError: () => toast.error(callbacks.current.saveError),
+                onSaved: refresh,
+                onError: (error) => {
+                    if (isLiveRefusal(error)) {
+                        toast.error(callbacks.current.liveError);
+                        refresh();
+                    } else toast.error(callbacks.current.saveError);
+                },
             },
         );
         binding.current = current;

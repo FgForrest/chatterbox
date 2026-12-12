@@ -32,7 +32,7 @@ export function bindAgendaTextInput(
     options: {
         onValue?: (value: string) => void;
         onSaved?: () => void;
-        onError?: () => void;
+        onError?: (error: unknown) => void;
         debounceMs?: number;
     } = {},
 ) {
@@ -49,7 +49,7 @@ export function bindAgendaTextInput(
     let paused = false;
     let composing = false;
     let localBlank = false;
-    let refused = false;
+    let refused: "live" | "other" | null = null;
     let retryDelay = 2000;
     let deferred: AgendaTextState | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -122,12 +122,16 @@ export function bindAgendaTextInput(
                 if (!disposed) renderRemote(state);
             })
             .catch((error: unknown) => {
-                if (!disposed) options.onError?.();
+                if (!disposed) options.onError?.(error);
                 throw error;
             })
             .finally(() => {
                 if (!disposed)
-                    input.readOnly = paused || !initialized || originalReadOnly;
+                    input.readOnly =
+                        paused ||
+                        !initialized ||
+                        originalReadOnly ||
+                        refused === "live";
                 connecting = null;
             });
         return connecting;
@@ -168,7 +172,12 @@ export function bindAgendaTextInput(
             });
         sending = send()
             .catch(async (error: unknown) => {
-                if (errorStatus(error) !== 409 || disposed) throw error;
+                if (
+                    errorStatus(error) !== 409 ||
+                    disposed ||
+                    isLiveRefusal(error)
+                )
+                    throw error;
                 const state = await transport.get(field);
                 if (disposed) throw error;
                 renderRemote(state);
@@ -182,9 +191,13 @@ export function bindAgendaTextInput(
                 return true;
             })
             .catch((error: unknown) => {
-                options.onError?.();
+                options.onError?.(error);
                 const status = errorStatus(error);
-                if (
+                if (isLiveRefusal(error)) {
+                    refused = "live";
+                    clearTimeout(timer);
+                    if (!disposed) input.readOnly = true;
+                } else if (
                     status === undefined ||
                     status === 429 ||
                     (status >= 500 && status < 600)
@@ -192,7 +205,7 @@ export function bindAgendaTextInput(
                     schedule(retryDelay);
                     retryDelay = Math.min(retryDelay * 2, 30000);
                 } else {
-                    refused = true;
+                    refused = "other";
                     clearTimeout(timer);
                 }
                 return false;
@@ -206,11 +219,18 @@ export function bindAgendaTextInput(
     }
 
     function localInput() {
-        if (!initialized || composing || disposed || paused) return;
+        if (
+            !initialized ||
+            composing ||
+            disposed ||
+            paused ||
+            refused === "live"
+        )
+            return;
         const value = input.value.replace(/[\r\n]/gu, " ");
         localBlank = required && !value.trim();
         if (localBlank) return;
-        refused = false;
+        refused = null;
         editAgendaText(text, value);
         edits++;
         schedule();
@@ -255,13 +275,17 @@ export function bindAgendaTextInput(
             if (value && composing) compositionEnd();
             paused = value;
             if (paused) clearTimeout(timer);
-            input.readOnly = paused || !initialized || originalReadOnly;
+            input.readOnly =
+                paused ||
+                !initialized ||
+                originalReadOnly ||
+                refused === "live";
         },
         materializedVersion: () => materializedVersion,
         resync: ({ retryRefusal = false } = {}) =>
             initialized
                 ? connect().then(() => {
-                      if (retryRefusal) refused = false;
+                      if (retryRefusal && refused === "other") refused = null;
                       return flush();
                   })
                 : Promise.resolve(true),
@@ -283,4 +307,14 @@ export function bindAgendaTextInput(
                 .finally(() => doc.destroy());
         },
     };
+}
+
+/** Whether the server refused a structural write because the meeting is live. */
+export function isLiveRefusal(error: unknown) {
+    return (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "AGENDA_MEETING_LIVE"
+    );
 }

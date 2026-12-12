@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { TranslationValues } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
 import {
     AgendaBody,
@@ -18,6 +19,10 @@ import { MeetingRow } from "@/components/meetings/meeting-row";
 import type { MeetingDetail } from "@/components/meetings/types";
 import type { ErrorCode } from "@/lib/errors";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
+import {
+    agendaTextBase64,
+    createAgendaTextDoc,
+} from "@/lib/meetings/text-model";
 import { at, detail, point, row, task } from "./ui-fixtures";
 
 const { toastError, replace } = vi.hoisted(() => ({
@@ -31,6 +36,7 @@ vi.mock("next-intl", () => ({
     useLocale: () => "en",
     useFormatter: () => ({
         dateTime: (value: Date) => value.toISOString().slice(0, 16),
+        number: String,
     }),
 }));
 vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
@@ -269,10 +275,14 @@ describe.each([
                 variant === "meeting" ? "3 points" : "1 of 3 discussed",
             );
         }
-        if (variant === "live")
+        if (variant === "live") {
             expect(
-                screen.getByText("1 of 3 points discussed · 0 tasks changed"),
-            ).toBeTruthy();
+                screen
+                    .getByRole("progressbar", { name: "Discussed 1 of 3" })
+                    .getAttribute("aria-valuenow"),
+            ).toBe("33");
+            expect(screen.getByText("0 tasks changed")).toBeTruthy();
+        }
     });
     it("groups invitees first, other assignees next and unassigned last; shows taskless invitees", async () => {
         await mount();
@@ -482,10 +492,12 @@ it("keeps live parent and child checkboxes independent of the top-level counters
             screen.getByText(`${discussed} of 3 discussed`).closest("footer"),
         ).toBeTruthy();
         expect(
-            screen.getByText(
-                `${discussed} of 3 points discussed · 0 tasks changed`,
-            ),
-        ).toBeTruthy();
+            screen
+                .getByRole("progressbar", {
+                    name: `Discussed ${discussed} of 3`,
+                })
+                .getAttribute("aria-valuenow"),
+        ).toBe(discussed ? "33" : "0");
         expect(screen.getByLabelText("Discussed: Child")).toHaveProperty(
             "checked",
             true,
@@ -495,6 +507,187 @@ it("keeps live parent and child checkboxes independent of the top-level counters
             false,
         );
     }
+});
+it("offers the live checklist and append, then restores structural controls after ending", async () => {
+    server = detail({
+        state: "live",
+        liveStartedAt: at,
+        points: [
+            point("Discussed topic", { discussedAt: at }),
+            point("Upcoming topic", { position: 4 }),
+        ],
+        tasks: [
+            task("Grouped", null, { canFollow: true }),
+            task("Placed", null, {
+                blockPointId: "Upcoming topic",
+                blockPosition: 0,
+            }),
+            task("Removed", null, { removedAt: at }),
+        ],
+    });
+    const fetch = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/points") && init?.method === "POST") {
+            const added = point("Raised today", {
+                position: 5,
+                origin: "live",
+            });
+            server = {
+                ...server,
+                points: [...server.points, added],
+                version: server.version + 1,
+            };
+            return Response.json(added);
+        }
+        return fetch?.(url, init);
+    });
+    const { container } = render(
+        <AgendaBody
+            id="agenda"
+            variant="live"
+            initial={server}
+            userId="owner"
+        />,
+    );
+    fireEvent.click(
+        screen.getByRole("button", { name: "Expand tasks by person" }),
+    );
+    const lockedControls = [
+        "Drag point",
+        "Move point up",
+        "Move point down",
+        "Indent point",
+        "Outdent point",
+        "Remove point",
+        "Drag task",
+        "Move task up",
+        "Move task down",
+        "Drag tasks: No assignee",
+        "Remove Grouped from agenda",
+        "Block task actions for Placed",
+        "Restore",
+        "Drop",
+        "Change task source",
+        "Agenda settings",
+        "Draft agenda",
+        "Add older tasks…",
+        "Follow",
+    ];
+    expect(
+        screen.queryByRole("textbox", { name: "Discussion point" }),
+    ).toBeNull();
+    for (const name of lockedControls)
+        expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(container.querySelector("[draggable=true]")).toBeNull();
+    expect(
+        screen
+            .getByRole("group", { name: "Upcoming topic" })
+            .hasAttribute("tabindex"),
+    ).toBe(false);
+    expect(screen.getByLabelText("Discussed: Discussed topic")).toHaveProperty(
+        "checked",
+        true,
+    );
+    expect(screen.getAllByRole("textbox", { name: "Point note" })).toHaveLength(
+        2,
+    );
+    expect(screen.getAllByRole("checkbox", { name: "Done" })).toHaveLength(3);
+    expect(
+        screen.getAllByRole("button", { name: "Meeting note" }),
+    ).toHaveLength(3);
+    expect(screen.getByText("Discussed 1 of 2")).toBeTruthy();
+    expect(
+        screen
+            .getByRole("progressbar", { name: "Discussed 1 of 2" })
+            .getAttribute("aria-valuenow"),
+    ).toBe("50");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add a point…" }));
+    const draft = screen.getByRole("textbox", { name: "New discussion point" });
+    expect(fireEvent.keyDown(draft, { key: "Tab" })).toBe(true);
+    expect(fireEvent.keyDown(draft, { key: "Tab", shiftKey: true })).toBe(true);
+    fireEvent.change(draft, { target: { value: "Raised today" } });
+    await act(async () => fireEvent.keyDown(draft, { key: "Enter" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+        "/api/meetings/agenda/points",
+        expect.objectContaining({
+            method: "POST",
+            body: JSON.stringify({ text: "Raised today" }),
+        }),
+    );
+    expect(screen.getByText("Added during the meeting")).toBeTruthy();
+    expect(
+        screen
+            .getByRole("progressbar", { name: "Discussed 1 of 3" })
+            .getAttribute("aria-valuenow"),
+    ).toBe("33");
+
+    await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: "End meeting" })),
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(
+        screen.getAllByRole("textbox", { name: "Discussion point" }),
+    ).toHaveLength(3);
+    for (const name of lockedControls)
+        expect(screen.getAllByRole("button", { name }).length).toBeGreaterThan(
+            0,
+        );
+});
+
+it.each([
+    "remove",
+    "collaborative rename",
+] as const)("reconciles a live refusal of a stale %s with a toast and the server point text", async (action) => {
+    server = detail({
+        points: [point("Original")],
+        ...(action === "collaborative rename" ? { textProtocol: 1 } : {}),
+    });
+    const doc = createAgendaTextDoc("Original");
+    const seed = {
+        field: "point:Original:text",
+        update: agendaTextBase64(Y.encodeStateAsUpdate(doc)),
+        stateVector: agendaTextBase64(Y.encodeStateVector(doc)),
+        version: 0,
+    };
+    doc.destroy();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === "DELETE" || init?.method === "POST") {
+            server = {
+                ...server,
+                state: "live",
+                liveStartedAt: at,
+                version: 1,
+                points: [point("Original", { text: "Server point" })],
+            };
+            return Response.json(
+                { code: "AGENDA_MEETING_LIVE", error: "End the meeting first" },
+                { status: 409 },
+            );
+        }
+        return Response.json(url.includes("/text?") ? seed : server);
+    });
+    render(<AgendaBody id="agenda" initial={server} userId="owner" />);
+    if (action === "remove") {
+        fireEvent.click(screen.getByRole("button", { name: "Remove point" }));
+    } else {
+        const editor = screen.getByRole("textbox", {
+            name: "Discussion point",
+        });
+        act(() => editor.focus());
+        await waitFor(() => expect(editor).toHaveProperty("readOnly", false));
+        fireEvent.input(editor, { target: { value: "Unsaved rename" } });
+        act(() => editor.blur());
+    }
+    expect(await screen.findByText("Server point")).toBeTruthy();
+    expect(screen.queryByText("Unsaved rename")).toBeNull();
+    expect(
+        screen.queryByRole("textbox", { name: "Discussion point" }),
+    ).toBeNull();
+    expect(screen.queryByText(/^Someone else changed this agenda/)).toBeNull();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+        "The meeting is in progress. End it to change the agenda structure.",
+    );
 });
 it("shows the server's unavailable AI suggestions error as a toast", async () => {
     render(<AgendaBody id="agenda" initial={server} userId="owner" />);

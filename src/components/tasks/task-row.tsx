@@ -498,7 +498,7 @@ export function TaskRow({
                         />
                     </div>
                 )}
-                {assignmentWarning && (
+                {suppliedTask.canEdit && !readOnly && assignmentWarning && (
                     <RestrictedTaskWarning
                         assignment={assignmentWarning}
                         onAssign={() => saveAssignee(assignmentWarning.person)}
@@ -508,7 +508,7 @@ export function TaskRow({
                         }}
                     />
                 )}
-                {directAssignment && (
+                {suppliedTask.canEdit && !readOnly && directAssignment && (
                     <div
                         className="space-y-2 rounded-md border p-3"
                         role="alert"

@@ -47,6 +47,7 @@ export const GET = meetingRoute(async ({ userId, params, url }) => {
             ({ groupKey: _groupKey, summaryOutcome: _outcome, ...point }) => ({
                 ...point,
                 canEditText:
+                    detail.state !== "live" &&
                     detail.permissions.edit &&
                     (detail.permissions.manage ||
                         point.authorUserId === userId),

@@ -26,7 +26,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { hasAgendaContributors } from "@/lib/meetings/attribution";
 import type { TreePoint } from "@/lib/meetings/model";
-import { moveAgendaPoint, pointSiblings } from "@/lib/meetings/point-order";
+import {
+    appendPointPosition,
+    moveAgendaPoint,
+    pointSiblings,
+} from "@/lib/meetings/point-order";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import { cn } from "@/lib/utils";
 import { AgendaBlockGroup } from "./agenda-block-group";
@@ -61,7 +65,18 @@ type Insertion = {
     groupKey?: MeetingPoint["groupKey"];
 };
 
-function insertionLocation(points: readonly TreePoint[], insertion: Insertion) {
+function insertionLocation(
+    points: readonly TreePoint[],
+    insertion: Insertion,
+    live: boolean,
+) {
+    if (live)
+        return {
+            parentId: null,
+            siblingIndex: pointSiblings(points, null).length,
+            groupKey: undefined,
+            position: appendPointPosition(points),
+        };
     const anchor = points.find((point) => point.id === insertion.afterId);
     const parentId = anchor
         ? anchor.parentId
@@ -85,10 +100,7 @@ function insertionLocation(points: readonly TreePoint[], insertion: Insertion) {
             : undefined,
         position:
             siblings[siblingIndex]?.position ??
-            Math.max(
-                insertion.position,
-                Math.max(-1, ...points.map((point) => point.position)) + 1,
-            ),
+            Math.max(insertion.position, appendPointPosition(points)),
     };
 }
 
@@ -691,7 +703,7 @@ export function OutlineEditor({
                     (point) =>
                         point.id.startsWith("pending-") &&
                         point.text === entry.text &&
-                        point.parentId === resolved.parentId,
+                        point.parentId === (live ? null : resolved.parentId),
                 )
                 .sort(
                     (a, b) =>
@@ -702,29 +714,23 @@ export function OutlineEditor({
             aliases.set(entry.id, pending.id);
             continue;
         }
-        const target = insertionLocation(displayPoints, resolved);
-        displayPoints =
-            moveAgendaPoint(
-                [
-                    ...displayPoints,
-                    {
-                        id: entry.id,
-                        parentId: target.parentId,
-                        position: target.position,
-                        groupKey: target.groupKey,
-                    },
-                ],
-                entry.id,
-                target.parentId,
-                target.siblingIndex,
-            ) ?? displayPoints;
+        const target = insertionLocation(displayPoints, resolved, live);
+        const next = [...displayPoints, { ...target, id: entry.id }];
+        displayPoints = live
+            ? next
+            : (moveAgendaPoint(
+                  next,
+                  entry.id,
+                  target.parentId,
+                  target.siblingIndex,
+              ) ?? displayPoints);
     }
     const localId = (id: string | null) =>
         [...aliases].find(([, pendingId]) => pendingId === id)?.[0] ?? id;
     const displayOutline = outlineRows(displayPoints);
     const location =
         insertion &&
-        insertionLocation(displayPoints, resolveInsertion(insertion));
+        insertionLocation(displayPoints, resolveInsertion(insertion), live);
     const displayRows: OutlineRow[] = [...displayOutline];
     if (location) {
         const siblings = pointSiblings(displayPoints, location.parentId);
@@ -749,7 +755,8 @@ export function OutlineEditor({
     }
     const adding = pendingPaths.includes("/points");
     const pointPaths = new Set(pendingPaths.map((path) => path.split("?")[0]));
-    const canAdd = !readOnly && detail.permissions.edit;
+    const canEdit = !readOnly && detail.permissions.edit;
+    const canEditStructure = canEdit && !live;
     const insert = (point?: MeetingPoint) => {
         draftReleased.current = false;
         setInsertion({
@@ -780,7 +787,7 @@ export function OutlineEditor({
         ];
         const target = fields[fields.indexOf(input) + direction];
         if (target) focusPoint(target, direction);
-        else if (direction === 1 && canAdd) {
+        else if (direction === 1 && canEditStructure) {
             if (newInput.current) {
                 newInput.current.focus();
                 newInput.current.setSelectionRange(0, 0);
@@ -816,9 +823,9 @@ export function OutlineEditor({
         );
     };
     useEffect(() => {
-        if (!canAdd || adding || submitting.current || !queued.length) return;
+        if (!canEdit || adding || submitting.current || !queued.length) return;
         const next = queued[0];
-        const target = insertionLocation(detail.points, next);
+        const target = insertionLocation(detail.points, next, live);
         submitting.current = true;
         const siblings = pointSiblings(detail.points, target.parentId);
         const tied =
@@ -887,8 +894,8 @@ export function OutlineEditor({
             .finally(() => {
                 submitting.current = false;
             });
-    }, [canAdd, adding, queued, onAdd, detail.points]);
-    const draftRow = insertion && location && canAdd && (
+    }, [canEdit, adding, queued, onAdd, detail.points, live]);
+    const draftRow = insertion && location && canEdit && (
         <div
             className="flex items-start gap-2 py-1"
             style={{
@@ -969,7 +976,11 @@ export function OutlineEditor({
                         event.preventDefault();
                         setInsertion(null);
                     }
-                    if (event.key === "Tab" && !draftReleased.current) {
+                    if (
+                        !live &&
+                        event.key === "Tab" &&
+                        !draftReleased.current
+                    ) {
                         event.preventDefault();
                         const siblingPositions = new Map(
                             pointSiblings(displayPoints, location.parentId).map(
@@ -1066,7 +1077,7 @@ export function OutlineEditor({
             ) : null;
         }
         const editable =
-            canAdd &&
+            canEditStructure &&
             !point.id.startsWith("pending-") &&
             (detail.permissions.manage || point.authorUserId === userId);
         const author = detail.authors.find(
@@ -1164,101 +1175,132 @@ export function OutlineEditor({
                     }
                     className={cn(
                         "agenda-point-row group relative min-w-0 rounded-md border-0 p-0",
-                        lifted === point.id &&
+                        canEditStructure &&
+                            lifted === point.id &&
                             "border border-primary shadow-lg",
-                        drop?.id === point.id &&
+                        canEditStructure &&
+                            drop?.id === point.id &&
                             (drop.after
                                 ? "agenda-insert-after"
                                 : "agenda-insert-before"),
                     )}
-                    onKeyDown={(event) => {
-                        if (
-                            event.nativeEvent.isComposing ||
-                            !editable ||
-                            subtreePending ||
-                            !event.altKey ||
-                            !["ArrowUp", "ArrowDown"].includes(event.key)
-                        )
-                            return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        movePoint(point, event.key === "ArrowUp" ? up : down);
-                    }}
-                    onDragOver={(event) => {
-                        const source = detail.points.find(
-                            (point) => point.id === dragged.current,
-                        );
-                        if (!source || subtreePending || !canAdd) return;
-                        const rect =
-                            event.currentTarget.getBoundingClientRect();
-                        const after =
-                            event.clientY > rect.top + rect.height / 2;
-                        const depth = Math.max(
-                            0,
-                            Math.round((event.clientX - rect.left) / 20),
-                        );
-                        const move = outlineDrop(
-                            shownPoints,
-                            source.id,
-                            point.id,
-                            after,
-                            depth,
-                        );
-                        if (!move) {
-                            setDrop(null);
-                            return;
-                        }
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = "move";
-                        setDrop({
-                            id: point.id,
-                            after,
-                            depth: move.parentId
-                                ? (rows.find(
-                                      (row) => row.point.id === move.parentId,
-                                  )?.depth ?? 0) + 1
-                                : 0,
-                        });
-                    }}
-                    onDragLeave={(event) => {
-                        if (
-                            !(event.relatedTarget instanceof Node) ||
-                            !event.currentTarget.contains(event.relatedTarget)
-                        )
-                            setDrop(null);
-                    }}
-                    onDrop={(event) => {
-                        const source = detail.points.find(
-                            (point) => point.id === dragged.current,
-                        );
-                        if (!source || !canAdd || subtreePending) return;
-                        const rect =
-                            event.currentTarget.getBoundingClientRect();
-                        const move = storedMove(
-                            detail.points,
-                            shownPoints,
-                            source,
-                            outlineDrop(
-                                shownPoints,
-                                source.id,
-                                point.id,
-                                event.clientY > rect.top + rect.height / 2,
-                                Math.max(
-                                    0,
-                                    Math.round(
-                                        (event.clientX - rect.left) / 20,
-                                    ),
-                                ),
-                            ),
-                        );
-                        if (move) {
-                            event.preventDefault();
-                            movePoint(source, move);
-                        }
-                        dragged.current = null;
-                        setLifted(null);
-                        setDrop(null);
-                    }}
+                    onKeyDown={
+                        editable
+                            ? (event) => {
+                                  if (
+                                      event.nativeEvent.isComposing ||
+                                      subtreePending ||
+                                      !event.altKey ||
+                                      !["ArrowUp", "ArrowDown"].includes(
+                                          event.key,
+                                      )
+                                  )
+                                      return;
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  movePoint(
+                                      point,
+                                      event.key === "ArrowUp" ? up : down,
+                                  );
+                              }
+                            : undefined
+                    }
+                    onDragOver={
+                        canEditStructure
+                            ? (event) => {
+                                  const source = detail.points.find(
+                                      (point) => point.id === dragged.current,
+                                  );
+                                  if (!source || subtreePending) return;
+                                  const rect =
+                                      event.currentTarget.getBoundingClientRect();
+                                  const after =
+                                      event.clientY >
+                                      rect.top + rect.height / 2;
+                                  const depth = Math.max(
+                                      0,
+                                      Math.round(
+                                          (event.clientX - rect.left) / 20,
+                                      ),
+                                  );
+                                  const move = outlineDrop(
+                                      shownPoints,
+                                      source.id,
+                                      point.id,
+                                      after,
+                                      depth,
+                                  );
+                                  if (!move) {
+                                      setDrop(null);
+                                      return;
+                                  }
+                                  event.preventDefault();
+                                  event.dataTransfer.dropEffect = "move";
+                                  setDrop({
+                                      id: point.id,
+                                      after,
+                                      depth: move.parentId
+                                          ? (rows.find(
+                                                (row) =>
+                                                    row.point.id ===
+                                                    move.parentId,
+                                            )?.depth ?? 0) + 1
+                                          : 0,
+                                  });
+                              }
+                            : undefined
+                    }
+                    onDragLeave={
+                        canEditStructure
+                            ? (event) => {
+                                  if (
+                                      !(event.relatedTarget instanceof Node) ||
+                                      !event.currentTarget.contains(
+                                          event.relatedTarget,
+                                      )
+                                  )
+                                      setDrop(null);
+                              }
+                            : undefined
+                    }
+                    onDrop={
+                        canEditStructure
+                            ? (event) => {
+                                  const source = detail.points.find(
+                                      (point) => point.id === dragged.current,
+                                  );
+                                  if (!source || subtreePending) return;
+                                  const rect =
+                                      event.currentTarget.getBoundingClientRect();
+                                  const move = storedMove(
+                                      detail.points,
+                                      shownPoints,
+                                      source,
+                                      outlineDrop(
+                                          shownPoints,
+                                          source.id,
+                                          point.id,
+                                          event.clientY >
+                                              rect.top + rect.height / 2,
+                                          Math.max(
+                                              0,
+                                              Math.round(
+                                                  (event.clientX - rect.left) /
+                                                      20,
+                                              ),
+                                          ),
+                                      ),
+                                  );
+                                  if (move) {
+                                      event.preventDefault();
+                                      movePoint(source, move);
+                                  }
+                                  dragged.current = null;
+                                  setLifted(null);
+                                  setDrop(null);
+                              }
+                            : undefined
+                    }
                 >
                     <div className="flex items-start gap-2">
                         <span className="flex shrink-0 items-start border border-transparent py-1 leading-6">
@@ -1279,7 +1321,7 @@ export function OutlineEditor({
                                     })}
                                     checked={Boolean(point.discussedAt)}
                                     disabled={
-                                        !canAdd ||
+                                        !canEdit ||
                                         subtreePending ||
                                         point.id.startsWith("pending-")
                                     }
@@ -1294,6 +1336,7 @@ export function OutlineEditor({
                             {number}
                         </span>
                         <PointField
+                            key={editable ? "editor" : "read-only"}
                             bindings={bindings.current}
                             point={point}
                             editable={editable}
@@ -1453,7 +1496,7 @@ export function OutlineEditor({
                             point={point}
                             collaborative={detail.textProtocol === 1}
                             editable={
-                                canAdd && !point.id.startsWith("pending-")
+                                canEdit && !point.id.startsWith("pending-")
                             }
                             onSave={(note, version) =>
                                 onPatch({ ...point, version }, { note })
@@ -1556,7 +1599,7 @@ export function OutlineEditor({
                 {announcement}
             </span>
             {outline}
-            {canAdd &&
+            {canEdit &&
                 failedAdds.map((entry) => (
                     <div
                         key={`${entry.parentId}:${entry.position}:${entry.text}`}
@@ -1577,7 +1620,7 @@ export function OutlineEditor({
                         </Button>
                     </div>
                 ))}
-            {canAdd && (
+            {canEdit && (
                 <>
                     <Button
                         variant="ghost"

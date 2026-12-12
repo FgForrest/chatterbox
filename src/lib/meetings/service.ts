@@ -108,6 +108,7 @@ import {
     readMeetingCalendarSnapshot,
 } from "@/lib/meetings/calendar-snapshot";
 import { meetingFolderNavigation } from "@/lib/meetings/folders";
+import { assertAgendaNotLive } from "@/lib/meetings/live-structure";
 import { meetingInvitees } from "@/lib/meetings/meeting-roster";
 import {
     agendaTaskIdsInput,
@@ -121,7 +122,10 @@ import {
     taskGroupOrderInput,
     validatePointTree,
 } from "@/lib/meetings/model";
-import { moveAgendaPoint } from "@/lib/meetings/point-order";
+import {
+    appendPointPosition,
+    moveAgendaPoint,
+} from "@/lib/meetings/point-order";
 import {
     AGENDA_TASK_POSITION_COMPACTION_BOUND,
     agendaTaskOrderPositions,
@@ -1755,8 +1759,11 @@ export async function patchMeeting(
     const input = patchMeetingInput.parse(raw);
     if (input.noTaskSource && input.taskSourceItemId)
         invalid("No task source cannot be combined with a recording");
-    const event = input.calendarEventId
-        ? await getCalendarEvent(userId, input.calendarEventId)
+    const calendarLookup = input.calendarEventId
+        ? await getCalendarEvent(userId, input.calendarEventId).then(
+              (event) => ({ event }),
+              (error: unknown) => ({ error }),
+          )
         : null;
     const tasksViewer = {
         ...(await taskViewerById(userId)),
@@ -1777,6 +1784,40 @@ export async function patchMeeting(
         groupOrderOnly ? "edit" : "manage",
         async (tx, access) => {
             const agenda = access.agenda;
+            const noTaskSource =
+                input.noTaskSource ??
+                (input.taskSourceItemId !== undefined
+                    ? false
+                    : agenda.noTaskSource);
+            const taskSourceItemId = noTaskSource
+                ? null
+                : input.taskSourceItemId !== undefined
+                  ? input.taskSourceItemId
+                  : agenda.taskSourceItemId;
+            const calendarEventChanged =
+                input.calendarEventId !== undefined &&
+                input.calendarEventId !== agenda.calendarEventId;
+            if (
+                input.taskGroupOrder !== undefined ||
+                taskSourceItemId !== agenda.taskSourceItemId ||
+                noTaskSource !== agenda.noTaskSource ||
+                calendarEventChanged
+            )
+                assertAgendaNotLive(agenda);
+            const patchesCalendarEvent =
+                input.calendarEventId !== undefined && agenda.state !== "live";
+            if (
+                patchesCalendarEvent &&
+                calendarLookup &&
+                "error" in calendarLookup
+            )
+                throw calendarLookup.error;
+            const event =
+                patchesCalendarEvent &&
+                calendarLookup &&
+                "event" in calendarLookup
+                    ? calendarLookup.event
+                    : null;
             const storedOrder =
                 decryptJsonField<string[]>(agenda.taskGroupOrder) ?? [];
             const visibleGroups = orderContext
@@ -1905,16 +1946,6 @@ export async function patchMeeting(
                   : agenda.plannedEnd;
             if (end && (!start || end <= start))
                 invalid("Meeting end must follow its start");
-            const noTaskSource =
-                input.noTaskSource ??
-                (input.taskSourceItemId !== undefined
-                    ? false
-                    : agenda.noTaskSource);
-            const taskSourceItemId = noTaskSource
-                ? null
-                : input.taskSourceItemId !== undefined
-                  ? input.taskSourceItemId
-                  : agenda.taskSourceItemId;
             const [updated] = await tx
                 .update(meetingAgendas)
                 .set({
@@ -1933,7 +1964,7 @@ export async function patchMeeting(
                               ),
                           }
                         : {}),
-                    ...(input.calendarEventId !== undefined
+                    ...(patchesCalendarEvent
                         ? {
                               calendarEventId: event?.id ?? null,
                               calendarSeriesId: event?.recurringEventId ?? null,
@@ -1989,8 +2020,7 @@ export async function patchMeeting(
             if (
                 updated.taskSourceItemId !== agenda.taskSourceItemId ||
                 updated.noTaskSource !== agenda.noTaskSource ||
-                (input.calendarEventId !== undefined &&
-                    input.calendarEventId !== agenda.calendarEventId)
+                calendarEventChanged
             ) {
                 const folders = agenda.meetingItemId
                     ? await meetingFolders(
@@ -2055,8 +2085,6 @@ export async function addPoint(
     raw: z.input<typeof createPointInput>,
 ) {
     const input = createPointInput.parse(raw);
-    if (input.siblingIndex !== undefined && input.position !== undefined)
-        invalid("Use either a sibling index or a position");
     return editMeeting(
         userId,
         id,
@@ -2066,6 +2094,21 @@ export async function addPoint(
                 .select()
                 .from(agendaPoints)
                 .where(pointWhere(agenda));
+            const live = agenda.state === "live";
+            const appendPosition = appendPointPosition(points);
+            if (
+                input.parentId != null ||
+                input.siblingIndex !== undefined ||
+                input.groupKey !== undefined ||
+                (input.position !== undefined &&
+                    input.position !== appendPosition)
+            )
+                assertAgendaNotLive(agenda);
+            if (
+                input.siblingIndex !== undefined &&
+                input.position !== undefined
+            )
+                invalid("Use either a sibling index or a position");
             if (
                 input.groupKey &&
                 !points.some(
@@ -2077,7 +2120,9 @@ export async function addPoint(
             let next = {
                 id: nanoid(),
                 parentId: input.parentId ?? null,
-                position: input.position ?? points.length,
+                position: live
+                    ? appendPosition
+                    : (input.position ?? points.length),
             };
             if (input.siblingIndex !== undefined) {
                 const ordered = moveAgendaPoint(
@@ -2121,7 +2166,7 @@ export async function addPoint(
                 }
             }
             validatePointTree([...points, next]);
-            if (input.position !== undefined)
+            if (!live && input.position !== undefined)
                 await tx
                     .update(agendaPoints)
                     .set({ position: sql`${agendaPoints.position} + 1` })
@@ -2138,7 +2183,7 @@ export async function addPoint(
                     ...pointAttribution(agenda, userId),
                     text: encryptText(input.text),
                     groupKey: input.groupKey,
-                    origin: input.origin ?? "manual",
+                    origin: live ? "live" : (input.origin ?? "manual"),
                 })
                 .returning();
             return readPoint(point);
@@ -2156,8 +2201,6 @@ export async function changePoint(
     remove = false,
 ) {
     const input = patchPointInput.parse(raw);
-    if (input.siblingIndex !== undefined && input.position !== undefined)
-        invalid("Use either a sibling index or a position");
     const viewer = { ...(await taskViewerById(userId)), includeReceived: true };
     return editMeeting(
         userId,
@@ -2180,6 +2223,18 @@ export async function changePoint(
                     404,
                 );
             const { visible: _visible, ...point } = selected;
+            const structural =
+                remove ||
+                input.text !== undefined ||
+                input.parentId !== undefined ||
+                input.position !== undefined ||
+                input.siblingIndex !== undefined;
+            if (structural) assertAgendaNotLive(agenda);
+            if (
+                input.siblingIndex !== undefined &&
+                input.position !== undefined
+            )
+                invalid("Use either a sibling index or a position");
             if (point.version !== input.version) {
                 const { groupKey: _groupKey, ...current } = readPoint(point);
                 throw new AppError(
@@ -2191,12 +2246,6 @@ export async function changePoint(
                     },
                 );
             }
-            const structural =
-                remove ||
-                input.text !== undefined ||
-                input.parentId !== undefined ||
-                input.position !== undefined ||
-                input.siblingIndex !== undefined;
             if (
                 structural &&
                 point.authorUserId !== userId &&
@@ -2410,6 +2459,7 @@ export async function addAgendaTasks(
     const taskIds = agendaTaskIdsInput.parse(rawTaskIds);
     const viewer = { ...(await taskViewerById(userId)), includeReceived: true };
     await editMeeting(userId, id, "edit", async (tx, { agenda }) => {
+        assertAgendaNotLive(agenda);
         const folders = agenda.meetingItemId
             ? await meetingFolders(tx, agenda.meetingItemId, agenda.userId)
             : [];
@@ -2499,6 +2549,7 @@ export async function reorderAgendaTasks(
     const input = reorderAgendaTasksInput.parse(raw);
     const context = await agendaOrderContext(userId, id);
     await editMeeting(userId, id, "edit", async (tx, { agenda }) => {
+        assertAgendaNotLive(agenda);
         const links = (
             await checkedAgendaOrderLinks(tx, agenda, context)
         ).filter((link) => !link.removedAt);
@@ -2542,6 +2593,8 @@ export async function changeAgendaTask(
 ) {
     const viewer = { ...(await taskViewerById(userId)), includeReceived: true };
     await editMeeting(userId, id, "edit", async (tx, { agenda }) => {
+        if (change.removed !== undefined || change.blockPointId !== undefined)
+            assertAgendaNotLive(agenda);
         const [task] = await tx
             .select({ id: recordingTasks.id })
             .from(recordingTasks)
@@ -2932,6 +2985,7 @@ export async function acceptBlockSuggestion(
         agendaId,
         "edit",
         async (tx, access) => {
+            assertAgendaNotLive(access.agenda);
             const suggestion = await agendaSuggestionInTx(
                 tx,
                 access.agenda,
@@ -2974,6 +3028,7 @@ export async function acceptAllBlockSuggestions(
         agendaId,
         "edit",
         async (tx, access) => {
+            assertAgendaNotLive(access.agenda);
             if (selections?.size === 0) return false;
             const suggestions = await tx
                 .select()
@@ -3014,6 +3069,7 @@ export async function decideSuggestion(
         "edit",
         async (tx, access) => {
             const { agenda } = access;
+            if (state === "added") assertAgendaNotLive(agenda);
             const suggestion = await agendaSuggestionInTx(
                 tx,
                 agenda,

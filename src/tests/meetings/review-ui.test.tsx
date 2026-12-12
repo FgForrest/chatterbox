@@ -169,7 +169,7 @@ describe.each([
             expect(screen.getByText("New suggestion")).toBeTruthy();
     });
     it("keeps the editing version across a poll and retains refused text with a localized notice", async () => {
-        if (variant === "recording") {
+        if (variant !== "meeting") {
             mount();
             expect(screen.queryByLabelText("Discussion point")).toBeNull();
             return;
@@ -236,9 +236,9 @@ describe.each([
                 : Promise.resolve(Response.json(server)),
         );
         mount();
-        if (variant === "recording") {
+        if (variant !== "meeting") {
             expect(
-                screen.queryByRole("combobox", { name: "Task source" }),
+                screen.queryByRole("button", { name: "Change task source" }),
             ).toBeNull();
             return;
         }
@@ -466,8 +466,8 @@ it("settings preserve all input and the initial previous values through refresh 
     expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("task source sends its previous field and task notes respect composition", async () => {
-    server = detail({ state: "live", tasks: [task("Follow up", null)] });
+it("task source sends its previous field", async () => {
+    server = detail({ tasks: [task("Follow up", null)] });
     render(
         <AgendaBody
             id="agenda"
@@ -502,6 +502,11 @@ it("task source sends its previous field and task notes respect composition", as
         noTaskSource: false,
         previous: { taskSourceItemId: null, noTaskSource: false },
     });
+});
+
+it("live task notes respect composition", async () => {
+    server = detail({ state: "live", tasks: [task("Follow up", null)] });
+    render(<AgendaBody id="agenda" initial={server} userId="owner" />);
     fireEvent.click(screen.getByRole("button", { name: "Meeting note" }));
     const note = screen.getByLabelText("Meeting note for Follow up");
     act(() => note.focus());
