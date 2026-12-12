@@ -1,11 +1,11 @@
 ---
 title: Live meetings lock agenda structure and allow top-level points to be appended
 date: 2026-12-12
-updated: 2026-12-12 08:21
+updated: 2026-12-12 09:44
 status: accepted
 kind: feature
 issues: [528]
-prs: []
+prs: [533]
 areas: [src/lib/meetings, src/components/meetings, src/lib/mcp/tools/meetings.ts, src/app/api/v1/recorder/agendas]
 supersedes: [2026-10-27-meeting-agendas, 2026-11-08-recorder-live-agendas]
 superseded-by: []
