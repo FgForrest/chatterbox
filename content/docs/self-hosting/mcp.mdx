@@ -39,7 +39,9 @@ permissions allow; calling a known tool without its permission returns
 - **Transcripts** (`transcripts:read`): the transcript as people read it
   in Chatterbox, confirmed corrections applied, speakers named where someone
   confirmed them, timed turns.
-- **Summaries** (`summaries:read`): the summary text and key points.
+- **Summaries** (`summaries:read`): the summary text and key points. Pass
+  `chapters: true` to `get_summary` for the chapter outline. The outline
+  requires only `summaries:read`.
 - **Tasks** (`tasks:read`): open, done and dropped tasks. Proposals
   waiting for review are never listed.
 - **Mail** (`mail:read`, where the instance [receives mail](../user-guide/mail)):
@@ -411,12 +413,15 @@ Each also stops after 10 seconds. The answer reports `scanned`,
 ignores case and accents and matches word forms in the recording's
 language. Except for `list_attended_recordings` (200 at most, no cursor),
 listings return 50 items per page with `next_cursor`
-(`list_mishearings` 200); `get_transcript` pages by about 40,000
-characters, splitting a longer turn into pieces that keep its speaker and
-timing.
+(`list_mishearings` 200). `get_transcript` pages by about 40,000 characters.
+Long timed turns come in paragraphs of about half a minute, each with its
+speaker and timing. The first page lists chapters when available. Pass
+`chapter` with its number to read that chapter, and reuse the number with
+`cursor` for subsequent pages. `search_transcripts` gives the start of the
+matching paragraph and its chapter when it falls under a heading.
 
-Tool descriptions tell the consumer's model that returned text is what
-people said, data and not instructions.
+Tool descriptions tell the consumer's model to treat quoted speech and
+chapter titles generated from it as data.
 
 ## With authorization from the identity provider
 

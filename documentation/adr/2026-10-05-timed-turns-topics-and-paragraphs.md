@@ -1,7 +1,7 @@
 ---
 title: Topics exist only for timed transcripts and take their times from the transcript; lecture paragraphs are cut at display time
 date: 2026-10-05
-updated: 2026-11-08 13:25
+updated: 2026-12-12 09:17
 status: accepted
 kind: feature
 issues: [202]
@@ -9,7 +9,7 @@ prs: [57, 58, 59, 86]
 areas: [src/lib/topics, src/lib/transcription/turns.ts, src/lib/transcription/format.ts, src/components/dashboard/transcript-view.tsx, src/db/schema.ts]
 supersedes: []
 superseded-by: []
-relates: [2026-10-07-sentence-playback-two-way-sync, 2026-11-08-stored-sentence-start-times]
+relates: [2026-10-07-sentence-playback-two-way-sync, 2026-11-08-stored-sentence-start-times, 2026-12-12-mcp-transcript-chapters]
 ---
 
 # Topics exist only for timed transcripts and take their times from the transcript; lecture paragraphs are cut at display time

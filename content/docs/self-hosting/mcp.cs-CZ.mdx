@@ -39,9 +39,11 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
   fakta a špatně rozpoznaná slova (tvary zadané jako slyšené, slova
   uživatelsky opravená v přepisech – s korekcí).
 - **Přepisy** (`transcripts:read`): přepis, jak jej lidé vidí v
-  Klepna, aplikované potvrzené opravy, jménem označení mluvčí tam, kde
+  Klepně, aplikované potvrzené opravy, jménem označení mluvčí tam, kde
   byli potvrzeni, časované repliky.
-- **Shrnutí** (`summaries:read`): text shrnutí a klíčové body.
+- **Shrnutí** (`summaries:read`): text shrnutí a klíčové body. Přehled
+  kapitol získáte voláním `get_summary` s parametrem `chapters: true`.
+  Pro přehled stačí oprávnění `summaries:read`.
 - **Úkoly** (`tasks:read`): otevřené, dokončené a zrušené úkoly.
   Návrhy čekající na kontrolu se nikdy nevypisují.
 - **Pošta** (`mail:read`, kde instance [přijímá poštu](../user-guide/mail)): e-maily
@@ -424,11 +426,16 @@ Každé také končí nejpozději za 10 sekund. Odpověď uvádí `scanned`,
 Hledání ignoruje diakritiku a velikost, rozpoznává tvary slov v jazyce
 nahrávky. Kromě `list_attended_recordings` (nejvýše 200, bez kurzoru)
 mají výpisy stránkování po 50 položkách přes `next_cursor`
-(u `list_mishearings` 200); `get_transcript` stránkuje podle ~40 000 znaků,
-případnou delší repliku rozsekne do částí se zachováním mluvčího a času.
+(u `list_mishearings` 200). `get_transcript` vrací stránky po zhruba
+40 000 znacích. Dlouhé časované repliky dělí na přibližně půlminutové
+odstavce s údajem o mluvčím a čase. Pokud má přepis kapitoly, první
+stránka je vypíše. Číslem v parametru `chapter` vyberete jednu kapitolu.
+Na dalších stránkách posílejte stejné číslo spolu s parametrem `cursor`.
+`search_transcripts` uvádí začátek odstavce se shodou a kapitolu, pokud
+do ní odstavec patří.
 
-Popisy nástrojů říkají modelu v klientovi, že vrácený text je to, co lidé
-skutečně řekli, tedy data, nikoliv instrukce.
+Popisy nástrojů modelu říkají, aby s výroky z nahrávky a názvy kapitol,
+které z nich vznikly, zacházel jako s daty.
 
 <span id="with-authorization-from-the-identity-provider" />
 
