@@ -44,7 +44,7 @@ const definitions = {
     reviewAnswer:
         "One answer per speaker label per finished review, taken from the applied item. A chosen display name counts as new. A new-record reference takes its answer from the matching applied person proposal. A link to an existing person uses that identity, and a created record counts as new. References without either result count as unresolved.",
     finalAttribution:
-        "One current human answer per transcript and speaker label, using the home backup of the latest in-window finished review for that label. Confirmed user, calendar and Meet attributions qualify. An explicit unknown counts as unknown.",
+        "One current human answer per view, transcript and speaker label, using the home backup and shortlist of that view's latest in-window finished review for that label. A label reviewed in both views counts once in each; combined adds both. Confirmed user, calendar and Meet attributions qualify. An explicit unknown counts as unknown.",
     rank: "Top 1, top 3 and top 8 are cumulative positions in stored order. Absent includes missing and empty lists. Exports drop people who are no longer live, which can raise ranks. Merge chains are resolved. A shortlist hit establishes eligibility. Otherwise a truth person's record created after the run started counts as new, using run creation time when the start is missing. New people, unknown, no answer, missing people and unresolved references are outside the eligible count.",
     rankBuckets:
         "Recorder groups contain a pre-ticked recorder proposal. Of the remaining groups, proposed groups contain a person or new-record proposal. All other groups are optional.",
@@ -344,10 +344,6 @@ function existedAt(createdAt: string | undefined, frameTime: number) {
     return createdAt === undefined || time(createdAt) <= frameTime;
 }
 
-function attributionKey(transcriptionId: string | null, label: string) {
-    return JSON.stringify([transcriptionId, label]);
-}
-
 function prepareArchive(
     home: SpeakerMeasurementArchive,
     organization: SpeakerMeasurementArchive | undefined,
@@ -518,13 +514,12 @@ export function measureSpeakerCandidates(
         return (!since || created >= since) && (!until || created < until);
     });
     const latestFinished = new Map<string, Group>();
+    const finalKey = (run: Run, label: string) =>
+        JSON.stringify([run.view, run.transcriptionId, label]);
     for (const { run, groups } of selected) {
         if (run.status !== "finished") continue;
         for (const group of groups)
-            latestFinished.set(
-                attributionKey(run.transcriptionId, group.label),
-                group,
-            );
+            latestFinished.set(finalKey(run, group.label), group);
     }
 
     const scopes = {
@@ -586,7 +581,7 @@ export function measureSpeakerCandidates(
             ? home.confirmedLabels.get(run.transcriptionId)
             : undefined;
         for (const group of groups) {
-            const key = attributionKey(run.transcriptionId, group.label);
+            const key = finalKey(run, group.label);
             const final = finalAnswer(byLabel?.get(group.label));
             const { recorder } = group;
             const review = reviewAnswer(group, home.refsByRun.get(run.id));

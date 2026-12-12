@@ -444,7 +444,7 @@ describe("Learn speaker measurement", () => {
         });
     });
 
-    it("uses the first stored array, deduplicates runs and assigns final truth to the latest finished view", () => {
+    it("uses the first stored array, deduplicates runs and measures final truth once per view", () => {
         const before = "2026-12-07T23:59:59.999Z";
         const until = "2026-12-10";
         const orgId = "fixture-run-organization";
@@ -527,11 +527,15 @@ describe("Learn speaker measurement", () => {
         expect(report.combined.runs.finished).toBe(2);
         expect(report.personal.reviewAnswer.rank.optional.absent).toBe(1);
         expect(report.organization.reviewAnswer.rank.proposed.top1).toBe(1);
-        expect(report.personal.finalAttribution.rank.optional.eligible).toBe(0);
+        expect(report.personal.finalAttribution.rank.optional).toMatchObject({
+            eligible: 1,
+            absent: 1,
+        });
         expect(report.organization.finalAttribution.rank.proposed.top1).toBe(1);
-        expect(report.combined.finalAttribution.rank).toEqual(
-            report.organization.finalAttribution.rank,
-        );
+        expect(report.combined.finalAttribution.rank).toMatchObject({
+            optional: { eligible: 1, absent: 1 },
+            proposed: { eligible: 1, top1: 1 },
+        });
         expect(
             measureSpeakerCandidates([personal], { since: "2026-12-07", until })
                 .personal.runs.finished,

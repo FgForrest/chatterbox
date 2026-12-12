@@ -1764,7 +1764,10 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         rank: { recorder: { noAnswer: 1 } },
                         exclusions: { evaluated: 0 },
                     },
-                    finalAttribution: { rank: { recorder: { eligible: 0 } } },
+                    finalAttribution: {
+                        rank: { recorder: { eligible: 1, top1: 1 } },
+                        exclusions: { evaluated: 1 },
+                    },
                 });
                 expect(report.organization).toMatchObject({
                     runs: { finished: 1 },
@@ -1794,8 +1797,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         exclusions: { evaluated: 1 },
                     },
                     finalAttribution: {
-                        rank: { recorder: { eligible: 1, top1: 1 } },
-                        exclusions: { evaluated: 1 },
+                        rank: { recorder: { eligible: 2, top1: 2 } },
+                        exclusions: { evaluated: 2 },
                     },
                     transcriptRevisionMismatches: 0,
                     missingTranscripts: 0,
