@@ -1,11 +1,11 @@
 ---
 title: MCP exposes transcript chapters and reads them using dashboard paragraphs
 date: 2026-12-12
-updated: 2026-12-12 09:17
+updated: 2026-12-12 09:20
 status: accepted
 kind: feature
 issues: [529]
-prs: []
+prs: [532]
 areas: [src/lib/mcp, src/lib/learn/render.ts, src/lib/topics/timeline.ts, src/components/dashboard/transcript-view.tsx, content/docs/self-hosting/mcp.mdx]
 supersedes: []
 superseded-by: []
