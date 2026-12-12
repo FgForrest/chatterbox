@@ -244,18 +244,20 @@ export function useAgenda(
                                     shareRefusal(failure)?.message)
                                   : null;
                         setConflict(conflicted && !staleSuggestion && !refusal);
-                        toast.error(
+                        const message =
                             refusal ??
-                                (staleSuggestion
-                                    ? i18n(
-                                          "This suggestion is no longer available. Suggestions have been refreshed.",
-                                      )
-                                    : conflicted
-                                      ? i18n(
-                                            "Someone else changed this agenda. Your input is kept. Review their changes and try again.",
-                                        )
-                                      : i18n("Could not save the agenda")),
-                        );
+                            (staleSuggestion
+                                ? i18n(
+                                      "This suggestion is no longer available. Suggestions have been refreshed.",
+                                  )
+                                : conflicted
+                                  ? i18n(
+                                        "Someone else changed this agenda. Your input is kept. Review their changes and try again.",
+                                    )
+                                  : i18n("Could not save the agenda"));
+                        if (failure?.code === "AGENDA_MEETING_LIVE")
+                            toast.error(message, { id: `agenda-live:${id}` });
+                        else toast.error(message);
                     }
                 }
                 if (returnedAgenda) {

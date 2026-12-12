@@ -715,6 +715,7 @@ it.each([
     expect(screen.queryByText(/^Someone else changed this agenda/)).toBeNull();
     expect(toastError).toHaveBeenCalledExactlyOnceWith(
         "The meeting is in progress. End it to change the agenda structure.",
+        { id: "agenda-live:agenda" },
     );
 });
 it("shows the server's unavailable AI suggestions error as a toast", async () => {

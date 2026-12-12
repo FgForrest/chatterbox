@@ -50,6 +50,7 @@ export function bindAgendaTextInput(
     let composing = false;
     let localBlank = false;
     let refused: "live" | "other" | null = null;
+    let actions = 0;
     let retryDelay = 2000;
     let deferred: AgendaTextState | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -158,6 +159,7 @@ export function bindAgendaTextInput(
             return saved && edits !== acknowledged ? flush() : saved;
         }
         const sentEdits = edits;
+        const sentActions = actions;
         const send = () =>
             transport.send({
                 field,
@@ -190,8 +192,10 @@ export function bindAgendaTextInput(
                 options.onError?.(error);
                 const status = errorStatus(error);
                 if (isLiveRefusal(error)) {
-                    refused = "live";
-                    clearTimeout(timer);
+                    if (actions === sentActions) {
+                        refused = "live";
+                        clearTimeout(timer);
+                    } else schedule();
                 } else if (
                     status === undefined ||
                     status === 429 ||
@@ -219,6 +223,7 @@ export function bindAgendaTextInput(
         localBlank = required && !value.trim();
         if (localBlank) return;
         refused = null;
+        actions++;
         editAgendaText(text, value);
         edits++;
         schedule();
@@ -229,6 +234,7 @@ export function bindAgendaTextInput(
             .catch(() => {});
     }
     function focus() {
+        actions++;
         if (refused === "live") refused = null;
         connectAndFlush();
     }

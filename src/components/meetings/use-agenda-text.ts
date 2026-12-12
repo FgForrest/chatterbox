@@ -55,7 +55,9 @@ export function useAgendaText(
                 onSaved: refresh,
                 onError: (error) => {
                     if (isLiveRefusal(error)) {
-                        toast.error(callbacks.current.liveError);
+                        toast.error(callbacks.current.liveError, {
+                            id: `agenda-live:${agendaId}`,
+                        });
                         refresh();
                     } else toast.error(callbacks.current.saveError);
                 },
