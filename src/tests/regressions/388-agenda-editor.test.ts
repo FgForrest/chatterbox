@@ -966,10 +966,15 @@ it.each([
     "Parent",
 ])("keeps an optimistic indexed add under %s visible after remote sibling removal", async (parentId) => {
     let server = detail({
+        state: "held",
         points: [
             ...(parentId ? [point(parentId)] : []),
             ...["A", "B", "C"].map((id) =>
-                point(id, { parentId, position: 7 }),
+                point(id, {
+                    parentId,
+                    position: 7,
+                    note: id === "C" ? "Note" : null,
+                }),
             ),
         ],
     });
@@ -998,9 +1003,12 @@ it.each([
         }),
         { wrapper: ConfirmDialogProvider },
     );
-    await act(async () =>
-        fireEvent.click(screen.getByRole("checkbox", { name: "Discussed: C" })),
-    );
+    const note = within(
+        screen.getByRole("group", { name: "C" }),
+    ).getByLabelText("Point note");
+    act(() => note.focus());
+    fireEvent.change(note, { target: { value: "Updated note" } });
+    await act(async () => note.blur());
     fireEvent.keyDown(
         within(screen.getByRole("group", { name: "B" })).getByLabelText(
             "Discussion point",

@@ -56,7 +56,9 @@ Points left open last time can still appear under **Not covered last time**. Set
 
 ## During the meeting
 
-**Start meeting** in the header switches the agenda to the meeting view: a timer, a checkbox to mark each point as discussed, and a count of points discussed and tasks changed. **End meeting** finishes it.
+**Start meeting** opens the meeting view with a timer and a progress bar labeled **Discussed X of Y** for the main points. Each point has a discussed checkbox and a note. Each task has a done checkbox and a **Meeting note**. **Add a point…** appends a main point marked **Added during the meeting**.
+
+Click **End meeting** to restore editing. You can then rename, move, indent or remove points and reorder or remove tasks.
 
 ![The meeting view with its timer and one point discussed](images/meeting-live.png)
 

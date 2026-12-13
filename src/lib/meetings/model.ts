@@ -3,6 +3,11 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import { agendaPointGroupSchema } from "./block-draft";
 
 const id = z.string().min(1).max(255);
+export const agendaSinceInput = z
+    .string()
+    .regex(
+        /^\d+(?::(?:visible|hidden|standalone)(?::(?:queued|running|failed|idle))?)?(?::p[0-9a-f]{16})?(?::t[0-9a-f]{16})?$/,
+    );
 export const agendaTaskIdsInput = z
     .array(id)
     .min(1)

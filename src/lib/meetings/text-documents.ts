@@ -16,6 +16,7 @@ import {
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
+import { assertAgendaNotLive } from "@/lib/meetings/live-structure";
 import {
     AGENDA_TEXT_NAME,
     agendaTextBase64,
@@ -207,6 +208,7 @@ async function withTextField<T>(
                     "Agenda point not found",
                     404,
                 );
+            if (write && ref.column === "text") assertAgendaNotLive(agenda);
             if (
                 write &&
                 ref.column === "text" &&

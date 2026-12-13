@@ -78,6 +78,7 @@ export function TaskRow({
     task: suppliedTask,
     readOnly = false,
     readOnlyCheckbox = false,
+    statusOnly = false,
     pending = false,
     notesReadOnly = false,
     completionNote,
@@ -104,6 +105,8 @@ export function TaskRow({
     readOnly?: boolean;
     /** Keep a disabled native checkbox on agenda rows without close permission. */
     readOnlyCheckbox?: boolean;
+    /** Keep task status editable according to its permissions while restricting other task edits. */
+    statusOnly?: boolean;
     /** A save is in flight: fields lock, the done checkbox stays in place, disabled. */
     pending?: boolean;
     notesReadOnly?: boolean;
@@ -134,11 +137,11 @@ export function TaskRow({
     hideFolderControl?: boolean;
 }) {
     const task =
-        readOnly || pending
+        readOnly || pending || statusOnly
             ? {
                   ...suppliedTask,
                   canEdit: false,
-                  canClose: false,
+                  canClose: !readOnly && !pending && suppliedTask.canClose,
                   canFollow: false,
                   canMerge: false,
                   canUndoMatch: false,
@@ -151,6 +154,8 @@ export function TaskRow({
     const assignmentRevision = useRef(0);
     const [directAssignment, setDirectAssignment] =
         useState<AssigneeChoice | null>(null);
+    const showAssignmentPanels =
+        suppliedTask.canEdit && !readOnly && !statusOnly;
     const saveAssignee = (
         person: { personId: string; name: string } | null,
     ) => {
@@ -498,7 +503,7 @@ export function TaskRow({
                         />
                     </div>
                 )}
-                {assignmentWarning && (
+                {showAssignmentPanels && assignmentWarning && (
                     <RestrictedTaskWarning
                         assignment={assignmentWarning}
                         onAssign={() => saveAssignee(assignmentWarning.person)}
@@ -508,7 +513,7 @@ export function TaskRow({
                         }}
                     />
                 )}
-                {directAssignment && (
+                {showAssignmentPanels && directAssignment && (
                     <div
                         className="space-y-2 rounded-md border p-3"
                         role="alert"
@@ -566,7 +571,7 @@ export function TaskRow({
                         </span>
                     )}
                     {itemless ? (
-                        suppliedTask.canEdit ? (
+                        suppliedTask.canEdit && !statusOnly ? (
                             <AssigneePicker
                                 itemless
                                 unassigned={direct && !task.assignee}

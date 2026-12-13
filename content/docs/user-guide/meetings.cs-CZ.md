@@ -65,7 +65,9 @@ Body, které minule zůstaly otevřené, se mohou objevit pod **Neprobráno minu
 
 ## Během schůzky
 
-**Zahájit schůzku** v záhlaví přepne agendu do režimu schůzky: běží čas, u každého bodu je zaškrtávací pole pro označení jako probraný a ukazuje se počet probraných bodů a změněných úkolů. **Ukončit schůzku** ji ukončí.
+Volba **Zahájit schůzku** otevře režim schůzky s časomírou a ukazatelem **Probráno X z Y**, který počítá hlavní body. U každého bodu můžete zaznamenat, že byl probrán, a připsat poznámku. U každého úkolu můžete zaškrtnout, že je hotový, a přidat **Poznámku ze schůzky**. Volba **Přidat bod…** přidá na konec hlavní bod s označením **Přidáno během schůzky**.
+
+Volba **Ukončit schůzku** obnoví úpravy agendy. Pak můžete body přejmenovat, přesunout, odsadit nebo odebrat a úkoly přeuspořádat nebo odebrat.
 
 ![Režim schůzky s časem a jedním probraným bodem](images/cs-CZ/meeting-live.png)
 
