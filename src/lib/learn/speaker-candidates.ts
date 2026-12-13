@@ -297,10 +297,10 @@ function mentionAtEdge(
 function transcriptClues(
     input: Pick<SpeakerRankingInput, "people" | "turns">,
     language: string | null,
-    scanAddresses: boolean,
+    scanMentions: boolean,
 ) {
     const useCzech = language === "cs";
-    const names = nameIndexes(input.people, useCzech && scanAddresses);
+    const names = nameIndexes(input.people, useCzech);
     const firstMentions = new Set<NameMatches>();
     const fullMentions: Set<NameMatches>[] = [];
     const edgeMentions: NameMatches[][] = [];
@@ -327,7 +327,7 @@ function transcriptClues(
         string,
         { parts: string[][]; ids: NameMatches }[]
     >();
-    if (USE_MENTIONS) {
+    if (scanMentions) {
         for (const [name, ids] of names.fullNames) {
             const [first, ...rest] = name.split(" ");
             if (!first) continue;
@@ -340,7 +340,7 @@ function transcriptClues(
         }
     }
     const firstNameStems: NameIndex = new Map();
-    if (useCzech && USE_MENTIONS) {
+    if (useCzech && scanMentions) {
         for (const [name, ids] of names.firstNames) {
             for (const stem of wordForms(name)) {
                 for (const id of ids) addName(firstNameStems, stem, id);
@@ -355,7 +355,7 @@ function transcriptClues(
         );
     for (const turn of input.turns) {
         const label = speakerKey(turn.speaker);
-        if (USE_MENTIONS)
+        if (scanMentions)
             mentions(
                 turn.text,
                 names,
@@ -366,7 +366,7 @@ function transcriptClues(
             );
         if (!useCzech) continue;
         const text = turn.text.replace(quote, " ");
-        if (USE_MENTIONS) {
+        if (scanMentions) {
             for (const match of text.matchAll(introductions)) {
                 const matches = mentionAtEdge(match[1] ?? "", "first", names);
                 if (matches.length > 0) edgeMentions.push(matches);
@@ -386,19 +386,15 @@ function transcriptClues(
                 }
             }
         }
-        if (scanAddresses) {
-            const matches = addressedPeople(text, names);
-            if (matches.length > 0) {
-                const held = addresses.get(label) ?? [];
-                held.push(...matches);
-                addresses.set(label, held);
-            }
+        const matches = addressedPeople(text, names);
+        if (matches.length > 0) {
+            const held = addresses.get(label) ?? [];
+            held.push(...matches);
+            addresses.set(label, held);
         }
-        if (EXCLUDE_BY_GENDER) {
-            const counts = genderForms.get(label) ?? { m: 0, f: 0 };
-            countGenderForms(text, counts);
-            genderForms.set(label, counts);
-        }
+        const counts = genderForms.get(label) ?? { m: 0, f: 0 };
+        countGenderForms(text, counts);
+        genderForms.set(label, counts);
     }
     return {
         firstMentions,
@@ -414,7 +410,6 @@ function resolveTranscriptNames(
         firstMentions,
         fullMentions,
         edgeMentions,
-        addresses,
     }: ReturnType<typeof transcriptClues>,
     live: LivePeople,
 ) {
@@ -439,6 +434,13 @@ function resolveTranscriptNames(
         const id = best && uniqueLiveName(best, live);
         if (id) mentioned.add(id);
     }
+    return mentioned;
+}
+
+function resolveAddressees(
+    addresses: ReadonlyMap<string, AddressMatch[]>,
+    live: LivePeople,
+) {
     const addressees = new Map<string, Set<string>>();
     for (const [label, matches] of addresses) {
         const ids = new Set<string>();
@@ -449,14 +451,53 @@ function resolveTranscriptNames(
             )
                 continue;
             const id = uniqueLiveName(match.people, live);
-            if (id) {
-                ids.add(id);
-                if (USE_MENTIONS) mentioned.add(id);
-            }
+            if (id) ids.add(id);
         }
         if (ids.size > 0) addressees.set(label, ids);
     }
-    return { mentioned, addressees };
+    return addressees;
+}
+
+function genderExclusions(
+    people: People,
+    forms: ReadonlyMap<string, Record<Gender, number>>,
+    live: LivePeople,
+) {
+    const exclusions = new Map<string, ReadonlySet<string>>();
+    if (forms.size === 0) return exclusions;
+    const byGender = { m: new Set<string>(), f: new Set<string>() };
+    for (const [id, { name }] of people) {
+        if (!live.has(id)) continue;
+        const gender = nameGender(name);
+        if (gender) byGender[gender].add(id);
+    }
+    for (const [label, { m, f }] of forms) {
+        if (m >= 2 && f === 0) exclusions.set(label, byGender.f);
+        if (f >= 2 && m === 0) exclusions.set(label, byGender.m);
+    }
+    return exclusions;
+}
+
+/** Return per-label exclusions for offline measurement, ignoring both ranking switches. */
+export function speakerExclusions(
+    input: Pick<SpeakerRankingInput, "language" | "turns" | "people">,
+    livePeople?: ReadonlySet<string>,
+): Map<string, { address: ReadonlySet<string>; gender: ReadonlySet<string> }> {
+    if (stemmingLanguage(input.language) !== "cs") return new Map();
+    const live = livePeople ?? input.people;
+    const clues = transcriptClues(input, "cs", false);
+    const address = resolveAddressees(clues.addresses, live);
+    const gender = genderExclusions(input.people, clues.genderForms, live);
+    const empty = new Set<string>();
+    return new Map(
+        labelsFromTurns(input.turns).map((label) => [
+            label,
+            {
+                address: address.get(label) ?? empty,
+                gender: gender.get(label) ?? empty,
+            },
+        ]),
+    );
 }
 
 /**
@@ -496,10 +537,11 @@ export function prepareSpeakerCandidateRanking(
             ? input.recorderId
             : null;
     const language = stemmingLanguage(input.language);
-    const clues = transcriptClues(
-        input,
-        language,
-        excludeAddressees || USE_MENTIONS,
+    const clues = transcriptClues(input, language, USE_MENTIONS);
+    const excludedByGender = genderExclusions(
+        input.people,
+        clues.genderForms,
+        input.people,
     );
     const roster = new Set(input.rosterIds);
     const comparisons = compareNamesBySurname(input.locale ?? "cs-CZ");
@@ -507,10 +549,6 @@ export function prepareSpeakerCandidateRanking(
         .map(([personId, { name }]) => ({
             personId,
             name,
-            gender:
-                language === "cs" && EXCLUDE_BY_GENDER
-                    ? nameGender(name)
-                    : null,
             recorder: personId === recorder,
             invited: USE_ROSTER && roster.has(personId),
             alreadyAnswered:
@@ -524,14 +562,7 @@ export function prepareSpeakerCandidateRanking(
                     : Number(a.personId > b.personId)),
         );
     const eligibleByLabel = labels.map((label) => {
-        const counts = clues.genderForms.get(label);
-        const gender =
-            counts &&
-            genders.find(
-                (value) =>
-                    counts[value] >= 2 &&
-                    counts[value === "m" ? "f" : "m"] === 0,
-            );
+        const excluded = excludedByGender.get(label);
         const dismissed = new Set(
             input.dismissed
                 .filter((entry) => speakerKey(entry.label) === label)
@@ -539,7 +570,7 @@ export function prepareSpeakerCandidateRanking(
         );
         const eligible = people.flatMap((person) => {
             const { personId, recorder, invited, alreadyAnswered } = person;
-            if (gender && person.gender && person.gender !== gender) return [];
+            if (EXCLUDE_BY_GENDER && excluded?.has(personId)) return [];
             if (
                 EXCLUDE_DISMISSED &&
                 (dismissed.has(personId) || wasDismissed?.(label, personId))
@@ -559,7 +590,11 @@ export function prepareSpeakerCandidateRanking(
 
     return (recent, livePeople) => {
         const live = livePeople ?? input.people;
-        const { mentioned, addressees } = resolveTranscriptNames(clues, live);
+        const mentioned = resolveTranscriptNames(clues, live);
+        const addressees = resolveAddressees(clues.addresses, live);
+        if (USE_MENTIONS)
+            for (const addressed of addressees.values())
+                for (const id of addressed) mentioned.add(id);
         const history = new Map<string, number>();
         let highest = 0;
         if (USE_RECENT_SPEAKERS) {

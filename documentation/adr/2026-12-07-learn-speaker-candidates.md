@@ -1,11 +1,11 @@
 ---
 title: Preselect the recorder in Learn and rank likely speaker names
 date: 2026-12-07
-updated: 2026-12-08 12:05
+updated: 2026-12-12 09:18
 status: accepted
 kind: feature
 issues: [518, 519]
-prs: [520]
+prs: [520, 531]
 areas: [src/lib/learn, src/components/learn, src/components/people, src/lib/export]
 supersedes: [2026-09-30-learn, 2026-11-02-quick-finish-of-reviews]
 superseded-by: []
@@ -90,6 +90,9 @@ validation and ranking tests cover padded and canonical answers for the same leg
 
 ## Consequences & open follow-ups
 
+`pnpm --silent learn:measure-speakers` (`scripts/measure-speaker-candidates.ts`) computes recorder
+precision, shortlist rank and Czech exclusion counts from a personal and an Organization archive.
+
 Measure recorder precision again from the two archive scopes after one month. The address and
 gender exclusions removed no correct names where they fired in replay (8 and 40 labels) and
 changed none of the top-rank metrics. The maintainer kept both switches on in expectation of
@@ -114,3 +117,4 @@ Other stale proposals from final-pass changes predate this decision and remain o
 - **2026-12-07** The maintainer chose the recorder default and likely candidates.
 - **2026-12-08** The maintainer chose publication as of the history query, confirmed the recorder
   default for quick finish, and kept the gender and address exclusions enabled.
+- **2026-12-12** #531 added the measurement tool for the one-month follow-up.

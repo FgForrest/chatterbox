@@ -3,6 +3,7 @@ import type { LearnOutput } from "@/lib/learn/output";
 import {
     prepareSpeakerCandidateRanking,
     rankSpeakerCandidates,
+    speakerExclusions,
 } from "@/lib/learn/speaker-candidates";
 import { type LearnRunFrame, validateLearnOutput } from "@/lib/learn/validate";
 
@@ -42,6 +43,59 @@ function rank(overrides: Partial<Input> = {}) {
 }
 
 describe("speaker picker ranking", () => {
+    it("replays address and gender exclusions with the same live people as ranking", () => {
+        const input = {
+            people: new Map(people).set("another-eva", { name: "Eva Černá" }),
+            language: "cs-CZ",
+            turns: [
+                {
+                    speaker: " A ",
+                    text: "Evo, můžeš začít? Byla jsem tam a chtěla jsem odejít.",
+                },
+                { speaker: "B", text: "Dobrý den." },
+            ],
+            recorderId: null,
+            rosterIds: [...people.keys()],
+            answered: new Map(),
+            dismissed: [],
+        };
+        const all = speakerExclusions(input);
+        expect(all.get("A")).toEqual({
+            address: new Set(),
+            gender: new Set(["petr", "marek"]),
+        });
+        const live = new Set(["eva", "petr", "acme"]);
+        const exclusions = speakerExclusions(input, live);
+        expect(exclusions).toEqual(
+            new Map([
+                ["A", { address: new Set(["eva"]), gender: new Set(["petr"]) }],
+                ["B", { address: new Set(), gender: new Set() }],
+            ]),
+        );
+        expect(speakerExclusions({ ...input, language: "en" }, live).size).toBe(
+            0,
+        );
+
+        const candidates = prepareSpeakerCandidateRanking(input)(
+            new Map(),
+            live,
+        );
+        for (const [label, ranked] of candidates) {
+            for (const { personId } of ranked) {
+                expect(exclusions.get(label)?.address.has(personId)).toBe(
+                    false,
+                );
+                expect(exclusions.get(label)?.gender.has(personId)).toBe(false);
+            }
+        }
+        const withAddress = prepareSpeakerCandidateRanking(input, undefined, {
+            excludeAddressees: false,
+        })(new Map(), live);
+        expect(withAddress.get("A")?.map(({ personId }) => personId)).toContain(
+            "eva",
+        );
+    });
+
     it("demotes a recorder named on a legacy spelling even when the canonical label is unknown", () => {
         expect(
             rank({

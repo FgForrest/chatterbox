@@ -7,6 +7,9 @@
  * create scratch databases on.
  */
 
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { and, eq, sql } from "drizzle-orm";
 import unzipper from "unzipper";
@@ -269,6 +272,8 @@ import {
     reviewQueue,
 } from "@/lib/learn/pending";
 import { decideReviewItem, finishReview, loadReview } from "@/lib/learn/review";
+import { measureSpeakerCandidates } from "@/lib/learn/speaker-measurement";
+import { readSpeakerMeasurementArchive } from "@/lib/learn/speaker-measurement-archive";
 import { newRecordFingerprint } from "@/lib/learn/validate-new-records";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
@@ -1637,6 +1642,170 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 personId: me.id,
                 recorder: true,
             });
+        });
+
+        it("measures finished personal and Organization reviews from real backups", async () => {
+            await db()
+                .update(transcriptions)
+                .set({
+                    detectedLanguage: "cs",
+                    turns: encryptJsonField([
+                        ...TURNS,
+                        {
+                            speaker: "speaker_1",
+                            startMs: 5000,
+                            endMs: 9000,
+                            text: "Tak začneme.",
+                        },
+                    ]),
+                })
+                .where(eq(transcriptions.id, transcriptId));
+
+            const person = await createPerson({
+                userId: orgUserId,
+                primaryEmail: "o@example.test",
+                displayName: "Jitka Dvořáková",
+            });
+            async function finishRecorder(view: "private" | "org") {
+                const actor = view === "private" ? OWNER : orgUserId;
+                const runId = await run(view, "queued");
+                reply({ mentions: [] });
+                reply({
+                    speakers: [
+                        {
+                            label: "speaker_1",
+                            personId: person.id,
+                            evidence: ["00:05"],
+                            reason: "Opens the meeting.",
+                        },
+                    ],
+                    corrections: [],
+                    facts: [],
+                });
+                await expect(runJob(runId)).resolves.toMatchObject({
+                    status: "ready",
+                });
+                const access = await requireRecordingView(actor, REC, view);
+                const { items } = await loadReview(access);
+                const [proposal] = items;
+                expect(proposal).toMatchObject({
+                    kind: "speaker",
+                    preTicked: true,
+                });
+                if (!proposal) throw new Error("Missing recorder proposal");
+                const { version } =
+                    view === "private"
+                        ? await decideReviewItem(access, proposal.id, {
+                              decision: "rejected",
+                              version: proposal.version,
+                              choice: null,
+                          })
+                        : proposal;
+                await expect(
+                    finishReview(access, actor, {
+                        versions: { [proposal.id]: version },
+                        quick: view === "private",
+                    }),
+                ).resolves.toMatchObject({ status: "finished" });
+            }
+
+            await finishRecorder("private");
+            const [folder] = await db()
+                .select({ id: recordingFolders.id })
+                .from(recordingFolders)
+                .where(eq(recordingFolders.userId, orgUserId));
+            if (!folder) throw new Error("Missing Organization folder");
+            await db().insert(recordingFolderAssignments).values({
+                userId: orgUserId,
+                itemId: REC,
+                folderId: folder.id,
+            });
+            await provider(orgUserId);
+            await finishRecorder("org");
+
+            const directory = await mkdtemp(
+                join(tmpdir(), "learn-measurement-"),
+            );
+            try {
+                const archives = [];
+                for (const scope of [
+                    { kind: "personal", userId: OWNER },
+                    { kind: "organization", orgUserId },
+                ] as const) {
+                    const storage = new ArchiveStorage();
+                    await buildAndUploadExportArchive({
+                        scope,
+                        sourceStorage: storage,
+                        destinationStorage: storage,
+                        storageKey: "exports/speaker.zip",
+                    });
+                    const path = join(directory, `${scope.kind}.zip`);
+                    await writeFile(path, storage.uploaded);
+                    archives.push(await readSpeakerMeasurementArchive(path));
+                }
+                expect(archives[0]?.items).toContainEqual(
+                    expect.objectContaining({
+                        decision: "rejected",
+                        outcome: "not_now",
+                    }),
+                );
+                expect(archives[1]?.people).toContainEqual(
+                    expect.objectContaining({
+                        id: person.id,
+                        createdAt: person.createdAt.toISOString(),
+                    }),
+                );
+                const report = measureSpeakerCandidates(archives);
+                expect(report.organizationArchiveSupplied).toBe(true);
+                expect(report.personal).toMatchObject({
+                    runs: { finished: 1 },
+                    recorder: { cleared: 1, kept: 0, precision: 0 },
+                    reviewAnswer: {
+                        rank: { recorder: { noAnswer: 1 } },
+                        exclusions: { evaluated: 0 },
+                    },
+                    finalAttribution: {
+                        rank: { recorder: { eligible: 1, top1: 1 } },
+                        exclusions: { evaluated: 1 },
+                    },
+                });
+                expect(report.organization).toMatchObject({
+                    runs: { finished: 1 },
+                    recorder: {
+                        cleared: 0,
+                        kept: 1,
+                        appliedUntouched: 1,
+                        changedAfterReview: 0,
+                        precision: 1,
+                    },
+                    reviewAnswer: {
+                        rank: { recorder: { eligible: 1, top1: 1 } },
+                        exclusions: { evaluated: 1 },
+                    },
+                    finalAttribution: {
+                        rank: { recorder: { eligible: 1, top1: 1 } },
+                        exclusions: { evaluated: 1 },
+                    },
+                });
+                expect(report.combined).toMatchObject({
+                    runs: { finished: 2 },
+                    recorder: { cleared: 1, kept: 1, precision: 0.5 },
+                    reviewAnswer: {
+                        rank: {
+                            recorder: { eligible: 1, top1: 1, noAnswer: 1 },
+                        },
+                        exclusions: { evaluated: 1 },
+                    },
+                    finalAttribution: {
+                        rank: { recorder: { eligible: 2, top1: 2 } },
+                        exclusions: { evaluated: 2 },
+                    },
+                    transcriptRevisionMismatches: 0,
+                    missingTranscripts: 0,
+                });
+            } finally {
+                await rm(directory, { recursive: true, force: true });
+            }
         });
 
         it.each([
