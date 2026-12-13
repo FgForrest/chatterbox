@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { planAdvance } from "@/lib/pipeline/plan";
+import { projectProcessing } from "@/lib/pipeline/processing-status";
 import type {
     PhaseRecord,
     PipelineFacts,
     PipelineProfileFacts,
 } from "@/lib/pipeline/types";
+import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 
 const AT = "2026-10-15T12:00:00.000Z";
 const INPUT = {
@@ -442,6 +444,84 @@ describe("Learn hold and timeout planning", () => {
                 (action) => action.type === "executeShares",
             ),
         ).toHaveLength(1);
+    });
+});
+
+describe("Unbound manual-only Learn", () => {
+    it.each([
+        {
+            run: "no",
+            latestLearnRun: undefined,
+            state: "manual",
+            reason: "manual_only",
+            actions: ["learn"],
+        },
+        {
+            run: "a finished",
+            latestLearnRun: { status: "finished", input: INPUT },
+            state: "done",
+            reason: "manual_finished",
+            actions: [],
+        },
+    ] as const)("projects Learn as $state with $run run on current content", ({
+        latestLearnRun,
+        state,
+        reason,
+        actions,
+    }) => {
+        const current = facts({
+            manualOnly: true,
+            latestLearnRun,
+            phases: {
+                categorize: {
+                    ...phase("done", "categorized"),
+                    placementProfile: {
+                        profileId: "profile-1",
+                        profileRevisionId: "profile-revision-1",
+                        manualOnly: true,
+                    },
+                },
+                learn: { ...phase("running", "manual"), inputs: INPUT },
+            },
+        });
+        const plan = planAdvance(current);
+        const mark = learnMark(plan);
+        const data = projectProcessing(
+            {
+                itemId: "item-1",
+                kind: "audio",
+                legacy: false,
+                manualOnly: true,
+                phases: {
+                    ...current.phases,
+                    learn:
+                        mark?.type === "markPhase"
+                            ? mark.record
+                            : current.phases.learn,
+                },
+                profile: null,
+                placements: [],
+                intents: [],
+                outputs: {
+                    transcript: true,
+                    learn: latestLearnRun !== undefined,
+                    summary: false,
+                },
+                processAgain: false,
+                processAgainReason: null,
+                learnFindingsWaiting: 0,
+                taskReviewWaiting: 0,
+                jobs: { transcription: null, summary: null },
+                failures: [],
+            },
+            [],
+            { canChange: true, canFile: true },
+        );
+        expect(
+            deriveWorkflowStatus(data, "audio").steps.find(
+                (step) => step.id === "learn",
+            ),
+        ).toMatchObject({ state, reason, actions });
     });
 });
 

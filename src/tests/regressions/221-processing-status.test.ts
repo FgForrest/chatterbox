@@ -267,6 +267,32 @@ describe("#221 explicit processing response", () => {
         });
         expect(result.nextCheckInMs).toBe(60_000);
     });
+    it("offers the owner Learn again on an outdated manual-only item", () => {
+        const outdated = {
+            ...completed,
+            state: "outdated" as const,
+            reason: "content_changed",
+        };
+        const data = {
+            ...processed,
+            manualOnly: true,
+            phases: { ...processed.phases, learn: outdated, summary: outdated },
+        };
+        const { steps } = projectProcessing(data, [], owner, now);
+        expect(steps.learn).toMatchObject({
+            state: "outdated",
+            actions: ["learn"],
+        });
+        expect(steps.summary.actions).toEqual([]);
+        expect(
+            projectProcessing(
+                data,
+                [],
+                { canChange: false, canFile: false },
+                now,
+            ).steps.learn.actions,
+        ).toEqual([]);
+    });
     it.each([
         "review_pending_timeout",
         "manual_review_pending",

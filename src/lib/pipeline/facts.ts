@@ -449,6 +449,9 @@ export async function gatherFacts(
                 transcriptRevision: learnRuns.transcriptRevision,
                 createdAt: learnRuns.createdAt,
                 status: learnRuns.status,
+                contentId: sql<
+                    string | null
+                >`${learnRuns.inputs}->>'contentId'`,
             })
             .from(learnRuns)
             .where(
@@ -758,6 +761,23 @@ export async function gatherFacts(
             : null,
         processing ?? undefined,
     );
+    const [latestLearnRun] = recentLearnRuns;
+    const latestLearnContent = [
+        content && {
+            ...content,
+            source: item.kind === "audio" ? "riffado" : "mail",
+        },
+        plaudTranscript,
+    ].find(
+        (candidate) =>
+            candidate &&
+            latestLearnRun &&
+            candidate.revision === latestLearnRun.transcriptRevision &&
+            (candidate.source === "mail"
+                ? latestLearnRun.transcriptionId === null &&
+                  candidate.id === (latestLearnRun.contentId ?? candidate.id)
+                : candidate.id === latestLearnRun.transcriptionId),
+    );
     return {
         trimContent: trimTranscript
             ? {
@@ -841,6 +861,16 @@ export async function gatherFacts(
             openLearnRun?.status === "queued" ||
             openLearnRun?.status === "running",
         learnRunReadyForReview: openLearnRun?.status === "ready",
+        latestLearnRun: latestLearnRun && {
+            status: latestLearnRun.status,
+            input: latestLearnContent
+                ? {
+                      contentId: latestLearnContent.id,
+                      contentSourceId: latestLearnContent.source,
+                      contentRevision: latestLearnContent.revision,
+                  }
+                : undefined,
+        },
         preferredLearnFinished: Boolean(
             trimTranscript &&
                 recentLearnRuns.find(

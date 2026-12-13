@@ -372,6 +372,12 @@ export function projectProcessing(
                 if (phase === "summary") actions.push("summarize");
                 if (phase === "learn") actions.push("learn");
             }
+            if (
+                phase === "learn" &&
+                step.state === "outdated" &&
+                data.manualOnly
+            )
+                actions.push("learn");
         }
         step.actions = actions;
         for (const child of Object.values(step.steps ?? {}))
