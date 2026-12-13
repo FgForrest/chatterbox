@@ -3,6 +3,11 @@ import { z } from "zod";
 import { decryptText } from "@/lib/encryption/fields";
 import type { McpCaller } from "@/lib/mcp/caller";
 import {
+    CHAPTER_TITLES_AS_DATA,
+    chapterOf,
+    chapterSchema,
+} from "@/lib/mcp/chapters";
+import {
     type FilteredRecording,
     hiddenRecordingFilters,
     recordingFilterConditions,
@@ -15,6 +20,7 @@ import {
     type SummaryForSearch,
     summariesForSearch,
 } from "@/lib/mcp/data/summaries";
+import { loadTranscriptTopics } from "@/lib/mcp/data/transcripts";
 import { McpToolError } from "@/lib/mcp/errors";
 import { recordingUrl } from "@/lib/mcp/links";
 import { allowMcpScan } from "@/lib/mcp/rate-limit";
@@ -73,19 +79,26 @@ const getSummary = defineTool({
     name: "get_summary",
     anyOf: ["summaries:read"],
     title: "Read a recording's summary",
-    description: `The summary of one recording (by id or title words): the summary text and its key points, plus its action items when you may read tasks. A recording without a summary answers \`summary: null\`. ${SUMMARY_TEXT}`,
+    description: `The summary of one recording (by id or title words): the summary text and its key points, plus its action items when you may read tasks. Pass chapters: true for the recording's chapter outline (titles, starts and ends) when you want to pick which part of a long recording to read with get_transcript. A recording without a summary answers \`summary: null\`. ${SUMMARY_TEXT} ${CHAPTER_TITLES_AS_DATA}`,
     annotations: READ_ONLY,
     input: {
         recording: z
             .string()
             .max(MAX_TEXT)
             .describe("A recording id, or words of its title."),
+        chapters: z
+            .boolean()
+            .default(false)
+            .describe(
+                "Include the chapter outline. An empty list means there are no chapters.",
+            ),
     },
     output: {
         recording: recordingRef,
         summary: z.string().nullable(),
         key_points: z.array(z.string()),
         action_items: z.array(z.string()).optional(),
+        chapters: z.array(chapterSchema).optional(),
         source: z.enum(["riffado", "plaud"]).nullable(),
         produced_at: z.string().nullable(),
         resolved: resolvedSchema.optional(),
@@ -94,10 +107,10 @@ const getSummary = defineTool({
         const { caller } = context;
         const recording = await resolveRecording(caller, args.recording);
         context.touched.push(recording.id);
-        const stored = await readStoredSummary(
-            recording.ownerUserId,
-            recording.id,
-        );
+        const [stored, topics] = await Promise.all([
+            readStoredSummary(recording.ownerUserId, recording.id),
+            args.chapters ? loadTranscriptTopics(caller, recording) : undefined,
+        ]);
         return {
             recording: {
                 id: recording.id,
@@ -110,6 +123,7 @@ const getSummary = defineTool({
             ...(withActionItems(caller)
                 ? { action_items: strings(stored?.actionItems ?? []) }
                 : {}),
+            ...(topics ? { chapters: topics.map(chapterOf) } : {}),
             source: stored?.source ?? null,
             produced_at: stored?.createdAt.toISOString() ?? null,
             resolved: echoResolved(args.recording, recording),

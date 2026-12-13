@@ -246,4 +246,78 @@ describe("paragraphsOf", () => {
             9 * 21,
         );
     });
+
+    it("keeps paragraph and heading placement across thousands of turns", () => {
+        const shortTurns = (start: number) =>
+            Array.from({ length: 3000 }, (_, i) =>
+                turn("", start + i * 2, start + i * 2 + 1, "Short turn."),
+            );
+        const before = shortTurns(1);
+        const after = shortTurns(6101);
+        const startMs = 6_001_000;
+        const text =
+            "First sentence. Second sentence. Third sentence. Fourth sentence.";
+        const turns = [
+            ...before,
+            {
+                ...turn("", startMs / 1000, 6101, text),
+                sentenceStartsMs: [
+                    startMs,
+                    startMs + 15_000,
+                    startMs + 45_000,
+                    startMs + 70_000,
+                ],
+            },
+            ...after,
+        ];
+        const shortTopicIndexes = Array.from(
+            { length: 23 },
+            (_, i) => (i + 1) * 125,
+        );
+        const starts = [
+            0,
+            ...shortTopicIndexes.map((i) => before[i].startMs),
+            startMs + 15_005,
+            startMs + 44_000,
+            startMs + 45_001,
+            ...shortTopicIndexes.map((i) => after[i].startMs),
+        ];
+        const { paragraphs, topicParagraphs } = paragraphsOf(turns, starts);
+        expect(paragraphs).toEqual([
+            ...before.map(({ startMs }, turnIndex) => ({
+                turnIndex,
+                charStart: 0,
+                startMs,
+            })),
+            { turnIndex: 3000, charStart: 0, startMs },
+            {
+                turnIndex: 3000,
+                charStart: text.indexOf("Second"),
+                startMs: startMs + 15_000,
+            },
+            {
+                turnIndex: 3000,
+                charStart: text.indexOf("Third"),
+                startMs: startMs + 45_000,
+            },
+            ...after.map(({ startMs }, i) => ({
+                turnIndex: i + 3001,
+                charStart: 0,
+                startMs,
+            })),
+        ]);
+        const expected = [
+            0,
+            ...shortTopicIndexes,
+            3001,
+            3002,
+            3002,
+            ...shortTopicIndexes.map((i) => i + 3003),
+        ];
+        expect(topicParagraphs).toEqual(expected);
+        expect(paragraphsOf(turns, [...starts].reverse())).toEqual({
+            paragraphs,
+            topicParagraphs: [...expected].reverse(),
+        });
+    });
 });

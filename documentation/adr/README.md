@@ -40,6 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-12 | [MCP exposes transcript chapters and reads them using dashboard paragraphs](2026-12-12-mcp-transcript-chapters.md) | feature | accepted | [#529](https://github.com/FgForrest/chatterbox/issues/529), [PR #532](https://github.com/FgForrest/chatterbox/pull/532) |
 | 2026-12-08 | [Repeated speaker confirmations link Meet accounts in the Almanac](2026-12-08-meet-identities-from-speaker-confirmations.md) | feature | accepted | [#517](https://github.com/FgForrest/chatterbox/issues/517), [PR #522](https://github.com/FgForrest/chatterbox/pull/522) |
 | 2026-12-07 | [Curators share backups of published Organization content](2026-12-07-curator-organization-backups.md) | fix | proposed | [#509](https://github.com/FgForrest/chatterbox/issues/509) |
 | 2026-12-07 | [Learn proposes facts from a relation preset and curated Organization vocabulary](2026-12-07-learn-relation-preset.md) | feature | accepted |  |
