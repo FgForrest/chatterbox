@@ -104,12 +104,15 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
         transcriptionStyle: "elevenlabs",
         transcriptionOnly: true,
         knownTranscriptionModels: [
+            "scribe_v3",
+            "scribe_v3+diarize",
             "scribe_v2",
             "scribe_v2+diarize",
             "scribe_v2_medical",
             "scribe_v1",
         ],
         modelLabels: {
+            "scribe_v3+diarize": "scribe_v3 (speaker labels)",
             "scribe_v2+diarize": "scribe_v2 (speaker labels)",
         },
     },

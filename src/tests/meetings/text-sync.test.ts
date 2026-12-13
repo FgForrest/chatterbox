@@ -173,6 +173,83 @@ describe("framework-free agenda text input binding", () => {
         expect(onError).toHaveBeenCalledOnce();
     });
     it.each([
+        "input",
+        "focus",
+    ] as const)("keeps a refused live rename editable and retries only after %s", async (retry) => {
+        const { input, binding, send, get, server, onError } = setup();
+        input.focus();
+        await vi.waitFor(() => expect(input.readOnly).toBe(false));
+        vi.useFakeTimers();
+        input.value = "Unsaved rename";
+        input.dispatchEvent(new Event("input"));
+        const error = Object.assign(new Error("End the meeting first"), {
+            status: 409,
+            code: "AGENDA_MEETING_LIVE",
+        });
+        send.mockRejectedValueOnce(error);
+        expect(await binding.flush()).toBe(false);
+        expect(input.readOnly).toBe(false);
+        expect(get).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(await binding.resync({ retryRefusal: true })).toBe(false);
+        window.dispatchEvent(new Event("online"));
+        await binding.resync();
+        expect(send).toHaveBeenCalledOnce();
+        expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+        expect(input.value).toBe("Unsaved rename");
+        expect(server.getText(AGENDA_TEXT_NAME).toString()).toBe("Planning");
+
+        if (retry === "input") {
+            input.value = "Revised rename";
+            input.dispatchEvent(new Event("input"));
+            await vi.advanceTimersByTimeAsync(10000);
+        } else {
+            input.blur();
+            expect(await binding.flush()).toBe(false);
+            expect(send).toHaveBeenCalledOnce();
+            input.focus();
+            await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+        }
+        expect(await binding.flush()).toBe(true);
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(onError).toHaveBeenCalledOnce();
+        expect(server.getText(AGENDA_TEXT_NAME).toString()).toBe(
+            retry === "input" ? "Revised rename" : "Unsaved rename",
+        );
+    });
+    it("retries once when an edit arrives while a live refusal is in flight", async () => {
+        const { input, binding, send, server, onError } = setup();
+        input.focus();
+        await vi.waitFor(() => expect(input.readOnly).toBe(false));
+        vi.useFakeTimers();
+        input.value = "First rename";
+        input.dispatchEvent(new Event("input"));
+        let refuse: ((error: unknown) => void) | undefined;
+        send.mockImplementationOnce(
+            () =>
+                new Promise<AgendaTextState>((_resolve, reject) => {
+                    refuse = reject;
+                }),
+        );
+        const first = binding.flush();
+        expect(send).toHaveBeenCalledOnce();
+        input.value = "Corrected rename";
+        input.dispatchEvent(new Event("input"));
+        refuse?.(
+            Object.assign(new Error("End the meeting first"), {
+                status: 409,
+                code: "AGENDA_MEETING_LIVE",
+            }),
+        );
+        expect(await first).toBe(false);
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(onError).toHaveBeenCalledOnce();
+        expect(server.getText(AGENDA_TEXT_NAME).toString()).toBe(
+            "Corrected rename",
+        );
+    });
+    it.each([
         undefined,
         429,
         500,

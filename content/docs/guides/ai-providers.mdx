@@ -79,29 +79,31 @@ specific reason to use a larger model.
 
 ### ElevenLabs Scribe
 
-The preset offers `scribe_v2` (the default), `scribe_v2_medical`, and
-the legacy `scribe_v1`. Diarization is a request flag rather than a
-separate model, so the dropdown exposes it as **scribe_v2 (speaker
-labels)**, stored as `scribe_v2+diarize`. With it selected, transcripts
-come back as `speaker_0: …` lines, the same shape Chatterbox stores for
-OpenAI's diarizing model, and the workstation renders them as a dialog
-instead of a block of prose. See [How transcripts and summaries are
+The preset offers `scribe_v3`, `scribe_v2` (the default),
+`scribe_v2_medical`, and the legacy `scribe_v1`. For recorded meetings
+with multiple speakers, choose **scribe_v3 (speaker labels)**, stored as
+`scribe_v3+diarize`. Scribe v2 also offers a speaker-label variant.
+Chatterbox sends the base model ID with `diarize=true` and displays the
+result as a timed dialog. See [How transcripts and summaries are
 displayed](#how-transcripts-and-summaries-are-displayed).
 
 Leave **Base URL** blank to use `api.elevenlabs.io`. To keep audio in a
 specific region, set a residency host instead, for example
 `https://api.eu.residency.elevenlabs.io`. The trailing `/v1` is
-optional.
+optional. Check which models your regional workspace supports before
+switching to Scribe v3.
 
 Audio is uploaded exactly as stored. The mono Opus re-encode that keeps
 oversized recordings under OpenAI's 25 MiB request limit is skipped for
 Scribe, which accepts multi-gigabyte uploads, so long meetings reach the
 model at full quality.
 
-Scribe v2 and v2 Medical are told which names to expect: up to 500
-people and things from the [Almanac](./almanac), sent as keyterms. See
-[Names from the Almanac](./almanac#names-from-the-almanac). ElevenLabs
-charges keyterms as an add-on to the hourly price.
+Scribe v3, v2, and v2 Medical receive up to 500 names from the Almanac as
+keyterms. See [Names from the Almanac](./almanac#names-from-the-almanac).
+
+On the public API, Scribe v3 and v2 both list at USD 0.20 per audio hour,
+including speaker labels. Keyterm prompting adds USD 0.05 per audio hour.
+[ElevenLabs API pricing](https://elevenlabs.io/pricing/api)
 
 ElevenLabs is transcription only. It has no `chat/completions` endpoint,
 so keep a separate provider as your summarization default.
@@ -151,8 +153,8 @@ endpoint, so keep a separate provider as your summarization default.
 ## What gets sent to the provider
 
 Plaintext audio (for transcription) and plaintext transcript text
-(for summarization). ElevenLabs Scribe v2 and Speechmatics also get up to
-500 names from your Almanac with the audio (see
+(for summarization). ElevenLabs Scribe v3, v2, v2 Medical, and Speechmatics
+also get up to 500 names from your Almanac with the audio (see
 [Names from the Almanac](./almanac#names-from-the-almanac)).
 
 A summary request also carries what its task step needs: the item's effective
@@ -200,7 +202,7 @@ Raw HTML in a summary is dropped, not rendered.
 from a path that labels speakers, the workstation renders one block per
 turn with the speaker's name above it, colour-coded, with consecutive
 turns from the same speaker grouped together. That applies to
-`gpt-4o-transcribe-diarize`, `scribe_v2+diarize`, the Speechmatics
+`gpt-4o-transcribe-diarize`, `scribe_v3+diarize`, `scribe_v2+diarize`, the Speechmatics
 `+diarize` models, and transcripts imported from Plaud.
 
 Every other transcript is rendered exactly as before, as plain text.

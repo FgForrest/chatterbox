@@ -30,7 +30,8 @@ trap 'rm -f "$result"; compose start app >/dev/null 2>&1 || true' EXIT
 compose stop app
 USER_GUIDE_SEED=wipe-this-database USER_GUIDE_SEED_OUT="$result" \
     ./node_modules/.bin/vitest run --config docs/user-guide/demo/vitest.config.ts
-compose start app
+org_name="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).companyName' "$result")"
+USER_GUIDE_ORG_NAME="$org_name" compose up -d --no-build --no-deps app
 
 # The accounts are new, so is their audio. Speech-like noise as long as
 # each recording, so the player has something to play.

@@ -37,8 +37,8 @@ it.each(
         "Remove point",
         "Discussed: Planning",
     ].flatMap((action) =>
-        ["text", "note"].flatMap((field) =>
-            [true, false].map((saved) => ({ action, field, saved })),
+        (action.startsWith("Discussed") ? ["note"] : ["text", "note"]).flatMap(
+            (field) => [true, false].map((saved) => ({ action, field, saved })),
         ),
     ),
 )("flushes $field before mouse $action (saved=$saved)", async ({
@@ -74,24 +74,27 @@ it.each(
         return Response.json(state());
     });
     vi.stubGlobal("fetch", fetchMock);
+    const live = action.startsWith("Discussed");
     const onPatch = vi.fn().mockResolvedValue(true);
     const onRemove = vi.fn();
     const view = render(
         <OutlineEditor
             detail={detail({
+                state: live ? "live" : "planned",
                 textProtocol: 1,
                 points: [
-                    point("previous"),
+                    point("previous", { note: "First note" }),
                     point("p", {
                         text: "Planning",
                         position: 1,
                         version: 3,
+                        note: "Planning",
                         parentId:
                             action === "Outdent point" ? "previous" : null,
                     }),
                 ],
             })}
-            live
+            live={live}
             userId="owner"
             onPatch={onPatch}
             onRemove={onRemove}

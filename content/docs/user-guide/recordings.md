@@ -9,7 +9,7 @@ The Chatter list on the left shows your newest recordings and mail first, groupe
 
 ![The recording list with the Needs review filter on](images/recording-list-needs-review.png)
 
-- **Search** reads the fields selected under **Search in**: titles, transcripts and message text, or summaries. It reads corrected transcripts. Mail text excludes quoted earlier messages, signatures and disclaimers.
+- **Search** reads the fields selected under **Search in**: titles, transcripts and message text, or summaries. Content search needs at least two characters and uses corrected transcripts. For how search handles quoted mail, see [Mail](mail.md).
 - The **All · Newest** menu chooses which channels to show and sorts the result by newest, oldest, name, duration or size. **Needs review** appears in this menu when Learn has proposals waiting. See [Learn](learn.md).
 - Choose **Recent**, **Private**, **Organization**, or a folder to change the list’s location. See [Folders](#folders).
 - The **⋯** menu on a row opens the item, adds it to a folder from Recent or a library root, moves it out of a custom folder, or downloads audio or the original message. Delete is available on your private view; deleting a shared item warns that colleagues lose access.
@@ -20,7 +20,7 @@ Recordings arrive in three ways:
 
 - **From your recorder.** Chatterbox fetches new recordings from your recorder's cloud on a schedule, when you open the app, and when you click **Sync device**. Settings → Sync controls how often.
 - **From a meeting in your browser.** The Meeting Recorder extension for Chrome, Edge, Brave and Vivaldi records your microphone and the meeting tab, uploads while it records, and files the recording into the folder you chose, even one you change mid-meeting. Install and connect it from **Settings → Meeting Recorder**. See [Meeting Recorder](../guides/meeting-recorder.mdx).
-- **By upload.** Click **Upload** on Recordings, Tasks, Almanac, or Settings and pick an audio or a video file. You can choose a folder before the upload; that recording skips the categorization wait and uses the folder's default profile. Without a folder it opens at **Categorize**. On the dashboard, the upload opens on the right if you have not moved on since starting it. Otherwise a notice offers **Open** and leaves what you are reading in place. For a video, Chatterbox keeps only the sound: the file is uploaded, the audio is extracted in the background, and a message tells you when it is ready. One video is converted at a time.
+- **By upload.** Click **Upload** in Chatter, Tasks, Almanac, or Settings and pick an audio or a video file. You can choose a folder before the upload; that recording skips the categorization wait and uses the folder's default profile. Without a folder it opens at **Categorize**. On the dashboard, the upload opens on the right if you have not moved on since starting it. Otherwise a notice offers **Open** and leaves what you are reading in place. For a video, Chatterbox keeps only the sound: the file is uploaded, the audio is extracted in the background, and a message tells you when it is ready. One video is converted at a time.
 
 Mail you send or forward to your Chatterbox addresses joins the same list, where your instance receives mail. See [Mail](mail.md).
 
@@ -93,7 +93,7 @@ From 1280 px wide, a folder rail sits beside the item list and detail. The panel
 
 **Recent** shows your own items. The organization account sees Organization items here and has no Private root. Folder lists include descendants, with each subfolder named on its rows. Opening an item keeps the location; its link includes both folder and item.
 
-From 1024 px, the rail and list scroll independently and load more items as you scroll. The location and list controls stay pinned; folder tiles scroll with the items. Smaller screens use the page scrollbar. Folder branches start collapsed below the first level, and the browser remembers expansion and rail visibility for your account. **Recently used** shows counts for up to five custom folders you opened or filed into. A long level shows eight active folders in the rail, six in the tile grid, in their normal order; **All N** reveals the rest. Folder search ignores accents and searches names and paths. **⌘K** finds folders too. Before typing, it shows only recently used folders; a search shows up to eight folder matches.
+From 1024 px, the rail and list scroll independently and load more items as you scroll. The location and list controls stay pinned; folder tiles scroll with the items. Smaller screens use the page scrollbar. Folder branches start collapsed below the first level, and the browser remembers expansion and rail visibility for your account. **Recently used** shows counts for up to five custom folders you opened or filed into. A long level shows eight active folders in the rail, six in the tile grid, in their normal order. The button showing the total folder count reveals the rest. Folder search ignores accents and searches names and paths. **⌘K** finds folders too. Before typing, it shows only recently used folders; a search shows up to eight folder matches.
 
 ![Folders](images/folders.png)
 
@@ -118,7 +118,7 @@ Folder settings shows **Name** as text; **Rename** opens an inline field. **Mail
 
 ### Folder tasks
 
-**Folder tasks** shows the tasks of this folder and its subfolders in the right pane, grouped by folder. It starts on **All**; **Mine** and **Followed** narrow it, and the state and assignee filters work as on the Tasks page. **Add task** opens the form as the first row, with this folder preselected when it is a private folder; the button stays inactive until you add the task or cancel. **Open in Tasks** opens the Tasks page with the same folder and list. The Organization account has no **Mine** and cannot add own tasks.
+**Folder tasks** shows the tasks of this folder and its subfolders in the right pane, grouped by folder. It starts on **All**; **Mine** and **Followed** narrow it, and the state filter works as on the Tasks page. Where available, the assignee filter lists people with tasks in the selected folder and its subfolders, sorted by surname. If an edit takes a task out of the filter, its row can stay until you change the filter or reload the page. **Add task** opens the form as the first row, with this folder preselected when it is an eligible destination; the button stays inactive until you add the task or cancel. **Open in Tasks** opens the Tasks page with the same folder and list. The Organization account has no **Mine** and cannot add own tasks.
 
 ![Tasks of a folder](images/folder-tasks.png)
 

@@ -88,8 +88,11 @@ import type { McpCaller } from "@/lib/mcp/caller";
 import { McpToolError } from "@/lib/mcp/errors";
 import { buildMcpServer, type McpToolDef } from "@/lib/mcp/registry";
 import type { McpRole } from "@/lib/mcp/roles";
+import { SUMMARY_TOOLS } from "@/lib/mcp/tools/summaries";
 import { TRANSCRIPT_TOOLS } from "@/lib/mcp/tools/transcripts";
 import { ensureOrgAccount } from "@/lib/org/account";
+import * as storedTopics from "@/lib/topics/stored-topics";
+import type { TranscriptTopic } from "@/lib/topics/timeline";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import {
     attributeSpeaker,
@@ -116,6 +119,13 @@ interface TurnOut {
     text: string;
 }
 
+interface ChapterOut {
+    number: number;
+    title: string;
+    from_ms: number;
+    to_ms: number;
+}
+
 interface TranscriptOut {
     recording: { id: string; title: string; recorded_at: string; url: string };
     has_transcript: boolean;
@@ -123,6 +133,8 @@ interface TranscriptOut {
     confirmed_language: string | null;
     detected_language: string | null;
     timed: boolean;
+    chapters?: ChapterOut[];
+    chapter?: ChapterOut;
     turns: TurnOut[];
     next_cursor: string | null;
     resolved?: { input: string; id: string; name: string; matched_by: string };
@@ -140,6 +152,7 @@ interface SearchOut {
             start_ms: number | null;
             speaker: string | null;
             snippet: string;
+            chapter?: Pick<ChapterOut, "number" | "title">;
         }[];
     }[];
     scanned: number;
@@ -217,6 +230,7 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
         userId: string,
         turns: TranscriptTurn[],
         language: string,
+        topics?: TranscriptTopic[],
     ): Promise<string> {
         const id = await insertTranscript(db(), recordingId, userId, {
             text: turns.map((t) => `${t.speaker}: ${t.text}`).join("\n"),
@@ -224,7 +238,10 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
         });
         await db()
             .update(transcriptions)
-            .set({ turns: encryptJsonField(turns) })
+            .set({
+                turns: encryptJsonField(turns),
+                topics: topics ? encryptJsonField({ topics }) : null,
+            })
             .where(eq(transcriptions.id, id));
         return id;
     }
@@ -269,6 +286,42 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
     const longTurns = Array.from({ length: LONG_TURNS }, (_, n) =>
         turn("speaker_0", n * 10_000, n * 10_000 + 9000, `${n} ${filler}`),
     );
+    const longTopics = [
+        { title: "First discussion", fromMs: 10_000, toMs: 600_000 },
+        { title: "Second discussion", fromMs: 600_000, toMs: 999_000 },
+    ];
+    const longChapters = [
+        {
+            number: 1,
+            title: "First discussion",
+            from_ms: 10_000,
+            to_ms: 600_000,
+        },
+        {
+            number: 2,
+            title: "Second discussion",
+            from_ms: 600_000,
+            to_ms: 999_000,
+        },
+    ];
+    const lectureTurns = [
+        {
+            ...turn(
+                "speaker_0",
+                0,
+                210_000,
+                "Prefacemarker opens. Orreon closes. A recap follows. At the boundary. Bridge deepmarker follows. Closing notes. Final sentence.",
+            ),
+            sentenceStartsMs: [
+                0, 30_000, 60_000, 90_000, 120_000, 150_000, 180_000,
+            ],
+        },
+        turn("speaker_1", 210_000, 220_000, "An inheritedmarker question."),
+    ];
+    const lectureTopics = [
+        { title: "Review", fromMs: 30_000, toMs: 121_000 },
+        { title: "Discussion", fromMs: 121_000, toMs: 220_000 },
+    ];
 
     beforeAll(async () => {
         database = await createMigratedTestDatabase(
@@ -325,6 +378,12 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
             title: "Old import",
             startTime: new Date("2026-08-31T10:00:00Z"),
         });
+        await insertRecording(db(), {
+            id: "r-lecture",
+            userId: ALICE,
+            title: "A chaptered lecture",
+            startTime: new Date("2026-08-30T10:00:00Z"),
+        });
         await shareRecording(db(), "r3", orgUserId);
 
         ref.alicePetra = await insertPerson(db(), ALICE, "Petra Malá");
@@ -348,7 +407,14 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
             "cs",
         );
         const t3 = await timedTranscript("r3", BOB, r3Turns, "en");
-        await timedTranscript("r4", ALICE, longTurns, "cs");
+        await timedTranscript("r4", ALICE, longTurns, "cs", longTopics);
+        const lecture = await timedTranscript(
+            "r-lecture",
+            ALICE,
+            lectureTurns,
+            "en",
+            lectureTopics,
+        );
         await insertTranscript(db(), "r6", ALICE, {
             text: "speaker_0: Ahoj všichni.\nspeaker_1: Dobrý den.",
             language: "cs",
@@ -396,6 +462,24 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
                 ),
                 // The owner's own on a shared recording: not in effect.
                 correction(BOB, t3, r3Turns, 1, "plan", "roadmap", ref.roadmap),
+                correction(
+                    ALICE,
+                    lecture,
+                    lectureTurns,
+                    0,
+                    "Orreon",
+                    "Altair extended",
+                    ref.orion,
+                ),
+                correction(
+                    ALICE,
+                    lecture,
+                    lectureTurns,
+                    0,
+                    "boundary. Bridge",
+                    "boundary crossingmarker",
+                    ref.orion,
+                ),
             ]);
 
         const [run] = await db()
@@ -581,6 +665,7 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
 
         it("reads a transcript without stored turns from its text, untimed", async () => {
             const out = await getTranscript(alice(), { recording: "r6" });
+            expect(out).not.toHaveProperty("chapters");
             expect(out).toMatchObject({ has_transcript: true, timed: false });
             expect(out.turns).toEqual([
                 {
@@ -616,6 +701,9 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
             expect(pages.map((page) => page.turns.length)).toEqual([
                 39, 39, 22,
             ]);
+            expect(pages[0]?.chapters).toEqual(longChapters);
+            expect(pages[1]).not.toHaveProperty("chapters");
+            expect(pages[2]).not.toHaveProperty("chapters");
             for (const page of pages) {
                 const chars = page.turns.reduce(
                     (sum, t) => sum + t.text.length,
@@ -631,6 +719,103 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
                     getTranscript(alice(), { recording: "r4", cursor: "x" }),
                 ),
             ).toMatchObject({ message: "Invalid cursor" });
+        });
+
+        it("pages within one chapter without repeating the boundary turn", async () => {
+            const first = await getTranscript(alice(), {
+                recording: "r4",
+                chapter: 1,
+            });
+            expect(first.next_cursor).not.toBeNull();
+            const rest = await getTranscript(alice(), {
+                recording: "r4",
+                chapter: 1,
+                cursor: first.next_cursor,
+            });
+            expect(rest.next_cursor).toBeNull();
+            for (const page of [first, rest]) {
+                expect(page.chapter).toEqual(longChapters[0]);
+                expect(page).not.toHaveProperty("chapters");
+            }
+            expect(
+                [...first.turns, ...rest.turns].map((turn) => turn.start_ms),
+            ).toEqual(longTurns.slice(1, 60).map((turn) => turn.startMs));
+            const next = await getTranscript(alice(), {
+                recording: "r4",
+                chapter: 2,
+            });
+            expect(next.chapter).toEqual(longChapters[1]);
+            expect(next.turns[0]?.start_ms).toBe(600_000);
+        });
+
+        it("reads corrected lecture paragraphs under the same headings as the dashboard", async () => {
+            const first = await getTranscript(alice(), {
+                recording: "r-lecture",
+                chapter: 1,
+            });
+            const second = await getTranscript(alice(), {
+                recording: "r-lecture",
+                chapter: 2,
+            });
+            expect(
+                first.turns.map(({ start_ms, end_ms, text }) => [
+                    start_ms,
+                    end_ms,
+                    text.trimEnd(),
+                ]),
+            ).toEqual([
+                [30_000, 60_000, "Altair extended closes."],
+                [60_000, 90_000, "A recap follows."],
+                [90_000, 120_000, "At the boundary crossingmarker"],
+            ]);
+            expect(
+                second.turns.map(({ start_ms, end_ms, text }) => [
+                    start_ms,
+                    end_ms,
+                    text.trimEnd(),
+                ]),
+            ).toEqual([
+                [120_000, 150_000, "deepmarker follows."],
+                [150_000, 180_000, "Closing notes."],
+                [180_000, 210_000, "Final sentence."],
+                [210_000, 220_000, "An inheritedmarker question."],
+            ]);
+            expect(second.chapter).toEqual({
+                number: 2,
+                title: "Discussion",
+                from_ms: 121_000,
+                to_ms: 220_000,
+            });
+            const window = await getTranscript(alice(), {
+                recording: "r-lecture",
+                from_ms: 130_000,
+                to_ms: 140_000,
+            });
+            expect(window.turns).toEqual([second.turns[0]]);
+        });
+
+        it("refuses a missing chapter or a chapter combined with an audio window", async () => {
+            for (const [args, message] of [
+                [
+                    { recording: "r4", chapter: 3 },
+                    "No chapter 3; this transcript has 2 chapters",
+                ],
+                [
+                    { recording: "r1", chapter: 1 },
+                    "No chapter 1; this transcript has no chapters",
+                ],
+                [
+                    { recording: "r4", chapter: 1, from_ms: 0 },
+                    "chapter cannot be combined with from_ms or to_ms",
+                ],
+            ] as const) {
+                expect(
+                    await failure(getTranscript(alice(), args)),
+                ).toMatchObject({
+                    outcome: "invalid",
+                    message,
+                });
+            }
         });
 
         it("splits a turn too long for one page, keeping its speaker", async () => {
@@ -708,6 +893,41 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
     });
 
     describe("search_transcripts", () => {
+        it.each([
+            ["deepmarker", 120_000, { number: 2, title: "Discussion" }],
+            ["crossingmarker", 90_000, { number: 1, title: "Review" }],
+            [
+                "crossingmarker deepmarker",
+                90_000,
+                { number: 1, title: "Review" },
+            ],
+            ["inheritedmarker", 210_000, { number: 2, title: "Discussion" }],
+            ["prefacemarker", 0, undefined],
+        ])("places a hit for %s under its paragraph's heading", async (query, start_ms, chapter) => {
+            const out = await search(alice(), { query });
+            expect(out.results).toHaveLength(1);
+            expect(out.results[0]?.recording.id).toBe("r-lecture");
+            expect(out.results[0]?.hits[0]).toMatchObject({ start_ms });
+            if (chapter)
+                expect(out.results[0]?.hits[0]?.chapter).toEqual(chapter);
+            else expect(out.results[0]?.hits[0]).not.toHaveProperty("chapter");
+        });
+
+        it("reads topics only for matching recordings", async () => {
+            const readTopics = vi.spyOn(storedTopics, "readTranscriptTopics");
+            try {
+                const out = await search(alice(), {
+                    query: "deepmarker",
+                    from: "2026-08-29",
+                });
+                expect(out.scanned).toBeGreaterThan(1);
+                expect(out.results).toHaveLength(1);
+                expect(readTopics).toHaveBeenCalledTimes(1);
+            } finally {
+                readTopics.mockRestore();
+            }
+        });
+
         it("finds a Czech inflected form, without accents too", async () => {
             for (const query of ["Novák", "novak"]) {
                 const touched: string[] = [];
@@ -823,8 +1043,11 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
     });
 
     describe("through the MCP server", () => {
-        async function connect(caller: McpCaller): Promise<Client> {
-            const server = buildMcpServer(TRANSCRIPT_TOOLS, caller, null);
+        async function connect(
+            caller: McpCaller,
+            tools: McpToolDef[] = TRANSCRIPT_TOOLS,
+        ): Promise<Client> {
+            const server = buildMcpServer(tools, caller, null);
             const [clientSide, serverSide] =
                 InMemoryTransport.createLinkedPair();
             await server.connect(serverSide);
@@ -832,6 +1055,182 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
             await client.connect(clientSide);
             return client;
         }
+
+        it("rounds fractional paragraph, hit and chapter positions in MCP responses", async () => {
+            const recording = "fractional-timing";
+            await insertRecording(db(), {
+                id: recording,
+                userId: ALICE,
+                title: "Fractional timing",
+                startTime: new Date("2026-08-29T10:00:00Z"),
+            });
+            await timedTranscript(
+                recording,
+                ALICE,
+                [
+                    {
+                        ...turn(
+                            "",
+                            0,
+                            100_000,
+                            "Opening remarks. Fractionalmarker follows. Closing remarks.",
+                        ),
+                        sentenceStartsMs: [0, 30_000.5, 60_000.7],
+                    },
+                ],
+                "en",
+                [
+                    { title: "Opening", fromMs: 0, toMs: 30_000.6 },
+                    { title: "Discussion", fromMs: 30_000.6, toMs: 99_999.8 },
+                ],
+            );
+            const client = await connect(alice());
+            try {
+                const transcript = await client.callTool({
+                    name: "get_transcript",
+                    arguments: { recording },
+                });
+                expect(transcript.isError).toBeFalsy();
+                expect(transcript.structuredContent).toMatchObject({
+                    chapters: [
+                        {
+                            number: 1,
+                            title: "Opening",
+                            from_ms: 0,
+                            to_ms: 30_001,
+                        },
+                        {
+                            number: 2,
+                            title: "Discussion",
+                            from_ms: 30_001,
+                            to_ms: 100_000,
+                        },
+                    ],
+                    turns: [
+                        { start_ms: 0, end_ms: 30_001 },
+                        { start_ms: 30_001, end_ms: 60_001 },
+                        { start_ms: 60_001, end_ms: 100_000 },
+                    ],
+                });
+                const window = await client.callTool({
+                    name: "get_transcript",
+                    arguments: { recording, from_ms: 30_001, to_ms: 30_001 },
+                });
+                expect(window.isError).toBeFalsy();
+                expect(window.structuredContent).toMatchObject({
+                    turns: [{ start_ms: 30_001, end_ms: 60_001 }],
+                });
+                const search = await client.callTool({
+                    name: "search_transcripts",
+                    arguments: {
+                        query: "fractionalmarker",
+                        from: "2026-08-29",
+                    },
+                });
+                expect(search.isError).toBeFalsy();
+                expect(search.structuredContent).toMatchObject({
+                    results: [
+                        {
+                            recording: { id: recording },
+                            hits: [
+                                {
+                                    start_ms: 30_001,
+                                    chapter: { number: 2, title: "Discussion" },
+                                },
+                            ],
+                        },
+                    ],
+                });
+            } finally {
+                await client.close();
+            }
+        });
+
+        it.each([
+            { recording: "untimed-topics", duration: 0 },
+            { recording: "damaged-topics", duration: 10_000 },
+        ])("reads $recording in all three tools without chapters", async ({
+            recording,
+            duration,
+        }) => {
+            await insertRecording(db(), {
+                id: recording,
+                userId: ALICE,
+                title: "Practice recording",
+                startTime: new Date("2026-08-29T10:00:00Z"),
+            });
+            const query = duration === 0 ? "untimedmarker" : "damagedmarker";
+            const line = `The ${query} is still readable.`;
+            const transcriptionId = await timedTranscript(
+                recording,
+                ALICE,
+                [turn("", 0, duration, line)],
+                "en",
+                [{ title: "Practice", fromMs: 0, toMs: duration }],
+            );
+            if (duration > 0) {
+                await db()
+                    .update(transcriptions)
+                    .set({ topics: { c: "invalid ciphertext" } })
+                    .where(eq(transcriptions.id, transcriptionId));
+            }
+            const client = await connect(
+                alice(["transcripts:read", "summaries:read"]),
+                [...TRANSCRIPT_TOOLS, ...SUMMARY_TOOLS],
+            );
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            try {
+                const transcript = await client.callTool({
+                    name: "get_transcript",
+                    arguments: { recording },
+                });
+                expect(transcript.isError).toBeFalsy();
+                expect(transcript.structuredContent).toMatchObject({
+                    turns: [{ text: line }],
+                });
+                expect(transcript.structuredContent).not.toHaveProperty(
+                    "chapters",
+                );
+
+                const search = await client.callTool({
+                    name: "search_transcripts",
+                    arguments: { query, from: "2026-08-29" },
+                });
+                expect(search.isError).toBeFalsy();
+                expect(search.structuredContent).toMatchObject({
+                    results: [
+                        {
+                            recording: { id: recording },
+                            hits: [{ snippet: line }],
+                        },
+                    ],
+                });
+                expect(search.structuredContent).not.toHaveProperty(
+                    "results.0.hits.0.chapter",
+                );
+
+                const summary = await client.callTool({
+                    name: "get_summary",
+                    arguments: { recording, chapters: true },
+                });
+                expect(summary.isError).toBeFalsy();
+                expect(summary.structuredContent).toHaveProperty(
+                    "chapters",
+                    [],
+                );
+                expect(warn.mock.calls).toEqual(
+                    duration === 0
+                        ? []
+                        : Array.from({ length: 3 }, () => [
+                              "[mcp] could not read transcript topics",
+                              { transcriptionId, recordingId: recording },
+                          ]),
+                );
+            } finally {
+                warn.mockRestore();
+                await client.close();
+            }
+        });
 
         it("lists both tools and answers within their output schemas", async () => {
             const client = await connect(alice());
@@ -872,6 +1271,17 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
                 results: [{ recording: { id: "r1" } }],
                 complete: true,
             });
+
+            const chapter = await client.callTool({
+                name: "get_transcript",
+                arguments: { recording: "r4", chapter: 2 },
+            });
+            expect(chapter.isError).toBeFalsy();
+            expect(chapter.structuredContent).toHaveProperty(
+                "chapter",
+                longChapters[1],
+            );
+            expect(chapter.structuredContent).not.toHaveProperty("chapters");
 
             const hidden = (await client.callTool({
                 name: "get_transcript",

@@ -83,28 +83,30 @@ konkrétní důvod použít větší model.
 
 ### ElevenLabs Scribe
 
-Předvolba nabízí `scribe_v2` (výchozí), `scribe_v2_medical` a
-starší `scribe_v1`. Diarizace je volba při požadavku, nikoli samostatný model,
-takže v nabídce je možnost **scribe_v2 (označení mluvčích)**,
-uložená jako `scribe_v2+diarize`. Při aktivní volbě budou přepisy
-ve formě `speaker_0: …` řádků, což je stejná struktura, jakou Klepna ukládá
-u diarizovaného modelu OpenAI, a pracovní stanice zobrazí tyto přepisy
-jako dialog místo souvislého textu. Viz [Jak se přepisy a souhrny zobrazují](#how-transcripts-and-summaries-are-displayed).
+Předvolba nabízí `scribe_v3`, `scribe_v2` (výchozí), `scribe_v2_medical`
+a starší `scribe_v1`. Pro nahrávky schůzek s více mluvčími vyberte
+**scribe_v3 (označení mluvčích)**, které se ukládá jako `scribe_v3+diarize`.
+Označení mluvčích nabízí také Scribe v2. Klepna pošle ID modelu s parametrem
+`diarize=true` a výsledek zobrazí jako dialog s časovými údaji.
+Viz [Jak se přepisy a souhrny zobrazují](#how-transcripts-and-summaries-are-displayed).
 
 Pole **Základní URL** nechte prázdné pro použití `api.elevenlabs.io`. Pokud chcete držet
 audio v určité oblasti, nastavte místo toho hostitele s požadovanou
 lokalitou, například `https://api.eu.residency.elevenlabs.io`. Koncová `/v1` je
-volitelná.
+volitelná. Před přechodem na Scribe v3 ověřte, které modely váš účet
+v dané oblasti podporuje.
 
 Zvuk je nahráván přesně tak, jak je uložen. Překódování do jednokanálového formátu Opus,
 které drží příliš velké nahrávky pod limitem OpenAI 25 MiB, je u Scribe
 vynecháno, protože Scribe akceptuje i vícagigabajtové nahrávky – takže
 dlouhá setkání jdou do modelu v plné kvalitě.
 
-Scribe v2 a v2 Medical dostávají seznam jmen ze [Almanachu](./almanac),
-max. 500 položek, které jsou zasílány jako klíčové výrazy. Viz také
-[Jména z Almanachu](./almanac#names-from-the-almanac). ElevenLabs
-účtuje klíčové výrazy jako doplněk k hodinové sazbě.
+Scribe v3, v2 a v2 Medical dostávají až 500 jmen z Almanachu jako klíčové
+výrazy. Viz [Jména z Almanachu](./almanac#names-from-the-almanac).
+
+Ve veřejném API stojí Scribe v3 i v2 0,20 USD za hodinu audia včetně
+označení mluvčích. Klíčové výrazy přidávají 0,05 USD za hodinu audia.
+[Ceník API ElevenLabs](https://elevenlabs.io/pricing/api)
 
 ElevenLabs je pouze pro přepis. Nepodporuje koncový bod `chat/completions`,
 takže mějte druhého poskytovatele pro výchozí sumarizaci.
@@ -155,8 +157,8 @@ koncový bod, takže si ponechte zvláštního poskytovatele jako výchozí pro 
 ## Co je předáváno poskytovateli
 
 Poskytovateli je zasílán zvukový záznam v otevřeném formátu (pro přepis)
-a text přepisu v otevřeném formátu (pro sumarizaci). ElevenLabs Scribe v2
-a Speechmatics obdrží s audiem až 500 jmen z vašeho Almanachu (viz
+a text přepisu v otevřeném formátu (pro sumarizaci). ElevenLabs Scribe v3,
+v2, v2 Medical a Speechmatics obdrží s audiem až 500 jmen z vašeho Almanachu (viz
 [Jména z Almanachu](./almanac#names-from-the-almanac)).
 
 Požadavek na shrnutí obsahuje také údaje potřebné pro krok úkolů: efektivní
@@ -208,7 +210,7 @@ Surový HTML kód v souhrnu je vypouštěn, nebude zobrazen.
 z koncového bodu s rozpoznáním mluvčích, pracovní stanice zobrazí jeden blok
 na každé vystoupení s jménem mluvčího nad ním (barevně odlišené),
 seskupené podle mluvčího. Týká se to
-`gpt-4o-transcribe-diarize`, `scribe_v2+diarize`, modelů
+`gpt-4o-transcribe-diarize`, `scribe_v3+diarize`, `scribe_v2+diarize`, modelů
 `+diarize` od Speechmatics a přepisů importovaných z Plaud.
 
 Každý jiný přepis se zobrazuje stejně jako dříve, tedy prostý text.

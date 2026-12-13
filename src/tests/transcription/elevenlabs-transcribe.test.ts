@@ -178,7 +178,10 @@ describe("elevenlabs-transcribe", () => {
         expect(result.detectedLanguage).toBe("de");
     });
 
-    it("requests diarization and renders speaker-labelled lines", async () => {
+    it.each([
+        "scribe_v2",
+        "scribe_v3",
+    ])("requests %s diarization and renders speaker-labelled lines", async (model) => {
         vi.mocked(globalThis.fetch).mockResolvedValue(
             jsonResponse({
                 text: "Ahoj. Dobry den.",
@@ -197,11 +200,11 @@ describe("elevenlabs-transcribe", () => {
 
         const result = await elevenLabsTranscribe({
             apiKey: "sk_test",
-            model: "scribe_v2+diarize",
+            model: `${model}+diarize`,
             file: audioFile(),
         });
 
-        expect(lastRequest().form.get("model_id")).toBe("scribe_v2");
+        expect(lastRequest().form.get("model_id")).toBe(model);
         expect(lastRequest().form.get("diarize")).toBe("true");
         expect(result.text).toBe("speaker_0: Ahoj.\nspeaker_1: Dobry den.");
         expect(result.detectedLanguage).toBe("cs");

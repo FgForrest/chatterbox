@@ -11,7 +11,7 @@ Open the item. Its first workflow step is an inline **Categorize recording** or 
 
 ![Categorizing a recording and choosing its processing profile](images/categorize-card.png)
 
-The card shows the profile's description and says what will run by itself, such as **After categorizing, these run by themselves: transcription, Learn, summary, title, and topics.** With **Nothing automatic**, it says **Nothing runs automatically. You start each step yourself.** Click **Categorize recording** or **Categorize email** to save. Audio also offers **Transcribe now** when you need the transcript before categorizing.
+The card shows the profile's description and says what will run by itself, for example transcription, Learn, summary, title and topics. With **Nothing automatic**, it says **Nothing runs automatically. You start each step yourself.** Click **Categorize recording** or **Categorize email** to save. Audio also offers **Transcribe now** when you need the transcript before categorizing.
 
 You can also drag an item onto a folder in the folder tree. Items addressed or uploaded directly to a folder skip this wait. This includes mail sent to a folder address and Meeting Recorder sessions or uploads created with a folder selected.
 
@@ -29,7 +29,7 @@ A processing profile is a recipe for one kind of item. Open **Settings → Profi
 
 ![The processing profiles list](images/profiles.png)
 
-Each profile contains the steps that apply to that kind of item. Recording profiles can transcribe, propose an edge trim, Learn, generate a title, write a summary, find topics, and find tasks. Mail profiles start with Learn and the summary steps. Processing steps can be run by hand or set to **Run automatically** where the switch is offered. An automatic title is generated once, from the first completed summary. Re-summarizing, re-transcribing, correcting with Learn, changing the profile, or choosing **Process again** does not replace it.
+Each profile contains the steps that apply to that kind of item. Recording profiles can transcribe, propose an edge trim, Learn, generate a title, write a summary, find topics, and find tasks. Mail profiles start with Learn and the summary steps. Processing steps can be run by hand or set to **Run automatically** where the switch is offered. An automatic title is generated once, from the first completed summary. Re-summarizing, re-transcribing, correcting with Learn, changing the profile, or choosing **Re-process** does not replace it.
 
 The **Agenda** step in an advanced recording profile runs when you click **Draft agenda**. Pin a provider or use the [Agenda default](settings.md#agenda). The prompt initially shows the built-in editorial text in your app language. You can edit and restore the default for each language, or set a full prompt for both. The app adds the answer format and source rules to every draft.
 
@@ -45,7 +45,7 @@ If a specific Organization profile you selected is archived or you lose access t
 
 ## Trim before Learn
 
-**Trim proposal** is on for every audio profile, including existing profiles whose old revision has no trim switch. Save a new revision to switch it off. **Nothing automatic** suppresses it, and mail never uses it. Updating does not revisit old recordings: new arrivals, new transcripts and explicit **Process again** are evaluated.
+**Trim proposal** is on for every audio profile, including existing profiles whose old revision has no trim switch. Save a new revision to switch it off. **Nothing automatic** suppresses it, and mail never uses it. Updating does not revisit old recordings: new arrivals, new transcripts and explicit **Re-process** are evaluated.
 
 One AI request reads the whole preferred transcript, including corrections, and can propose only a prefix, a suffix, or both. It never cuts automatically. The Learn position shows **Assessing trim…**, then **Waiting for trim** when an amber decision card needs you. There is no extra workflow circle. An empty result continues immediately; unsupported timing, a context limit or an unusable answer shows a non-blocking skip. Choosing a longer-context model and explicitly processing again retries the whole input.
 
@@ -93,6 +93,6 @@ Widgets appear in order as the workflow reaches them: transcription, the Learn r
 
 For a **Nothing automatic** item, the workflow ends after **Categorize** and the strip disappears. The exception is an intended Organization placement, which keeps the strip visible until you use **Share now** or cancel it.
 
-When a newer profile revision or changed input leaves automatic work to repeat, **Process again** starts the pending work. Old items that predate profiles show **Processed before profiles** instead of pretending they followed a recipe. They do not run again unless their content changes or you request it.
+When a newer profile revision or changed input leaves automatic work to repeat, **Re-process** starts the pending work. Old items that predate profiles show **Processed before profiles** instead of pretending they followed a recipe. They do not run again unless their content changes or you request it.
 
 Next: [Recordings](recordings.md)

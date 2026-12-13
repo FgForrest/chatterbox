@@ -28,7 +28,10 @@ import {
     CutParagraphBoundary,
     useRecordingCut,
 } from "@/components/recordings/recording-cut";
-import { useTranscriptFollow } from "@/hooks/use-transcript-follow";
+import {
+    type TranscriptJump,
+    useTranscriptFollow,
+} from "@/hooks/use-transcript-follow";
 import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { speakerPositions } from "@/lib/knowledge/speaker-groups";
 import {
@@ -36,7 +39,7 @@ import {
     speakerKey,
 } from "@/lib/knowledge/speaker-label-rules";
 import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
-import type { OverlayCorrection } from "@/lib/learn/render";
+import { type OverlayCorrection, piecesByParagraph } from "@/lib/learn/render";
 import {
     formatClock,
     paragraphsOf,
@@ -73,10 +76,8 @@ export interface TranscriptViewProps {
      * turn its start falls in; they need `storedTurns` to be placed.
      */
     topics?: TranscriptTopic[] | null;
-    /** Topic to highlight briefly, after a jump to it. */
-    highlightedTopic?: number | null;
-    /** Turn selected by speaker playback navigation. */
-    highlightedTurnIndex?: number | null;
+    /** Chapter or turn to highlight briefly after a jump. */
+    jump?: TranscriptJump | null;
     /**
      * A ready Learn review's proposals, shown in place for its reviewer:
      * provisional speaker names and underlined corrections, each ticked or
@@ -198,53 +199,6 @@ function formatTimestamp(milliseconds: number): string {
 }
 
 /**
- * A turn's pieces cut where its paragraphs start. A cut inside corrected or
- * marked words moves to their end.
- */
-function piecesByParagraph(
-    pieces: readonly TurnPiece[],
-    cuts: readonly number[],
-): TurnPiece[][] {
-    const out: TurnPiece[][] = [[]];
-    const push = (piece: TurnPiece) => {
-        const paragraph = out[out.length - 1];
-        if (paragraph.length === 0 && !piece.correction && !piece.mark) {
-            const text = piece.text.trimStart();
-            if (text) paragraph.push({ text });
-            return;
-        }
-        paragraph.push(piece);
-    };
-    let at = 0;
-    let next = 0;
-    for (const piece of pieces) {
-        const end =
-            at +
-            (piece.correction
-                ? piece.correction.heard.length
-                : piece.text.length);
-        if (piece.correction || piece.mark) {
-            for (; next < cuts.length && cuts[next] <= at; next++) out.push([]);
-            push(piece);
-        } else {
-            let from = at;
-            for (; next < cuts.length && cuts[next] < end; next++) {
-                const cut = Math.max(cuts[next], from);
-                if (cut > from) {
-                    push({ text: piece.text.slice(from - at, cut - at) });
-                }
-                out.push([]);
-                from = cut;
-            }
-            if (from < end) push({ text: piece.text.slice(from - at) });
-        }
-        at = end;
-    }
-    for (; next < cuts.length; next++) out.push([]);
-    return out;
-}
-
-/**
  * A transcript, rendered as a dialog when it has speaker turns to show and as
  * plain text otherwise.
  *
@@ -266,8 +220,7 @@ export function TranscriptView({
     speakerAttributions = {},
     scrollRef,
     topics,
-    highlightedTopic = null,
-    highlightedTurnIndex = null,
+    jump = null,
     learnMarks = null,
     corrections = null,
 }: TranscriptViewProps) {
@@ -362,7 +315,7 @@ export function TranscriptView({
                 ),
                 cuts,
             );
-            parts.forEach((part, partIndex) => {
+            parts.forEach(({ pieces }, partIndex) => {
                 const at = partIndex === 0 ? 0 : cuts[partIndex - 1];
                 if (partIndex === 0 || paragraphCuts.includes(at)) {
                     chunks.push([]);
@@ -382,7 +335,7 @@ export function TranscriptView({
                 }
                 chunks[chunks.length - 1].push({
                     sentence,
-                    pieces: part,
+                    pieces,
                     startMs: msAt.get(at) ?? sentences[0]?.ms ?? null,
                 });
             });
@@ -404,8 +357,10 @@ export function TranscriptView({
         scrollRef,
         playback: bySentence ? playback : null,
         startsMs,
-        holdScroll: highlightedTopic !== null || highlightedTurnIndex !== null,
+        jump,
     });
+    const highlightedTopic = jump?.kind === "topic" ? jump.index : null;
+    const highlightedTurnIndex = jump?.kind === "speaker" ? jump.index : null;
     const topicsByParagraph = new Map<number, number[]>();
     topicParagraphs.forEach((paragraphIndex, topicIndex) => {
         topicsByParagraph.set(paragraphIndex, [

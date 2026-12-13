@@ -6,6 +6,7 @@ import {
     fireEvent,
     render,
     screen,
+    waitFor,
 } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -258,10 +259,12 @@ describe("transcript chapter bar", () => {
         ).toBeTruthy();
     });
 
-    it("lists topic numbers and times, selects a topic and keeps re-detection", () => {
+    it("lists topic numbers and times, selects a topic and keeps re-detection", async () => {
         const onSelect = vi.fn();
         const onDetect = vi.fn();
         render(<Harness onSelect={onSelect} onDetect={onDetect} />);
+        const trigger = screen.getByRole("button", { name: /Opening 1 \/ 2/ });
+        const focus = vi.spyOn(trigger, "focus");
         openList();
         const item = screen.getByRole("menuitem", {
             name: /2.*A long second topic.*00:10/,
@@ -269,6 +272,10 @@ describe("transcript chapter bar", () => {
         fireEvent.click(item);
         expect(onSelect).toHaveBeenCalledWith(1);
         expect(screen.queryByRole("menu")).toBeNull();
+        await waitFor(() => {
+            expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+            expect(document.activeElement).toBe(trigger);
+        });
         fireEvent.keyDown(
             screen.getByRole("button", { name: `${topics[1].title} 2 / 2` }),
             { key: "Enter" },

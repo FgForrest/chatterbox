@@ -67,7 +67,7 @@ to keep editing one.
 
 ## Agenda
 
-**Agenda provider** sets the default for **Draft agenda**. A provider pinned in the recording profile's **Agenda** step takes precedence, followed by your Agenda choice, the Organization's Agenda default, and the provider the profile uses for summaries. In **Profiles → Advanced → Agenda**, edit the English or Czech editorial prompt or enter a full prompt that replaces both. The app always adds its answer format and source rules. See [Meetings and agendas](meetings.md#draft-an-agenda).
+**Agenda provider** sets the default for **Draft agenda**. A provider pinned in the recording profile's **Agenda** step takes precedence, followed by your Agenda choice, the Organization's Agenda default, and the provider the profile uses for summaries. In **Agenda** under **Advanced** in the recording profile, edit the English or Czech editorial prompt or enter a full prompt that replaces both. The app always adds its answer format and source rules. See [Meetings and agendas](meetings.md#draft-an-agenda).
 
 ## Learning
 

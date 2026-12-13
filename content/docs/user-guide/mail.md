@@ -32,7 +32,7 @@ You can also share any of your mail by filing it into an Organization folder. Co
 
 ## Secret addresses
 
-For mail you do not send yourself, create a **secret address** in **Settings → Mail**. It extends your mailbox or a folder address with a random part (`zorven.k3x9…@…`) and files mail the same way, from any sender. A secret address extending the mailbox leaves mail waiting for filing; one extending a folder skips the wait. Anyone who knows it can send to it, so give it a name you recognize, and **replace** or **stop** it when it leaks.
+For mail you do not send yourself, create a **secret address** in **Settings → Mail**. It extends your mailbox or a folder address with a random part (`zorven.k3x9…@…`) and files mail the same way, from any sender. A secret address extending the mailbox leaves mail waiting for filing; one extending a folder skips the wait. Anyone who knows it can send to it, so give it a name you recognize, and use **Replace** or **Stop address** if it leaks.
 
 ### Gmail filters and automatic forwarding
 
@@ -47,11 +47,13 @@ Automatic forwarding keeps the original sender, so it needs a secret address.
 
 A mail shows who sent it, with **Verified** when the sender's domain signed it, the recipients and the date. Quoted and forwarded messages are folded under their author. The chevron beside **Message** collapses and expands its text. The formatted-view icon (**Show formatted** / **Show text**) switches between plain text and the mail as it was designed, with nothing loaded from the internet. The download and copy icons give every reader the message as Markdown (subject, sender, recipients, date and text, including quoted messages), even while the formatted view is shown. At narrow widths, these two actions are in **Message actions** (⋯). The separate **Download the original message** icon downloads the original `.eml` file and is available only to you, the owner. Attachments download only.
 
-Search in Chatter also finds words in forwarded and quoted messages. Signatures and disclaimers are not searched.
+Search in Chatter also finds words in forwarded and quoted messages. When an original is in the searched library, its quoted text can match the original instead of the reply. Search skips signatures and disclaimers.
 
 As processing advances, the Learn review, **Summary**, and **Task review** widgets appear inline in that order. Running steps and reviews remain in place. Finished Learn results move to **Knowledge**, the book icon in the item header. It opens the same knowledge panel as recordings and folders, with mail evidence and no Speakers tab. **Back** returns to the message. The summary uses the same header icons, footer profile pencil and key-point section as a recording summary.
 
-Mail sent by machines (auto-replies, mailing lists, notices) is kept but marked **Not processed**. No AI step runs for it.
+![A mail with its summary and the tasks found in it](images/mail-item.png)
+
+The workflow explains that mail sent by machines (auto-replies, mailing lists, notices) is kept without processing. No AI step runs for it.
 
 ## The delivery log
 

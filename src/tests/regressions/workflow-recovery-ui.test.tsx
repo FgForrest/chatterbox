@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkflowStrip } from "@/components/pipeline/workflow-indicator";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
@@ -61,6 +67,32 @@ function processing(): ItemProcessingPresentation {
 }
 
 describe("workflow recovery presentation", () => {
+    it("renders a numbered Waiting circle for Task review during a new summary", () => {
+        const data = processing();
+        const summary = data.phases.summary?.steps?.summary;
+        if (!summary) throw new Error("summary step missing");
+        summary.state = "done";
+        summary.reason = "generated";
+        data.outputs.summary = true;
+        data.jobs.summary = "running";
+        data.phases.taskReview = {
+            state: "done",
+            reason: "reviewed",
+            generation: 1,
+            at: new Date().toISOString(),
+        };
+        const workflow = deriveWorkflowStatus(processingFixture(data), "audio");
+        render(<WorkflowStrip workflow={workflow} />);
+
+        expect(
+            screen.getByRole("listitem", { name: "Summarize, Running" }),
+        ).toBeTruthy();
+        const taskReview = screen.getByRole("listitem", {
+            name: "Task review, Waiting",
+        });
+        expect(within(taskReview).getByText("6")).toBeTruthy();
+    });
+
     it.each([
         "queued",
         "running",

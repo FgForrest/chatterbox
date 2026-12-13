@@ -13,9 +13,16 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { aiEnhancements, chatterItems, users } from "@/db/schema";
+import {
+    aiEnhancements,
+    chatterItems,
+    recordingFolderAssignments,
+    transcriptions,
+    userSettings,
+    users,
+} from "@/db/schema";
 import {
     createMigratedTestDatabase,
     getTestDatabaseUrl,
@@ -76,10 +83,13 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import type { McpCaller } from "@/lib/mcp/caller";
+import { loadTranscriptTopics } from "@/lib/mcp/data/transcripts";
 import { McpToolError } from "@/lib/mcp/errors";
 import { buildMcpServer, type McpToolDef } from "@/lib/mcp/registry";
+import { resolveRecording } from "@/lib/mcp/resolve";
 import type { McpRole } from "@/lib/mcp/roles";
 import { SUMMARY_TOOLS } from "@/lib/mcp/tools/summaries";
+import { TRANSCRIPT_TOOLS } from "@/lib/mcp/tools/transcripts";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { insertRecordings } from "@/tests/integration/items";
 import {
@@ -110,6 +120,12 @@ interface SummaryOut {
     summary: string | null;
     key_points: string[];
     action_items?: string[];
+    chapters?: {
+        number: number;
+        title: string;
+        from_ms: number;
+        to_ms: number;
+    }[];
     source: "riffado" | "plaud" | null;
     produced_at: string | null;
     resolved?: { input: string; id: string; name: string; matched_by: string };
@@ -163,10 +179,11 @@ async function getSummary(
     caller: McpCaller,
     recording: string,
     touched: string[] = [],
+    chapters?: boolean,
 ): Promise<SummaryOut> {
     return (await tool("get_summary").run(
         { caller, touched },
-        { recording },
+        { recording, chapters },
     )) as unknown as SummaryOut;
 }
 
@@ -408,6 +425,30 @@ describeWithDatabase("MCP summary tools (PostgreSQL)", () => {
     }, 30_000);
 
     describe("get_summary", () => {
+        it("returns an empty outline only when requested for a timed transcript without topics", async () => {
+            const id = await insertTranscript(db(), "r1", ALICE);
+            await db()
+                .update(transcriptions)
+                .set({
+                    turns: encryptJsonField([
+                        {
+                            speaker: "",
+                            startMs: 0,
+                            endMs: 1000,
+                            text: "Hello.",
+                        },
+                    ]),
+                    topics: null,
+                })
+                .where(eq(transcriptions.id, id));
+            expect(
+                (await getSummary(alice(), "r1", [], true)).chapters,
+            ).toEqual([]);
+            expect(await getSummary(alice(), "r1")).not.toHaveProperty(
+                "chapters",
+            );
+        });
+
         it("reads the caller's own summary without action items", async () => {
             const touched: string[] = [];
             const out = await getSummary(alice(), "r1", touched);
@@ -649,8 +690,11 @@ describeWithDatabase("MCP summary tools (PostgreSQL)", () => {
     });
 
     describe("through the MCP server", () => {
-        async function connect(caller: McpCaller): Promise<Client> {
-            const server = buildMcpServer(SUMMARY_TOOLS, caller, null);
+        async function connect(
+            caller: McpCaller,
+            tools: McpToolDef[] = SUMMARY_TOOLS,
+        ): Promise<Client> {
+            const server = buildMcpServer(tools, caller, null);
             const [clientSide, serverSide] =
                 InMemoryTransport.createLinkedPair();
             await server.connect(serverSide);
@@ -658,6 +702,132 @@ describeWithDatabase("MCP summary tools (PostgreSQL)", () => {
             await client.connect(clientSide);
             return client;
         }
+
+        it("reads chapters with summaries:read alone and respects sharing and the preferred source", async () => {
+            const recording = "chaptered-summary";
+            await insertRecording(db(), {
+                id: recording,
+                userId: BOB,
+                title: "Chaptered workshop",
+                startTime: new Date("2026-08-28T10:00:00Z"),
+            });
+            await shareRecording(db(), recording, orgUserId);
+            await insertSummary(db(), {
+                recordingId: recording,
+                userId: BOB,
+                summary: "The workshop covered two practice exercises.",
+            });
+            for (const [source, title] of [
+                ["riffado", "First exercise"],
+                ["plaud", "Imported exercise"],
+            ] as const) {
+                await db()
+                    .insert(transcriptions)
+                    .values({
+                        recordingId: recording,
+                        userId: BOB,
+                        source,
+                        provider: "openai",
+                        model: "whisper-1",
+                        text: encryptText("Practice exercise."),
+                        turns: encryptJsonField([
+                            {
+                                speaker: "",
+                                startMs: 0,
+                                endMs: 1000,
+                                text: "Practice exercise.",
+                            },
+                        ]),
+                        topics: encryptJsonField({
+                            topics: [{ title, fromMs: 0, toMs: 1000 }],
+                        }),
+                    });
+            }
+            await db()
+                .insert(userSettings)
+                .values({ userId: ALICE, preferredTranscriptSource: "riffado" })
+                .onConflictDoUpdate({
+                    target: userSettings.userId,
+                    set: { preferredTranscriptSource: "riffado" },
+                });
+            const summaryOnly = await connect(alice());
+            const serviceReader = await connect(service());
+            const transcriptReader = await connect(
+                alice(["transcripts:read"]),
+                TRANSCRIPT_TOOLS,
+            );
+            try {
+                expect(
+                    (await summaryOnly.listTools()).tools.map(
+                        ({ name }) => name,
+                    ),
+                ).toEqual(["get_summary", "search_summaries"]);
+                const call = (client: Client, chapters: boolean) =>
+                    client.callTool({
+                        name: "get_summary",
+                        arguments: { recording, chapters },
+                    });
+                const outline = [
+                    {
+                        number: 1,
+                        title: "First exercise",
+                        from_ms: 0,
+                        to_ms: 1000,
+                    },
+                ];
+                const summary = await call(summaryOnly, true);
+                expect(summary.isError).toBeFalsy();
+                expect(summary.structuredContent).toMatchObject({
+                    recording: { url: expect.stringContaining("&view=org") },
+                    chapters: outline,
+                });
+                expect(
+                    (await call(summaryOnly, false)).structuredContent,
+                ).not.toHaveProperty("chapters");
+                expect(
+                    (await call(serviceReader, true)).structuredContent,
+                ).toHaveProperty("chapters", [
+                    { ...outline[0], title: "Imported exercise" },
+                ]);
+                const transcript = await transcriptReader.callTool({
+                    name: "get_transcript",
+                    arguments: { recording },
+                });
+                expect(transcript.structuredContent).toHaveProperty(
+                    "chapters",
+                    outline,
+                );
+                const resolved = await resolveRecording(alice(), recording);
+                await db()
+                    .delete(recordingFolderAssignments)
+                    .where(eq(recordingFolderAssignments.itemId, recording));
+                await expect(
+                    loadTranscriptTopics(alice(), resolved),
+                ).rejects.toMatchObject({
+                    message: "Not found",
+                    outcome: "not_found",
+                });
+                const hidden = await call(summaryOnly, true);
+                expect(hidden.isError).toBe(true);
+                expect(hidden.content).toEqual([
+                    {
+                        type: "text",
+                        text: JSON.stringify({
+                            error: `No match for "${recording}"`,
+                        }),
+                    },
+                ]);
+                expect(audit).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ outcome: "not_found" }),
+                );
+            } finally {
+                await Promise.all([
+                    summaryOnly.close(),
+                    serviceReader.close(),
+                    transcriptReader.close(),
+                ]);
+            }
+        });
 
         it("lists both tools and answers within their output schemas", async () => {
             const client = await connect(alice());
@@ -686,10 +856,13 @@ describeWithDatabase("MCP summary tools (PostgreSQL)", () => {
 
             const empty = (await client.callTool({
                 name: "get_summary",
-                arguments: { recording: "r4" },
+                arguments: { recording: "r4", chapters: true },
             })) as CallToolResult;
             expect(empty.isError).toBeFalsy();
-            expect(empty.structuredContent).toMatchObject({ summary: null });
+            expect(empty.structuredContent).toMatchObject({
+                summary: null,
+                chapters: [],
+            });
 
             const found = (await client.callTool({
                 name: "search_summaries",

@@ -40,6 +40,8 @@ repository.
    automatically. The extension shows **The extension is ready** and offers
    **Back to Chatterbox**. Other settings appear after setup.
 
+![The extension's Options page after setup](images/recorder-setup.png)
+
 If you opened Options directly, it can find open recorder settings or onboarding
 tabs. Choose the host and tab title if several are found. If none is found,
 enter your Chatterbox address; the extension opens recorder settings in a new
@@ -71,7 +73,7 @@ platform to **Auto**. Server defaults take precedence over the initial modes.
 
 With **Prompt**, when a detected meeting becomes audible, a notification with
 the participant reminder offers **Consent confirmed · Record** and **Not now**.
-To keep only the **REC?** badge, turn off **Show a notification when a meeting
+To keep only the **REC?** badge, turn off **Show a prompt when a meeting
 is detected** in **Options**. Chrome does not let a notification capture a tab,
 so **Consent confirmed · Record** opens Chrome's sharing dialog: choose the
 meeting tab and keep **Share tab audio** on. A window or the screen carries no
@@ -120,6 +122,8 @@ open Chrome's puzzle-piece menu and click **Chatterbox**. Use the pin next to
 its name to keep it in the toolbar. If the notice shows a keyboard shortcut,
 you can press it to confirm consent and start directly.
 
+![The in-meeting notice offering to record](images/recorder-meeting-prompt.png)
+
 On agenda tabs the icon opens the side panel with the same recording button.
 If automatic recording still needs your approval, the icon opens **Options**.
 Use **Record another screen or app** in the popup for a different audio source.
@@ -137,9 +141,14 @@ Slack huddles and Jitsi Meet keep the system notification.
 The recording pill on the tab that started the recording shows the elapsed
 time, target folder, and **Stop**. Its meters show the microphone and selected
 audio source levels for the recording in progress, even if you chose another
-tab, window or screen. Click the red dot to collapse or expand the pill.
+tab, window or screen. Click the red dot to collapse or expand the pill. If the
+connection drops, look below the pill for the connection notice.
+
+![The recording pill on the meeting page](images/recorder-pill.png)
 
 ## Record a meeting
+
+![The popup ready to record this tab into the chosen folder](images/recorder-popup-ready.png)
 
 1. Click the extension icon and choose
    **Consent confirmed · Record this tab**. With microphone permission already
@@ -176,6 +185,8 @@ start folder read-only, even if you switch agendas. If the server refuses the
 folder at start, recording begins without a folder and the recorder names the
 refused folder. On supporting servers, use **Add to folder** to pick another one.
 
+![The popup while recording: elapsed time, levels, target folder and Stop and save](images/recorder-popup-recording.png)
+
 If the server refuses a folder when saving, the extension names it and keeps the recording encrypted
 in this browser. In the popup, side panel, or waiting recordings in **Options**,
 pick a folder, choose **File later**, or use **Save using original choice** to
@@ -190,6 +201,8 @@ assembles and saves the recording. The extension opens your dashboard with the
 new recording selected after the server confirms it is saved. You can download
 a playable copy from that recording's page.
 
+![The popup after the server saved the recording](images/recorder-uploaded.png)
+
 On a supporting self-hosted Chatterbox server with an Organization, the popup
 and side panel show which colleagues are recording the active meeting tab,
 including while you record. The notice shows only names and uses the meeting
@@ -203,6 +216,8 @@ When you prepare an agenda for a meeting in Chatterbox (see
 beside the meeting. This needs extension 0.9.0 or later and a server with
 agendas; on an older server the extension says that agendas will appear after
 the server is updated.
+
+![The agenda in the side panel, below the recording controls](images/recorder-agenda-panel.png)
 
 - **Matching.** Extension 0.10.0 and a supporting server match a meeting tab
   to its Calendar agenda by room on all supported platforms. A Calendar event
@@ -291,7 +306,7 @@ in that meeting and cannot see the agenda, only when the agenda is tied to that 
 own Google Calendar event. The Calendar link read through the owner's connected Google
 account must identify a single supported room.
 Only the owner sees this card, before or during recording. **Share** invites one person;
-**Share with all (n)** appears for several people. A sent invitation shows its pending
+**Share with all** with the number of people appears for several people. A sent invitation shows its pending
 state until the person accepts, then that row disappears.
 
 An invitation appears in the receiver's panel with the sharer's name, title and time.
@@ -345,11 +360,11 @@ browser's private storage, so a brief network drop or a closed tab loses at
 most a few seconds. If the browser closes mid-meeting, the extension offers to
 finish uploading what it captured the next time it starts.
 
-If an upload does not finish, open the extension's **Options** and choose
+If an upload does not finish, open the extension's **Options**, find **Recordings waiting to be sent**, and choose
 **Retry upload** beside the pending recording to send it to Chatterbox.
 **Discard** permanently deletes that recording's encrypted browser buffer.
 
-**Chatterbox is unreachable.** Check your network or VPN, or ask whether the server
+If Chatterbox is unreachable, check your network or VPN, or ask whether the server
 is running. Choose **Retry now** to check the connection immediately. An active
 recording continues and encrypted audio uploads when the connection returns. Once the extension has received your account’s public key from an upgraded
 server, you can also start a new recording during an outage. The panel keeps its

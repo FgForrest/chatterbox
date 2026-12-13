@@ -5,9 +5,9 @@ description: Každá obrazovka aplikace Klepna, kapitolu po kapitole, s obrázky
 
 Klepna uchovává Vaše hlasové nahrávky, převádí je na přepisy a shrnutí pomocí AI poskytovatele, kterého si vyberete, a pamatuje si osoby a věci, o kterých se v nich mluví. Tato příručka Vás krok za krokem provede vším, co můžete v aplikaci dělat, a to po jednotlivých obrazovkách.
 
-![Obrazovka Nahrávky](images/dashboard.png)
+![Obrazovka Nahrávky](images/cs-CZ/dashboard.png)
 
-Každý obrázek ukazuje stejný smyšlený tým: **Alex Morgan**, vedoucí produktového týmu ve společnosti Northwind Studio, spolupracuje se zákazníkem **Bluefin Logistics** na projektu s názvem **Harbor**. Žádná z osob ani společností není skutečná.
+Každý obrázek ukazuje stejný smyšlený tým: **Jitka Dvořáková**, která vede produkt ve studiu **Větrovrat**, spolupracuje se zákazníkem **Parma Rozvoz** na projektu s názvem **Přístav**. Žádná z osob ani společností není skutečná.
 
 <span id="chapters" />
 

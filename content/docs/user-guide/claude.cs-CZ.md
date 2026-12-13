@@ -23,7 +23,7 @@ Které oblasti máte otevřené, určuje Váš administrátor: Almanach, přepis
 
 S právem měnit úkoly může Claude spravovat úkoly tam, kde by Vám to dovolila stránka Úkoly: vytvářet vlastní úkoly i úkoly přiřazené přímo, upravovat je, dokončovat, znovu otevírat, rušit, přeřazovat, sledovat a slučovat. Může také napsat nebo vymazat jednu poznámku k úkolu (až 2 000 znaků), pokud ho smíte dokončit. Nová poznámka nahradí celou předchozí; chcete-li ji doplnit, požádejte Claude, aby ji nejdřív přečetl. Dokončení i poznámku může zapsat najednou. Poznámky úkolů z pošty smí číst a měnit jen s přístupem k poště. Claude může zadat úkol kolegovi z Organizace podle jména. Úkol uvidíte jen Vy a řešitel. Přiřazením vlastního úkolu mu zpřístupníte text, termín a poznámku. Přiřazením zpět sobě z něj znovu uděláte vlastní úkol.
 
-Claude může vlastní a přímo přiřazené úkoly zařadit do Vaší soukromé podsložky nebo do složky Organizace, kam smíte ukládat položky. Zařazené úkoly může rozpoznat pozdější nahrávka nebo pošta a může je využít agenda. Přístup k úkolu zůstává stejný. Při sloučení zůstane úkol z nahrávky nebo pošty před přímo přiřazeným a přímo přiřazený před vlastním. Přesunutý text a poznámku uvidí čtenáři výsledného úkolu. Nástroj MCP další potvrzení nevyžaduje.
+Claude může vlastní a přímo přiřazené úkoly zařadit do Vaší soukromé podsložky nebo do složky Organizace, kam smíte ukládat položky. Zařazené úkoly může rozpoznat pozdější nahrávka nebo pošta a může je využít agenda. Přístup k úkolu zůstává stejný. Při sloučení má přednost úkol z položky sdílené s celou Organizací a potom přímo přiřazený úkol. Ostatní úkoly z položek i vlastní úkoly mají stejnou přednost. Viz [Slučování úkolů](summaries-and-tasks.md#merging-tasks). Přesunutý text a poznámku uvidí čtenáři výsledného úkolu. Nástroj MCP další potvrzení nevyžaduje.
 
 Stejné právo dovolí Claude pracovat s agendami tak, jak by Vám to dovolila stránka agendy: připravit agendu pro složku nebo událost v Kalendáři, přidávat, upravovat, odsazovat, přesouvat, odškrtávat a odebírat body k projednání, přidávat úkoly do kontroly úkolů nebo je z ní odebírat a měnit jejich pořadí, psát k úkolu poznámku ze schůzky, měnit název, čas, zdroj úkolů nebo stav a vyžádat si návrh agendy, jehož bloky může přidat nebo zahodit. Při návrhu se použije stejný [poskytovatel pro agendu](settings.md#agenda) jako při volbě **Navrhnout agendu** v Klepně. Poznámky ze schůzky zůstávají u agendy; pro dokončení úkolu nebo změnu jeho vlastní poznámky Claude mění samotný úkol. Smazání agendy, její sdílení, připojení nahrávky a zápis do Kalendáře zůstávají v aplikaci. Agenda, která přešla k nahrávce, je jen pro čtení.
 
@@ -76,14 +76,14 @@ Pak v Claude Code napište `/mcp`, vyberte **chatterbox** a přihlaste se v okn�
 
 Ptejte se tak, jako byste se ptali kolegy, který všechno četl:
 
-- „Na čem jsme se s Bluefin Logistics dohodli ohledně harmonogramu Harboru?“
-- „Shrň, co Priya Raman řekla na úvodní schůzce k Harboru.“
-- „Kdo je Marek Dvořák a co o něm víme?“
+- „Na čem jsme se s Parmou Rozvoz dohodli ohledně harmonogramu Přístavu?“
+- „Shrň, co Tereza Šimková řekla na úvodní schůzce k Přístavu.“
+- „Kdo je Marek Řehák a co o něm víme?“
 - „Které moje úkoly jsou po termínu?“
-- „Najdi e-mail, ve kterém Bluefin Logistics potvrdili termíny dodávek.“
+- „Najdi e-mail, ve kterém Parma Rozvoz potvrdila termíny dodávek.“
 - „Označ úkol o přístupu k Dispatch API jako hotový a poznamenej, že byl dodán ve vydání X.“
-- „Připrav agendu na zítřejší weekly sync: otevřené úkoly z minula a bod o uživatelském testování Harboru.“
-- „Co z dnešní agendy ještě není probrané? Odškrtni bod o vydání Pathfinderu.“
+- „Připrav agendu na zítřejší týdenní poradu: otevřené úkoly z minula a bod o uživatelském testování Přístavu.“
+- „Co z dnešní agendy ještě není probrané? Odškrtni bod o vydání Trasníku.“
 
 Jména fungují všude, kde by Claude jinak potřeboval ID: osoby, věci a nahrávky se najdou podle jmen, přezdívek a názvů. Když jméno může znamenat víc lidí, Claude dostane kandidáty a měl by se Vás zeptat, kterého myslíte.
 

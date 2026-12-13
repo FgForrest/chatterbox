@@ -7,9 +7,11 @@ description: Přihlášení, průvodce prvním spuštěním a orientace v prost�
 
 ## Přihlášení
 
-Otevřete svou adresu Klepna v prohlížeči a přihlaste se pomocí svého e-mailu a hesla. Na nové instanci s vlastním hostingem se první zaregistrovaný účet stává administrátorem.
+Otevřete adresu své instance Klepny v prohlížeči a přihlaste se pomocí svého e-mailu a hesla. Na nové instanci s vlastním hostingem se první zaregistrovaný účet stává administrátorem.
 
 Pokud vaše organizace používá jednotné přihlašování, na přihlašovací obrazovce se místo toho zobrazí jedno tlačítko, například **Přihlásit se přes Keycloak**. Váš účet se vytvoří při prvním přihlášení. Registrace může být na vaší instanci uzavřená; v tom případě požádejte svého administrátora o přístup.
+
+Pokud se účet po příliš mnoha pokusech o přihlášení heslem dočasně zablokuje, zkuste to později.
 
 <span id="the-first-run-wizard" />
 
@@ -23,14 +25,14 @@ Na instanci s vlastním hostingem a Organizací už máte k dispozici sdílené 
 
 | Krok | Co dělá |
 | --- | --- |
-| ![Vítejte](images/onboarding-welcome.png) | **Nastavení Klepny.** Připojte osobní zdroje, které potřebujete. V Organizaci už máte sdílené služby k dispozici. |
-| ![Připojení účtu Plaud](images/onboarding-plaud.png) | **Připojte účet nahrávače.** Přihlaste se rozšířením prohlížeče, pomocí kódu zaslaného e-mailem nebo vložením tokenu. Poté Klepna začíná pravidelně stahovat Vaše nahrávky. Na vlastní doméně přidejte tento web ve vyskakovacím okně Plaud Connectoru a stránku znovu načtěte. |
-| ![Poskytovatel AI](images/onboarding-ai-provider.png) | **Nastavte poskytovatele AI.** Otevře Nastavení, kde přidáte službu pro přepisy a shrnutí. Viz [Poskytovatelé AI](settings.md#ai-providers). |
+| ![Vítejte](images/cs-CZ/onboarding-welcome.png) | **Nastavení Klepny.** Připojte osobní zdroje, které potřebujete. V Organizaci už máte sdílené služby k dispozici. |
+| ![Připojení účtu Plaud](images/cs-CZ/onboarding-plaud.png) | **Připojte účet nahrávače.** Přihlaste se rozšířením prohlížeče, pomocí kódu zaslaného e-mailem nebo vložením tokenu. Poté Klepna začíná pravidelně stahovat Vaše nahrávky. Na vlastní doméně přidejte tento web ve vyskakovacím okně Plaud Connectoru a stránku znovu načtěte. |
+| ![Poskytovatel AI](images/cs-CZ/onboarding-ai-provider.png) | **Nastavte poskytovatele AI.** Otevře Nastavení, kde přidáte službu pro přepisy a shrnutí. Viz [Poskytovatelé AI](settings.md#ai-providers). |
 | Kalendář Google a Meet (pokud jsou nastavené) | **Připojte Kalendář Google a Meet.** Přístup jen pro čtení pomůže rozpoznat schůzky a navrhnout mluvčí podle pozvaných hostů a účastníků Meet. |
 | Nahrávání schůzek | **Nastavte nahrávání schůzek:** nainstalujte rozšíření, otevřete jeho ikonu na liště nad touto stránkou, zvolte **Propojit s** tímto serverem a projděte tři kroky: souhlas, mikrofon, propojení. Stránka se propojí sama. U staršího serveru po povolení přístupu v rozšíření klikněte na **Připojit**; k dispozici zůstává i [ruční propojení](../guides/meeting-recorder.mdx#propojení-s-klepnou). |
-| E-mail (pokud je nastavený) | **Posílejte e-maily do Klepny.** Vaše adresa nepotřebuje nastavení. Posílejte nebo přeposílejte ze své firemní adresy. Pro automatické přeposílání od jiných odesílatelů použijte tajnou adresu v Nastavení → Pošta. Adresy se generují pro každou vlastní složku a mění se v jejím záhlaví. Pošta zaslaná v poli Komu nebo Kopie do složky Organizace čeká, až ji s Organizací nasdílíte. Průvodce ukáže i pozastavený příjem nebo nesplněné podmínky. |
+| E-mail (pokud je nastavený) | **Posílejte e-maily do Klepny.** Vaše adresa nepotřebuje nastavení. Posílejte nebo přeposílejte ze své firemní adresy. Pro automatické přeposílání od jiných odesílatelů použijte tajnou adresu v sekci **Pošta** v **Nastavení**. Adresy se generují pro každou vlastní složku a mění se v jejím záhlaví. Pošta zaslaná v poli Komu nebo Kopie na adresu složky Organizace je nejprve soukromá a může se zařadit automaticky. Viz [Pošta](mail.md). Průvodce ukáže i pozastavený příjem nebo nesplněné podmínky. |
 | Claude (pokud je nastavený) | **Připojte Claude.** V Claude na claude.ai nebo v desktopové aplikaci otevřete **Customize → Connectors**, najděte firemní konektor, klikněte na **Connect** a přihlaste se firemním účtem. V konverzaci ho zapněte přes **+ → Connectors**. Pokyny pro osobní tarify a Claude Code jsou pod **Není v seznamu?**. Volba **Už mám nastaveno** zaznamená Vaše potvrzení, nikoli ověřené připojení. Viz [Claude](claude.md). |
-| ![Hotovo](images/onboarding-done.png) | **Nastavení je hotové.** Zkontrolujte připravená a přeskočená připojení a klikněte na **Začít**. |
+| ![Hotovo](images/cs-CZ/onboarding-done.png) | **Nastavení je hotové.** Zkontrolujte připravená a přeskočená připojení a klikněte na **Začít**. |
 
 Průvodce můžete znovu otevřít z Klepů, Almanachu i Úkolů z uživatelské nabídky přes **Spustit nastavení znovu**. Dokončené nastavení se tím nevynuluje. Závěrečný přehled ověří existující připojení i po návratu z přihlášení ke Googlu, aniž byste museli znovu navštívit předchozí kroky. **Další** pokračuje; přeskočení zaznamená jen **Přeskočit**. Probíhající či neúspěšné ověření a nutnost opětovného připojení se zobrazují samostatně.
 
@@ -38,7 +40,7 @@ Průvodce můžete znovu otevřít z Klepů, Almanachu i Úkolů z uživatelské
 
 ## Orientace v prostředí
 
-![Obrazovka Nahrávky](images/dashboard.png)
+![Obrazovka Nahrávky](images/cs-CZ/dashboard.png)
 
 Horní lišta obsahuje tři sekce:
 
@@ -49,7 +51,7 @@ Horní lišta obsahuje tři sekce:
 Vpravo v liště:
 
 - **Hledat v Klepech**, **Hledat v Almanachu** nebo **Hledat v úkolech** (nebo `Ctrl`/`⌘` + `K`) otevře vyhledávání v aktuální sekci.
-- **Nahrát** přidá zvukový nebo video soubor z vašeho počítače. Tlačítko je dostupné také v Úkolech, Almanachu a Nastavení. Po nahrání se otevřou Nahrávky, nová položka bude vybraná a její pracovní postup bude na začátku.
+- **Nahrát** přidá zvukový nebo video soubor z vašeho počítače. Tlačítko je dostupné také v Úkolech, Almanachu a Nastavení. Po nahrání se otevřou **Klepy**, nová položka bude vybraná a její pracovní postup bude na začátku.
 - Nabídka účtu **≡** je dostupná ve všech třech sekcích: **Nastavení**, **Klávesové zkratky**, **Nápověda**, **Spustit nastavení znovu**, **Synchronizovat zařízení**, světlý či tmavý režim a **Odhlásit se**. Nastavení organizace se zobrazí, pokud k němu máte přístup. **Synchronizovat zařízení** stáhne nové nahrávky hned, bez čekání na automatickou synchronizaci.
 
 Na úzké obrazovce se vyhledávání, Nahrát a ≡ zobrazí jako tlačítka s ikonami. Ikony všech tří sekcí zůstávají viditelné, název má jen aktuální sekce.
@@ -60,23 +62,23 @@ Na úzké obrazovce se vyhledávání, Nahrát a ≡ zobrazí jako tlačítka s 
 
 Vyberte **≡ → Nápověda** nebo stiskněte `h` pro otevření této příručky vedle vaší práce, v kapitole týkající se aktuální obrazovky. Na stránce nahrávky se otevře [Přepisy](transcripts.md), na stránce Úkoly [Stránka Úkoly](summaries-and-tasks.md#the-tasks-page), v Nastavení se otevře právě zvolená sekce.
 
-![Panel nápovědy vedle nahrávky](images/help-drawer.png)
+![Panel nápovědy vedle nahrávky](images/cs-CZ/help-drawer.png)
 
 - **Kapitola** nahoře v panelu umožňuje přepnout na jinou kapitolu.
 - **Otevřít celou příručku** otevře stejnou stránku v nové záložce s navigací a vyhledáváním.
 - Malé **?** u některých funkcí, například na kartách Přepis a Shrnutí, v kontrole poznatků z Učení nebo u nastavení exportu složek, otevře panel přímo u této funkce.
 
-Celá příručka je také dostupná na `/docs` na vaší adrese Klepna v sekci **Uživatelská příručka**.
+Celá příručka je také dostupná na `/docs` na adrese Vaší instance Klepny v sekci **Uživatelská příručka**.
 
-![Uživatelská příručka na /docs](images/docs-user-guide.png)
+![Uživatelská příručka na /docs](images/cs-CZ/docs-user-guide.png)
 
 <span id="the-command-palette" />
 
 ## Příkazová paleta
 
-![Příkazová paleta](images/command-palette.png)
+![Příkazová paleta](images/cs-CZ/command-palette.png)
 
-Vyhledávání začíná v sekci, kterou máte otevřenou. Dvě tlačítka pod vyhledávacím polem ukazují aktuální sekci a **Všude**. Klávesou `Tab` mezi nimi přepnete bez zavření palety.
+Vyhledávání začíná v sekci, kterou máte otevřenou. Pro hledání v obsahu zadejte alespoň dva znaky. Dvě tlačítka pod vyhledávacím polem ukazují aktuální sekci a **Všude**. Klávesou `Tab` mezi nimi přepnete bez zavření palety.
 
 - **Klepy** hledají v nahrávkách a přepisech a nabízejí akce jako **Synchronizovat zařízení**, **Nahrát** a **Otevřít nastavení**. Klávesami `⌘`/`Ctrl` + `Enter` spustíte přepis vybrané nahrávky, která přepis ještě nemá.
 - **Almanach** hledá osoby, věci všech typů a naučené přeslechy se správnými názvy. Výsledek ukazuje typ záznamu ve vašem jazyce a otevře jeho stránku v Almanachu.

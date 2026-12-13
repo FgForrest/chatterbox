@@ -7,7 +7,7 @@ Na vlastní instanci se zobrazenou Organizací můžete soukromou nahrávku nebo
 
 ## Pozvání kolegy
 
-Otevřete vlastní položku a zvolte **Sdílet**, případně **Sdílet…** v nabídce řádku. Hledejte podle jména nebo e-mailu a zvolte **Přidat**. Dialog uvádí u každého příjemce stav **Čeká na přijetí**, **Přijato**, **Odmítnuto** nebo **Odebráno**. Pozvánku musí každý přijmout. Čekající pozvánky nevyprší.
+Otevřete vlastní položku a zvolte **Sdílet**, případně **Sdílet…** v nabídce řádku. Hledejte podle jména nebo e-mailu a zvolte **Přidat**. Seznam je řazený podle příjmení. Dialog uvádí u každého příjemce stav **Čeká na přijetí**, **Přijato**, **Odmítnuto** nebo **Odebráno**. Pozvánku musí každý přijmout. Čekající pozvánky nevyprší.
 
 Čekající pozvánku můžete zrušit, přijatého příjemce odebrat a po odmítnutí nebo odebrání pozvat znovu. Švestkově zbarvená jména v řádku **Vidí** pod štítky složek položky otevírají tento seznam. Položka zůstává soukromá pro vás a přijaté příjemce; ostatní členové ani kurátoři Organizace přístup nezískají.
 
@@ -15,9 +15,9 @@ Tlačítko odkazu před kopírováním vysvětlí, kdo soukromý odkaz otevře. 
 
 ## Přijetí a zařazení
 
-Nové pozvánky se zobrazují v rohovém upozornění a pod **K přijetí** nahoře ve stromu složek. E-mail přijde jen tehdy, pokud jste v Nastavení zapnuli e-mailová oznámení. Před přijetím vidíte název a vlastníka bez přístupu k obsahu.
+Nové pozvánky se zobrazují v rohovém upozornění a pod **Pozvánky** nahoře ve stromu složek. E-mail přijde jen tehdy, pokud jste v Nastavení zapnuli e-mailová oznámení. Před přijetím vidíte název a vlastníka bez přístupu k obsahu.
 
-Zvolte **Přijmout a zařadit…** a vyberte nebo vytvořte vlastní soukromou složku. Přijaté položky se objeví v ní i v **Nedávné** s označením **Sdílí** a jménem vlastníka. Štítek složky mění jen vaše zařazení; neovlivňuje složky vlastníka ani jeho profil zpracování. Názvy složek vlastníka zůstávají skryté.
+Zvolte **Přijmout…**, vyberte nebo vytvořte vlastní soukromou složku a klikněte na **Přijmout**. Pokud už máte přístup přes sdílenou složku, volba **Přijmout** položku ponechá na místě a **Zařadit i jinam…** ji přidá do soukromé složky. Přijaté položky se objeví v ní i v **Nedávné** s označením **Sdílí** a jménem vlastníka. Štítek složky mění jen vaše zařazení; neovlivňuje složky vlastníka ani jeho profil zpracování. Názvy složek vlastníka zůstávají skryté.
 
 Položku můžete číst, zvuk přehrát a stáhnout zvuk, přepis i shrnutí. Potvrzená jména mluvčích se zobrazují jako text bez odkazů do Almanachu. Přejmenování, vymazání, zpracování, změny mluvčích, Učení i další sdílení zůstávají vlastníkovi. Úkol přiřazený osobě, jejíž hlavní e-mail odpovídá vašemu přihlašovacímu e-mailu, se objeví v **Úkoly → Moje** a lze jej dokončit nebo znovu otevřít. Ostatní úkoly jsou jen pro čtení.
 
@@ -37,9 +37,9 @@ Složka sdílená s lidmi nemá podsložky: před pozváním přesuňte všechny
 
 Sdílení je živé a zahrnuje jen nahrávky a e-maily přímo ve složce. Podsložky přístup nikdy nedědí. Přidáním položky ji ihned zpřístupníte přijatým příjemcům; odebráním nebo přesunem jinam tento přístup skončí. Položka sdílená jednotlivě i přes složku se v Nedávných, seznamech, hledání i MCP objeví jednou.
 
-Pozvánku ke složce přijmete volbou **Přijmout a připojit…**. Dialog **Připojit sdílenou složku** nabízí **Název u vás**, předvyplněný názvem složky vlastníka, a **Umístit do**, omezené na váš soukromý strom včetně jeho kořene. Ikona s příchozí šipkou a nápověda uvádějí vlastníka i původní název. Přejmenování originálu váš zvolený název nezmění; jiné názvy složek vlastníka neuvidíte.
+Pozvánku ke složce přijmete volbou **Přijmout…**. Dialog **Připojit sdílenou složku** nabízí **Název u vás**, předvyplněný názvem složky vlastníka, a **Umístit do**, omezené na váš soukromý strom včetně jeho kořene. Potvrďte tlačítkem **Připojit**. Ikona s příchozí šipkou a nápověda uvádějí vlastníka i původní název. Přejmenování originálu váš zvolený název nezmění; jiné názvy složek vlastníka neuvidíte.
 
-Připojená složka nemá podsložky. Její nabídka obsahuje **Přejmenovat u mě**, **Přesunout**, jméno vlastníka a **Odebrat a ukončit sdílení** s potvrzením. Nemůžete do ní vkládat vlastní položky ani ji přesunout do Organizace. Otevřete ji ze stromu, hledání složek, naposledy použitých složek i palety příkazů; výběry pro zařazení ji jako cíl nenabízejí.
+Připojená složka nemá podsložky. Její nabídka obsahuje **Přejmenovat u mě**, **Přesunout**, jméno vlastníka a **Odebrat a ukončit sdílení** s potvrzením. Do připojené složky můžete zařadit vlastní nahrávky i e-maily. Uvidí je vlastník složky i všichni, kdo ji přijali. Připojená složka zůstává ve Vašem soukromém stromu. Otevřete ji ze stromu, hledání složek, naposledy použitých složek i palety příkazů.
 
 Přesun originálu ve vlastním soukromém stromu sdílení zachová. Smazáním skončí pozvánky a příjemcům zmizí připojené složky. Soukromou složku nelze přesunout ani zařadit do Organizace. Vlastník může osobní sdílení kdykoli odebrat. Švestkové odchozí označení u položky znamená, že má přímou pozvánku nebo je přímo ve sdílené složce; položky v podsložkách toto označení ani přístup nedědí.
 

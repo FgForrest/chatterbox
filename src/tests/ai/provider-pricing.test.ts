@@ -19,18 +19,32 @@ import { billingUnits, publishedRate } from "@/lib/ai/published-rates";
 import { type AiUsageContext, recordAiUsage } from "@/lib/ai/usage-cost";
 
 describe("published provider prices", () => {
-    it("prices a vendor model on the vendor's own endpoint", () => {
+    it.each([
+        "scribe_v1",
+        "scribe_v2",
+        "scribe_v2+diarize",
+        "scribe_v2_medical",
+        "scribe_v3",
+        "scribe_v3+diarize",
+    ])("prices ElevenLabs batch model %s on the public endpoint", (model) => {
         expect(
-            publishedRate(
-                "ElevenLabs",
-                "scribe_v2",
-                "https://api.elevenlabs.io",
-            ),
+            publishedRate("ElevenLabs", model, "https://api.elevenlabs.io"),
         ).toEqual({
             inputUsdPerMillion: null,
             outputUsdPerMillion: null,
-            audioUsdPerHour: 0.22,
+            audioUsdPerHour: 0.2,
         });
+    });
+
+    it("leaves realtime models and residency endpoints outside the batch catalog", () => {
+        expect(publishedRate("ElevenLabs", "scribe_v3_live", null)).toBeNull();
+        expect(
+            publishedRate(
+                "ElevenLabs",
+                "scribe_v3+diarize",
+                "https://api.eu.residency.elevenlabs.io",
+            ),
+        ).toBeNull();
     });
 
     it("knows no price behind the agent bridge or a proxy", () => {
@@ -180,7 +194,7 @@ describe("recordAiUsage with a provider card's price", () => {
         );
         expect(inserted).toMatchObject({
             costUsd: (0.75).toFixed(9),
-            priceSource: "catalog_2026_10_01",
+            priceSource: "catalog_2026_11_17",
         });
     });
 

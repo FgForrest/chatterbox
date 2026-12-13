@@ -23,6 +23,8 @@ import {
     apiCredentials,
     asyncJobs,
     chatterItems,
+    itemProcessing,
+    learnReviewItems,
     learnRuns,
     transcriptCorrectionPasses,
     transcriptCorrections,
@@ -110,6 +112,9 @@ import { LEARN_CORRECT_JOB_KIND } from "@/lib/learn/correction-pass-queue";
 import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import { finishReview } from "@/lib/learn/review";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
+import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
+import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import { requireRecordingView } from "@/lib/sharing/access";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { insertRecordings } from "@/tests/integration/items";
@@ -395,15 +400,90 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
         expect(await listCorrections(OWNER, transcriptId)).toEqual([]);
     });
 
-    it("is not queued when the person turned it off", async () => {
+    it("settles automatic Learn after Finish with the correction pass off", async () => {
         await db()
             .insert(userSettings)
             .values({ userId: OWNER, correctAfterLearn: false });
         await seedExistingPersonalProfiles(OWNER, mockEnv);
-        const finished = await finish();
+        const runId = await readyRun();
+        const [finding] = await db()
+            .insert(learnReviewItems)
+            .values({
+                runId,
+                userId: OWNER,
+                kind: "language",
+                fingerprintHmac: "0".repeat(64),
+                payload: encryptJsonField({
+                    language: "en",
+                    detectedLanguage: "cs",
+                }),
+            })
+            .returning({
+                id: learnReviewItems.id,
+                version: learnReviewItems.version,
+            });
+        if (!finding) throw new Error("review finding missing");
+        const at = new Date().toISOString();
+        await db()
+            .insert(itemProcessing)
+            .values({
+                itemId: REC,
+                userId: OWNER,
+                view: "private",
+                manualOnly: false,
+                phases: {
+                    categorize: {
+                        state: "done",
+                        reason: "legacy",
+                        generation: 1,
+                        at,
+                    },
+                    learn: {
+                        state: "waiting",
+                        reason: "review_pending",
+                        generation: 1,
+                        at,
+                        inputs: {
+                            contentId: transcriptId,
+                            contentSourceId: "riffado",
+                            contentRevision: 0,
+                        },
+                    },
+                },
+            });
+        const learnStep = async () => {
+            const processing = await loadPrivateItemProcessing(OWNER, REC);
+            if (!processing) throw new Error("workflow missing");
+            return deriveWorkflowStatus(processing, "audio").steps.find(
+                (step) => step.id === "learn",
+            );
+        };
+        expect(await learnStep()).toMatchObject({
+            state: "review",
+            actions: ["reviewLearn"],
+        });
+        const access = await requireRecordingView(OWNER, REC, "private");
+        const finished = await finishReview(access, OWNER, {
+            versions: { [finding.id]: finding.version },
+        });
+        expect(finished.status).toBe("finished");
         expect(finished.correcting).toBe(false);
         expect(await passJob()).toBeUndefined();
         expect(await held()).toBeNull();
+        await pipelineAdvanceJobHandler.run({
+            jobId: "learn-finished-advance",
+            userId: OWNER,
+            attempt: 1,
+            maxAttempts: 10,
+            payload: {
+                itemId: REC,
+                view: "private",
+                reason: "review-finished",
+            },
+            signal: new AbortController().signal,
+            reportProgress: vi.fn(),
+        });
+        expect(await learnStep()).toMatchObject({ state: "done", actions: [] });
     });
 
     it("supersedes an old queued pass so the rewritten transcript gets its own pass", async () => {

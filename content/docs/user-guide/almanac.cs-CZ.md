@@ -11,7 +11,7 @@ Obsahuje karty **Lidé**, **Věci**, **Slovník** a **Kontrola**. Kurátoři Org
 
 ## Lidé
 
-![Lidé](images/almanac-people.png)
+![Lidé](images/cs-CZ/almanac-people.png)
 
 Každý, koho jste pojmenovali jako řečníka, je zde, včetně počtu nahrávek, ve kterých je slyšet. **Přidat osobu** umožní přidat někoho ještě před tím, než promluví. Dokud je formulář otevřený, spouštěcí tlačítko je neaktivní; použijte **Přidat osobu** nebo **Zrušit** uvnitř formuláře. Lidé označení jako **Organizace** pocházejí z nahrávek sdílených s Organizací (viz [Organizace](organization.md)).
 
@@ -19,24 +19,26 @@ Klepna kontroluje jména při přidání nebo přejmenování osoby i při vytvo
 
 Kliknutím na osobu otevřete její stránku:
 
-![Osoba](images/almanac-person.png)
+![Osoba](images/cs-CZ/almanac-person.png)
 
-- **Také známý jako**: přezdívky a jiné varianty jmen. Dokud je editor **Přidat přezdívku** otevřený, spouštěcí tlačítko je neaktivní; použijte **Přidat** nebo **Zrušit** ve formuláři. Vyhledávání podle nich osobu najde a Učení je rozpoznává v přepisech.
+- **Jiná jména**: přezdívky a jiné varianty jmen. Dokud je editor **Přidat přezdívku** otevřený, spouštěcí tlačítko je neaktivní; použijte **Přidat** nebo **Zrušit** ve formuláři. Vyhledávání podle nich osobu najde a Učení je rozpoznává v přepisech.
 - **Poznámky**: cokoli si chcete zapamatovat. U organizačních osob jsou poznámky Vaše vlastní.
-- **Co je známo**: fakta jako *pracuje pro Bluefin Logistics* nebo *má roli provozního ředitele*. **Přidat faktum** umožní zvolit vztah a druhou stranu z Almanachu, nebo použít prostý text. Klepna odmítá fakta o zdraví, rodině, osobnosti, výkonnosti nebo demografii.
+- **Co je známo**: fakta jako *pracuje pro firmu Parma Rozvoz* nebo *má roli provozního ředitele*. **Přidat fakt** umožní zvolit vztah a druhou stranu z Almanachu, nebo použít prostý text. Klepna odmítá fakta o zdraví, rodině, osobnosti, výkonnosti nebo demografii.
 - **Nahrávky**: kde tato osoba mluví.
 - **To jsem já** určuje aplikaci Klepna, která osoba jste Vy. Učení pak ví, kdo nahrávku vytvořil, a Vaše úkoly se zobrazují pod záložkou **Moje**.
 - **Přejmenovat**, **Sloučit do…** (pokud dvě položky představují tutéž osobu) a **Smazat**. Před smazáním osoby uvidíte, u kolika úkolů se zruší její přiřazení, z kolika čekajících změn úkolů zmizí jako navržený řešitel, z kolika nahrávek zmizí její jméno u mluvčího (do těchto počtů se nezahrnují smazané položky) a kolik aktuálních faktů se smaže.
+
+Pokud můžete osobu spravovat a Učení s ní propojilo účet Meet, na stránce uvidíte **Účet Google Meet je propojen**. Volbou **Zrušit propojení** odeberete vazbu z budoucích návrhů. Volba **Vrátit zrušení propojení** ji znovu povolí.
 
 <span id="things" />
 
 ## Věci
 
-![Věci](images/almanac-things.png)
+![Věci](images/cs-CZ/almanac-things.png)
 
 Almanach používá základní typy **Osoba**, **Organizace**, **Tým**, **Projekt**, **Produkt nebo systém**, **Pojem**, **Místo** a **Dokument**. Věci můžete vyhledat, filtrovat podle typu, nebo kliknout na **Přidat věc**. Dokud je formulář otevřený, spouštěcí tlačítko je neaktivní; použijte **Přidat věc** nebo **Zrušit** uvnitř formuláře.
 
-![Věc](images/almanac-thing.png)
+![Věc](images/cs-CZ/almanac-thing.png)
 
 Stránka věci má stejné části jako stránka osoby: přezdívky, popis, fakta a nahrávky, s možnostmi **Upravit**, **Změnit typ**, **Sloučit do…** a **Smazat**.
 
@@ -47,16 +49,16 @@ Stránka věci má stejné části jako stránka osoby: přezdívky, popis, fakt
 Volba **Importovat seznam** na kartě Věci umožňuje přidat více názvů najednou. Napište každý typ na samostatný řádek: typ, dvojtečka a názvy oddělené čárkou, přičemž přezdívky uveďte v závorkách:
 
 ```
-project: Harbor phase 2
-product: Pathfinder Lite (PF Lite)
-location: Rotterdam depot, Antwerp depot
+projekt: Druhá etapa Přístavu
+produkt: Trasník Lite (T Lite)
+místo: depo Rotterdam, depo Antverpy
 ```
 
-V seznamu pro import zůstávají anglické klíče `project`, `product` a `location`. V náhledu se jejich typy zobrazí jako **Projekt**, **Produkt nebo systém** a **Místo**.
+Typ můžete napsat česky (`projekt`, `produkt`, `místo`) i anglicky (`project`, `product`, `location`), v jednotném i množném čísle. V náhledu se typy zobrazí jako **Projekt**, **Produkt nebo systém** a **Místo**.
 
 Kliknutím na **Náhled** zjistíte, co se přidá.
 
-![Náhled importu](images/almanac-import.png)
+![Náhled importu](images/cs-CZ/almanac-import.png)
 
 U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu nebo vybrat nabídnutý typ věci. Řádky s e-mailovou adresou místo jména nebo s nepotvrzeným upozorněním se přeskočí.
 
@@ -70,9 +72,9 @@ U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu ne
 
 ## Kontrola
 
-![Co čeká na kontrolu](images/almanac-review.png)
+![Co čeká na kontrolu](images/cs-CZ/almanac-review.png)
 
-**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak na **Almanachu** tyto kontroly položek počítá. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
+**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak u položky **Almanach** tyto kontroly položek počítá. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
 
 <span id="care-possible-duplicates" />
 

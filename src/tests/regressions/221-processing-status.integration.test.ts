@@ -9,6 +9,7 @@ import {
     vi,
 } from "vitest";
 import {
+    aiEnhancements,
     asyncJobs,
     chatterItems,
     itemProcessing,
@@ -104,7 +105,9 @@ import {
     loadPrivateItemProcessing,
 } from "@/lib/pipeline/presentation";
 import { readProcessing, updatePhaseInTx } from "@/lib/pipeline/state";
+import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
+import { enqueueSummaryJob } from "@/lib/summary/summary-job";
 
 const url = getTestDatabaseUrl();
 const owner = "owner-veln";
@@ -947,6 +950,127 @@ const itemId = "item-veln";
             ).toMatchObject({
                 state: "queued",
                 waitingFor: { kind: "job", jobId: legacy.id },
+            });
+        });
+        it.each([
+            ["unbound job", false, false],
+            ["bound job", true, false],
+            ["bound job with Task review skipped", true, true],
+        ] as const)("projects a manual summary rerun for the %s", async (_scenario, bound, skipped) => {
+            const input = {
+                contentId: "transcript-veln",
+                contentSourceId: "riffado",
+                contentRevision: 0,
+            } as const;
+            await db()
+                .insert(transcriptions)
+                .values({
+                    id: input.contentId,
+                    recordingId: itemId,
+                    userId: owner,
+                    text: encryptText("Fixture transcript"),
+                    source: "riffado",
+                    provider: "fixture",
+                    model: "fixture",
+                });
+            const [summary] = await db()
+                .insert(aiEnhancements)
+                .values({
+                    itemId,
+                    userId: owner,
+                    transcriptionId: input.contentId,
+                    summary: encryptText("Fixture summary"),
+                    provider: "fixture",
+                    model: "fixture",
+                    inputs: input,
+                })
+                .returning({
+                    id: aiEnhancements.id,
+                    revision: aiEnhancements.revision,
+                });
+            const at = new Date();
+            const done = {
+                state: "done",
+                generation: 1,
+                at: at.toISOString(),
+            } as const;
+            const doneChild = {
+                ...input,
+                state: "done",
+                generation: 1,
+            } as const;
+            await db()
+                .update(itemProcessing)
+                .set({
+                    taskReviewSkippedAt: skipped ? at : null,
+                    phases: {
+                        categorize: { ...done, reason: "categorized" },
+                        transcribe: { ...done, inputs: input },
+                        learn: { ...done, inputs: input },
+                        summary: {
+                            ...done,
+                            reason: "completed",
+                            inputs: input,
+                            steps: {
+                                title: doneChild,
+                                topics: doneChild,
+                                ...(bound ? { summary: doneChild } : {}),
+                            },
+                        },
+                        taskReview: { ...done, reason: "reviewed" },
+                    },
+                })
+                .where(
+                    and(
+                        eq(itemProcessing.itemId, itemId),
+                        eq(itemProcessing.userId, owner),
+                        eq(itemProcessing.view, "private"),
+                    ),
+                );
+            const before = await loadPrivateItemProcessing(owner, itemId);
+            expect(before?.steps.summary.state).toBe("done");
+            expect(before?.steps.taskReview).toMatchObject({
+                state: "done",
+                reason: "reviewed",
+            });
+            const { job } = await enqueueSummaryJob({
+                expectedSummaryId: summary.id,
+                expectedSummaryRevision: summary.revision,
+                userId: owner,
+                ownerUserId: owner,
+                recordingId: itemId,
+                presetId: undefined,
+                trigger: "manual",
+                view: "private",
+            });
+            expect(
+                (await readProcessing(itemId, "private", owner))?.phases.summary
+                    ?.steps?.summary?.jobId,
+            ).toBe(bound ? job.id : undefined);
+            expect(
+                (await claimDueJobs("summary", 1)).map((row) => row.id),
+            ).toEqual([job.id]);
+            const processing = await loadPrivateItemProcessing(owner, itemId);
+            if (!processing) throw new Error("workflow missing");
+            const { steps } = deriveWorkflowStatus(processing, "audio");
+            expect(steps.find((step) => step.id === "summary")).toMatchObject({
+                state: "working",
+                waitingFor: { kind: "job", jobId: job.id },
+            });
+            const waitingFor = skipped ? null : { kind: "pending" };
+            expect(processing.steps.taskReview).toMatchObject({
+                state: skipped ? "done" : "pending",
+                reason: skipped ? "reviewed" : "pending",
+                waitingFor,
+                actions: [],
+            });
+            expect(
+                steps.find((step) => step.id === "taskReview"),
+            ).toMatchObject({
+                state: skipped ? "done" : "waiting",
+                reason: skipped ? "reviewed" : "pending",
+                waitingFor,
+                actions: [],
             });
         });
     },

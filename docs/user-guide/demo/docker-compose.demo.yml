@@ -14,7 +14,7 @@ services:
       APP_URL: ${USER_GUIDE_APP_URL:-http://localhost:3312}
       ORG_ACCOUNT_EMAIL: org@example.com
       ORG_ACCOUNT_PASSWORD: demo-organization-pass
-      ORG_ACCOUNT_NAME: Northwind Studio
+      ORG_ACCOUNT_NAME: ${USER_GUIDE_ORG_NAME:-Northwind Studio}
       FILESYSTEM_EXPORT_ROOT: /app/storage/exports
       GOOGLE_CLIENT_ID: demo-client.apps.googleusercontent.com
       GOOGLE_CLIENT_SECRET: demo-secret

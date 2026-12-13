@@ -49,6 +49,61 @@ export interface RenderedSegment {
     };
 }
 
+type PlainPiece = { text: string; mark?: undefined; correction?: undefined };
+
+/**
+ * Cut rendered pieces at offsets into the stored turn. A cut inside corrected
+ * or marked words moves to their end. Each paragraph also reports its end
+ * offset in the full rendered text, including any leading space trimmed here.
+ */
+export function piecesByParagraph<
+    Piece extends RenderedSegment & { mark?: unknown },
+>(
+    pieces: readonly Piece[],
+    cuts: readonly number[],
+): { pieces: (Piece | PlainPiece)[]; endOffset: number }[] {
+    const out: { pieces: (Piece | PlainPiece)[]; endOffset: number }[] = [
+        { pieces: [], endOffset: 0 },
+    ];
+    let paragraph = out[0];
+    const push = (piece: Piece | PlainPiece) => {
+        paragraph.endOffset += piece.text.length;
+        if (paragraph.pieces.length === 0 && !piece.correction && !piece.mark) {
+            const text = piece.text.trimStart();
+            if (text) paragraph.pieces.push({ text });
+            return;
+        }
+        paragraph.pieces.push(piece);
+    };
+    const split = () => {
+        paragraph = { pieces: [], endOffset: paragraph.endOffset };
+        out.push(paragraph);
+    };
+    let at = 0;
+    let next = 0;
+    for (const piece of pieces) {
+        const end = at + (piece.correction?.heard.length ?? piece.text.length);
+        if (piece.correction || piece.mark) {
+            for (; next < cuts.length && cuts[next] <= at; next++) split();
+            push(piece);
+        } else {
+            let from = at;
+            for (; next < cuts.length && cuts[next] < end; next++) {
+                const cut = Math.max(cuts[next], from);
+                if (cut > from) {
+                    push({ text: piece.text.slice(from - at, cut - at) });
+                }
+                split();
+                from = cut;
+            }
+            if (from < end) push({ text: piece.text.slice(from - at) });
+        }
+        at = end;
+    }
+    for (; next < cuts.length; next++) split();
+    return out;
+}
+
 export interface RenderedTurn extends TranscriptTurn {
     /** The turn's text in pieces; `text` is them joined. */
     segments: RenderedSegment[];

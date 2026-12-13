@@ -1242,18 +1242,26 @@ export async function loadPrivateItemProcessing(
         ),
         failures: processingFailures(phases),
     };
-    const projected = projectProcessing(presentation, processingJobs, {
-        hasEligibleTranscript: hasPipelineTranscript,
-        advancePending:
-            (item.processedGeneration ?? 0) < (item.requestedGeneration ?? 0),
-        canChange:
-            (isOwner || restrictedViewer.isCurator) &&
-            (!placementRows.some((folder) => folder.userId === orgUserId) ||
-                isOrgScopeEnabled()),
-        canFile: viewerUserId === ownerUserId && view === "private",
-        canProcessAgain: viewerUserId === ownerUserId,
-        reviewUntil: item.summaryDueAt?.toISOString(),
-    });
+    const projected = projectProcessing(
+        {
+            ...presentation,
+            taskReviewSkipped: Boolean(taskReviewMarkers?.skipped),
+        },
+        processingJobs,
+        {
+            hasEligibleTranscript: hasPipelineTranscript,
+            advancePending:
+                (item.processedGeneration ?? 0) <
+                (item.requestedGeneration ?? 0),
+            canChange:
+                (isOwner || restrictedViewer.isCurator) &&
+                (!placementRows.some((folder) => folder.userId === orgUserId) ||
+                    isOrgScopeEnabled()),
+            canFile: viewerUserId === ownerUserId && view === "private",
+            canProcessAgain: viewerUserId === ownerUserId,
+            reviewUntil: item.summaryDueAt?.toISOString(),
+        },
+    );
     return {
         ...projected,
         access: presentation.access,

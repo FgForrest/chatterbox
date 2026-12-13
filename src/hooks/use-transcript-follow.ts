@@ -1,6 +1,12 @@
 "use client";
 
-import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+    type RefObject,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
 
 /** Where the audio is, as the transcript follows it. */
 export interface PlaybackState {
@@ -19,6 +25,12 @@ export interface TranscriptPlayback {
     seek: (ms: number) => void;
     /** Called with the state now and on every change; returns the unsubscribe. */
     subscribe: (listener: (state: PlaybackState) => void) => () => void;
+}
+
+/** An explicit jump to a chapter heading or a speaker turn. */
+export interface TranscriptJump {
+    kind: "topic" | "speaker";
+    index: number;
 }
 
 /** Where an active sentence is put when the transcript scrolls to it. */
@@ -133,7 +145,7 @@ export function useTranscriptFollow({
     scrollRef,
     playback,
     startsMs,
-    holdScroll,
+    jump,
 }: {
     rootRef: RefObject<HTMLElement | null>;
     /** The scroll box the transcript sits in, if any. */
@@ -141,8 +153,7 @@ export function useTranscriptFollow({
     playback?: TranscriptPlayback | null;
     /** When each rendered sentence starts playing, by sentence index. */
     startsMs: readonly number[];
-    /** Another scroll is in flight (a topic or speaker jump): do not follow. */
-    holdScroll: boolean;
+    jump: TranscriptJump | null;
 }): { active: number | null; playing: boolean } {
     const [state, setState] = useState<{
         active: number | null;
@@ -152,12 +163,17 @@ export function useTranscriptFollow({
     playbackRef.current = playback;
     const startsRef = useRef(startsMs);
     startsRef.current = startsMs;
-    const holdRef = useRef(holdScroll);
-    holdRef.current = holdScroll;
+    const jumpRef = useRef(jump);
+    jumpRef.current = jump;
     const activeRef = useRef<number | null>(null);
     activeRef.current = state.active;
     const readerScrollingRef = useRef(false);
+    const resetReaderScrollRef = useRef<(() => void) | null>(null);
     const subscribed = playback != null;
+
+    useLayoutEffect(() => {
+        if (jump) resetReaderScrollRef.current?.();
+    }, [jump]);
 
     useEffect(() => {
         if (!subscribed) return;
@@ -181,7 +197,7 @@ export function useTranscriptFollow({
             state.active === null ||
             !root ||
             !box ||
-            holdRef.current ||
+            jumpRef.current ||
             readerScrollingRef.current
         ) {
             return;
@@ -219,6 +235,13 @@ export function useTranscriptFollow({
         let intentUntil = 0;
         let dragging = false;
         let settle: ReturnType<typeof setTimeout> | undefined;
+        const resetReaderScroll = () => {
+            intentUntil = 0;
+            dragging = false;
+            clearTimeout(settle);
+            readerScrollingRef.current = false;
+        };
+        resetReaderScrollRef.current = resetReaderScroll;
         const intend = () => {
             intentUntil = Date.now() + INTENT_MS;
         };
@@ -255,8 +278,8 @@ export function useTranscriptFollow({
         window.addEventListener("pointerup", onPointerUp);
         box.addEventListener("scroll", onScroll, { passive: true });
         return () => {
-            clearTimeout(settle);
-            readerScrollingRef.current = false;
+            resetReaderScroll();
+            resetReaderScrollRef.current = null;
             box.removeEventListener("wheel", intend);
             box.removeEventListener("touchmove", intend);
             box.removeEventListener("keydown", onKey);
