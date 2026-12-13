@@ -39,7 +39,7 @@ import {
     speakerKey,
 } from "@/lib/knowledge/speaker-label-rules";
 import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
-import type { OverlayCorrection } from "@/lib/learn/render";
+import { type OverlayCorrection, piecesByParagraph } from "@/lib/learn/render";
 import {
     formatClock,
     paragraphsOf,
@@ -199,53 +199,6 @@ function formatTimestamp(milliseconds: number): string {
 }
 
 /**
- * A turn's pieces cut where its paragraphs start. A cut inside corrected or
- * marked words moves to their end.
- */
-function piecesByParagraph(
-    pieces: readonly TurnPiece[],
-    cuts: readonly number[],
-): TurnPiece[][] {
-    const out: TurnPiece[][] = [[]];
-    const push = (piece: TurnPiece) => {
-        const paragraph = out[out.length - 1];
-        if (paragraph.length === 0 && !piece.correction && !piece.mark) {
-            const text = piece.text.trimStart();
-            if (text) paragraph.push({ text });
-            return;
-        }
-        paragraph.push(piece);
-    };
-    let at = 0;
-    let next = 0;
-    for (const piece of pieces) {
-        const end =
-            at +
-            (piece.correction
-                ? piece.correction.heard.length
-                : piece.text.length);
-        if (piece.correction || piece.mark) {
-            for (; next < cuts.length && cuts[next] <= at; next++) out.push([]);
-            push(piece);
-        } else {
-            let from = at;
-            for (; next < cuts.length && cuts[next] < end; next++) {
-                const cut = Math.max(cuts[next], from);
-                if (cut > from) {
-                    push({ text: piece.text.slice(from - at, cut - at) });
-                }
-                out.push([]);
-                from = cut;
-            }
-            if (from < end) push({ text: piece.text.slice(from - at) });
-        }
-        at = end;
-    }
-    for (; next < cuts.length; next++) out.push([]);
-    return out;
-}
-
-/**
  * A transcript, rendered as a dialog when it has speaker turns to show and as
  * plain text otherwise.
  *
@@ -362,7 +315,7 @@ export function TranscriptView({
                 ),
                 cuts,
             );
-            parts.forEach((part, partIndex) => {
+            parts.forEach(({ pieces }, partIndex) => {
                 const at = partIndex === 0 ? 0 : cuts[partIndex - 1];
                 if (partIndex === 0 || paragraphCuts.includes(at)) {
                     chunks.push([]);
@@ -382,7 +335,7 @@ export function TranscriptView({
                 }
                 chunks[chunks.length - 1].push({
                     sentence,
-                    pieces: part,
+                    pieces,
                     startMs: msAt.get(at) ?? sentences[0]?.ms ?? null,
                 });
             });

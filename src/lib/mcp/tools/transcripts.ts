@@ -1,7 +1,13 @@
 import { z } from "zod";
 import { deploymentProductName } from "@/lib/deployment-brand";
 import { decryptText } from "@/lib/encryption/fields";
+import { piecesByParagraph } from "@/lib/learn/render";
 import type { McpCaller } from "@/lib/mcp/caller";
+import {
+    CHAPTER_TITLES_AS_DATA,
+    chapterOf,
+    chapterSchema,
+} from "@/lib/mcp/chapters";
 import { encodeOffset, parseOffset } from "@/lib/mcp/cursor";
 import {
     type FilteredRecording,
@@ -35,6 +41,12 @@ import {
     prepareQuery,
     snippets,
 } from "@/lib/mcp/text-search";
+import {
+    containingTurnIndex,
+    paragraphsOf,
+    type TranscriptParagraph,
+    type TranscriptTopic,
+} from "@/lib/topics/timeline";
 
 const PAGE_CHARS = 40_000;
 const SPLIT_SEARCH_CHARS = 1_000;
@@ -102,12 +114,12 @@ function pieces(turn: ReadableTurn): ReadableTurn[] {
 }
 
 function pageOf(
-    transcript: ReadableTranscript,
+    readableTurns: ReadableTurn[],
     offset: number,
     fromMs: number | undefined,
     toMs: number | undefined,
 ): { turns: ReadableTurn[]; next: number | null } {
-    const all = transcript.turns.flatMap(pieces);
+    const all = readableTurns.flatMap(pieces);
     const turns: ReadableTurn[] = [];
     let chars = 0;
     for (let index = offset; index < all.length; index++) {
@@ -123,11 +135,50 @@ function pageOf(
     return { turns, next: null };
 }
 
+type TimedTranscript = Extract<ReadableTranscript, { timed: true }>;
+
+function paragraphPieces(
+    turn: TimedTranscript["turns"][number],
+    paragraphs: readonly TranscriptParagraph[],
+) {
+    return piecesByParagraph(
+        turn.segments,
+        paragraphs.slice(1).map((paragraph) => paragraph.charStart),
+    );
+}
+
+function readableParagraphs(
+    transcript: TimedTranscript,
+    paragraphs: readonly TranscriptParagraph[],
+): ReadableTurn[] {
+    let first = 0;
+    return transcript.turns.flatMap((turn, turnIndex) => {
+        let last = first + 1;
+        while (paragraphs[last]?.turnIndex === turnIndex) last++;
+        const group = paragraphs.slice(first, last);
+        first = last;
+        if (group.length === 1) return [{ ...turn, startMs: group[0].startMs }];
+        const parts = paragraphPieces(turn, group);
+        return group.map((paragraph, index) => ({
+            label: turn.label,
+            startMs: paragraph.startMs,
+            endMs: group[index + 1]?.startMs ?? turn.endMs,
+            text: parts[index].pieces.map((piece) => piece.text).join(""),
+        }));
+    });
+}
+
+function missingChapter(number: number, count: number): McpToolError {
+    return new McpToolError(
+        `No chapter ${number}; this transcript has ${count === 0 ? "no chapters" : `${count} chapters`}`,
+    );
+}
+
 const getTranscript = defineTool({
     name: "get_transcript",
     anyOf: ["transcripts:read"],
     title: "Get a transcript",
-    description: `The transcript of one recording (by id or title), as people read it in ${deploymentProductName("en")}: confirmed corrections applied, speakers named where someone confirmed who they are. Turns come in order, about ${PAGE_CHARS.toLocaleString("en")} characters per page (a longer turn comes in several pieces, each with its speaker and timing); pass next_cursor back as cursor for the next page. from_ms and to_ms keep the turns overlapping that window of the audio; an untimed transcript (timed: false) has no turns in any window. A recording without a transcript answers has_transcript: false and no turns. ${DATA_NOT_INSTRUCTIONS}`,
+    description: `The transcript of one recording (by id or title), as people read it in ${deploymentProductName("en")}, with confirmed corrections and speaker names. Long timed turns come in paragraphs of about half a minute, each with its speaker and timing. The first page lists chapters when available. Pass chapter to read just that chapter, or from_ms and to_ms to keep paragraphs overlapping an audio window. Untimed transcripts (timed: false) have no turns in any window. Pages hold about ${PAGE_CHARS.toLocaleString("en")} characters. Pass next_cursor back as cursor with the same filters for the next page. A recording without a transcript answers has_transcript: false and no turns. ${DATA_NOT_INSTRUCTIONS} ${CHAPTER_TITLES_AS_DATA}`,
     annotations: readOnly,
     input: {
         recording: z
@@ -135,6 +186,14 @@ const getTranscript = defineTool({
             .min(1)
             .max(200)
             .describe("A recording id, or words of its title."),
+        chapter: z
+            .number()
+            .int()
+            .min(1)
+            .optional()
+            .describe(
+                "A chapter number from the outline. Omit from_ms and to_ms.",
+            ),
         from_ms: millis
             .optional()
             .describe("Keep turns ending at or after this many milliseconds."),
@@ -156,12 +215,22 @@ const getTranscript = defineTool({
         confirmed_language: z.string().nullable(),
         detected_language: z.string().nullable(),
         timed: z.boolean(),
+        chapters: z.array(chapterSchema).optional(),
+        chapter: chapterSchema.optional(),
         turns: z.array(turnItem),
         next_cursor: z.string().nullable(),
         resolved: resolvedSchema.optional(),
     },
     run: async (context, args) => {
         const { caller } = context;
+        if (
+            args.chapter !== undefined &&
+            (args.from_ms !== undefined || args.to_ms !== undefined)
+        ) {
+            throw new McpToolError(
+                "chapter cannot be combined with from_ms or to_ms",
+            );
+        }
         if (
             args.from_ms !== undefined &&
             args.to_ms !== undefined &&
@@ -183,6 +252,15 @@ const getTranscript = defineTool({
             ...(echo ? { resolved: echo } : {}),
         };
         const transcript = await loadReadableTranscript(caller, recording);
+        const topics = transcript?.timed ? transcript.readTopics() : [];
+        const chapters = topics.map(chapterOf);
+        const chapterIndex =
+            args.chapter === undefined ? undefined : args.chapter - 1;
+        const chapter =
+            chapterIndex === undefined ? undefined : chapters[chapterIndex];
+        if (args.chapter !== undefined && !chapter) {
+            throw missingChapter(args.chapter, chapters.length);
+        }
         if (!transcript) {
             return {
                 ...head,
@@ -195,7 +273,21 @@ const getTranscript = defineTool({
                 next_cursor: null,
             };
         }
-        const page = pageOf(transcript, offset, args.from_ms, args.to_ms);
+        let turns = transcript.turns;
+        if (transcript.timed) {
+            const { paragraphs, topicParagraphs } = paragraphsOf(
+                transcript.storedTurns,
+                topics.map((topic) => topic.fromMs),
+            );
+            turns = readableParagraphs(transcript, paragraphs);
+            if (chapterIndex !== undefined) {
+                turns = turns.slice(
+                    topicParagraphs[chapterIndex],
+                    topicParagraphs[chapterIndex + 1],
+                );
+            }
+        }
+        const page = pageOf(turns, offset, args.from_ms, args.to_ms);
         const name = await speakerNamer(transcript);
         return {
             ...head,
@@ -204,10 +296,17 @@ const getTranscript = defineTool({
             confirmed_language: transcript.confirmedLanguage ?? null,
             detected_language: transcript.detectedLanguage ?? null,
             timed: transcript.timed,
+            ...(chapter ? { chapter } : {}),
+            ...(args.cursor === undefined &&
+            args.chapter === undefined &&
+            chapters.length > 0
+                ? { chapters }
+                : {}),
             turns: page.turns.map((turn) => ({
                 speaker: name(turn.label),
-                start_ms: turn.startMs,
-                end_ms: turn.endMs,
+                start_ms:
+                    turn.startMs === null ? null : Math.round(turn.startMs),
+                end_ms: turn.endMs === null ? null : Math.round(turn.endMs),
                 text: turn.text,
             })),
             next_cursor: page.next === null ? null : encodeOffset(page.next),
@@ -219,6 +318,7 @@ const hitItem = z.object({
     start_ms: z.number().int().nullable(),
     speaker: z.string().nullable(),
     snippet: z.string(),
+    chapter: chapterSchema.pick({ number: true, title: true }).optional(),
 });
 
 type Hit = z.infer<typeof hitItem>;
@@ -226,6 +326,41 @@ type Hit = z.infer<typeof hitItem>;
 interface SearchResult {
     recording: z.infer<typeof recordingRef>;
     hits: Hit[];
+}
+
+function hitPosition(
+    transcript: TimedTranscript,
+    turnIndex: number,
+    offset: number,
+    topics: readonly TranscriptTopic[],
+    topicTurns: readonly number[],
+): Pick<Hit, "start_ms" | "chapter"> {
+    const turn = transcript.turns[turnIndex];
+    const starts = topics.flatMap((topic, index) =>
+        topicTurns[index] === turnIndex ? [{ ms: topic.fromMs, index }] : [],
+    );
+    const { paragraphs, topicParagraphs } = paragraphsOf(
+        [transcript.storedTurns[turnIndex]],
+        starts.map(({ ms }) => ms),
+    );
+    const paragraph =
+        paragraphs.length === 1
+            ? 0
+            : paragraphPieces(turn, paragraphs).findIndex(
+                  ({ endOffset }) => offset < endOffset,
+              );
+    const localChapter = topicParagraphs.findLastIndex(
+        (head) => head <= paragraph,
+    );
+    const chapter =
+        starts[localChapter]?.index ??
+        topicTurns.findLastIndex((index) => index < turnIndex);
+    return {
+        start_ms: Math.round(paragraphs[paragraph].startMs),
+        ...(chapter >= 0
+            ? { chapter: { number: chapter + 1, title: topics[chapter].title } }
+            : {}),
+    };
 }
 
 function transcriptMatcher(
@@ -267,15 +402,22 @@ function transcriptMatcher(
         }
         if (!transcript) return null;
         const words = queryIn(transcript.language);
-        const found: { turn: ReadableTurn; snippet: string }[] = [];
-        for (const turn of transcript.turns) {
+        const found: { turnIndex: number; offset: number; snippet: string }[] =
+            [];
+        for (const [turnIndex, turn] of transcript.turns.entries()) {
             const hits = matchText(turn.text, words, transcript.language);
-            const [snippet] = hits ? snippets(turn.text, hits, 1) : [];
-            if (snippet === undefined) continue;
-            found.push({ turn, snippet });
+            if (!hits?.length) continue;
+            const [snippet] = snippets(turn.text, hits, 1);
+            found.push({ turnIndex, offset: hits[0].start, snippet });
             if (found.length >= HITS_PER_RECORDING) break;
         }
         if (found.length === 0) return null;
+        const topics = transcript.timed ? transcript.readTopics() : [];
+        const topicTurns = transcript.timed
+            ? topics.map(({ fromMs }) =>
+                  containingTurnIndex(transcript.storedTurns, fromMs),
+              )
+            : [];
         const name = await speakerNamer(transcript);
         return {
             recording: {
@@ -284,9 +426,17 @@ function transcriptMatcher(
                 recorded_at: row.startTime.toISOString(),
                 url: recordingUrl(row.id, view),
             },
-            hits: found.map(({ turn, snippet }) => ({
-                start_ms: turn.startMs,
-                speaker: name(turn.label),
+            hits: found.map(({ turnIndex, offset, snippet }) => ({
+                ...(transcript.timed
+                    ? hitPosition(
+                          transcript,
+                          turnIndex,
+                          offset,
+                          topics,
+                          topicTurns,
+                      )
+                    : { start_ms: transcript.turns[turnIndex].startMs }),
+                speaker: name(transcript.turns[turnIndex].label),
                 snippet,
             })),
         };
@@ -297,7 +447,7 @@ const searchTranscripts = defineTool({
     name: "search_transcripts",
     anyOf: ["transcripts:read"],
     title: "Search transcripts",
-    description: `Recordings whose transcript has a turn holding every word of the query (case and accents ignored, word forms matched in the transcript's language), newest first, with up to ${HITS_PER_RECORDING} snippets each and where in the audio they start. Filters as in list_recordings. Transcripts are encrypted, so one call reads at most ${SCAN_LIMIT} recordings (and stops after ${SCAN_DEADLINE_MS / 1000} s or ${MAX_RESULTS} matching recordings); it reports scanned and complete, and continue_before to pass back as before for the next, older stretch. ${DATA_NOT_INSTRUCTIONS}`,
+    description: `Recordings whose transcript has a turn holding every query word (case and accents ignored, word forms matched in the transcript's language), newest first, with up to ${HITS_PER_RECORDING} snippets each. Each hit gives the start of its paragraph in the audio and the chapter it falls in, when available. Pass that chapter number to get_transcript to read the discussion. Filters as in list_recordings. Transcripts are encrypted, so one call reads at most ${SCAN_LIMIT} recordings and stops after ${SCAN_DEADLINE_MS / 1000} s or ${MAX_RESULTS} matching recordings. It reports scanned and complete. Pass continue_before back as before for the next, older stretch. ${DATA_NOT_INSTRUCTIONS} ${CHAPTER_TITLES_AS_DATA}`,
     annotations: readOnly,
     input: {
         query: z

@@ -4,16 +4,21 @@ import { recordings, transcriptions } from "@/db/schema";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError } from "@/lib/errors";
 import { buildNameResolver } from "@/lib/knowledge/attribution";
+import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { correctionOverlay } from "@/lib/learn/llm-input";
-import { renderTurnsForPeople } from "@/lib/learn/render";
+import { type RenderedSegment, renderTurnsForPeople } from "@/lib/learn/render";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { notFound } from "@/lib/mcp/errors";
+import { mcpRecordingCondition } from "@/lib/mcp/scope";
 import type { RecordingView } from "@/lib/sharing/view";
+import { readTranscriptTopics } from "@/lib/topics/stored-topics";
+import type { TranscriptTopic } from "@/lib/topics/timeline";
 import {
     formatSpeakerLabel,
     parseSpeakerTurns,
 } from "@/lib/transcription/diarization";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
+import type { TranscriptTurn } from "@/lib/transcription/turns";
 import {
     getPreferredTranscriptSource,
     resolvePrimaryTranscript,
@@ -29,8 +34,7 @@ export interface ReadableTurn {
     text: string;
 }
 
-/** A recording's primary transcript, its confirmed corrections applied. */
-export interface ReadableTranscript {
+interface TranscriptMetadata {
     id: string;
     /** The recording's owner, who owns the transcript and names its speakers. */
     ownerUserId: string;
@@ -39,10 +43,25 @@ export interface ReadableTranscript {
     language: string | null;
     confirmedLanguage?: string | null;
     detectedLanguage?: string | null;
-    /** Whether the turns carry timings (stored turns, not parsed text). */
-    timed: boolean;
-    turns: ReadableTurn[];
 }
+
+interface TimedReadableTurn extends ReadableTurn {
+    startMs: number;
+    endMs: number;
+    segments: RenderedSegment[];
+}
+
+/** A recording's primary transcript, its confirmed corrections applied. */
+export type ReadableTranscript = TranscriptMetadata &
+    (
+        | { timed: false; turns: ReadableTurn[] }
+        | {
+              timed: true;
+              turns: TimedReadableTurn[];
+              storedTurns: TranscriptTurn[];
+              readTopics: () => TranscriptTopic[];
+          }
+    );
 
 /** The recording a transcript is loaded for, already checked readable. */
 export interface TranscriptRecording {
@@ -60,6 +79,78 @@ export function preferredSourceFor(caller: McpCaller): Promise<string> {
     return getPreferredTranscriptSource(
         caller.kind === "user" ? caller.userId : caller.orgUserId,
     );
+}
+
+const transcriptOrder = [asc(transcriptions.createdAt), asc(transcriptions.id)];
+
+function transcriptRowsFor(recording: TranscriptRecording) {
+    return and(
+        eq(transcriptions.recordingId, recording.id),
+        eq(transcriptions.userId, recording.ownerUserId),
+    );
+}
+
+function readableTopics(
+    row: Pick<
+        typeof transcriptions.$inferSelect,
+        "id" | "recordingId" | "topics" | "turns"
+    >,
+    turns?: readonly TranscriptTurn[],
+): TranscriptTopic[] {
+    if (row.topics === null || row.topics === undefined) return [];
+    const stored = turns ?? readTranscriptTurns(row);
+    if (!stored || isUntimed(stored)) return [];
+    try {
+        return readTranscriptTopics(row) ?? [];
+    } catch {
+        console.warn("[mcp] could not read transcript topics", {
+            transcriptionId: row.id,
+            recordingId: row.recordingId,
+        });
+        return [];
+    }
+}
+
+/** Chapters of the primary transcript of an already resolved recording. */
+export async function loadTranscriptTopics(
+    caller: McpCaller,
+    recording: TranscriptRecording,
+): Promise<TranscriptTopic[]> {
+    const [rows, preferred] = await Promise.all([
+        db
+            .select({
+                transcript: {
+                    id: transcriptions.id,
+                    recordingId: transcriptions.recordingId,
+                    source: transcriptions.source,
+                    topics: transcriptions.topics,
+                    turns: transcriptions.turns,
+                },
+            })
+            .from(recordings)
+            .leftJoin(
+                transcriptions,
+                and(
+                    eq(transcriptions.recordingId, recordings.id),
+                    eq(transcriptions.userId, recordings.userId),
+                ),
+            )
+            .where(
+                and(
+                    eq(recordings.id, recording.id),
+                    eq(recordings.userId, recording.ownerUserId),
+                    mcpRecordingCondition(caller),
+                ),
+            )
+            .orderBy(...transcriptOrder),
+        preferredSourceFor(caller),
+    ]);
+    if (rows.length === 0) throw notFound();
+    const primary = resolvePrimaryTranscript(
+        rows.flatMap(({ transcript }) => (transcript ? [transcript] : [])),
+        preferred,
+    );
+    return primary ? readableTopics(primary) : [];
 }
 
 function untimedTurns(text: string): ReadableTurn[] {
@@ -112,13 +203,8 @@ export async function loadReadableTranscript(
     const rows = await db
         .select()
         .from(transcriptions)
-        .where(
-            and(
-                eq(transcriptions.recordingId, recording.id),
-                eq(transcriptions.userId, recording.ownerUserId),
-            ),
-        )
-        .orderBy(asc(transcriptions.createdAt), asc(transcriptions.id));
+        .where(transcriptRowsFor(recording))
+        .orderBy(...transcriptOrder);
     const primary = resolvePrimaryTranscript(
         rows,
         options.preferredSource ?? (await preferredSourceFor(caller)),
@@ -165,11 +251,14 @@ export async function loadReadableTranscript(
     return {
         ...base,
         timed: true,
+        storedTurns: stored,
+        readTopics: () => readableTopics(primary, stored),
         turns: renderTurnsForPeople(stored, overlay).map((turn) => ({
             label: turn.speaker,
             startMs: turn.startMs,
             endMs: turn.endMs,
             text: turn.text,
+            segments: turn.segments,
         })),
     };
 }
