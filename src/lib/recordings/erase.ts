@@ -207,7 +207,9 @@ async function hasTranscriptOrPendingRunInTx(
 
 /**
  * Erase one kind of a recording's local artifact. When this removes the last
- * artifact, its derived task data is removed too.
+ * artifact, its derived task data is removed too. `transcript` also removes
+ * the screenshots; `screenshots` removes only them, whatever transcript the
+ * recording has or is being given.
  *
  * A shared recording is the organization account's to change, so its
  * owner's erase takes it out of the Organization first: refused (409)
@@ -218,7 +220,7 @@ async function hasTranscriptOrPendingRunInTx(
 export async function eraseLocalArtifact(
     userId: string,
     recordingId: string,
-    scope: LocalEraseScope,
+    scope: LocalEraseScope | "screenshots",
     options: { withdraw?: boolean } = {},
 ): Promise<void> {
     const [recording] = await db
@@ -243,6 +245,7 @@ export async function eraseLocalArtifact(
     // Before the transaction, which would otherwise hold a second pooled
     // connection while it looks the account up.
     const orgUserId = await sharingOrgUserId();
+    const erasesScreenshots = scope === "transcript" || scope === "screenshots";
     let withdrew = false;
     let removedScreenshots = 0;
     await retryOnDeadlock(() =>
@@ -252,10 +255,7 @@ export async function eraseLocalArtifact(
             // once at the end.
             const scopes = new Set<string>();
             // Before the recording lock, as withdrawing takes them.
-            if (
-                scope === "transcript" &&
-                !(await lockScreenshotOwner(tx, userId))
-            ) {
+            if (erasesScreenshots && !(await lockScreenshotOwner(tx, userId))) {
                 throw new AppError(
                     ErrorCode.RECORDING_NOT_FOUND,
                     "Recording not found",
@@ -319,14 +319,19 @@ export async function eraseLocalArtifact(
                 (scope === "audio" || locked.audioReapedAt !== null) &&
                 (scope === "transcript" || locked.contentReapedAt !== null) &&
                 (scope === "summary" || locked.summaryReapedAt !== null);
-            if (scope === "transcript") {
+            if (erasesScreenshots) {
                 removedScreenshots = await releaseRecordingScreenshotsInTx(
                     tx,
                     userId,
                     recordingId,
-                    "transcript-erased",
+                    scope === "screenshots"
+                        ? "screenshots-erased"
+                        : "transcript-erased",
                 );
-                if (!suppressTranscription && !erasedAsWhole) {
+                if (
+                    scope === "screenshots" ||
+                    (!suppressTranscription && !erasedAsWhole)
+                ) {
                     if (removedScreenshots)
                         await touchRecording(tx, recordingId, userId, now);
                     await bumpScopeInTx(tx, scopes);
@@ -537,6 +542,8 @@ export async function eraseLocalArtifact(
 
     if (withdrew) await orgTreeChanged();
     else if (removedScreenshots) await notifyIfShared(recordingId);
+    // Screenshot files go through the deletion ledger.
+    if (scope === "screenshots") return;
 
     try {
         const storage = await createUserStorageProvider(userId);

@@ -99,12 +99,14 @@ import {
     listReapCandidates,
     type RetentionPolicy,
 } from "@/db/queries/retention";
+import { loadStatistics } from "@/db/queries/statistics";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { eraseLocalArtifact } from "@/lib/recordings/erase";
 import { reapRecording } from "@/lib/retention/reap";
 import { recordingJobSubject } from "@/lib/sharing/view";
+import { metricIndex } from "@/lib/statistics/data";
 import type { StorageProvider } from "@/lib/storage/types";
 import { insertRecordings } from "@/tests/integration/items";
 
@@ -653,6 +655,74 @@ describeWithDatabase("retention and the Organization (PostgreSQL)", () => {
                 .from(storageDeletions)
                 .where(eq(storageDeletions.storageKey, shot.storageKey)),
         ).toMatchObject([{ reason: "transcript-erased", state: "delete" }]);
+    });
+
+    it.each([
+        "transcript",
+        "pending transcription",
+    ] as const)("erases only the screenshots of a recording with a %s", async (state) => {
+        const shot = await addShot();
+        if (state === "pending transcription") {
+            await db()
+                .delete(transcriptions)
+                .where(eq(transcriptions.recordingId, REC));
+            await db()
+                .insert(asyncJobs)
+                .values({
+                    userId: OWNER,
+                    kind: "transcription",
+                    subjectId: recordingJobSubject(REC, "private"),
+                    status: "pending",
+                    payload: {
+                        recordingId: REC,
+                        trigger: "manual",
+                        view: "private",
+                    },
+                });
+        }
+        await unshareRecording(OWNER, REC, { withdraw: true });
+        const vectors = () =>
+            db()
+                .select()
+                .from(taskContentVectors)
+                .where(eq(taskContentVectors.itemId, REC));
+        const vectorsBefore = await vectors();
+        await eraseLocalArtifact(OWNER, REC, "screenshots");
+        expect(await db().select().from(recordingScreenshots)).toEqual([]);
+        expect(await db().select().from(storageDeletions)).toMatchObject([
+            {
+                storageKey: shot.storageKey,
+                reason: "screenshots-erased",
+                state: "delete",
+            },
+        ]);
+        expect(await markers()).toEqual({ audio: false, transcript: false });
+        expect(await db().select().from(transcriptions)).toHaveLength(
+            state === "transcript" ? 1 : 0,
+        );
+        expect(
+            await db()
+                .select({ status: asyncJobs.status })
+                .from(asyncJobs)
+                .where(eq(asyncJobs.kind, "transcription")),
+        ).toEqual(
+            state === "pending transcription" ? [{ status: "pending" }] : [],
+        );
+        expect(await vectors()).toEqual(vectorsBefore);
+        expect(deleteSidecar).not.toHaveBeenCalled();
+    });
+
+    it("estimates stored bytes with attached screenshots before the first storage snapshot", async () => {
+        await addShot();
+        const today = async (scope: "mine" | "organization") =>
+            (await loadStatistics(OWNER, scope, "UTC")).daily[
+                metricIndex.audioBytes
+            ].at(-1);
+        expect(await today("mine")).toBe(11 + 24);
+        expect(await today("organization")).toBe(11 + 24);
+        await eraseLocalArtifact(OWNER, REC, "screenshots", { withdraw: true });
+        expect(await today("mine")).toBe(11);
+        expect(await today("organization")).toBe(0);
     });
 
     it("leaves a shared recording to the Organization's policy, whatever the owner's says", async () => {

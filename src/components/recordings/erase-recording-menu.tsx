@@ -68,6 +68,7 @@ async function postOperation(
     scope:
         | "audio"
         | "transcript"
+        | "screenshots"
         | "summary"
         | "learn"
         | "plaud"
@@ -180,7 +181,21 @@ export function ItemEraseMenu({
     const [working, setWorking] = useState(false);
     const isMail = recording.kind === "mail";
     const isPlaudRecording = recording.deviceSn !== "local";
+    // Its own scope, so a transcript that arrives after this page loaded,
+    // or one still being made, is never erased with the screenshots.
+    const screenshotsOnly =
+        recording.hasScreenshots === true && recording.hasTranscript === false;
     const transcriptCopy = () => {
+        if (screenshotsOnly) {
+            return {
+                title: i18n("Erase screenshots for this recording?"),
+                description: i18n(
+                    "This removes every screenshot attached to the recording.",
+                ),
+                action: i18n("Erase screenshots"),
+                success: i18n("Screenshots erased"),
+            };
+        }
         if (!recording.hasScreenshots) {
             return {
                 title: i18n("Erase transcripts for this recording?"),
@@ -189,16 +204,6 @@ export function ItemEraseMenu({
                 ),
                 action: i18n("Erase transcripts"),
                 success: i18n("Transcripts erased"),
-            };
-        }
-        if (recording.hasTranscript === false) {
-            return {
-                title: i18n("Erase screenshots for this recording?"),
-                description: i18n(
-                    "This removes every screenshot attached to the recording.",
-                ),
-                action: i18n("Erase screenshots"),
-                success: i18n("Screenshots erased"),
             };
         }
         return {
@@ -327,7 +332,9 @@ export function ItemEraseMenu({
             } else {
                 await postOperation(
                     recording.id,
-                    operation,
+                    operation === "transcript" && screenshotsOnly
+                        ? "screenshots"
+                        : operation,
                     shared && operation !== "plaud",
                 );
                 toast.success(operationCopy[operation].success);
