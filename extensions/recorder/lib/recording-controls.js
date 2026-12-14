@@ -105,7 +105,7 @@ export async function mountRecordingControls(
     const stop = el("stop");
     let stopError;
     const recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(stop, {
-        t, send: sendMessage, primaryClass: "danger",
+        t, send: sendMessage, primaryClass: "danger", logoSrc: "../icons/icon-48.png",
         onRequest() {
             if (stopError) stopError.hidden = true;
             if (!unavailable) void beforeAction().catch(() => {});
@@ -490,6 +490,8 @@ export async function mountRecordingControls(
         if (badge) badge.hidden = !live || !unavailable;
         const storageWarning = el("local-storage-warning");
         if (storageWarning) storageWarning.hidden = !live || !state.localStorageWarning;
+        const sourceEnded = el("source-ended-notice");
+        if (sourceEnded) sourceEnded.hidden = !live || !state.sourceEndedAt;
         onState(state);
         void meetingCard?.render();
         if (state.state !== STATE.idle)

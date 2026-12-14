@@ -20,6 +20,12 @@
         <p id="picker-status" role="status" data-i18n="openingPicker">Opening audio picker…</p>
         <p id="picker-storage-warning" class="hint" data-i18n="offlineStorageWarning" hidden></p>
         <p id="picker-local-audio" class="hint local-audio" hidden></p>
+        <section id="picker-source-ended" class="connection-notice" role="alert" hidden>
+            <strong data-i18n="sourceEndedTitle"></strong>
+            <p data-i18n="sourceEndedBody"></p>
+            <p id="picker-source-error" class="error" hidden></p>
+            <button id="picker-share-again" type="button" data-i18n="shareAgain"></button>
+        </section>
         <div id="picker-meters" hidden>
             <div class="meter"><label data-i18n="you">You</label><div class="bar"><div id="picker-mic-bar"></div></div></div>
             <div class="meter"><label data-i18n="others">Others</label><div class="bar"><div id="picker-system-bar"></div></div></div>

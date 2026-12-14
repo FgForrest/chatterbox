@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as bundle from "../../../extensions/recorder/bundle/folders.jsx";
-import { STATE } from "../../../extensions/recorder/lib/constants.js";
+import {
+    PICKER_WINDOW_SIZE,
+    SOURCE_SPEECH_DB,
+    STATE,
+} from "../../../extensions/recorder/lib/constants.js";
 import { mountRecordingControls } from "../../../extensions/recorder/lib/recording-controls.js";
 import { isWaitingForUpload } from "../../../extensions/recorder/lib/upload-state.js";
 
@@ -296,7 +300,9 @@ it("sends stop-recording from the picker after the real bundled folder save is r
     new Function(
         "createCaptureHost",
         "openSystemAudio",
+        "PICKER_WINDOW_SIZE",
         "RECORDER_WINDOW_WIDTH",
+        "SOURCE_SPEECH_DB",
         "STATE",
         "isWaitingForUpload",
         "fitWindowToContent",
@@ -309,7 +315,9 @@ it("sends stop-recording from the picker after the real bundled folder save is r
     )(
         () => ({}),
         vi.fn(),
+        PICKER_WINDOW_SIZE,
         430,
+        SOURCE_SPEECH_DB,
         STATE,
         isWaitingForUpload,
         vi.fn(),

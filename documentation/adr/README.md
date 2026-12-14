@@ -40,6 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-14 | [While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing](2026-12-14-recorder-confirms-stop-while-meeting-runs.md) | feature | accepted | [PR #546](https://github.com/FgForrest/chatterbox/pull/546) |
 | 2026-12-12 | [Live meetings lock agenda structure and allow top-level points to be appended](2026-12-12-live-meeting-locks-agenda-structure.md) | feature | accepted | [#528](https://github.com/FgForrest/chatterbox/issues/528), [PR #533](https://github.com/FgForrest/chatterbox/pull/533) |
 | 2026-12-12 | [MCP exposes transcript chapters and reads them using dashboard paragraphs](2026-12-12-mcp-transcript-chapters.md) | feature | accepted | [#529](https://github.com/FgForrest/chatterbox/issues/529), [PR #532](https://github.com/FgForrest/chatterbox/pull/532) |
 | 2026-12-08 | [Repeated speaker confirmations link Meet accounts in the Almanac](2026-12-08-meet-identities-from-speaker-confirmations.md) | feature | accepted | [#517](https://github.com/FgForrest/chatterbox/issues/517), [PR #522](https://github.com/FgForrest/chatterbox/pull/522) |
@@ -51,7 +52,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 | 2026-12-06 | [A task can be assigned to a colleague without a recording; tasks without an item are filed, recognized, merged and put on agendas like item tasks but stay visible only to their author and assignee](2026-12-06-tasks-assigned-without-a-recording.md) | feature | accepted | [PR #501](https://github.com/FgForrest/chatterbox/pull/501) |
 | 2026-12-05 | [Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window](2026-12-05-agenda-drafts-as-topic-blocks.md) | feature | partially-implemented | [PR #498](https://github.com/FgForrest/chatterbox/pull/498) |
 | 2026-12-05 | [Task proposals from recordings describe commitments](2026-12-05-task-proposals-are-commitments.md) | feature | accepted |  |
-| 2026-12-04 | [The recorder asks before stopping a recording linked to an untouched agenda](2026-12-04-recorder-agenda-choice-at-stop.md) | fix | superseded by [2026-12-04-recorder-folder-choice-at-completion](2026-12-04-recorder-folder-choice-at-completion.md) |  |
+| 2026-12-04 | [The recorder asks before stopping a recording linked to an untouched agenda](2026-12-04-recorder-agenda-choice-at-stop.md) | fix | superseded by [2026-12-04-recorder-folder-choice-at-completion](2026-12-04-recorder-folder-choice-at-completion.md), [2026-12-14-recorder-confirms-stop-while-meeting-runs](2026-12-14-recorder-confirms-stop-while-meeting-runs.md) |  |
 | 2026-12-04 | [A recording of a meeting tab holds the agenda its panel shows past the Calendar end](2026-12-04-recorder-capture-holds-agenda.md) | fix | superseded by [2026-12-04-recorder-agenda-choice-at-stop](2026-12-04-recorder-agenda-choice-at-stop.md) |  |
 | 2026-12-04 | [The recorder keeps the chosen folder at completion](2026-12-04-recorder-folder-choice-at-completion.md) | fix | accepted |  |
 | 2026-12-04 | [Show recorder names in every recording state](2026-12-04-recorder-names-while-recording.md) | feature | accepted |  |

@@ -24,6 +24,26 @@ describe("recorder window for Chrome's sharing dialog", () => {
         });
     });
 
+    it("centers a smaller window of the given size", () => {
+        const size = { width: 400, height: 260 };
+        expect(
+            pickerWindowBounds(
+                { left: 10, top: 20, width: 1000, height: 700 },
+                size,
+            ),
+        ).toEqual({
+            ...size,
+            left: 10 + 300,
+            top: 20 + 220,
+        });
+        expect(
+            pickerWindowBounds(
+                { left: 0, top: 0, width: 300, height: 700 },
+                size,
+            ),
+        ).toEqual(size);
+    });
+
     it("lets Chrome place it when there is no browser window or it is too small", () => {
         for (const anchor of [
             null,

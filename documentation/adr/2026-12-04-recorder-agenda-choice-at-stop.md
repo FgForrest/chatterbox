@@ -1,14 +1,14 @@
 ---
 title: The recorder asks before stopping a recording linked to an untouched agenda
 date: 2026-12-04
-updated: 2026-12-04 19:51
+updated: 2026-12-14 13:50
 status: superseded
 kind: fix
 issues: []
 prs: []
 areas: [extensions/recorder/service-worker.js, extensions/recorder/lib/recording-stop.js]
 supersedes: [2026-10-27-meeting-agendas, 2026-12-04-recorder-capture-holds-agenda]
-superseded-by: [2026-12-04-recorder-folder-choice-at-completion]
+superseded-by: [2026-12-04-recorder-folder-choice-at-completion, 2026-12-14-recorder-confirms-stop-while-meeting-runs]
 relates: [2026-11-08-recorder-live-agendas]
 ---
 
@@ -21,6 +21,12 @@ the next recording. Dismissing the choice lets capture continue.
 **Superseded in part.** [The recorder keeps the chosen folder at completion](2026-12-04-recorder-folder-choice-at-completion.md)
 replaces the automatic retry into the start folder with an explicit destination choice. The agenda
 prompt and the rule that clearing an agenda preserves the folder still hold.
+
+**Superseded in part.** [The recorder asks before stopping while others were heard](2026-12-14-recorder-confirms-stop-while-meeting-runs.md)
+replaces the rule that shortcut stops use the ordinary stop path: the shortcut and the Auto
+toolbar click now ask while the meeting runs, and then also offer the agenda choice. The choices
+appear in a modal dialog with **Keep recording** instead of inline. The agenda check and its
+timeout still hold.
 
 ## Why
 
