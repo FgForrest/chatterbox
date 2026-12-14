@@ -5,6 +5,7 @@ import {
     learnSeenOrganizationScopeInTx,
     removeLearnSeenSourcesInTx,
 } from "@/db/queries/learn-seen-sources";
+import { queueAccountScreenshotDeletionsInTx } from "@/db/queries/storage-deletions";
 import {
     billingCustomers,
     chatterItems,
@@ -926,6 +927,7 @@ export async function deleteUser(
                               .from(chatterItems)
                               .where(eq(chatterItems.userId, userId))
                         : [];
+                await queueAccountScreenshotDeletionsInTx(tx, userId);
                 const deleted = await tx
                     .delete(users)
                     .where(eq(users.id, userId))

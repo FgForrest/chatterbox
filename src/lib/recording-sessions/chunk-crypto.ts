@@ -12,7 +12,21 @@ export function decryptRecorderChunk(input: {
     clientRecordingId: string;
     index: number;
 }): Buffer {
-    const { envelope, key, clientRecordingId, index } = input;
+    return decryptRecorderEnvelope(
+        input.envelope,
+        input.key,
+        Buffer.from(
+            `chatterbox-recorder-v1:${input.clientRecordingId}:${input.index}`,
+        ),
+    );
+}
+
+/** Open the v1 envelope shared by recorder audio and screenshots. */
+export function decryptRecorderEnvelope(
+    envelope: Buffer,
+    key: Buffer,
+    aad: Buffer,
+): Buffer {
     if (envelope.length <= CHUNK_ENVELOPE_OVERHEAD || envelope[0] !== VERSION) {
         throw new Error("Invalid encrypted chunk envelope");
     }
@@ -20,9 +34,7 @@ export function decryptRecorderChunk(input: {
     const encrypted = envelope.subarray(1 + NONCE_BYTES, -TAG_BYTES);
     const tag = envelope.subarray(-TAG_BYTES);
     const decipher = createDecipheriv("aes-256-gcm", key, nonce);
-    decipher.setAAD(
-        Buffer.from(`chatterbox-recorder-v1:${clientRecordingId}:${index}`),
-    );
+    decipher.setAAD(aad);
     decipher.setAuthTag(tag);
     return Buffer.concat([decipher.update(encrypted), decipher.final()]);
 }

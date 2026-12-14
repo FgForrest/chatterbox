@@ -18,7 +18,7 @@ export async function readBoundedBody(
             if (done) break;
             const nextSize = size + value.byteLength;
             if (nextSize > maxBytes) {
-                await reader.cancel().catch(() => {});
+                void reader.cancel().catch(() => {});
                 return { tooLarge: true };
             }
             if (nextSize > body.byteLength) {

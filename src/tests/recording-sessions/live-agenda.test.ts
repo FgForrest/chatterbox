@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
     chunks: vi.fn(),
     serialize: vi.fn((value: unknown, _chunks: unknown) => value),
 }));
+vi.mock("@/db/queries/recording-screenshots", () => ({
+    getSessionScreenshotStatus: vi.fn(),
+}));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: mocks.gate,
 }));

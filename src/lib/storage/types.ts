@@ -19,12 +19,16 @@ export type StorageRead = {
     | { totalSize: number | null; range: null }
 );
 
+/** Request one write attempt with cancellation. The outcome can still be ambiguous on abort. */
+export type StorageWriteOptions = { singleAttempt: true; signal: AbortSignal };
+
 /** Storage provider interface — implemented by local FS and S3-compatible. */
 export interface StorageProvider {
     uploadFile(
         key: string,
         buffer: Buffer,
         contentType: string,
+        options?: StorageWriteOptions,
     ): Promise<string>;
     downloadFile(key: string): Promise<Buffer>;
     /**
@@ -61,7 +65,7 @@ export interface StorageProvider {
     /** Cheap existence check, used to fail fast with a placeholder instead of starting a stream that will error partway through. */
     exists(key: string): Promise<boolean>;
     getSignedUrl(key: string, expiresIn: number): Promise<string>;
-    deleteFile(key: string): Promise<void>;
+    deleteFile(key: string, signal?: AbortSignal): Promise<void>;
     testConnection(): Promise<boolean>;
 }
 

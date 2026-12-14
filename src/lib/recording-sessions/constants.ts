@@ -35,3 +35,5 @@ export const MAX_PLATFORM_HINT_LENGTH = 64;
 export const MAX_CLIENT_VERSION_LENGTH = 64;
 export const MAX_CHANNEL_LABEL_LENGTH = 32;
 export const MAX_CHANNELS = 8;
+
+export const CAPTURE_KEY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;

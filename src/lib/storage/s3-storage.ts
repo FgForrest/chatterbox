@@ -9,6 +9,7 @@ import {
     NotFound,
     PutObjectCommand,
     S3Client,
+    type S3ClientConfig,
 } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -24,6 +25,7 @@ import type {
     S3Config,
     StorageProvider,
     StorageRead,
+    StorageWriteOptions,
 } from "./types";
 
 type S3ReadError = {
@@ -82,9 +84,11 @@ function emptyRead(): StorageRead {
 export class S3Storage implements StorageProvider {
     private client: S3Client;
     private bucket: string;
+    private readonly clientConfig: S3ClientConfig;
+    private singleAttemptClient?: S3Client;
 
     constructor(config: S3Config) {
-        this.client = new S3Client({
+        this.clientConfig = {
             region: config.region,
             credentials: {
                 accessKeyId: config.accessKeyId,
@@ -94,15 +98,24 @@ export class S3Storage implements StorageProvider {
                 endpoint: config.endpoint,
                 forcePathStyle: true, // Required for some S3-compatible services
             }),
-        });
-
+        };
+        this.client = new S3Client(this.clientConfig);
         this.bucket = config.bucket;
+    }
+
+    private getSingleAttemptClient(): S3Client {
+        this.singleAttemptClient ??= new S3Client({
+            ...this.clientConfig,
+            maxAttempts: 1,
+        });
+        return this.singleAttemptClient;
     }
 
     async uploadFile(
         key: string,
         buffer: Buffer,
         contentType: string,
+        options?: StorageWriteOptions,
     ): Promise<string> {
         try {
             const command = new PutObjectCommand({
@@ -112,7 +125,14 @@ export class S3Storage implements StorageProvider {
                 ContentType: contentType,
             });
 
-            await this.client.send(command);
+            if (options) {
+                options.signal.throwIfAborted();
+                await this.getSingleAttemptClient().send(command, {
+                    abortSignal: options.signal,
+                });
+            } else {
+                await this.client.send(command);
+            }
             return key;
         } catch (error) {
             throw new Error(
@@ -455,15 +475,25 @@ export class S3Storage implements StorageProvider {
         }
     }
 
-    async deleteFile(key: string): Promise<void> {
+    async deleteFile(key: string, signal?: AbortSignal): Promise<void> {
         try {
             const command = new DeleteObjectCommand({
                 Bucket: this.bucket,
                 Key: key,
             });
 
-            await this.client.send(command);
+            if (signal) {
+                signal.throwIfAborted();
+                await this.getSingleAttemptClient().send(command, {
+                    abortSignal: signal,
+                });
+            } else {
+                await this.client.send(command);
+            }
         } catch (error) {
+            if (error instanceof StorageObjectMissingError) throw error;
+            if (isObjectMissing(error))
+                throw new StorageObjectMissingError(error);
             throw new Error(
                 `Failed to delete file from S3: ${error instanceof Error ? error.message : String(error)}`,
             );

@@ -7,6 +7,18 @@ vi.mock("@/db", () => ({ db }));
 vi.mock("@/lib/encryption", () => ({ decrypt: vi.fn(), encrypt: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: {} }));
 
+const mocks = vi.hoisted(() => ({ enqueue: vi.fn(), nudge: vi.fn() }));
+vi.mock("@/db/queries/recorder-credentials", () => ({
+    lockRecorderCredential: vi.fn(),
+}));
+vi.mock("@/db/queries/recording-screenshots", () => ({
+    freezeSessionScreenshotsInTx: async () => ({}),
+}));
+vi.mock("@/lib/recording-sessions/finalize-job", () => ({
+    enqueueRecordingSessionFinalize: mocks.enqueue,
+}));
+vi.mock("@/lib/jobs/nudge", () => ({ nudge: mocks.nudge }));
+
 import { markRecordingSessionCompleting } from "../../lib/recording-sessions/store";
 
 beforeEach(() => vi.clearAllMocks());
@@ -33,6 +45,7 @@ describe("atomic completion folder persistence", () => {
                                 "open",
                             ]),
                         );
+                        expect(patch.jobId).toBe("job");
                         status = patch.status;
                         if ("folderId" in patch) folder = patch.folderId;
                         return [{ id: "session", status, folderId: folder }];
@@ -43,6 +56,9 @@ describe("atomic completion folder persistence", () => {
         const transaction = {
             select: () => ({
                 from: (table) => ({
+                    innerJoin: () => ({
+                        where: () => ({ orderBy: async () => [{ index: 0 }] }),
+                    }),
                     where: (condition) => {
                         if (table === recordingSessions) {
                             const query = dialect.sqlToQuery(condition);
@@ -52,7 +68,15 @@ describe("atomic completion folder persistence", () => {
                             return {
                                 for: (lock) => {
                                     expect(lock).toBe("update");
-                                    return { limit: async () => [{ status }] };
+                                    return {
+                                        limit: async () => [
+                                            {
+                                                status,
+                                                apiKeyId: "key",
+                                                id: "session",
+                                            },
+                                        ],
+                                    };
                                 },
                             };
                         }
@@ -62,12 +86,22 @@ describe("atomic completion folder persistence", () => {
             }),
             update,
         };
-        db.transaction.mockImplementation(async (callback) =>
-            callback(transaction),
-        );
+        let committed = false;
+        db.transaction.mockImplementation(async (callback) => {
+            const result = await callback(transaction);
+            committed = true;
+            return result;
+        });
+        mocks.enqueue.mockImplementation(async (_input, tx) => {
+            expect(tx).toBe(transaction);
+            expect(committed).toBe(false);
+            return { job: { id: "job" } };
+        });
+        mocks.nudge.mockImplementation(() => expect(committed).toBe(true));
         const input = {
             sessionId: "session",
             userId: "owner",
+            apiKeyId: "key",
             endedAt: new Date(),
             stopReason: "user",
             expectedChunkCount: 1,
@@ -75,15 +109,20 @@ describe("atomic completion folder persistence", () => {
             folderId,
         };
         expect(await markRecordingSessionCompleting(input)).toMatchObject({
-            status: "completing",
-            folderId: folderId === undefined ? "start" : folderId,
+            kind: "fresh",
+            session: {
+                status: "completing",
+                folderId: folderId === undefined ? "start" : folderId,
+            },
         });
         expect(
             await markRecordingSessionCompleting({
                 ...input,
                 folderId: "late",
             }),
-        ).toBeNull();
+        ).toMatchObject({ kind: "replay" });
+        expect(mocks.enqueue).toHaveBeenCalledOnce();
+        expect(mocks.nudge).toHaveBeenCalledOnce();
         expect(update).toHaveBeenCalledOnce();
         expect(folder).toBe(folderId === undefined ? "start" : folderId);
     });

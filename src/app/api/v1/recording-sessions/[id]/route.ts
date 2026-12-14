@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getSessionScreenshotStatus } from "@/db/queries/recording-screenshots";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { readProcessing } from "@/lib/pipeline/state";
 import { parseSessionAgendaBody } from "@/lib/recording-sessions/metadata";
@@ -41,32 +42,48 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
  * The resume path: a client whose service worker restarted reads
  * `received_chunks` to learn which indices it still needs to send.
  */
-export const GET = apiHandler<IdContext>(async (request, context) => {
+const getStatus = apiHandler<IdContext>(async (request, context) => {
     const gate = await gateRecordingSessionRequest(request);
     if (gate.response) return gate.response;
     const { authn } = gate;
     const { id } = await (context as IdContext).params;
 
-    const session = await getRecordingSessionForUser(id, authn.user.id);
-    if (!session) {
+    const snapshot = await getSessionScreenshotStatus(
+        authn.user.id,
+        authn.apiKeyId,
+        id,
+    );
+    if (!snapshot) {
         throw new AppError(
             ErrorCode.NOT_FOUND,
             "Recording session not found",
             404,
         );
     }
+    const { session, receivedScreenshots } = snapshot;
     if (session.apiKeyId !== authn.apiKeyId) {
         throw new AppError(ErrorCode.FORBIDDEN, "Recorder key mismatch", 403);
     }
-    const chunks = await listRecordingSessionChunks(session.id);
+    const chunks = await listRecordingSessionChunks(session.id, authn.user.id);
     const processing = session.recordingId
         ? await readProcessing(session.recordingId, "private", authn.user.id)
         : null;
 
     return NextResponse.json(
-        serializeRecordingSession(session, chunks, processing?.phases),
+        serializeRecordingSession(
+            session,
+            chunks,
+            processing?.phases,
+            receivedScreenshots,
+        ),
     );
 });
+
+export const GET: typeof getStatus = async (...args) => {
+    const response = await getStatus(...args);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+};
 
 /**
  * `DELETE /api/v1/recording-sessions/{id}` — abort and delete chunks.

@@ -22,6 +22,10 @@ const session: RecordingSessionRow = {
     truncatedAtChunk: null,
     recordingId: "recording",
     jobId: "job",
+    screenshotManifestDigest: null,
+    screenshotsAccepted: null,
+    screenshotsAttached: null,
+    screenshotsDropped: null,
     lastError: null,
     terminalCode: null,
     liveUntil: null,
@@ -52,6 +56,34 @@ describe("recording session serialization", () => {
             phase: "transcribe",
             state: "running",
         });
+    });
+
+    it("projects frozen and final zero counts independently of live rows", () => {
+        const freeze = {
+            ...session,
+            screenshotManifestDigest: "digest",
+            screenshotsAccepted: 0,
+        };
+        expect(
+            serializeRecordingSession(freeze, [], null, []).screenshots,
+        ).toEqual({ digest: "digest", accepted: 0 });
+        const final = {
+            ...freeze,
+            screenshotsAttached: 0,
+            screenshotsDropped: 0,
+        };
+        expect(serializeRecordingSession(final, [], null, [])).toMatchObject({
+            screenshots: {
+                digest: "digest",
+                accepted: 0,
+                attached: 0,
+                dropped: 0,
+            },
+            received_screenshots: [],
+        });
+        expect(serializeRecordingSession(session, [])).not.toHaveProperty(
+            "screenshots",
+        );
     });
 
     it("reports pending categorization before a session has a recording", () => {

@@ -1,7 +1,12 @@
 import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { apiKeys, recordingCaptureKeys, recordingSessions } from "@/db/schema";
+import {
+    apiKeys,
+    recordingCaptureKeys,
+    recordingSessions,
+    users,
+} from "@/db/schema";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { assertNotOrgAccount } from "@/lib/org/config";
@@ -26,8 +31,17 @@ export const POST = apiHandler(async (request: Request) => {
         );
     }
     await db.transaction(async (tx) => {
+        await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.id, session.user.id))
+            .for("key share");
         const [key] = await tx
-            .select({ id: apiKeys.id, scopes: apiKeys.scopes })
+            .select({
+                id: apiKeys.id,
+                scopes: apiKeys.scopes,
+                expiresAt: apiKeys.expiresAt,
+            })
             .from(apiKeys)
             .where(
                 and(
@@ -41,6 +55,7 @@ export const POST = apiHandler(async (request: Request) => {
                     ),
                 ),
             )
+            .for("share")
             .limit(1);
         if (!key?.scopes.includes("recordings:write")) {
             throw new AppError(
@@ -49,8 +64,11 @@ export const POST = apiHandler(async (request: Request) => {
                 404,
             );
         }
-        const [capture] = await tx
-            .select()
+        const [snapshot] = await tx
+            .select({
+                id: recordingCaptureKeys.id,
+                activeSessionId: recordingCaptureKeys.activeSessionId,
+            })
             .from(recordingCaptureKeys)
             .where(
                 and(
@@ -63,9 +81,8 @@ export const POST = apiHandler(async (request: Request) => {
                     gt(recordingCaptureKeys.expiresAt, new Date()),
                 ),
             )
-            .for("update")
             .limit(1);
-        if (!capture?.encryptedKey || !capture.activeSessionId) {
+        if (!snapshot?.activeSessionId) {
             throw new AppError(
                 ErrorCode.NOT_FOUND,
                 "Recoverable capture not found",
@@ -73,15 +90,19 @@ export const POST = apiHandler(async (request: Request) => {
             );
         }
         const [active] = await tx
-            .select({ status: recordingSessions.status })
+            .select({
+                status: recordingSessions.status,
+                apiKeyId: recordingSessions.apiKeyId,
+            })
             .from(recordingSessions)
             .where(
                 and(
-                    eq(recordingSessions.id, capture.activeSessionId),
+                    eq(recordingSessions.id, snapshot.activeSessionId),
                     eq(recordingSessions.userId, session.user.id),
-                    eq(recordingSessions.captureKeyId, capture.id),
+                    eq(recordingSessions.captureKeyId, snapshot.id),
                 ),
             )
+            .for("update")
             .limit(1);
         if (
             !active ||
@@ -92,6 +113,36 @@ export const POST = apiHandler(async (request: Request) => {
                 ErrorCode.CONFLICT,
                 "Capture is already finalizing or complete",
                 409,
+            );
+        }
+        const [capture] = await tx
+            .select()
+            .from(recordingCaptureKeys)
+            .where(
+                and(
+                    eq(recordingCaptureKeys.id, snapshot.id),
+                    eq(recordingCaptureKeys.userId, session.user.id),
+                ),
+            )
+            .for("update");
+        if (
+            !capture?.encryptedKey ||
+            capture.status !== "active" ||
+            capture.expiresAt <= new Date() ||
+            capture.activeSessionId !== snapshot.activeSessionId ||
+            capture.apiKeyId !== active.apiKeyId
+        ) {
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "Capture changed during rebinding",
+                409,
+            );
+        }
+        if (key.expiresAt && key.expiresAt <= new Date()) {
+            throw new AppError(
+                ErrorCode.NOT_FOUND,
+                "Recorder key not found",
+                404,
             );
         }
         await tx
@@ -108,7 +159,7 @@ export const POST = apiHandler(async (request: Request) => {
             .set({ apiKeyId, updatedAt: new Date() })
             .where(
                 and(
-                    eq(recordingSessions.id, capture.activeSessionId),
+                    eq(recordingSessions.id, snapshot.activeSessionId),
                     eq(recordingSessions.userId, session.user.id),
                 ),
             );

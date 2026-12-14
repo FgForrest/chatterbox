@@ -95,6 +95,7 @@ describe("recording-session finalization arrival", () => {
     it("marks the finalized recording as a pipeline arrival", async () => {
         const recordedAt = new Date("2026-10-15T08:00:00.000Z");
 
+        const publishRecorderInTx = vi.fn();
         await saveUploadedAudioFile({
             userId: "user-session",
             fileId: "meeting-client-recording",
@@ -104,6 +105,7 @@ describe("recording-session finalization arrival", () => {
             storage,
             recordedAt,
             folderId: "folder-1",
+            publishRecorderInTx,
         });
 
         expect(insertAudioItem).toHaveBeenCalledWith(
@@ -142,6 +144,14 @@ describe("recording-session finalization arrival", () => {
             canCurate: false,
             lockOrganizationTree: false,
         });
+        expect(publishRecorderInTx).toHaveBeenCalledWith(tx, {
+            recordingId: "session-recording",
+            userId: "user-session",
+            durationMs: 30_000,
+        });
+        expect(requestArrivalInTx.mock.invocationCallOrder[0]).toBeLessThan(
+            publishRecorderInTx.mock.invocationCallOrder[0],
+        );
     });
 
     it("files later when a deferred session folder becomes unusable", async () => {

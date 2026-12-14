@@ -1008,6 +1008,34 @@ export async function lockClaimedPipelineJobInTx(
     );
 }
 
+/** Lock the current worker claim for one owned recorder session. */
+export async function lockClaimedRecordingFinalizeInTx(
+    tx: EnqueueExecutor,
+    claim: {
+        jobId: string;
+        userId: string;
+        sessionId: string;
+        kind: string;
+        claimToken: string;
+    },
+): Promise<boolean> {
+    const [job] = await tx
+        .select({ id: asyncJobs.id })
+        .from(asyncJobs)
+        .where(
+            and(
+                eq(asyncJobs.id, claim.jobId),
+                eq(asyncJobs.userId, claim.userId),
+                eq(asyncJobs.kind, claim.kind),
+                eq(asyncJobs.subjectId, claim.sessionId),
+                eq(asyncJobs.status, "processing"),
+                eq(asyncJobs.claimToken, claim.claimToken),
+            ),
+        )
+        .for("update");
+    return Boolean(job);
+}
+
 function readCorrectionJobPass(
     tx: EnqueueExecutor,
     job: Pick<AsyncJobRow, "userId" | "payload">,

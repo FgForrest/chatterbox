@@ -1,90 +1,95 @@
 import { PgDialect } from "drizzle-orm/pg-core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { recordingCaptureKeys, recordingSessions } from "../../db/schema";
+import { describe, expect, it, vi } from "vitest";
+import {
+    recordingCaptureKeys,
+    recordingSessions,
+    recordings,
+} from "../../db/schema";
 
-const mockDb = vi.hoisted(() => ({ transaction: vi.fn(), update: vi.fn() }));
+const mockDb = vi.hoisted(() => ({ transaction: vi.fn() }));
 vi.mock("@/db", () => ({ db: mockDb }));
-vi.mock("@/lib/encryption", () => ({ decrypt: vi.fn(), encrypt: vi.fn() }));
+vi.mock("@/db/queries/recorder-credentials", () => ({
+    lockRecorderCredential: vi.fn(),
+}));
+vi.mock("@/db/queries/async-jobs", () => ({
+    lockClaimedRecordingFinalizeInTx: vi.fn(async () => true),
+}));
 vi.mock("@/lib/env", () => ({ env: {} }));
 
 import {
     markRecordingSessionCompleted,
     markRecordingSessionFailed,
-} from "../../lib/recording-sessions/store";
-
-beforeEach(() => {
-    mockDb.transaction.mockReset();
-    mockDb.update.mockReset();
-});
+} from "../../lib/recording-sessions/finalize-publication";
 
 describe("recorder finalization", () => {
     it("commits completion once and rejects a late failure", async () => {
         const dialect = new PgDialect();
-        let status = "completing";
+        const original = {
+            id: "session-1",
+            userId: "user-1",
+            apiKeyId: "key",
+            captureKeyId: "capture-1",
+            clientRecordingId: "capture",
+            jobId: "job",
+            status: "completing",
+            recordingId: null,
+            screenshotManifestDigest: null,
+            screenshotsAccepted: null,
+            screenshotsAttached: null,
+            screenshotsDropped: null,
+            metadata: {},
+        };
+        let row = original;
         let sessionWrites = 0;
-        const update = (table) => ({
-            set: (patch) => ({
-                where: (condition) => {
-                    const query = dialect.sqlToQuery(condition);
-                    const scoped =
-                        query.params.includes("session-1") &&
-                        query.params.includes("user-1");
-                    const statusChecked =
-                        query.sql.includes('"recording_sessions"."status"') &&
-                        query.params.includes("completing");
-                    const permitted =
-                        scoped && (!statusChecked || status === "completing");
-
-                    if (
-                        table === recordingSessions &&
-                        patch.status === "completed"
-                    ) {
-                        return {
-                            returning: async () => {
-                                if (!permitted) return [];
-                                status = "completed";
-                                sessionWrites++;
-                                return [{ captureKeyId: "capture-1" }];
-                            },
-                        };
-                    }
-                    if (
-                        table === recordingSessions &&
-                        patch.status === "failed"
-                    ) {
-                        if (permitted) {
-                            status = "failed";
+        const tx = {
+            select: () => ({
+                from: (table) => ({
+                    where: (condition) => ({
+                        for: async (lock) => {
+                            expect(lock).toBe("update");
+                            const query = dialect.sqlToQuery(condition);
+                            expect(query.params).toContain("user-1");
+                            if (table === recordings) {
+                                return query.params.includes("recording-1")
+                                    ? [{ id: "recording-1" }]
+                                    : [];
+                            }
+                            if (table === recordingCaptureKeys)
+                                return [{ activeSessionId: row.id }];
+                            expect(table).toBe(recordingSessions);
+                            return [row];
+                        },
+                    }),
+                }),
+            }),
+            update: (table) => ({
+                set: (patch) => ({
+                    where: async (condition) => {
+                        expect(dialect.sqlToQuery(condition).params).toContain(
+                            "user-1",
+                        );
+                        if (table === recordingSessions) {
+                            row = { ...row, ...patch };
                             sessionWrites++;
                         }
-                        return Promise.resolve([]);
-                    }
-                    if (table === recordingCaptureKeys)
-                        return Promise.resolve([]);
-                    throw new Error("Unexpected update");
-                },
+                    },
+                }),
             }),
-        });
-        mockDb.transaction.mockImplementation(async (callback) =>
-            callback({ update }),
-        );
-        mockDb.update.mockImplementation(update);
-
-        expect(
-            await markRecordingSessionCompleted(
-                "session-1",
-                "user-1",
-                "recording-1",
-            ),
-        ).toBe(true);
-        expect(
-            await markRecordingSessionCompleted(
-                "session-1",
-                "user-1",
-                "recording-2",
-            ),
-        ).toBe(false);
-        await markRecordingSessionFailed("session-1", "user-1", "late timeout");
-        expect(status).toBe("completed");
+        };
+        mockDb.transaction.mockImplementation((callback) => callback(tx));
+        const attempt = {
+            session: original,
+            jobId: "job",
+            claimToken: "claim",
+            signal: new AbortController().signal,
+        };
+        await markRecordingSessionCompleted(attempt, "recording-1");
+        await markRecordingSessionCompleted(attempt, "recording-1");
+        await expect(
+            markRecordingSessionCompleted(attempt, "recording-2"),
+        ).rejects.toMatchObject({ statusCode: 409 });
+        await markRecordingSessionFailed(attempt, "late timeout");
+        expect(row.status).toBe("completed");
         expect(sessionWrites).toBe(1);
     });
 });

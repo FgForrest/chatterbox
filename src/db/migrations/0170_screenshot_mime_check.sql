@@ -1,0 +1,1 @@
+ALTER TABLE "recording_screenshots" ADD CONSTRAINT "recording_screenshots_mime_type_check" CHECK ("recording_screenshots"."mime_type" in ('image/jpeg', 'image/webp'));
