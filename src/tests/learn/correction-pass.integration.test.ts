@@ -36,6 +36,7 @@ import {
     mailMessages,
     mailParticipants,
     mailPendingShares,
+    processingProfileRevisions,
     processingProfiles,
     recordingFolderAssignments,
     recordingFolders,
@@ -114,7 +115,11 @@ vi.mock("openai", async (importOriginal) => {
 
 import { ALL_ITEM_KINDS } from "@/lib/content/item-kinds";
 import { encrypt } from "@/lib/encryption";
-import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
+import {
+    decryptText,
+    encryptJsonField,
+    encryptText,
+} from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { ensureRootFolders } from "@/lib/folders/folders";
 import { listCorrections } from "@/lib/knowledge/corrections";
@@ -137,6 +142,7 @@ import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import type { PhaseRecord } from "@/lib/pipeline/types";
 import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
+import { parseProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
@@ -1361,5 +1367,79 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
                 ),
             );
         expect(passes).toHaveLength(1);
+    });
+
+    describe("manual Learn in an automatic profile", () => {
+        async function switchAutomaticLearnOff() {
+            const revisions = await db()
+                .select({
+                    id: processingProfileRevisions.id,
+                    settings: processingProfileRevisions.settings,
+                })
+                .from(processingProfileRevisions)
+                .innerJoin(
+                    processingProfiles,
+                    eq(
+                        processingProfiles.currentRevisionId,
+                        processingProfileRevisions.id,
+                    ),
+                )
+                .where(
+                    and(
+                        eq(processingProfiles.ownerUserId, OWNER),
+                        eq(processingProfiles.channel, "audio"),
+                    ),
+                );
+            for (const revision of revisions) {
+                const settings = parseProfileSettings(
+                    "audio",
+                    JSON.parse(decryptText(revision.settings)),
+                );
+                settings.steps.learn.automatic = false;
+                await db()
+                    .update(processingProfileRevisions)
+                    .set({ settings: encryptText(JSON.stringify(settings)) })
+                    .where(eq(processingProfileRevisions.id, revision.id));
+            }
+        }
+
+        it("does not read a superseded ready Plaud run as a finished review", async () => {
+            await prepareItem({ manualOnly: false });
+            await switchAutomaticLearnOff();
+            await advance("arrival");
+            await expect(saveTranscript(TURNS, "plaud")).resolves.toMatchObject(
+                { committed: true },
+            );
+            const { runId } = await runManualLearnToReview("plaud");
+            await advance("step-settled");
+            expect(await learnStep()).toMatchObject({
+                state: "review",
+                actions: ["reviewLearn"],
+            });
+
+            await expect(
+                saveTranscript(
+                    [{ ...TURNS[0], text: "Nový přepis." }],
+                    "plaud",
+                ),
+            ).resolves.toMatchObject({ committed: true });
+            const [run] = await db()
+                .select({ status: learnRuns.status })
+                .from(learnRuns)
+                .where(
+                    and(eq(learnRuns.id, runId), eq(learnRuns.userId, OWNER)),
+                );
+            expect(run?.status).toBe("superseded");
+
+            for (let n = 0; n < 3; n++) {
+                await advance("transcription");
+                const data = await processing();
+                expect(data.phases.learn).not.toMatchObject({
+                    state: "done",
+                    reason: "manual_finished",
+                });
+                expect((await learnStep())?.actions).toContain("learn");
+            }
+        });
     });
 });

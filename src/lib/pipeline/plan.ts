@@ -1676,7 +1676,10 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         return { actions };
     }
 
+    const latestRun = facts.latestLearnRun;
     if (
+        latestRun?.input &&
+        (latestRun.status === "finished" || latestRun.status === "failed") &&
         ((learn?.state === "running" && learn.reason === "manual") ||
             (learn?.state === "waiting" &&
                 learn.reason === "manual_review_pending")) &&
