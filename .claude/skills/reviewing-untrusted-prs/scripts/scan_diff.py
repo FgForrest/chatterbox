@@ -128,7 +128,7 @@ SAFE_PATH = re.compile(r"[A-Za-z0-9._/@+()\[\] -]{1,200}")
 HEADER_PREFIXES = (
     "index ", "--- ", "+++ ", "old mode ", "new mode ", "new file mode ", "deleted file mode ",
     "similarity index ", "dissimilarity index ", "rename from ", "rename to ", "copy from ", "copy to ",
-    "Binary files ",
+    "Binary files ", "remerge ",
 )
 COMMIT_SEPARATOR = "commit "
 INDEX_MODE = re.compile(r"index [0-9a-f,]+\.\.[0-9a-f]+ (\d{6})$")
@@ -155,6 +155,7 @@ class FileState:
     old_mode: str | None = None
     new_mode: str | None = None
     binary: bool = False
+    conflict: bool = False
     added: int = 0
     removed: int = 0
 
@@ -297,10 +298,16 @@ class Scanner:
     def scan_diff(self, diff: str) -> dict[str, FileState]:
         """Parse hunks by the line counts in their headers, never by prefix
         guessing, so a payload line such as `++i;` or `---` cannot end a hunk
-        early and hide the rest of it from the scan."""
+        early and hide the rest of it from the scan.
+
+        A file under a `remerge CONFLICT` header (a merge commit shown with
+        --diff-merges=remerge) has its removed lines scanned like added ones:
+        they are the conflict markers, whose labels carry commit subjects, and
+        both sides of the conflict."""
         files: dict[str, FileState] = {}
         cur: FileState | None = None
         in_headers = False
+        conflicted = False
         lines = diff.split("\n")
         i = 0
         while i < len(lines):
@@ -311,6 +318,7 @@ class Scanner:
                 path = unquote_path(m.group(2)) if m else raw[11:]
                 cur = files.setdefault(path, FileState(path, display_path(path)))
                 in_headers = True
+                conflicted = False
                 continue
             if cur is None or raw == "" or raw.startswith(COMMIT_SEPARATOR):
                 continue
@@ -337,7 +345,11 @@ class Scanner:
                         new_line += 1
                     elif tag == "-" and old_left > 0:
                         cur.removed += 1
-                        self.scan_removed_code(text, f"{cur.label}:-{old_line}")
+                        where = f"{cur.label}:-{old_line}"
+                        self.scan_removed_code(text, where)
+                        if conflicted:
+                            self.scan_chars(text, where)
+                            self.scan_instructions(text, where)
                         old_left -= 1
                         old_line += 1
                     elif tag == " " and old_left > 0 and new_left > 0:
@@ -373,6 +385,10 @@ class Scanner:
                 cur.old_path, cur.status = unquote_path(raw.split(" ", 2)[2]), "R"
             elif raw.startswith("Binary files"):
                 cur.binary = True
+            elif raw.startswith("remerge "):
+                conflicted = cur.conflict = True
+                self.scan_chars(raw, f"{cur.label} remerge header")
+                self.scan_instructions(raw, f"{cur.label} remerge header", warn_rules=False)
         for f in files.values():
             for path in filter(None, (f.path, f.old_path)):
                 self.scan_chars(path, f"path {f.label}")
@@ -393,6 +409,8 @@ class Scanner:
                 self.add(WARN, "git:mode-change", f.label, f"{f.old_mode}->{f.new_mode}")
             if f.binary:
                 self.add(STOP, "git:binary", f.label)
+            if f.conflict:
+                self.add(WARN, "git:merge-conflict", f.label, "resolved by hand in a merge commit")
             if f.status == "D":
                 self.add(WARN, "git:deleted", f.label)
             if f.status == "R":
