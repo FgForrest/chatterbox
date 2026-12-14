@@ -12,8 +12,9 @@
  *   1. The sync worker skips tombstoned rows (no download, no DB write).
  *   2. The sync worker still updates a non-tombstoned row when versions differ.
  *   3. DELETE /api/recordings/[id] enforces userId scope (404 for other users).
- *   4. DELETE deletes the storage object, child rows, and tombstones the
- *      recording row — in that order — inside a single DB transaction.
+ *   4. DELETE deletes the storage object under the recording lock, then the
+ *      child rows, and tombstones the recording row — in that order — inside
+ *      a single DB transaction (#551).
  *   5. DELETE refuses to tombstone when the storage provider fails for any
  *      reason other than "already gone", so retries don't leak orphan blobs.
  */
@@ -405,6 +406,7 @@ describe("DELETE /api/recordings/[id]", () => {
                                             limit: vi.fn().mockResolvedValue([
                                                 {
                                                     deletedAt: lockedDeletedAt,
+                                                    storagePath,
                                                 },
                                             ]),
                                         }),
@@ -640,8 +642,11 @@ describe("DELETE /api/recordings/[id]", () => {
         );
     });
 
-    it("deletes storage, then child rows + webhook payloads + tombstone in one tx", async () => {
-        const deleteFile = vi.fn().mockResolvedValue(undefined);
+    it("deletes storage under the recording lock, then child rows + webhook payloads + tombstone in one tx", async () => {
+        const writesBeforeStorage: number[] = [];
+        const deleteFile = vi.fn(async () => {
+            writesBeforeStorage.push(txCalls.length);
+        });
         (createStorage as Mock).mockResolvedValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
@@ -664,11 +669,18 @@ describe("DELETE /api/recordings/[id]", () => {
             expect.anything(),
             { id: recordingId, userId, at: expect.any(Date) },
         );
-        expect(deleteFile).toHaveBeenCalledWith(storagePath);
-        // Storage delete must happen before the DB transaction opens.
-        expect(deleteFile.mock.invocationCallOrder[0]).toBeLessThan(
+        // Bounded by a timeout, so slow storage cannot hold the locks.
+        expect(deleteFile).toHaveBeenCalledWith(
+            storagePath,
+            expect.any(AbortSignal),
+        );
+        // Storage delete runs inside the transaction, under the recording
+        // lock, before any child-row write.
+        expect(deleteFile.mock.invocationCallOrder[0]).toBeGreaterThan(
             (db.transaction as Mock).mock.invocationCallOrder[0],
         );
+        expect(writesBeforeStorage).toHaveLength(7);
+        expect(new Set(writesBeforeStorage)).toEqual(new Set([0]));
         // All writes ran in the same transaction…
         expect(txCalls).toHaveLength(16);
         // …in this order: queued jobs → transcriptions → ai_enhancements →
@@ -731,8 +743,10 @@ describe("DELETE /api/recordings/[id]", () => {
 
         const res = await deleteRecording(makeRequest(), { params });
         expect(res.status).toBe(500);
-        // No tombstone, no orphan: retry is safe.
-        expect(db.transaction).not.toHaveBeenCalled();
+        // The transaction fails before any write, so it rolls back with no
+        // tombstone and no orphan: retry is safe.
+        expect(db.transaction).toHaveBeenCalledTimes(1);
+        expect(txCalls).toHaveLength(0);
         expect(emitEvent).not.toHaveBeenCalled();
     });
 
@@ -800,6 +814,7 @@ describe("DELETE /api/recordings/[id]", () => {
 
         const res = await deleteRecording(makeRequest(), { params });
         expect(res.status).toBe(200);
+        expect(deleteFile).not.toHaveBeenCalled();
         expect(txCalls).toHaveLength(0);
         expect(emitEvent).not.toHaveBeenCalled();
     });
