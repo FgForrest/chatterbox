@@ -49,6 +49,8 @@ export type ProcessingInput = Omit<
     savedSummaryReason?: "completed" | "content_changed" | "learn_changed";
     onlyImportedSummary?: boolean;
     taskReviewSkipped?: boolean;
+    /** Done steps made from a transcript being replaced that the planner runs again afterwards. */
+    rerunAfterTranscript?: { learn: boolean; summary: boolean };
 };
 
 export interface ProcessingPermissions {
@@ -195,6 +197,7 @@ export function projectProcessing(
         savedSummaryReason,
         onlyImportedSummary,
         taskReviewSkipped,
+        rerunAfterTranscript,
         ...data
     }: ProcessingInput,
     jobs: ProcessingQueueJob[],
@@ -433,6 +436,12 @@ export function projectProcessing(
                     ? ["retry"]
                     : [];
     }
+    if (rerunAfterTranscript?.learn && steps.learn.state === "done")
+        steps.learn = projectRecord(undefined, [], "learn");
+    const summaryRerun =
+        rerunAfterTranscript?.summary === true &&
+        steps.summary.state === "done";
+    if (summaryRerun) steps.summary = projectRecord(undefined, [], "summary");
     if (trimHolds(data.phases.trim)) {
         const trim = projectRecord(data.phases.trim, jobs, "trim");
         const cutting = jobs.find(
@@ -472,7 +481,7 @@ export function projectProcessing(
         steps.taskReview.state === "done" &&
         data.taskReviewWaiting === 0 &&
         !taskReviewSkipped &&
-        isActive(summaryStep)
+        (isActive(summaryStep) || summaryRerun)
     ) {
         steps.taskReview = projectRecord(undefined, [], "taskReview");
     }

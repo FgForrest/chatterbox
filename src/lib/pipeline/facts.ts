@@ -761,6 +761,26 @@ export async function gatherFacts(
             : null,
         processing ?? undefined,
     );
+    const nextOwnTranscript = {
+        contentId: content?.id ?? "",
+        contentSourceId: "riffado",
+        contentRevision: (content?.revision ?? -1) + 1,
+    };
+    const summaryAfterNewTranscript =
+        item.kind === "audio" && summary
+            ? {
+                  replaceable: automaticSummaryReplacementAllowed(
+                      summary,
+                      nextOwnTranscript,
+                      processing ?? undefined,
+                  ),
+                  stale: Boolean(
+                      summary.inputFingerprint &&
+                          content &&
+                          summary.transcriptionId === content.id,
+                  ),
+              }
+            : undefined;
     const [latestLearnRun] = recentLearnRuns;
     const latestLearnContent = [
         content && {
@@ -910,6 +930,9 @@ export async function gatherFacts(
                         summary.revision),
             stale: summaryStale,
             staleFingerprint: staleFingerprint ?? undefined,
+            ...(summaryAfterNewTranscript
+                ? { afterNewTranscript: summaryAfterNewTranscript }
+                : {}),
             current: !summaryStale && summaryInputsCurrent,
             jobActive: activeSummaryJobs.some(
                 (job) => job.kind === SUMMARY_JOB_KIND,

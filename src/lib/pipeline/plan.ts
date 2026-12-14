@@ -166,6 +166,14 @@ function stepProviderAvailable(
     );
 }
 
+function summaryRunsAutomatically(facts: PipelineFacts): boolean {
+    return (
+        !facts.summary.edited &&
+        facts.profile?.automatic.summary === true &&
+        stepProviderAvailable(facts, "summary")
+    );
+}
+
 function summaryStepMarker(
     facts: PipelineFacts,
     input: ContentRevisionInput,
@@ -481,10 +489,8 @@ function planMail(
         }
     }
     if (
-        !facts.summary.edited &&
+        summaryRunsAutomatically(facts) &&
         !facts.summary.manualRefreshOnly &&
-        facts.profile?.automatic.summary &&
-        stepProviderAvailable(facts, "summary") &&
         !stepRequested(
             facts.phases.summary,
             "summary",
@@ -713,10 +719,8 @@ function planReleasedAudio(
     if (plaudTasksPending(facts, input, minimumGeneration)) {
         actions.push(plaudTasksAction(facts, input, steps));
     } else if (
-        !facts.summary.edited &&
+        summaryRunsAutomatically(facts) &&
         !facts.summary.manualRefreshOnly &&
-        facts.profile?.automatic.summary &&
-        stepProviderAvailable(facts, "summary") &&
         !facts.summary.jobActive &&
         (!facts.summary.exists ||
             facts.summary.stale ||
@@ -817,10 +821,8 @@ function planTranscriptAudio(
     if (plaudTasksPending(facts, input, minimumGeneration)) {
         actions.push(plaudTasksAction(facts, input, steps));
     } else if (
-        !facts.summary.edited &&
+        summaryRunsAutomatically(facts) &&
         !facts.summary.manualRefreshOnly &&
-        facts.profile?.automatic.summary &&
-        stepProviderAvailable(facts, "summary") &&
         notRequested("summary", true)
     ) {
         actions.push({
@@ -924,6 +926,37 @@ function placementPreservesStartedPhase(
                         step.state === "pending",
                 )),
     );
+}
+
+/**
+ * Which completed steps the planner runs again once a new own transcript of a
+ * recording replaces their input: the Learn skip rule, and the Summary
+ * conditions of the path that follows (a Learn release requires a summary
+ * the new reading makes stale).
+ */
+export function rerunsAfterNewTranscript(facts: PipelineFacts): {
+    learn: boolean;
+    summary: boolean;
+} {
+    const content = pipelineContent(facts);
+    if (facts.manualOnly || facts.item.kind !== "audio" || !content)
+        return { learn: false, summary: false };
+    const learn =
+        learnSkipReason(facts, {
+            ...content,
+            timed: facts.transcription?.riffado?.timed ?? content.timed,
+        }) === null;
+    const next = facts.summary.afterNewTranscript;
+    return {
+        learn,
+        summary:
+            summaryRunsAutomatically(facts) &&
+            next?.replaceable !== false &&
+            (!learn ||
+                !facts.summary.exists ||
+                next?.stale === true ||
+                facts.summary.refreshRequested === true),
+    };
 }
 
 /** Decide the work due solely from durable item facts. */
@@ -1695,9 +1728,12 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
     }
 
     if (
-        (((learn?.state === "running" && learn.reason === "manual") ||
-            (learn?.state === "waiting" &&
-                learn.reason === "manual_review_pending")) &&
+        (latestRun?.input &&
+            (latestRun.status === "finished" ||
+                latestRun.status === "failed") &&
+            ((learn?.state === "running" && learn.reason === "manual") ||
+                (learn?.state === "waiting" &&
+                    learn.reason === "manual_review_pending")) &&
             sameInput(learn, input) &&
             (minimumGeneration === undefined ||
                 learn.generation >= minimumGeneration)) ||
