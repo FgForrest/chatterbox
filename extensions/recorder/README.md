@@ -52,6 +52,18 @@ its direct toolbar start and stop action.
    the new recording in an existing Chatterbox tab, or a new tab if none is open.
    You can download a playable copy from that authenticated recording page.
 
+From 0.11.0, a stop asks first while the meeting still runs, meaning the
+selected source was heard (above -50 dB) within the last 15 seconds. Stop in
+the pill, popup, side panel or recorder window opens **The meeting is still
+going** as a dialog with **Keep recording** focused; Escape, a click outside it
+or **Keep recording** keep the recording. The keyboard shortcut and Auto's
+one-click toolbar stop open the same question in a small window centered over
+the focused browser window. Pressing the shortcut again focuses that window and
+never stops; closing it keeps recording. This window needs no new permission.
+An untouched agenda adds **Stop and attach agenda** and **Stop without agenda**
+to the same dialog. Closing the recorded tab, leaving the meeting page, the
+quiet timer and Chrome's **Stop sharing** still stop at once.
+
 Choose **Target folder in Chatterbox** before starting, or change it while
 recording in the popup, recorder window, or in-page recording pill. The pill has
 elapsed time, your target folder, and Stop. On the tab that started the

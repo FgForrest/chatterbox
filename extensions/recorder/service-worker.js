@@ -96,8 +96,10 @@ import {
     ALARMS,
     CHANNEL_LAYOUT_MIXED,
     CHANNEL_LAYOUT_SPLIT,
+    MEETING_ACTIVE_WINDOW_MS,
     MESSAGES,
     SESSION_MIME_TYPE,
+    SOURCE_SPEECH_DB,
     STORAGE_KEYS,
     STATE,
 } from "./lib/constants.js";
@@ -125,6 +127,7 @@ import {
 import { queuePairing } from "./lib/pairing-request.js";
 import { pickerWindowBounds } from "./lib/picker-window.js";
 import { activeSetupFlow, resumeTypedSetupAfterLogin } from "./lib/setup-flow.js";
+import { hasStopConfirm, openStopConfirm, stopConfirmClosed } from "./lib/stop-confirm.js";
 import { detectMeetingPlatform, platformById } from "./lib/platforms.js";
 import {
     connectionNotice,
@@ -524,6 +527,7 @@ const IDLE_STATE = Object.freeze({
     micWarning: null,
     withoutMicrophone: false,
     levels: { micDb: -100, systemDb: -100 },
+    sourceHeardAt: null,
 });
 
 /** @returns {Promise<RecordingState>} */
@@ -748,6 +752,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
             await chrome.storage.session.remove(START_REQUEST_KEY);
     }).catch((error) => console.warn("[recorder] request window cleanup:", error));
     void handleDesktopWindowClosed(windowId);
+    void stopConfirmClosed(windowId).catch(() => {});
 });
 
 async function handleDesktopWindowClosed(windowId) {
@@ -1041,6 +1046,7 @@ async function startCapturedRecording({
     await setState({
         ...source, captureId, bufferId: captureId, sessionId: null, startPath: null, connecting, protocol,
         storedParts: 0, bufferedBytes: 0, bufferedOffline: disconnected, localStorageWarning: storageWarning,
+        sourceHeardAt: null,
     });
     if (startCancelled) {
         const current = await getState();
@@ -1283,15 +1289,32 @@ async function stopFromControl(message, expected) {
         return queueCaptureStop(state, reason, false, message);
     }
     if (state.captureStopping || stopRequests.has(captureId)) return { ok: true };
-    if (!state.agendaId || (state.protocol !== 2 && !state.agendaExplicit)) return queueCaptureStop(state, reason);
+    const meetingActive = message.askConfirm === true || meetingStillRunning(state);
+    const ask = meetingActive ? { ok: true, meetingActive: true } : null;
+    if (!state.agendaId || (state.protocol !== 2 && !state.agendaExplicit)) return ask ?? queueCaptureStop(state, reason);
 
     const untouched = await untouchedStopAgenda(state).catch(() => false);
     const current = await getState();
     if (!sameCapture(current, state) || !isLiveCapture(current) || current.captureStopping || stopRequests.has(captureId)) return { ok: true };
     if (untouched && current.agendaId === state.agendaId) {
-        return { ok: true, agendaChoice: true, agendaId: state.agendaId };
+        return { ...ask, ok: true, agendaChoice: true, agendaId: state.agendaId };
     }
-    return queueCaptureStop(current, reason);
+    return ask ?? queueCaptureStop(current, reason);
+}
+
+/** Whether the other side was heard within MEETING_ACTIVE_WINDOW_MS, so a stop asks first. */
+function meetingStillRunning(state) {
+    return canStreamMeetingLevels(state) && Number.isFinite(state.sourceHeardAt) &&
+        Date.now() - state.sourceHeardAt <= MEETING_ACTIVE_WINDOW_MS;
+}
+
+async function stopFromInvocation(state) {
+    const captureId = captureIdOf(state);
+    if (meetingStillRunning(state) || await hasStopConfirm(captureId)) {
+        await openStopConfirm(captureId);
+        return { ok: true };
+    }
+    return stopRecording("user", { captureId });
 }
 
 async function untouchedStopAgenda(state) {
@@ -3301,7 +3324,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 async function startFromInvocation(tab, startPath, startedFrom) {
     const state = await getState();
     if ((state.state === STATE.recording || isLiveCapture(state)) && !state.stopped && state.tabId === tab.id) {
-        await stopRecording("user", { captureId: captureIdOf(state) });
+        await stopFromInvocation(state);
         return;
     }
     if (
@@ -3406,7 +3429,7 @@ chrome.commands.onCommand.addListener(async (command) => {
     const startPath = getSettings().then(recordingStartPath).catch(() => null);
     const state = await getState();
     if (isLiveCapture(state)) {
-        await stopRecording("user", { captureId: captureIdOf(state) });
+        await stopFromInvocation(state);
         return;
     }
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -3979,7 +4002,10 @@ async function handleCaptureEvent(message, sender) {
         case "levels":
             if (!canStreamMeetingLevels(state)) return;
             publishMeetingLevels({ ...state, levels: { micDb: message.micDb, systemDb: message.systemDb } }, message);
-            await setState({ levels: { micDb: message.micDb, systemDb: message.systemDb } }, state);
+            await setState({
+                levels: { micDb: message.micDb, systemDb: message.systemDb },
+                ...(message.systemDb > SOURCE_SPEECH_DB ? { sourceHeardAt: Date.now() } : {}),
+            }, state);
             return;
         case "chunk-ready": {
             if (Number.isSafeInteger(message.index) && message.index >= 0) {

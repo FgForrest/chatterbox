@@ -2,7 +2,7 @@ import "../lib/recording-stop.js";
 import { createCaptureHost, openSystemAudio } from "../lib/capture-host.js";
 import { captureRefusalNotice } from "../lib/capture-refusals.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
-import { RECORDER_WINDOW_WIDTH, STATE } from "../lib/constants.js";
+import { RECORDER_WINDOW_WIDTH, SOURCE_SPEECH_DB, STATE } from "../lib/constants.js";
 import { fitWindowToContent } from "../lib/fit-window.js";
 import { localizeDocument, t } from "../lib/i18n.js";
 import { formatBufferedBytes } from "../lib/pending-recordings.js";
@@ -26,7 +26,6 @@ const micBar = document.getElementById("picker-mic-bar");
 const systemBar = document.getElementById("picker-system-bar");
 const silentHint = document.getElementById("picker-silent");
 const refusalNote = document.getElementById("picker-refusal");
-const SILENT_DB = -50;
 const SILENT_HINT_MS = 20_000;
 const recordingFolder = createRecordingFolder({
     container: document.getElementById("picker-folder-row"), prefix: "picker-folder",
@@ -51,7 +50,7 @@ const connectionNotice = mountConnectionNotice(status, {
     },
 });
 const recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(stop, {
-    t, send: (message) => chrome.runtime.sendMessage(message), primaryClass: "primary",
+    t, send: (message) => chrome.runtime.sendMessage(message), primaryClass: "primary", logoSrc: "../icons/icon-48.png",
     onStopped: () => { status.textContent = t("finishing"); },
     onError: showError,
 });
@@ -72,7 +71,7 @@ function setLevel(element, db) {
 // A shared window, screen or wrong tab records no meeting audio: say so
 // while there is still time to share the meeting tab instead.
 function noteSystemLevel(db) {
-    if (!recording || db > SILENT_DB) {
+    if (!recording || db > SOURCE_SPEECH_DB) {
         systemSilentSince = null;
         silentHint.hidden = true;
         return;

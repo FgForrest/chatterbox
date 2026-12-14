@@ -105,7 +105,7 @@ export async function mountRecordingControls(
     const stop = el("stop");
     let stopError;
     const recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(stop, {
-        t, send: sendMessage, primaryClass: "danger",
+        t, send: sendMessage, primaryClass: "danger", logoSrc: "../icons/icon-48.png",
         onRequest() {
             if (stopError) stopError.hidden = true;
             if (!unavailable) void beforeAction().catch(() => {});

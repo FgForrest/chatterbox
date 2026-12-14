@@ -238,7 +238,7 @@ it.each(
         getState: async () => ({ state, tabId: 7, captureId: "capture-one" }),
         captureIdOf: (value) => value.captureId,
         isLiveCapture: (value) => value.state === "recording",
-        stopRecording: stop,
+        stopFromInvocation: stop,
         startRecording: start,
         noteCaptureInvocation: async () => {},
         recordingStartPath: () => ({}),
@@ -264,5 +264,7 @@ it.each(
         });
     expect(state === "idle" ? stop : start).not.toHaveBeenCalled();
     if (state === "recording")
-        expect(stop).toHaveBeenCalledWith("user", { captureId: "capture-one" });
+        expect(stop).toHaveBeenCalledWith(
+            expect.objectContaining({ captureId: "capture-one" }),
+        );
 });

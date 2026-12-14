@@ -182,6 +182,16 @@ Výběr zvuku v Chromu se otevře ve velkém okně uprostřed okna prohlížeče
 Po výběru se zmenší na okno nahrávání s ukazateli mikrofonu a zvuku zdroje.
 Můžete ho minimalizovat; zavřením zastavíte záznam a odešlete uložený zvuk.
 
+**Zastavení během probíhající schůzky (0.11.0).** Pokud ostatní účastníci mluvili
+v posledních 15 sekundách, zastavení se nejdřív zeptá **Schůzka pořád běží**.
+Předvybraná je volba **Nahrávat dál**; nahrávání pokračuje i po stisku **Escape**
+nebo kliknutí mimo dialog. Klávesová zkratka a zastavení jedním kliknutím
+v režimu **Auto** se zeptají v malém okně uprostřed okna prohlížeče. Další stisk
+zkratky toto okno jen přenese do popředí a jeho zavřením nahrávání pokračuje.
+Hned po posledním rozloučení se zastavení může ještě jednou zeptat. Zavření
+nahrávané karty, odchod ze stránky schůzky, automatické zastavení po tichu
+a tlačítko **Zastavit sdílení** v Chromu nahrávání ukončí bez dotazu.
+
 Pole **Cílová složka v Klepně** můžete nastavit před spuštěním i během
 nahrávání ve vyskakovacím okně, v okně nahrávání nebo ve štítku nahrávání na
 stránce schůzky. Pro hledání napište alespoň
@@ -262,12 +272,13 @@ u staršího serveru rozšíření oznámí, že se agendy objeví po jeho aktua
   kolega, upozornění nad tlačítky ukáže jeho jméno a celý blok nahrávání zůstane dostupný.
 - **Ukončení nahrávání s agendou bez probraných bodů (0.10.1).** Pokud je k nahrávce přiřazená
   agenda, kterou můžete upravovat, a nikdo neoznačil žádný bod jako probraný, tlačítko pro
-  zastavení nabídne **Ukončit a připojit agendu** a **Ukončit bez agendy**. Druhá volba ponechá
-  zobrazenou cílovou složku a nechá agendu k úpravám i pro další nahrávku v téže místnosti.
-  Klávesou **Escape**, kliknutím mimo nabídku nebo přesunem fokusu jinam volbu zrušíte
-  a nahrávání pokračuje. Jakmile je alespoň jeden bod označený jako probraný, stačí
-  nahrávání zastavit jedním kliknutím. Při ukončení
-  zkratkou, automaticky nebo když stav bodů nelze ověřit, se agenda připojí jako obvykle.
+  zastavení nabídne **Ukončit a připojit agendu** a **Ukončit bez agendy**; od verze 0.11.0
+  v dialogu s volbou **Nahrávat dál**. Druhá volba ponechá zobrazenou cílovou složku a nechá
+  agendu k úpravám i pro další nahrávku v téže místnosti. Klávesou **Escape**, kliknutím mimo
+  dialog nebo volbou **Nahrávat dál** volbu zrušíte a nahrávání pokračuje. Jakmile je alespoň
+  jeden bod označený jako probraný, stačí nahrávání zastavit jedním kliknutím. Zkratka tyto
+  volby nabídne jen tehdy, když se ptá kvůli probíhající schůzce. Jinak se při ukončení
+  zkratkou, automaticky nebo když stav bodů nelze ověřit, agenda připojí jako obvykle.
 - **Schůzka přes čas (0.10.1).** Dokud kartu se schůzkou nahráváte, panel ponechá zobrazenou
   agendu až do uložení nahrávky, i po plánovaném konci a i když se ve stejné místnosti začne
   párovat další schůzka. Platí to pro nahrávání spuštěné přímo i přes výběr zdroje v Chromu.

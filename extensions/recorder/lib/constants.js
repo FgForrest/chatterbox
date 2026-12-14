@@ -76,6 +76,21 @@ export const RECORDER_WINDOW_WIDTH = 430;
  */
 export const PICKER_WINDOW_SIZE = { width: 800, height: 680 };
 
+/** Starting size of the window that confirms a stop from the shortcut or toolbar; it then fits its content. */
+export const STOP_CONFIRM_WINDOW_SIZE = { width: 400, height: 260 };
+
+/** chrome.storage.session key of the open stop confirmation window. */
+export const STOP_CONFIRM_KEY = "recorderStopConfirm";
+
+/** Selected audio source level above which someone else counts as speaking. */
+export const SOURCE_SPEECH_DB = -50;
+
+/**
+ * How recently the selected audio source must have been above
+ * SOURCE_SPEECH_DB for a stop to ask first because the meeting still runs.
+ */
+export const MEETING_ACTIVE_WINDOW_MS = 15_000;
+
 /** Per-platform recording modes. */
 export const PLATFORM_MODES = ["off", "prompt", "auto"];
 export const DEFAULT_PLATFORM_MODE = "off";

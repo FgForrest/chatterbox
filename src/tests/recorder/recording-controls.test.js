@@ -627,58 +627,182 @@ describe.each([
         });
         saving.resolve();
     });
+    async function recordingStop(reply) {
+        await mount();
+        listener({
+            type: "state",
+            state: { state: "recording", captureId: "one", uploaded: [] },
+        });
+        await settle();
+        chrome.runtime.sendMessage.mockResolvedValueOnce(reply);
+        el("stop").click();
+        await settle();
+        return document.querySelector(".stop-dialog");
+    }
+    const stopCalls = () =>
+        chrome.runtime.sendMessage.mock.calls.filter(
+            ([message]) => message.type === "stop-recording",
+        );
+    const labels = (dialog) =>
+        [...dialog.querySelectorAll("button")].map(
+            (button) => button.textContent,
+        );
+
     it.each([
         "attach",
         "none",
-    ])("replaces Stop with agenda choices and sends %s", async (agenda) => {
-        await mount();
-        const state = { state: "recording", captureId: "one", uploaded: [] };
-        listener({ type: "state", state });
-        await settle();
-        const send = chrome.runtime.sendMessage;
+    ])("asks for the untouched agenda in a dialog and sends %s", async (agenda) => {
         const reply = { ok: true, agendaChoice: true, agendaId: "agenda-one" };
-        send.mockResolvedValueOnce(reply);
-        el("stop").click();
-        await settle();
-        let group = document.querySelector(".stop-agenda-choice");
-        const first = group.querySelector("button");
-        expect(el("stop").hidden).toBe(true);
-        expect(document.activeElement).toBe(first);
-        expect(group.querySelector("p").textContent).toBe(
+        let dialog = await recordingStop(reply);
+        const card = dialog.querySelector("[role=alertdialog]");
+        expect(card.getAttribute("aria-modal")).toBe("true");
+        expect(card.querySelector("h2").textContent).toBe("stopConfirmTitle");
+        expect(card.querySelector(".hint").textContent).toBe(
             "stopAgendaUntouched",
         );
-        first.dispatchEvent(
+        expect(card.getAttribute("aria-describedby")).toBe("stop-agenda-hint");
+        expect(el("stop").hidden).toBe(false);
+        expect(el("stop").disabled).toBe(true);
+        expect(document.activeElement.textContent).toBe("stopAttachAgenda");
+        document.activeElement.dispatchEvent(
             new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
         );
-        expect(el("stop").hidden).toBe(false);
+        expect(dialog.isConnected).toBe(false);
+        expect(el("stop").disabled).toBe(false);
         expect(document.activeElement).toBe(el("stop"));
-        expect(group.isConnected).toBe(false);
-        expect(
-            send.mock.calls.filter(
-                ([message]) => message.type === "stop-recording",
-            ),
-        ).toHaveLength(1);
+        expect(stopCalls()).toHaveLength(1);
 
-        send.mockResolvedValueOnce(reply);
+        chrome.runtime.sendMessage.mockResolvedValueOnce(reply);
         el("stop").click();
         await settle();
-        group = document.querySelector(".stop-agenda-choice");
-        const buttons = group.querySelectorAll("button");
-        expect([...buttons].map((button) => button.textContent)).toEqual([
+        dialog = document.querySelector(".stop-dialog");
+        expect(labels(dialog)).toEqual([
             "stopAttachAgenda",
             "stopWithoutAgenda",
+            "keepRecording",
         ]);
-        send.mockClear();
-        buttons[agenda === "attach" ? 0 : 1].click();
+        chrome.runtime.sendMessage.mockClear();
+        dialog.querySelectorAll("button")[agenda === "attach" ? 0 : 1].click();
         await settle();
-        expect(send).toHaveBeenCalledExactlyOnceWith({
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
             type: "stop-recording",
             reason: "user",
             captureId: "one",
             agenda,
             expectedAgendaId: "agenda-one",
         });
+        expect(dialog.isConnected).toBe(false);
     });
+
+    it("asks before stopping while the meeting still runs and keeps recording by default", async () => {
+        let dialog = await recordingStop({ ok: true, meetingActive: true });
+        expect(dialog.querySelector("h2").textContent).toBe(
+            "stopMeetingActiveTitle",
+        );
+        expect(dialog.querySelector(".stop-dialog-body").textContent).toBe(
+            "stopMeetingActiveBody",
+        );
+        expect(
+            dialog.querySelector(".stop-dialog-logo").getAttribute("src"),
+        ).toBe("../icons/icon-48.png");
+        expect(labels(dialog)).toEqual(["keepRecording", "stopSave"]);
+        const [keep, confirm] = dialog.querySelectorAll("button");
+        expect(confirm.className).toBe("danger");
+        expect(document.activeElement).toBe(keep);
+        keep.dispatchEvent(
+            new KeyboardEvent("keydown", {
+                key: "Tab",
+                shiftKey: true,
+                bubbles: true,
+            }),
+        );
+        expect(document.activeElement).toBe(confirm);
+        confirm.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        expect(document.activeElement).toBe(keep);
+        keep.click();
+        expect(dialog.isConnected).toBe(false);
+        expect(document.activeElement).toBe(el("stop"));
+
+        chrome.runtime.sendMessage.mockResolvedValueOnce({
+            ok: true,
+            meetingActive: true,
+        });
+        el("stop").click();
+        await settle();
+        dialog = document.querySelector(".stop-dialog");
+        dialog.click();
+        expect(dialog.isConnected).toBe(false);
+
+        chrome.runtime.sendMessage.mockResolvedValueOnce({
+            ok: true,
+            meetingActive: true,
+        });
+        el("stop").click();
+        await settle();
+        dialog = document.querySelector(".stop-dialog");
+        window.dispatchEvent(new Event("blur"));
+        expect(dialog.isConnected).toBe(false);
+        expect(stopCalls()).toHaveLength(3);
+
+        chrome.runtime.sendMessage.mockResolvedValueOnce({
+            ok: true,
+            meetingActive: true,
+        });
+        el("stop").click();
+        await settle();
+        chrome.runtime.sendMessage.mockClear();
+        document
+            .querySelector(".stop-dialog")
+            .querySelectorAll("button")[1]
+            .click();
+        await settle();
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledExactlyOnceWith({
+            type: "stop-recording",
+            reason: "user",
+            captureId: "one",
+        });
+        expect(document.querySelector(".stop-dialog")).toBeNull();
+    });
+
+    it("combines the running meeting with the agenda choice", async () => {
+        const dialog = await recordingStop({
+            ok: true,
+            meetingActive: true,
+            agendaChoice: true,
+            agendaId: "agenda-one",
+        });
+        const card = dialog.querySelector("[role=alertdialog]");
+        expect(card.querySelector("h2").textContent).toBe(
+            "stopMeetingActiveTitle",
+        );
+        expect(card.getAttribute("aria-describedby")).toBe(
+            "stop-dialog-body stop-agenda-hint",
+        );
+        expect(labels(dialog)).toEqual([
+            "stopAttachAgenda",
+            "stopWithoutAgenda",
+            "keepRecording",
+        ]);
+        expect(document.activeElement.textContent).toBe("keepRecording");
+    });
+
+    it("closes the dialog when the recording stops elsewhere", async () => {
+        const dialog = await recordingStop({ ok: true, meetingActive: true });
+        listener({
+            type: "state",
+            state: {
+                state: "recording",
+                captureId: "one",
+                uploaded: [],
+                captureStopping: true,
+            },
+        });
+        await settle();
+        expect(dialog.isConnected).toBe(false);
+    });
+
     it.each([
         [null, { noticeText: "Default", noticeTextIsDefault: true }, ""],
         [
