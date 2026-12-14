@@ -72,7 +72,7 @@ import {
     sharingOrgUserId,
     type WriterRefusal,
 } from "@/lib/sharing/writer";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { summaryEditState } from "@/lib/summary/corrections";
 import { dropReplaceableTaskReviewInTx } from "@/lib/tasks/store";
 import {
@@ -843,7 +843,7 @@ async function transcribeRecordingInner(
                     ? undefined
                     : providerBaseUrl(credentials.baseUrl);
 
-            const storage = await createUserStorageProvider(ctx.ownerUserId);
+            const storage = createMediaStorage();
             const audioBuffer = await storage.downloadFile(
                 recording.storagePath,
             );

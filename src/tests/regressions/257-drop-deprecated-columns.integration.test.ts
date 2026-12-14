@@ -234,6 +234,7 @@ describeWithDatabase("#257 deprecated recording column removal", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: USER_ID },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "backup.zip",
         });

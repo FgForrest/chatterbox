@@ -16,14 +16,16 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, HEAD } from "@/app/api/recordings/[id]/audio/route";
 import { db } from "@/db";
+import { encryptSegmentedBuffer } from "@/lib/encryption/segmented";
 import { ErrorCode } from "@/lib/errors";
 import { resolveByteRange } from "@/lib/storage/byte-range";
 import {
     StorageObjectMissingError,
     StorageRangeNotSatisfiableError,
 } from "@/lib/storage/errors";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { LocalStorage } from "@/lib/storage/local-storage";
+import { MediaStorage } from "@/lib/storage/media-storage";
 import { S3Storage } from "@/lib/storage/s3-storage";
 import type { RequestedByteRange } from "@/lib/storage/types";
 
@@ -45,9 +47,13 @@ vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/sharing/access", () => ({
     requireRecordingAccess: vi.fn().mockResolvedValue({ ownerUserId: "owner" }),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue(storage),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue(storage);
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 const audio = Buffer.from("0123456789");
 const MiB = 1024 * 1024;
@@ -118,6 +124,17 @@ function s3At(endpoint: string) {
     });
 }
 
+function mediaOver(backend: LocalStorage | S3Storage) {
+    const media = new MediaStorage(backend, {
+        encryptWrites: false,
+        masterKey: () => Buffer.alloc(32),
+    });
+    return {
+        openRead: media.openRead.bind(media),
+        getObjectSize: media.getObjectSize.bind(media),
+    };
+}
+
 async function openFiles(path: string) {
     const fds = await readdir("/proc/self/fd");
     const files = await Promise.all(
@@ -179,7 +196,7 @@ describe("recording audio over a socket", () => {
         "releases the file when a %s client disconnects",
         async (mode) => {
             const { path, local } = await localFixture(24 * MiB);
-            storage.openRead.mockImplementation(local.openRead.bind(local));
+            storage.openRead.mockImplementation(mediaOver(local).openRead);
             const client = get(app.url);
             try {
                 const [response] = await once(client, "response");
@@ -211,7 +228,7 @@ describe("recording audio over a socket", () => {
             started.resolve();
         });
         const s3 = s3At(upstream.url);
-        storage.openRead.mockImplementation(s3.openRead.bind(s3));
+        storage.openRead.mockImplementation(mediaOver(s3).openRead);
         const client = get(app.url, { headers: { Range: "bytes=0-" } }).on(
             "error",
             () => {},
@@ -231,7 +248,7 @@ describe("recording audio over a socket", () => {
 
     it("aborts a 206 socket when the file ends before its advertised range", async () => {
         const { path, local } = await localFixture(24 * MiB);
-        storage.openRead.mockImplementation(local.openRead.bind(local));
+        storage.openRead.mockImplementation(mediaOver(local).openRead);
         const client = get(app.url, { headers: { Range: "bytes=0-" } });
         try {
             const [response] = await once(client, "response");
@@ -280,14 +297,25 @@ const s3Requests: ReadonlyArray<{
     size: number;
     interval?: [number, number];
     statuses: readonly number[];
+    /** The media store reads an object it cannot probe in one whole GET and serves the range from it. */
+    mediaStatuses?: readonly number[];
 }> = [
     { name: "no Range", size: 10, statuses: [200, 200, 200, 500, 500] },
     { name: "no Range, empty", size: 0, statuses: [200, 200, 200, 500, 500] },
     {
         name: "bounded",
+        mediaStatuses: [206, 206, 206, 206, 206],
         range: "bytes=2-5",
         size: 10,
         interval: [2, 5],
+        statuses: [206, 500, 500, 416, 416],
+    },
+    {
+        name: "from zero",
+        mediaStatuses: [206, 206, 206, 206, 206],
+        range: "bytes=0-1",
+        size: 10,
+        interval: [0, 1],
         statuses: [206, 500, 500, 416, 416],
     },
     {
@@ -298,6 +326,7 @@ const s3Requests: ReadonlyArray<{
     },
     {
         name: "open-ended",
+        mediaStatuses: [206, 206, 206, 206, 206],
         range: "bytes=2-",
         size: 10,
         interval: [2, 9],
@@ -311,6 +340,7 @@ const s3Requests: ReadonlyArray<{
     },
     {
         name: "suffix",
+        mediaStatuses: [206, 206, 206, 206, 206],
         range: "bytes=-3",
         size: 10,
         interval: [7, 9],
@@ -349,11 +379,17 @@ const s3Requests: ReadonlyArray<{
 ];
 
 const s3Matrix = s3Requests.flatMap((test) =>
-    s3ResponseShapes.map((shape, index) => ({
-        ...test,
-        shape,
-        status: test.statuses[index],
-    })),
+    s3ResponseShapes.flatMap((shape, index) =>
+        (["the backend", "the media store"] as const).map((via) => ({
+            ...test,
+            shape,
+            status:
+                via === "the media store" && test.mediaStatuses
+                    ? test.mediaStatuses[index]
+                    : test.statuses[index],
+            via,
+        })),
+    ),
 );
 
 describe("recording audio ranges", () => {
@@ -364,7 +400,9 @@ describe("recording audio ranges", () => {
         storage.openRead.mockImplementation(openAudio(audio));
     });
 
-    it.each(s3Matrix)("S3 response matrix $name / $shape", async (test) => {
+    it.each(
+        s3Matrix,
+    )("S3 response matrix $name / $shape via $via", async (test) => {
         const payload = audio.subarray(0, test.size);
         const [start, end] = test.interval ?? [0, Math.max(0, test.size - 1)];
         const partial = `bytes ${start}-${end}/${test.size}`;
@@ -378,6 +416,34 @@ describe("recording audio ranges", () => {
                 response
                     .writeHead(200, { "Content-Length": test.size })
                     .end(payload);
+                return;
+            }
+            const probe = /^bytes=(\d+)-(\d*)$/.exec(
+                request.headers.range ?? "",
+            );
+            if (
+                test.shape === "206 Content-Range" &&
+                request.headers.range !== test.range &&
+                probe
+            ) {
+                const from = Number(probe[1]);
+                if (from >= test.size) {
+                    response
+                        .writeHead(416, { "Content-Range": unsatisfiable })
+                        .end();
+                    return;
+                }
+                const to = Math.min(
+                    probe[2] === "" ? test.size - 1 : Number(probe[2]),
+                    test.size - 1,
+                );
+                const bytes = payload.subarray(from, to + 1);
+                response
+                    .writeHead(206, {
+                        "Content-Range": `bytes ${from}-${to}/${test.size}`,
+                        "Content-Length": bytes.length,
+                    })
+                    .end(bytes);
                 return;
             }
             switch (test.shape) {
@@ -415,7 +481,11 @@ describe("recording audio ranges", () => {
         });
         const s3 = s3At(upstream.url);
         const log = vi.spyOn(console, "error").mockImplementation(() => {});
-        storage.openRead.mockImplementation(s3.openRead.bind(s3));
+        storage.openRead.mockImplementation(
+            test.via === "the backend"
+                ? s3.openRead.bind(s3)
+                : mediaOver(s3).openRead,
+        );
 
         try {
             const response = await getAudio(test.range);
@@ -528,6 +598,93 @@ describe("recording audio ranges", () => {
         }
     });
 
+    it.each(
+        (["plaintext", "encrypted"] as const).flatMap((format) =>
+            (["extra chunk", "no terminating chunk"] as const).map(
+                (framing) => ({ format, framing }),
+            ),
+        ),
+    )("fails after the promised bytes of a chunked S3 206 with $framing through the media store for $format audio", async ({
+        format,
+        framing,
+    }) => {
+        const masterKey = Buffer.alloc(32, 9);
+        const plain = Buffer.alloc(3 * 65_536 + 40);
+        for (let i = 0; i < plain.length; i++) plain[i] = (i * 13) % 251;
+        const stored =
+            format === "encrypted"
+                ? encryptSegmentedBuffer(plain, masterKey)
+                : plain;
+        const requested = { start: 65_536 + 3, end: 65_536 + 6 };
+        const finish = Promise.withResolvers<void>();
+        const upstream = await listen((request, response) => {
+            const match = /^bytes=(\d+)-(\d+)$/.exec(
+                request.headers.range ?? "",
+            );
+            if (!match) {
+                response.writeHead(400).end();
+                return;
+            }
+            const from = Number(match[1]);
+            const to = Math.min(Number(match[2]), stored.length - 1);
+            const bytes = stored.subarray(from, to + 1);
+            const headers = {
+                "Content-Range": `bytes ${from}-${to}/${stored.length}`,
+                ETag: '"v1"',
+            };
+            if (from === 0) {
+                response
+                    .writeHead(206, {
+                        ...headers,
+                        "Content-Length": bytes.length,
+                    })
+                    .end(bytes);
+                return;
+            }
+            response.writeHead(206, {
+                ...headers,
+                "Transfer-Encoding": "chunked",
+            });
+            response.write(bytes);
+            void finish.promise.then(() => {
+                if (framing === "extra chunk") response.end("6");
+                else response.destroy();
+            });
+        });
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const media = new MediaStorage(s3At(upstream.url), {
+            encryptWrites: false,
+            masterKey: () => masterKey,
+        });
+        storage.openRead.mockImplementation(media.openRead.bind(media));
+
+        try {
+            const response = await getAudio(
+                `bytes=${requested.start}-${requested.end}`,
+            );
+            expect(response.status).toBe(206);
+            const reader = response.body?.getReader();
+            if (!reader) throw new Error("Expected a streaming 206 body");
+            const first = await reader.read();
+            expect(first.done).toBe(false);
+            expect(Buffer.from(first.value ?? [])).toEqual(
+                plain.subarray(requested.start, requested.end + 1),
+            );
+
+            finish.resolve();
+            await expect(reader.read()).rejects.toThrow(
+                framing === "extra chunk"
+                    ? "exceeds the promised length"
+                    : "Could not read the storage body",
+            );
+            expect(log).toHaveBeenCalledTimes(1);
+        } finally {
+            finish.resolve();
+            log.mockRestore();
+            await upstream.close();
+        }
+    });
+
     it.each([
         "playback",
         "range",
@@ -573,7 +730,27 @@ describe("recording audio ranges", () => {
         }
     });
 
-    it("returns 416 when a ranged S3 GET fails but HEAD shows the range is unsatisfiable", async () => {
+    it.each([
+        {
+            via: "the backend",
+            status: 416,
+            contentRange: "bytes */10",
+            requests: [
+                ["GET", "bytes=20-"],
+                ["HEAD", undefined],
+            ],
+        },
+        {
+            via: "the media store",
+            status: 500,
+            contentRange: null,
+            requests: [
+                ["GET", "bytes=0-111"],
+                ["HEAD", undefined],
+                ["GET", undefined],
+            ],
+        },
+    ] as const)("answers a range of an archived S3 object whose HEAD still works via $via", async (test) => {
         const seen = vi.fn();
         const upstream = await listen((request, response) => {
             seen(request.method, request.headers.range);
@@ -589,20 +766,233 @@ describe("recording audio ranges", () => {
         });
         const log = vi.spyOn(console, "error").mockImplementation(() => {});
         const s3 = s3At(upstream.url);
-        storage.openRead.mockImplementation(s3.openRead.bind(s3));
+        storage.openRead.mockImplementation(
+            test.via === "the backend"
+                ? s3.openRead.bind(s3)
+                : mediaOver(s3).openRead,
+        );
 
         try {
             const response = await getAudio("bytes=20-");
-            expect(response.status).toBe(416);
-            expect(response.headers.get("Content-Range")).toBe("bytes */10");
-            expect(response.body).toBeNull();
-            expect(seen.mock.calls).toEqual([
-                ["GET", "bytes=20-"],
-                ["HEAD", undefined],
-            ]);
+            expect(response.status).toBe(test.status);
+            expect(response.headers.get("Content-Range")).toBe(
+                test.contentRange,
+            );
+            expect(seen.mock.calls).toEqual(test.requests);
+            expect(log).toHaveBeenCalledTimes(test.status === 500 ? 1 : 0);
+        } finally {
+            log.mockRestore();
+            await upstream.close();
+        }
+    });
+
+    it("answers HEAD through the media store when S3 ignores Range", async () => {
+        const upstream = await listen((request, response) => {
+            if (request.method === "HEAD") {
+                response.writeHead(200, { "Content-Length": 10 }).end();
+                return;
+            }
+            response.writeHead(200, { "Content-Length": 10 }).end(audio);
+        });
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        storage.getObjectSize.mockImplementation(
+            mediaOver(s3At(upstream.url)).getObjectSize,
+        );
+        try {
+            const response = await getAudio(
+                undefined,
+                "",
+                new Headers(),
+                "HEAD",
+            );
+            expect(response.status).toBe(200);
+            expect(response.headers.get("Content-Length")).toBe("10");
             expect(log).not.toHaveBeenCalled();
         } finally {
             log.mockRestore();
+            await upstream.close();
+        }
+    });
+
+    it.each([
+        { method: "GET", range: "bytes=20-" },
+        { method: "GET", range: "bytes=0-1" },
+        { method: "HEAD", range: undefined },
+    ] as const)("answers $method $range with 500 when S3 rejects Range with 416 and the whole object is archived", async ({
+        method,
+        range,
+    }) => {
+        const upstream = await listen((request, response) => {
+            if (request.method === "HEAD") {
+                response.writeHead(200, { "Content-Length": 412 }).end();
+                return;
+            }
+            if (request.headers.range) {
+                response
+                    .writeHead(416, {
+                        "Content-Range": "bytes */412",
+                        "Content-Type": "application/xml",
+                    })
+                    .end(
+                        "<Error><Code>InvalidRange</Code><Message>Invalid range</Message></Error>",
+                    );
+                return;
+            }
+            response
+                .writeHead(403, { "Content-Type": "application/xml" })
+                .end(
+                    "<Error><Code>InvalidObjectState</Code><Message>Object is archived</Message></Error>",
+                );
+        });
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const media = mediaOver(s3At(upstream.url));
+        storage.openRead.mockImplementation(media.openRead);
+        storage.getObjectSize.mockImplementation(media.getObjectSize);
+        try {
+            const response = await getAudio(range, "", new Headers(), method);
+            expect(response.status).toBe(500);
+            expect(response.headers.get("Content-Range")).toBeNull();
+        } finally {
+            log.mockRestore();
+            await upstream.close();
+        }
+    });
+
+    it.each([
+        {
+            name: "plaintext under one strong ETag",
+            sealed: false,
+            etags: ['"v1"', '"v1"'],
+            status: 200,
+        },
+        {
+            name: "encrypted under one strong ETag",
+            sealed: true,
+            etags: ['"v1"', '"v1"'],
+            status: 200,
+        },
+        {
+            name: "different ETags",
+            sealed: false,
+            etags: ['"v1"', '"v2"'],
+            status: 500,
+        },
+        {
+            name: "weak ETags",
+            sealed: false,
+            etags: ['W/"v1"', 'W/"v1"'],
+            status: 500,
+        },
+        {
+            name: "no ETags",
+            sealed: false,
+            etags: [undefined, undefined],
+            status: 500,
+        },
+    ] as const)("answers HEAD for a chunked S3 object that ignores Range: $name", async (test) => {
+        const stored = test.sealed
+            ? encryptSegmentedBuffer(audio, Buffer.alloc(32))
+            : audio;
+        const [getEtag, headEtag] = test.etags;
+        const upstream = await listen((request, response) => {
+            if (request.method === "HEAD") {
+                response
+                    .writeHead(200, {
+                        "Content-Length": stored.length,
+                        ...(headEtag && { ETag: headEtag }),
+                    })
+                    .end();
+                return;
+            }
+            response
+                .writeHead(200, {
+                    "Transfer-Encoding": "chunked",
+                    ...(getEtag && { ETag: getEtag }),
+                })
+                .end(stored);
+        });
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        storage.getObjectSize.mockImplementation(
+            mediaOver(s3At(upstream.url)).getObjectSize,
+        );
+        try {
+            const response = await getAudio(
+                undefined,
+                "",
+                new Headers(),
+                "HEAD",
+            );
+            expect(response.status).toBe(test.status);
+            expect(response.headers.get("Content-Length")).toBe(
+                test.status === 200 ? String(audio.length) : null,
+            );
+        } finally {
+            log.mockRestore();
+            await upstream.close();
+        }
+    });
+
+    it.each([
+        '""',
+        'W/"same"',
+        'w/"same"',
+        'W/""',
+        "same",
+        '"a"b',
+    ])("never serves ciphertext when S3 sends ETag %s and the object is replaced between GETs", async (etag) => {
+        const masterKey = Buffer.alloc(32);
+        const plain = Buffer.alloc(4 * 65_536);
+        for (let i = 0; i < plain.length; i++) plain[i] = (i * 7) % 253;
+        const sealed = encryptSegmentedBuffer(plain, masterKey);
+        const before = Buffer.alloc(sealed.length, 0x41);
+        let current: Buffer = before;
+        let gets = 0;
+        const upstream = await listen((request, response) => {
+            if (++gets === 2) current = sealed;
+            const match = /^bytes=(\d+)-(\d*)$/.exec(
+                request.headers.range ?? "",
+            );
+            if (!match) {
+                response
+                    .writeHead(200, {
+                        "Content-Length": current.length,
+                        ETag: etag,
+                    })
+                    .end(current);
+                return;
+            }
+            const from = Number(match[1]);
+            const to = Math.min(
+                match[2] === "" ? current.length - 1 : Number(match[2]),
+                current.length - 1,
+            );
+            const bytes = current.subarray(from, to + 1);
+            response
+                .writeHead(206, {
+                    "Content-Range": `bytes ${from}-${to}/${current.length}`,
+                    "Content-Length": bytes.length,
+                    ETag: etag,
+                })
+                .end(bytes);
+        });
+        const media = new MediaStorage(s3At(upstream.url), {
+            encryptWrites: false,
+            masterKey: () => masterKey,
+        });
+        storage.openRead.mockImplementation(media.openRead.bind(media));
+        const start = 65_536 + 5;
+        try {
+            const response = await getAudio(`bytes=${start}-${start + 99}`);
+            expect(response.status).toBe(206);
+            expect(response.headers.get("Content-Range")).toBe(
+                `bytes ${start}-${start + 99}/${plain.length}`,
+            );
+            expect(
+                Buffer.from(await response.arrayBuffer()).equals(
+                    plain.subarray(start, start + 100),
+                ),
+            ).toBe(true);
+        } finally {
             await upstream.close();
         }
     });
@@ -757,7 +1147,7 @@ describe("recording audio ranges", () => {
             cutAt.toISOString(),
         );
         expect(await response.text()).toBe(body);
-        expect(createUserStorageProvider).toHaveBeenCalledWith("owner");
+        expect(createMediaStorage).toHaveBeenCalledOnce();
         expect(storage.getObjectSize).not.toHaveBeenCalled();
         expect(storage.openRead).toHaveBeenCalledTimes(1);
         expect(storage.downloadFile).not.toHaveBeenCalled();
@@ -952,6 +1342,6 @@ describe("recording audio ranges", () => {
         expect(await response.json()).toMatchObject({
             code: ErrorCode.RECORDING_DATA_REAPED,
         });
-        expect(createUserStorageProvider).not.toHaveBeenCalled();
+        expect(createMediaStorage).not.toHaveBeenCalled();
     });
 });

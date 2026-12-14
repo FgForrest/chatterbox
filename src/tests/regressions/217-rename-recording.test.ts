@@ -116,7 +116,8 @@ vi.mock("@/lib/webhooks/emit", () => ({
 }));
 
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(),
+    createMediaStorage: vi.fn(),
+    createPlainStorage: vi.fn(),
 }));
 
 vi.mock("@/lib/export/document-sidecars", () => ({
@@ -135,7 +136,7 @@ import { encryptText } from "@/lib/encryption/fields";
 import { ErrorCode } from "@/lib/errors";
 import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import { MAX_RECORDING_TITLE_LENGTH } from "@/lib/recordings/filename";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
 import { emitEvent } from "@/lib/webhooks/emit";
 
 const storage = {
@@ -241,9 +242,7 @@ describe("PATCH /api/recordings/[id]", () => {
         (requireApiSession as unknown as Mock).mockResolvedValue({
             user: { id: "user-1" },
         });
-        vi.mocked(createUserStorageProvider).mockResolvedValue(
-            storage as never,
-        );
+        vi.mocked(createPlainStorage).mockReturnValue(storage as never);
         storage.exists.mockResolvedValue(false);
         storage.copyFile.mockResolvedValue("copied");
         storage.deleteFile.mockResolvedValue(undefined);

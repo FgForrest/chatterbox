@@ -480,6 +480,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive.zip",
         });
@@ -2054,8 +2055,8 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             await requireRecordingView("owner", "recording", "private"),
         ).toMatchObject({ role: "owner", shared: false });
         const storageSpy = vi
-            .spyOn(storageProviders, "createUserStorageProvider")
-            .mockResolvedValue(new RestrictedArchiveStorage());
+            .spyOn(storageProviders, "createPlainStorage")
+            .mockReturnValue(new RestrictedArchiveStorage());
         try {
             const renamed = await call(
                 itemRename,
@@ -3322,6 +3323,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope,
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "archive.zip",
             });
@@ -3702,8 +3704,8 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             return Readable.from(Buffer.from("audio"));
         });
         const storageSpy = vi
-            .spyOn(storageProviders, "createUserStorageProvider")
-            .mockResolvedValue(storage);
+            .spyOn(storageProviders, "createMediaStorage")
+            .mockReturnValue(storage);
         const createProvider = exportProviders.createExportProvider;
         const providerSpy = vi
             .spyOn(exportProviders, "createExportProvider")

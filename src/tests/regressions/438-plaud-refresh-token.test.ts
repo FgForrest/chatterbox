@@ -84,12 +84,16 @@ vi.mock("@/lib/rate-limit", () => ({
     consumeRateLimitBucket: async () => ({}),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),

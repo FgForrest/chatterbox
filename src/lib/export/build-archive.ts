@@ -238,6 +238,8 @@ export async function buildAndUploadExportArchive(input: {
     scope: ArchiveScope;
     /** Where the recordings' audio is read from. */
     sourceStorage: StorageProvider;
+    /** Where raw mail messages are read from: a byte-exact store, not the media store. */
+    mailStorage: StorageProvider;
     /** Where the finished archive is written. */
     destinationStorage: StorageProvider;
     storageKey: string;
@@ -585,7 +587,7 @@ function archivedCalendarLink(
 async function collectArchiveEntries(
     {
         scope,
-        sourceStorage,
+        mailStorage,
         signal,
         onProgress,
     }: Parameters<typeof buildAndUploadExportArchive>[0],
@@ -1288,7 +1290,7 @@ async function collectArchiveEntries(
                 await writer.appendEntry(
                     `${directory}/message.eml`,
                     decryptBuffer(
-                        await sourceStorage.downloadFile(rawStoragePath),
+                        await mailStorage.downloadFile(rawStoragePath),
                     ),
                 );
                 raw = { included: true };

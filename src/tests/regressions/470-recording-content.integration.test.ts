@@ -128,7 +128,8 @@ vi.mock("@/lib/audio/server-waveform", () => ({
     generateServerWaveform: mocks.waveform,
 }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: mocks.storage,
+    createMediaStorage: mocks.storage,
+    createPlainStorage: mocks.storage,
 }));
 vi.mock("@/components/dashboard/workstation", () => ({
     Workstation: () => null,
@@ -1135,7 +1136,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             );
         const started = Promise.withResolvers<void>();
         const generated = Promise.withResolvers<number[]>();
-        mocks.storage.mockResolvedValue({
+        mocks.storage.mockReturnValue({
             downloadFile: async () => Buffer.from("audio"),
         });
         mocks.waveform.mockImplementation(() => {

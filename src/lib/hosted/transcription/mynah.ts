@@ -7,7 +7,7 @@ import {
 } from "@/lib/hosted/billing/enforcement";
 import { requireHttpUrl } from "@/lib/net/http-url";
 import { captureServerException } from "@/lib/posthog-server";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
 
 /** Thrown when the user's Mynah second budget is exhausted for the cycle. */
 export class MynahBudgetExhaustedError extends Error {
@@ -184,7 +184,7 @@ export async function transcribeViaMynah(
     }
 
     try {
-        const storage = await createUserStorageProvider(input.userId);
+        const storage = createPlainStorage();
         const url = await storage.getSignedUrl(input.storagePath, 3600);
 
         // Mynah fetches this URL itself, so it must be absolute and publicly

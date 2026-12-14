@@ -753,6 +753,7 @@ describeWithDatabase("inbound mail (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "u-jan" },
             sourceStorage: source,
+            mailStorage: source,
             destinationStorage: destination,
             storageKey: "exports/u-jan.zip",
         });
@@ -1152,6 +1153,7 @@ describeWithDatabase("inbound mail (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope: { kind: "personal", userId: "u-jan" },
                 sourceStorage: new LocalStorage(storageDir),
+                mailStorage: new LocalStorage(storageDir),
                 destinationStorage: archive,
                 storageKey: "signature-test.zip",
             });

@@ -14,7 +14,7 @@ import {
     retireRecordingCaptureKey,
     setRecordingSessionAgenda,
 } from "@/lib/recording-sessions/store";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 
 type IdContext = { params: Promise<{ id: string }> };
 
@@ -104,7 +104,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             apiKeyId: authn.apiKeyId,
         });
         if (discarded.purge) {
-            const storage = await createUserStorageProvider(authn.user.id);
+            const storage = createMediaStorage();
             await purgeRecordingSessionChunks(
                 storage,
                 discarded.sessionId,
@@ -144,7 +144,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
         );
     }
 
-    const storage = await createUserStorageProvider(authn.user.id);
+    const storage = createMediaStorage();
     await purgeRecordingSessionChunks(storage, session.id);
     await retireRecordingCaptureKey({
         userId: authn.user.id,

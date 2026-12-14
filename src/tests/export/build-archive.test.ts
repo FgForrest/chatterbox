@@ -1,10 +1,18 @@
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import unzipper from "unzipper";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Schema from "@/db/schema";
+import {
+    encryptSegmentedBuffer,
+    SEGMENT_SIZE,
+    SEGMENTED_HEADER_LENGTH,
+} from "@/lib/encryption/segmented";
+import { MediaStorage } from "@/lib/storage/media-storage";
 import type { StorageProvider } from "@/lib/storage/types";
 import type { ArchivedTaskReview } from "@/lib/tasks/archive";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
+import { readsFrom } from "@/tests/storage/memory-reads";
 
 const { dbMock, archivedTasks, archivedMeetings, archivedReviews } = vi.hoisted(
     () => ({
@@ -405,6 +413,7 @@ function mockSelectSequence(
 }
 
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
+import { type ArchivedMail, collectArchivedMail } from "@/lib/mail/archive";
 
 /** In-memory StorageProvider that captures the uploaded archive bytes. */
 class FakeStorage implements StorageProvider {
@@ -422,7 +431,11 @@ class FakeStorage implements StorageProvider {
         if (!buf) throw new Error("not found");
         return buf;
     }
-    openRead = vi.fn<StorageProvider["openRead"]>();
+    openRead = vi.fn<StorageProvider["openRead"]>(async (key, requested) =>
+        this.stuckPaths.has(key)
+            ? { body: new ReadableStream(), totalSize: null, range: null }
+            : readsFrom((name) => this.files.get(name))(key, requested),
+    );
     async getObjectSize(key: string): Promise<number> {
         return (await this.downloadFile(key)).length;
     }
@@ -534,6 +547,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/meetings.zip",
         });
@@ -575,6 +589,7 @@ describe("buildAndUploadExportArchive", () => {
                     ? { kind, userId: "user-1" }
                     : { kind, orgUserId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/ledger.zip",
         });
@@ -640,6 +655,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/usage.zip",
         });
@@ -706,6 +722,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/shares.zip",
         });
@@ -749,6 +766,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/folders.zip",
         });
@@ -834,6 +852,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -938,6 +957,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/corrections.zip",
         });
@@ -1029,6 +1049,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/folders.zip",
         });
@@ -1089,6 +1110,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/processing.zip",
         });
@@ -1186,6 +1208,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/vocabulary.zip",
         });
@@ -1298,6 +1321,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/entities.zip",
         });
@@ -1389,6 +1413,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/facts.zip",
         });
@@ -1487,6 +1512,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -1544,6 +1570,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -1615,6 +1642,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -1669,6 +1697,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -1714,6 +1743,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -1741,6 +1771,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -1798,6 +1829,7 @@ describe("buildAndUploadExportArchive", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-1.zip",
         });
@@ -1880,6 +1912,7 @@ describe("buildAndUploadExportArchive", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/reviews.zip",
         });
@@ -1922,6 +1955,7 @@ describe("buildAndUploadExportArchive", () => {
             await buildAndUploadExportArchive({
                 scope: { kind: "personal", userId: "user-1" },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "exports/user-1/job-tasks.zip",
             });
@@ -1973,6 +2007,7 @@ describe("buildAndUploadExportArchive", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: late,
+            mailStorage: late,
             destinationStorage: late,
             storageKey: "exports/user-1/job-late.zip",
         });
@@ -1983,6 +2018,130 @@ describe("buildAndUploadExportArchive", () => {
             n.endsWith("/audio.mp3"),
         );
         expect(audio?.[1].buffer.length).toBe(256 * 1024);
+    });
+
+    describe("an encrypted recording", () => {
+        const masterKey = Buffer.alloc(32, 8);
+        const plaintext = Buffer.alloc(3 * SEGMENT_SIZE + 77);
+        for (let i = 0; i < plaintext.length; i++)
+            plaintext[i] = (i * 31) % 251;
+
+        function recordingRow() {
+            return {
+                id: "rec-enc",
+                userId: "user-1",
+                title: "enc-filename",
+                occurredAt: new Date("2026-01-01T00:00:00Z"),
+                endTime: new Date("2026-01-01T00:01:00Z"),
+                duration: 60000,
+                filesize: plaintext.length,
+                deviceSn: "SN1",
+                storagePath: "audio/rec-enc.ogg",
+            };
+        }
+
+        async function archive() {
+            mockSelectSequence([[recordingRow()], [], []]);
+            await buildAndUploadExportArchive({
+                scope: { kind: "personal", userId: "user-1" },
+                sourceStorage: new MediaStorage(storage, {
+                    encryptWrites: false,
+                    masterKey: () => masterKey,
+                }),
+                mailStorage: storage,
+                destinationStorage: storage,
+                storageKey: "exports/user-1/encrypted.zip",
+            });
+            const entries = await readZipEntries(storage.uploaded as Buffer);
+            const manifest = JSON.parse(
+                entries.get("manifest.json")?.buffer.toString("utf-8") ?? "{}",
+            );
+            const audio = [...entries.entries()].find(([name]) =>
+                name.endsWith("/audio.ogg"),
+            );
+            return { manifest, audio: audio?.[1].buffer };
+        }
+
+        it("stores the decrypted audio, so its MD5 is the plaintext's", async () => {
+            storage.files.set(
+                "audio/rec-enc.ogg",
+                encryptSegmentedBuffer(plaintext, masterKey),
+            );
+            const { manifest, audio } = await archive();
+            expect(manifest.recordings[0].audio.included).toBe(true);
+            expect(audio?.length).toBe(plaintext.length);
+            expect(
+                createHash("md5")
+                    .update(audio ?? "")
+                    .digest("hex"),
+            ).toBe(createHash("md5").update(plaintext).digest("hex"));
+        });
+
+        it("reads raw mail from the mail store and audio through the media store", async () => {
+            storage.files.set(
+                "audio/rec-enc.ogg",
+                encryptSegmentedBuffer(plaintext, masterKey),
+            );
+            const mailStore = new FakeStorage();
+            const raw = Buffer.from(
+                "From: Jitka Dvořáková <jitka@example.com>\r\n\r\nHello",
+            );
+            mailStore.files.set("mail/user-1/mail-1.eml.enc", raw);
+            vi.mocked(collectArchivedMail).mockResolvedValueOnce([
+                {
+                    id: "mail-1",
+                    ownerUserId: "user-1",
+                    subject: "Hello",
+                    occurredAt: "2026-01-02T00:00:00.000Z",
+                    rawStoragePath: "mail/user-1/mail-1.eml.enc",
+                    segments: [],
+                    summaries: [],
+                } as unknown as ArchivedMail,
+            ]);
+            const media = new MediaStorage(storage, {
+                encryptWrites: false,
+                masterKey: () => masterKey,
+            });
+            const mediaFile = vi.spyOn(media, "downloadFile");
+            mockSelectSequence([[recordingRow()], [], []]);
+            await buildAndUploadExportArchive({
+                scope: { kind: "personal", userId: "user-1" },
+                sourceStorage: media,
+                mailStorage: mailStore,
+                destinationStorage: storage,
+                storageKey: "exports/user-1/mixed.zip",
+            });
+            const entries = await readZipEntries(storage.uploaded as Buffer);
+            const manifest = JSON.parse(
+                entries.get("manifest.json")?.buffer.toString("utf-8") ?? "{}",
+            );
+            expect(manifest.recordings[0].audio.included).toBe(true);
+            const audio = [...entries.entries()].find(([name]) =>
+                name.endsWith("/audio.ogg"),
+            );
+            expect(audio?.[1].buffer.equals(plaintext)).toBe(true);
+            expect(manifest.mail[0].raw).toEqual({ included: true });
+            const eml = [...entries.entries()].find(([name]) =>
+                name.endsWith("/message.eml"),
+            );
+            expect(eml?.[1].buffer.equals(raw)).toBe(true);
+            expect(mediaFile).not.toHaveBeenCalled();
+        });
+
+        it("marks the entry interrupted when a segment fails authentication and finishes the archive", async () => {
+            const object = encryptSegmentedBuffer(plaintext, masterKey);
+            object[SEGMENTED_HEADER_LENGTH + 2 * (SEGMENT_SIZE + 16) + 9] ^= 1;
+            storage.files.set("audio/rec-enc.ogg", object);
+            const { manifest, audio } = await archive();
+            expect(manifest.recordings[0].audio).toMatchObject({
+                included: false,
+                reason: expect.stringContaining("Audio stream interrupted"),
+            });
+            expect(audio?.equals(plaintext.subarray(0, audio.length))).toBe(
+                true,
+            );
+            expect(audio?.length).toBeLessThan(plaintext.length);
+        });
     });
 
     it("skips missing audio without failing the whole export, and notes why in the manifest", async () => {
@@ -2008,6 +2167,7 @@ describe("buildAndUploadExportArchive", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-2.zip",
         });
@@ -2034,6 +2194,7 @@ describe("buildAndUploadExportArchive", () => {
             buildAndUploadExportArchive({
                 scope: { kind: "personal", userId: "user-1" },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "exports/user-1/job-3.zip",
                 signal: controller.signal,
@@ -2047,6 +2208,7 @@ describe("buildAndUploadExportArchive", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "user-1" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/user-1/job-4.zip",
         });
@@ -2056,43 +2218,56 @@ describe("buildAndUploadExportArchive", () => {
         expect([...entries.keys()]).toEqual(["manifest.json"]);
     });
 
-    it("rejects (rather than hanging forever) when aborted while waiting for a stuck audio stream to settle", async () => {
-        // Regression: the pre-manifest `await` on every audio entry
-        // settling was not raced against `signal`, so an abort while an
-        // entry was still draining (or stuck) would hang the whole
-        // function instead of rejecting -- silently defeating the
-        // worker's stall/max-duration guard, which needs this promise to
-        // actually settle to stop the job.
-        storage.stuckPaths.add("audio/stuck.mp3");
-        mockSelectSequence([
-            [
-                {
-                    id: "rec-stuck",
-                    userId: "user-1",
-                    title: "enc-filename",
-                    occurredAt: new Date("2026-01-01T00:00:00Z"),
-                    endTime: new Date("2026-01-01T00:01:00Z"),
-                    duration: 1000,
-                    filesize: 100,
-                    deviceSn: "SN1",
-                    storagePath: "audio/stuck.mp3",
-                },
-            ],
-            [],
-            [],
-        ]);
+    it.each([
+        ["the backend", false],
+        ["the media store", true],
+    ])(
+        "rejects (rather than hanging forever) when aborted while waiting for a stuck audio stream from %s to settle",
+        async (_source, media) => {
+            // Regression: the pre-manifest `await` on every audio entry
+            // settling was not raced against `signal`, so an abort while an
+            // entry was still draining (or stuck) would hang the whole
+            // function instead of rejecting -- silently defeating the
+            // worker's stall/max-duration guard, which needs this promise to
+            // actually settle to stop the job.
+            storage.stuckPaths.add("audio/stuck.mp3");
+            mockSelectSequence([
+                [
+                    {
+                        id: "rec-stuck",
+                        userId: "user-1",
+                        title: "enc-filename",
+                        occurredAt: new Date("2026-01-01T00:00:00Z"),
+                        endTime: new Date("2026-01-01T00:01:00Z"),
+                        duration: 1000,
+                        filesize: 100,
+                        deviceSn: "SN1",
+                        storagePath: "audio/stuck.mp3",
+                    },
+                ],
+                [],
+                [],
+            ]);
 
-        const controller = new AbortController();
-        const promise = buildAndUploadExportArchive({
-            scope: { kind: "personal", userId: "user-1" },
-            sourceStorage: storage,
-            destinationStorage: storage,
-            storageKey: "exports/user-1/job-5.zip",
-            signal: controller.signal,
-        });
-        // Let the build start and reach the audio-settled wait, then abort.
-        setTimeout(() => controller.abort(), 20);
+            const controller = new AbortController();
+            const promise = buildAndUploadExportArchive({
+                scope: { kind: "personal", userId: "user-1" },
+                sourceStorage: media
+                    ? new MediaStorage(storage, {
+                          encryptWrites: false,
+                          masterKey: () => Buffer.alloc(32),
+                      })
+                    : storage,
+                mailStorage: storage,
+                destinationStorage: storage,
+                storageKey: "exports/user-1/job-5.zip",
+                signal: controller.signal,
+            });
+            // Let the build start and reach the audio-settled wait, then abort.
+            setTimeout(() => controller.abort(), 20);
 
-        await expect(promise).rejects.toThrow(/abort/i);
-    }, 5000);
+            await expect(promise).rejects.toThrow(/abort/i);
+        },
+        5000,
+    );
 });

@@ -5,7 +5,7 @@ import {
 } from "@/db/queries/storage-deletions";
 import { awaitStorageOperation } from "@/lib/storage/abortable";
 import { StorageObjectMissingError } from "@/lib/storage/errors";
-import { createStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
 
 const SWEEP_BUDGET_MS = 10_000;
 const DELETE_TIMEOUT_MS = 2_000;
@@ -54,7 +54,7 @@ async function deleteClaimedObject(
     let confirmed = false;
     try {
         await awaitStorageOperation(signal, () =>
-            createStorageProvider().deleteFile(row.storageKey, signal),
+            createPlainStorage().deleteFile(row.storageKey, signal),
         );
         confirmed = true;
     } catch (error) {

@@ -104,9 +104,13 @@ vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: async () =>
         mocks.actor === mocks.org || mocks.actor === "curator",
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => new ArchiveStorage(),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => new ArchiveStorage();
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerEvent: vi.fn(),
@@ -1573,6 +1577,7 @@ withDatabase("#299 summary edits and remarks (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope: { kind: "personal", userId: "owner" },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "archive.zip",
             });
@@ -1617,6 +1622,7 @@ withDatabase("#299 summary edits and remarks (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope: { kind: "organization", orgUserId: "org" },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "org.zip",
             });

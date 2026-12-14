@@ -654,6 +654,7 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "author" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive",
         });

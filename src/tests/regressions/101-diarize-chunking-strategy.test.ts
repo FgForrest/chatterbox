@@ -130,11 +130,15 @@ vi.mock("@/lib/encryption/fields", async () => {
     };
 });
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("fake-mp3-bytes")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 const audioCreate = vi.fn();
 const chatCreate = vi.fn();

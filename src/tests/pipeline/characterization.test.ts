@@ -201,11 +201,15 @@ vi.mock("@/lib/sharing/writer", () => ({
     sharingOrgUserId: vi.fn().mockResolvedValue(null),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/summary/auto-summary", () => ({
     queueAutoSummary: mocks.queueAutoSummary,

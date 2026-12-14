@@ -45,14 +45,18 @@ const exists = vi.fn().mockResolvedValue(false);
 const copyFile = vi.fn().mockResolvedValue("copied");
 const deleteFile = vi.fn().mockResolvedValue(undefined);
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: (...args: unknown[]) => uploadFile(...args),
         exists: (...args: unknown[]) => exists(...args),
         copyFile: (...args: unknown[]) => copyFile(...args),
         deleteFile: (...args: unknown[]) => deleteFile(...args),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 import { db } from "@/db";
 import {

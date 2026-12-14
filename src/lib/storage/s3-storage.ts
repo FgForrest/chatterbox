@@ -16,10 +16,11 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { resolveByteRange } from "./byte-range";
 import {
     isRequestAbort,
+    StorageObjectChangedError,
     StorageObjectMissingError,
     StorageRangeNotSatisfiableError,
 } from "./errors";
-import { createReadBody } from "./read-body";
+import { createReadBody, emptyRead } from "./read-body";
 import type {
     RequestedByteRange,
     S3Config,
@@ -27,6 +28,7 @@ import type {
     StorageRead,
     StorageWriteOptions,
 } from "./types";
+import { strongEntityTag } from "./version";
 
 type S3ReadError = {
     name?: string;
@@ -48,6 +50,14 @@ function isObjectMissing(error: unknown): boolean {
     return (error as S3ReadError | null)?.name === "NoSuchKey";
 }
 
+function isPreconditionFailed(error: unknown): boolean {
+    const failure = error as S3ReadError | null;
+    return (
+        failure?.name === "PreconditionFailed" ||
+        failure?.$metadata?.httpStatusCode === 412
+    );
+}
+
 function rangeHeader(range: RequestedByteRange | null): string | undefined {
     if (!range) return undefined;
     const offset = (value: bigint) => (value > MAX_OFFSET ? MAX_OFFSET : value);
@@ -67,14 +77,6 @@ function invalidRangeSize(error: S3ReadError): number | undefined {
     if (size === undefined || !/^\d+$/.test(size)) return undefined;
     const parsed = Number(size);
     return isObjectSize(parsed) ? parsed : undefined;
-}
-
-function emptyRead(): StorageRead {
-    return {
-        body: new ReadableStream({ start: (controller) => controller.close() }),
-        totalSize: 0,
-        range: null,
-    };
 }
 
 /**
@@ -191,6 +193,7 @@ export class S3Storage implements StorageProvider {
         key: string,
         requested: RequestedByteRange | null,
         signal?: AbortSignal,
+        ifMatch?: string,
     ): Promise<StorageRead> {
         signal?.throwIfAborted();
         try {
@@ -200,7 +203,7 @@ export class S3Storage implements StorageProvider {
                 requested.suffixLength === BigInt(0)
             ) {
                 throw new StorageRangeNotSatisfiableError(
-                    await this.getObjectSize(key, signal),
+                    (await this.versionedSize(key, signal, ifMatch)).size,
                 );
             }
 
@@ -217,18 +220,24 @@ export class S3Storage implements StorageProvider {
             } catch (error) {
                 if (signal && isRequestAbort(error, signal))
                     throw signal.reason;
+                if (isPreconditionFailed(error))
+                    throw new StorageObjectChangedError();
                 const failure = error as S3ReadError | null;
                 if (
                     requested &&
                     (failure?.name === "InvalidRange" ||
                         failure?.$metadata?.httpStatusCode === 416)
                 ) {
-                    const size =
-                        invalidRangeSize(failure) ??
-                        (await this.getObjectSize(key, signal));
-                    if (size === 0 && "suffixLength" in requested)
-                        return emptyRead();
-                    throw new StorageRangeNotSatisfiableError(size);
+                    const reported = invalidRangeSize(failure);
+                    const info =
+                        reported !== undefined && ifMatch === undefined
+                            ? { size: reported }
+                            : await this.versionedSize(key, signal, ifMatch);
+                    if (reported !== undefined && info.size !== reported)
+                        throw new StorageObjectChangedError();
+                    if (info.size === 0 && "suffixLength" in requested)
+                        return emptyRead(info.version);
+                    throw new StorageRangeNotSatisfiableError(info.size);
                 }
                 if (
                     requested &&
@@ -236,10 +245,13 @@ export class S3Storage implements StorageProvider {
                     failure?.name !== "AbortError" &&
                     !isObjectMissing(error)
                 ) {
-                    const size = await this.getObjectSize(key, signal).catch(
-                        () => undefined,
-                    );
-                    if (isObjectSize(size)) resolveByteRange(requested, size);
+                    const info = await this.versionedSize(
+                        key,
+                        signal,
+                        ifMatch,
+                    ).catch(() => undefined);
+                    if (info && isObjectSize(info.size))
+                        resolveByteRange(requested, info.size);
                 }
                 throw error;
             }
@@ -248,6 +260,9 @@ export class S3Storage implements StorageProvider {
 
             try {
                 signal?.throwIfAborted();
+                const version = strongEntityTag(response.ETag);
+                if (ifMatch !== undefined && version !== ifMatch)
+                    throw new StorageObjectChangedError();
                 const contentRange = requested
                     ? /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(
                           response.ContentRange ?? "",
@@ -258,9 +273,11 @@ export class S3Storage implements StorageProvider {
                     : undefined;
                 if (requested && !isObjectSize(objectSize)) {
                     source.destroy();
-                    const size = await this.getObjectSize(key, signal);
-                    if (resolveByteRange(requested, size) === null)
-                        return emptyRead();
+                    const info = await this.versionedSize(key, signal, ifMatch);
+                    if (resolveByteRange(requested, info.size) === null)
+                        return emptyRead(
+                            info.version === version ? version : undefined,
+                        );
                     throw new S3ReadMetadataError(
                         "S3 returned no usable Content-Range",
                     );
@@ -276,7 +293,7 @@ export class S3Storage implements StorageProvider {
                         : resolveByteRange(requested, totalSize);
                 if (requested && range === null) {
                     source.destroy();
-                    return emptyRead();
+                    return emptyRead(version);
                 }
                 if (
                     contentRange &&
@@ -311,8 +328,8 @@ export class S3Storage implements StorageProvider {
                     signal,
                 );
                 return range && totalSize !== null
-                    ? { body, totalSize, range }
-                    : { body, totalSize, range: null };
+                    ? { body, totalSize, range, version }
+                    : { body, totalSize, range: null, version };
             } catch (error) {
                 if (!source.destroyed) source.destroy();
                 throw error;
@@ -327,6 +344,7 @@ export class S3Storage implements StorageProvider {
             }
             if (
                 error instanceof StorageRangeNotSatisfiableError ||
+                error instanceof StorageObjectChangedError ||
                 error instanceof S3ReadMetadataError
             ) {
                 throw error;
@@ -352,16 +370,35 @@ export class S3Storage implements StorageProvider {
     }
 
     async getObjectSize(key: string, signal?: AbortSignal): Promise<number> {
+        return (await this.getObjectInfo(key, signal)).size;
+    }
+
+    private async versionedSize(
+        key: string,
+        signal: AbortSignal | undefined,
+        ifMatch: string | undefined,
+    ): Promise<{ size: number; version?: string }> {
+        const info = await this.getObjectInfo(key, signal);
+        if (ifMatch !== undefined && info.version !== ifMatch)
+            throw new StorageObjectChangedError();
+        return info;
+    }
+
+    async getObjectInfo(
+        key: string,
+        signal?: AbortSignal,
+    ): Promise<{ size: number; version?: string }> {
         signal?.throwIfAborted();
         try {
-            const { ContentLength } = await this.client.send(
+            const { ContentLength, ETag } = await this.client.send(
                 new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
                 { abortSignal: signal },
             );
+            signal?.throwIfAborted();
             if (ContentLength === undefined) {
                 throw new Error("S3 HeadObject returned no ContentLength");
             }
-            return ContentLength;
+            return { size: ContentLength, version: strongEntityTag(ETag) };
         } catch (error) {
             if (signal && isRequestAbort(error, signal)) throw signal.reason;
             if (isObjectMissing(error))

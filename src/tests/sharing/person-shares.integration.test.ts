@@ -171,8 +171,8 @@ vi.mock("@/lib/auth-server", () => ({
         };
     }),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio")),
         openRead: vi.fn(() => ({
             body: new Response("audio").body,
@@ -181,8 +181,12 @@ vi.mock("@/lib/storage/factory", () => ({
         })),
         exists: vi.fn().mockResolvedValue(false),
         deleteFile: vi.fn(),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/jobs/watch", () => ({
     watchJob: vi.fn(async () => ({ row: null, reason: "timeout" })),

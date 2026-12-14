@@ -95,11 +95,12 @@ vi.mock("@/lib/posthog-server", () => ({
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+    createMediaStorage: vi.fn(() => ({
         downloadStream: vi.fn(async () =>
             Readable.from(Buffer.from("audio bytes!")),
         ),
     })),
+    createPlainStorage: vi.fn(() => ({})),
 }));
 vi.mock("@/lib/integrations/google/drive-client", async (importOriginal) => ({
     ...(await importOriginal<
@@ -109,6 +110,7 @@ vi.mock("@/lib/integrations/google/drive-client", async (importOriginal) => ({
 }));
 
 import { encryptText } from "@/lib/encryption/fields";
+import { encryptSegmentedBuffer } from "@/lib/encryption/segmented";
 import {
     createFolderExport,
     updateFolderExport,
@@ -133,8 +135,12 @@ import {
     saveGoogleConnection,
 } from "@/lib/integrations/google/connection";
 import { GoogleConnectionUnavailableError } from "@/lib/integrations/google/errors";
+import { createMediaStorage } from "@/lib/storage/factory";
+import { MediaStorage } from "@/lib/storage/media-storage";
+import type { StorageProvider } from "@/lib/storage/types";
 import { insertRecordings } from "@/tests/integration/items";
 import { FakeDrive } from "@/tests/integrations/google/fake-drive";
+import { readsFrom } from "@/tests/storage/memory-reads";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -326,6 +332,72 @@ describeWithDatabase("Google Drive folder export (PostgreSQL)", () => {
         expect(
             (await states()).every((state) => state.status === "exported"),
         ).toBe(true);
+    });
+
+    it("exports decrypted audio when the stored object is encrypted", async () => {
+        const masterKey = Buffer.alloc(32, 6);
+        const factory = vi.mocked(createMediaStorage);
+        const original = factory.getMockImplementation();
+        const sealed = encryptSegmentedBuffer(
+            Buffer.from("audio bytes!"),
+            masterKey,
+        );
+        const backend = {
+            openRead: readsFrom(() => sealed),
+        } as unknown as StorageProvider;
+        factory.mockImplementation(
+            () =>
+                new MediaStorage(backend, {
+                    encryptWrites: false,
+                    masterKey: () => masterKey,
+                }),
+        );
+        try {
+            const configuration = await createExport();
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+            expect(drive.contentAt(ROOT, "Weekly sync/audio.mp3")).toBe(
+                "audio bytes!",
+            );
+        } finally {
+            if (original) factory.mockImplementation(original);
+        }
+    });
+
+    it("releases the audio stream when Drive fails before reading it", async () => {
+        const factory = vi.mocked(createMediaStorage);
+        const original = factory.getMockImplementation();
+        const streams: Readable[] = [];
+        factory.mockImplementation(
+            () =>
+                ({
+                    downloadStream: async () => {
+                        const stream = Readable.from([
+                            Buffer.from("audio bytes!"),
+                        ]);
+                        streams.push(stream);
+                        return stream;
+                    },
+                }) as unknown as MediaStorage,
+        );
+        try {
+            const configuration = await createExport();
+            await planFolderExport(OWNER, configuration.id);
+            const audio = (await states()).find((state) =>
+                state.logicalPath.endsWith("/audio.mp3"),
+            );
+            drive.failNext = {
+                call: "upload",
+                error: new Error("Drive is unavailable"),
+            };
+            await expect(
+                materializeFolderExport(OWNER, audio?.id ?? ""),
+            ).rejects.toThrow("Drive is unavailable");
+            expect(streams).toHaveLength(1);
+            expect(streams[0].destroyed).toBe(true);
+        } finally {
+            if (original) factory.mockImplementation(original);
+        }
     });
 
     it("renames the recording's folder in place on a rename", async () => {

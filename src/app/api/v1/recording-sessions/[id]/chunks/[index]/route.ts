@@ -20,7 +20,7 @@ import {
     insertRecordingSessionChunk,
     touchRecordingSession,
 } from "@/lib/recording-sessions/store";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 
 type ChunkContext = { params: Promise<{ id: string; index: string }> };
 
@@ -164,7 +164,7 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
         index,
         plaintextSha,
     );
-    const storage = await createUserStorageProvider(authn.user.id);
+    const storage = createMediaStorage();
     await storage.uploadFile(storageKey, plaintext, session.mimeType);
 
     let committed: Awaited<ReturnType<typeof insertRecordingSessionChunk>>;

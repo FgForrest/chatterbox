@@ -335,6 +335,7 @@ suite("restricted folders review 2 (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive.zip",
         });

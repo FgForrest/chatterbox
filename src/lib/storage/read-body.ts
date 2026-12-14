@@ -1,4 +1,6 @@
+import { EncryptedObjectError } from "@/lib/encryption/segmented";
 import { StorageObjectChangedError } from "./errors";
+import type { StorageRead } from "./types";
 
 type BodySource = {
     read(): Promise<Uint8Array | null>;
@@ -7,7 +9,10 @@ type BodySource = {
     verifyEnd?: boolean;
 };
 
-class StorageBodyLengthError extends Error {}
+/** A storage body that ended before, or ran past, the length it promised. */
+export class StorageBodyLengthError extends Error {}
+
+const reported = new WeakSet<object>();
 
 const bodyErrorNames = new Set([
     "Error",
@@ -17,7 +22,11 @@ const bodyErrorNames = new Set([
 ]);
 
 function safeBodyError(error: unknown): Error {
-    if (error instanceof StorageObjectChangedError) return error;
+    if (
+        error instanceof StorageObjectChangedError ||
+        error instanceof EncryptedObjectError
+    )
+        return error;
     const failure = new Error(
         error instanceof StorageBodyLengthError
             ? error.message
@@ -27,6 +36,16 @@ function safeBodyError(error: unknown): Error {
         failure.name = error.name;
     }
     return failure;
+}
+
+/** A read with no bytes and no range, carrying `version` when the caller has one. */
+export function emptyRead(version?: string): StorageRead {
+    return {
+        body: new ReadableStream({ start: (controller) => controller.close() }),
+        totalSize: 0,
+        range: null,
+        version,
+    };
 }
 
 /**
@@ -53,8 +72,11 @@ export function createReadBody(
         if (closed) return;
         if (signal?.aborted) {
             controller.error(signal.reason);
+        } else if (error instanceof Error && reported.has(error)) {
+            controller.error(error);
         } else {
             const failure = safeBodyError(error);
+            reported.add(failure);
             const log =
                 failure instanceof StorageObjectChangedError
                     ? console.warn

@@ -14,6 +14,12 @@ export type RequestedByteRange =
 /** Body and metadata from one storage read. Only a full read may have an unknown size. */
 export type StorageRead = {
     body: ReadableStream<Uint8Array>;
+    /**
+     * The object version that was opened (a strong S3 ETag; local inode, size, mtime and ctime); pass it as
+     * `ifMatch` to verify a later read opened the same version. Absent when the backend has no version that
+     * tells two objects apart.
+     */
+    version?: string;
 } & (
     | { totalSize: number; range: ByteRange }
     | { totalSize: number | null; range: null }
@@ -41,15 +47,25 @@ export interface StorageProvider {
     /**
      * Opens the current object and streams the resolved interval or the full body.
      * Rejects with `StorageObjectMissingError`, `StorageRangeNotSatisfiableError`, or `signal.reason` on abort.
-     * The body may error with `StorageObjectChangedError` if the object changes during the read.
+     * `ifMatch` is a `version` from an earlier read: the adapter compares it with the version it opened and
+     * rejects with `StorageObjectChangedError` when they differ or the opened object has no version. It is a
+     * check on the opened object, not a precondition sent with the request; with `ifMatch`, an empty read or
+     * a `StorageRangeNotSatisfiableError` comes only after that check. The body may error with
+     * `StorageObjectChangedError` if the object changes during the read.
      */
     openRead(
         key: string,
         range: RequestedByteRange | null,
         signal?: AbortSignal,
+        ifMatch?: string,
     ): Promise<StorageRead>;
     /** Returns the object's size in bytes. Rejects with StorageObjectMissingError for an absent key. */
     getObjectSize(key: string, signal?: AbortSignal): Promise<number>;
+    /** The object's size with its current `version`, to tie the size to a read of the same version. */
+    getObjectInfo?(
+        key: string,
+        signal?: AbortSignal,
+    ): Promise<{ size: number; version?: string }>;
     /**
      * Streaming write. `contentLength` is a hint some backends (S3
      * multipart) can use but must not require -- callers may not know

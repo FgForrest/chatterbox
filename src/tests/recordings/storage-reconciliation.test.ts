@@ -3,7 +3,7 @@ import { asyncJobs } from "@/db/schema";
 
 const mocks = vi.hoisted(() => ({
     copyExistingRecordingFiles: vi.fn(),
-    createUserStorageProvider: vi.fn(),
+    createPlainStorage: vi.fn(),
     deleteOldRecordingFiles: vi.fn(),
     exists: vi.fn(),
     select: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock("@/lib/recordings/storage-files", () => ({
         `${path.replace(/\.[^.]+$/, "")}.${kind}.md`,
 }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: mocks.createUserStorageProvider,
+    createPlainStorage: mocks.createPlainStorage,
 }));
 
 import {
@@ -87,7 +87,7 @@ describe("recording storage reconciliation", () => {
             expect(mocks.inTransaction).toBe(false);
             return false;
         });
-        mocks.createUserStorageProvider.mockResolvedValue({
+        mocks.createPlainStorage.mockReturnValue({
             exists: mocks.exists,
         });
         mocks.copyExistingRecordingFiles.mockResolvedValue([
@@ -179,7 +179,7 @@ describe("recording storage reconciliation", () => {
 
     it("reserves a readable name, moves files, and updates storage_path", async () => {
         const storage = { exists: mocks.exists };
-        mocks.createUserStorageProvider.mockResolvedValue(storage);
+        mocks.createPlainStorage.mockReturnValue(storage);
         mocks.copyExistingRecordingFiles.mockImplementation(async () => {
             expect(mocks.inTransaction).toBe(false);
             expect(mocks.transaction).not.toHaveBeenCalled();
@@ -277,7 +277,7 @@ describe("recording storage reconciliation", () => {
             storagePath: "user-1/legacy.mp3",
             storageFilename: "",
         });
-        expect(mocks.createUserStorageProvider).not.toHaveBeenCalled();
+        expect(mocks.createPlainStorage).not.toHaveBeenCalled();
         expect(mocks.exists).not.toHaveBeenCalled();
         expect(mocks.copyExistingRecordingFiles).not.toHaveBeenCalled();
         expect(mocks.deleteOldRecordingFiles).not.toHaveBeenCalled();
@@ -293,7 +293,7 @@ describe("recording storage reconciliation", () => {
             changed: false,
             storagePath: mocks.locked.storagePath,
         });
-        expect(mocks.createUserStorageProvider).not.toHaveBeenCalled();
+        expect(mocks.createPlainStorage).not.toHaveBeenCalled();
         expect(mocks.update).not.toHaveBeenCalled();
         expect(mocks.transaction).not.toHaveBeenCalled();
     });

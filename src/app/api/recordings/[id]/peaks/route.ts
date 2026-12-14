@@ -11,7 +11,7 @@ import {
     recordingReadCondition,
     requireRecordingAccess,
 } from "@/lib/sharing/access";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 
 type IdContext = { params: Promise<{ id: string }> };
 
@@ -165,8 +165,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
     const session = await requireApiSession(request);
     const { id } = await (context as IdContext).params;
     const access = await requireRecordingAccess(session.user.id, id);
-    const { ownerUserId, role } = access;
-    if (role === "receiver")
+    if (access.role === "receiver")
         throw new AppError(
             ErrorCode.FORBIDDEN,
             "Received items are read-only",
@@ -219,7 +218,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         audioWriteCondition(recording.fileMd5, recording.cutAt),
         eq(recordings.storagePath, recording.storagePath),
     );
-    const storage = await createUserStorageProvider(ownerUserId);
+    const storage = createMediaStorage();
     const audio = await storage.downloadFile(recording.storagePath);
     const peaks = await generateServerWaveform(audio, DEFAULT_BUCKETS);
 

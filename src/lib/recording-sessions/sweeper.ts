@@ -1,5 +1,5 @@
 import { captureServerException } from "@/lib/posthog-server";
-import { createStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { FAILED_SESSION_RETENTION_MS, OPEN_SESSION_TTL_MS } from "./constants";
 import {
     expireRecordingCaptureKeys,
@@ -23,7 +23,7 @@ async function tick(): Promise<void> {
     running = true;
     try {
         const now = Date.now();
-        const storage = createStorageProvider();
+        const storage = createMediaStorage();
 
         // Abandoned open sessions: no `complete` ever arrived. Drop their
         // partial chunks and mark them aborted so they stop counting

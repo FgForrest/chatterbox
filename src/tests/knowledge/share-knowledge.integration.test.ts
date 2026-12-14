@@ -993,6 +993,7 @@ describeWithDatabase("knowledge through sharing (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope,
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "exports/archive.zip",
             });

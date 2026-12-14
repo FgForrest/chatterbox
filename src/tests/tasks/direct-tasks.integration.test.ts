@@ -2691,6 +2691,7 @@ describe.skipIf(!url)("Direct tasks", () => {
                         ? { kind: "organization", orgUserId: userId }
                         : { kind: "personal", userId },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "test/archive.zip",
             });

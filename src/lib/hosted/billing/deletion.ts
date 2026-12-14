@@ -9,7 +9,7 @@ import { users } from "@/db/schema";
 import { env } from "@/lib/env";
 import { normalizeLocale } from "@/lib/i18n/config";
 import { sendAccountDeletedEmail } from "@/lib/notifications/email";
-import { createStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 
 const DEFAULT_BATCH_LIMIT = 25;
 
@@ -54,7 +54,7 @@ export async function deleteUserAccount(userId: string): Promise<{
     const capturedEmail = emailRow.email ?? null;
 
     const paths = await listRecordingStoragePaths(userId);
-    const storage = createStorageProvider();
+    const storage = createMediaStorage();
 
     let storageErrors = 0;
     for (const path of paths) {

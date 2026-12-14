@@ -15,7 +15,7 @@ import {
     type JobHandler,
     type JobResult,
 } from "@/lib/jobs/types";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import { saveUploadedAudio } from "./save-uploaded-audio";
 import {
@@ -249,7 +249,7 @@ export const videoExtractionJobHandler: JobHandler<VideoExtractionJobPayload> =
             }
 
             const fileId = `uploaded-${payload.uploadId}`;
-            const storage = await createUserStorageProvider(userId);
+            const storage = createMediaStorage();
             const [existing] = await db
                 .select({ id: recordings.id })
                 .from(recordings)

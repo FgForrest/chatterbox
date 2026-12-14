@@ -23,7 +23,7 @@ import {
 import { mailMarkdownDocument } from "@/lib/mail/export-document";
 import { readRawMail } from "@/lib/mail/raw-storage";
 import { sharedItemCondition } from "@/lib/sharing/shared";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { enqueueExportMaterialization, enqueueExportPlan } from "./jobs";
 import { withExportLock } from "./lock";
 import { planFolderExport } from "./planner";
@@ -223,13 +223,14 @@ async function materializeLocked(
                 await enqueueExportPlan(userId, state.exportId);
                 return false;
             }
-            const storage = await createUserStorageProvider(state.ownerUserId);
+            const storage = createMediaStorage();
             const content = await storage.downloadStream(state.storagePath);
-            if (!(await exportable())) {
+            try {
+                if (!(await exportable())) return false;
+                await provider.materialize(state.logicalPath, content, options);
+            } finally {
                 content.destroy();
-                return false;
             }
-            await provider.materialize(state.logicalPath, content, options);
         } else if (state.artifactType === "mail") {
             // The owner's alone; gone once retention removed it.
             if (isOrg || !state.rawStoragePath) {

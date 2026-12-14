@@ -88,14 +88,19 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: sessionState.userId } }),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async (ownerId: string) => ({
-        downloadStream: vi.fn(async () => {
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
+        downloadStream: vi.fn(async (storagePath: string) => {
+            const ownerId = storagePath.split("/")[0];
             audioOwners.push(ownerId);
             return Readable.from(Buffer.from(`audio of ${ownerId}`));
         }),
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 import { POST as synchronize } from "@/app/api/folders/[id]/synchronize/route";
 import { encryptText } from "@/lib/encryption/fields";

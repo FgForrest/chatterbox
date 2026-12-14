@@ -410,6 +410,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/archive.zip",
         });
@@ -3758,6 +3759,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "organization", orgUserId, publishedOnly: true },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/archive.zip",
             onProgress: () => {
@@ -3796,6 +3798,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "organization", orgUserId, publishedOnly: true },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/archive.zip",
         });

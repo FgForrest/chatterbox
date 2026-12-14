@@ -55,11 +55,15 @@ vi.mock("@/lib/sharing/writer", () => ({
     sharingOrgUserId: vi.fn().mockResolvedValue(null),
     writerRefusalError: vi.fn(),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/tasks/mentions", () => ({
     deleteItemTaskDataInTx,
     deleteItemTaskVectorsInTx: vi.fn(),

@@ -56,7 +56,7 @@ Neexistuje žádná cesta pro ingestaci Plaud webhooku, protože Plaud jí nenab
 ## Rozšiřitelné úložiště
 
 `StorageProvider` (`src/lib/storage/types.ts`) je abstrakce:
-`uploadFile`, `downloadFile`, `getSignedUrl`, `deleteFile`, `testConnection`. Dnes jsou k dispozici dva adaptéry — `local-storage.ts` a `s3-storage.ts` — vybírané továrnou `createStorageProvider()` v `src/lib/storage/factory.ts`.
+`uploadFile`, `downloadFile`, `getSignedUrl`, `deleteFile`, `testConnection`. Dnes jsou k dispozici dva adaptéry — `local-storage.ts` a `s3-storage.ts` — vybírané v `src/lib/storage/factory.ts`, který vydává `createMediaStorage()` pro média nahrávek a `createPlainStorage()` pro soubory uložené bajt po bajtu.
 
 Kód jednotlivých funkcionalit nikdy nerozlišuje typ úložiště. Toto dělá továrna jednou; všude jinde pracujete se `StorageProvider`. Přidání nového adaptéru znamená pět kroků; přesný seznam najdete v sekci README „Extension Points“.
 

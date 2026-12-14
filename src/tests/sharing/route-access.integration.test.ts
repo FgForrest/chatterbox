@@ -82,8 +82,8 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-bytes")),
         openRead: vi.fn(() => ({
             body: new Response("audio-bytes").body,
@@ -91,8 +91,12 @@ vi.mock("@/lib/storage/factory", () => ({
             range: null,
         })),
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 // Sessions come from a test header; the gate being tested sits behind it.
 vi.mock("@/lib/auth-server", async () => {
     const { AppError, ErrorCode } =

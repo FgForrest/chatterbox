@@ -105,12 +105,16 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         exists: vi.fn().mockResolvedValue(false),
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 // The files already carry the name; renaming them is not what is tested.
 vi.mock("@/lib/recordings/reconcile-storage", () => ({
     reconcileRecordingStorage: vi.fn(

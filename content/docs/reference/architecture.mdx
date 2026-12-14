@@ -61,8 +61,9 @@ one. If they ever do, the loop becomes a thin shim.
 `StorageProvider` (`src/lib/storage/types.ts`) is the abstraction:
 `uploadFile`, `downloadFile`, `getSignedUrl`, `deleteFile`,
 `testConnection`. Two adapters ship today — `local-storage.ts` and
-`s3-storage.ts` — selected via the `createStorageProvider()` factory
-in `src/lib/storage/factory.ts`.
+`s3-storage.ts` — chosen in `src/lib/storage/factory.ts`, which hands
+out `createMediaStorage()` for recording media and `createPlainStorage()`
+for files kept byte for byte.
 
 Feature code never branches on storage type. The factory does that
 once; everywhere else gets a `StorageProvider`. Adding a new adapter

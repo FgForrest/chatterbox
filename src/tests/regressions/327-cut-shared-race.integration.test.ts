@@ -78,9 +78,13 @@ vi.mock("@/lib/posthog-server", () => ({
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: mocks.exports,
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({ deleteFile: mocks.deleteFile }),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({ deleteFile: mocks.deleteFile });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/org/events", () => ({ notifyOrgChange: mocks.notify }));
 vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: async () => false,

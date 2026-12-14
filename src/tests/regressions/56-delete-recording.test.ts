@@ -106,13 +106,17 @@ vi.mock("@/lib/profiles/resolve", () => ({
     }),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),
@@ -143,7 +147,7 @@ vi.mock("@/lib/webhooks/emit", () => ({
 
 import { db } from "@/db";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 
 describe("Issue #56 — delete recording tombstone", () => {
@@ -208,9 +212,7 @@ describe("Issue #56 — delete recording tombstone", () => {
 
     beforeEach(async () => {
         vi.clearAllMocks();
-        storageMock = (await (createUserStorageProvider as Mock)(
-            mockUserId,
-        )) as typeof storageMock;
+        storageMock = (createMediaStorage as Mock)() as typeof storageMock;
         storageMock.uploadFile.mockClear();
         storageMock.downloadFile.mockClear();
         storageMock.deleteFile.mockClear();
@@ -344,7 +346,7 @@ import {
     users,
 } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { createUserStorageProvider as createStorage } from "@/lib/storage/factory";
+import { createMediaStorage as createStorage } from "@/lib/storage/factory";
 import { emitEvent } from "@/lib/webhooks/emit";
 
 describe("DELETE /api/recordings/[id]", () => {
@@ -647,7 +649,7 @@ describe("DELETE /api/recordings/[id]", () => {
         const deleteFile = vi.fn(async () => {
             writesBeforeStorage.push(txCalls.length);
         });
-        (createStorage as Mock).mockResolvedValue({
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,
@@ -732,7 +734,7 @@ describe("DELETE /api/recordings/[id]", () => {
         const deleteFile = vi
             .fn()
             .mockRejectedValue(new Error("S3 internal error 503"));
-        (createStorage as Mock).mockResolvedValue({
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,
@@ -756,7 +758,7 @@ describe("DELETE /api/recordings/[id]", () => {
             .mockRejectedValue(
                 new Error("Failed to delete file from local storage: ENOENT"),
             );
-        (createStorage as Mock).mockResolvedValue({
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,
@@ -801,7 +803,7 @@ describe("DELETE /api/recordings/[id]", () => {
         // false from the cb so no child-row deletes, no webhook payload
         // redaction, no second `recording.deleted` emit fire.
         const deleteFile = vi.fn().mockResolvedValue(undefined);
-        (createStorage as Mock).mockResolvedValue({
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,

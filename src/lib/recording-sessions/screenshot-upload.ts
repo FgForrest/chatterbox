@@ -9,7 +9,8 @@ import {
 import { encryptBuffer } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { awaitStorageOperation } from "@/lib/storage/abortable";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
+import type { StorageProvider } from "@/lib/storage/types";
 import { gateRecordingSessionRequest } from "./route-gate";
 import {
     decryptRecorderScreenshot,
@@ -103,9 +104,12 @@ export async function uploadRecordingScreenshot(
             image,
             screenshotStorageAad(userId, shot.id),
         );
-        const storage = await createUserStorageProvider(userId).catch(() => {
+        let storage: StorageProvider;
+        try {
+            storage = createPlainStorage();
+        } catch {
             throw unavailable();
-        });
+        }
         dispatchDeadline = await authorizeScreenshotDispatch(binding, shot);
         const remaining = dispatchDeadline.getTime() - Date.now();
         if (remaining <= 0 || request.signal.aborted) throw unavailable();

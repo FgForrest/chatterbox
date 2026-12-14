@@ -28,11 +28,15 @@ vi.mock("@/lib/encryption", () => ({
     encrypt: vi.fn((plaintext: string) => `encrypted:${plaintext}`),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("openai", () => {
     const MockOpenAI = vi.fn(() => ({

@@ -5,7 +5,8 @@ const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
 const KEY_LENGTH = 32;
 
-function getEncryptionKey(): Buffer {
+/** The 32-byte `ENCRYPTION_KEY`; throws when it is missing or malformed. */
+export function getEncryptionKey(): Buffer {
     const keyHex = env.ENCRYPTION_KEY;
     if (!keyHex || keyHex.length !== 64) {
         throw new Error(
