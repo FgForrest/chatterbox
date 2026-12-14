@@ -3136,24 +3136,43 @@ describe.skipIf(!databaseUrl)(
                 secret: encryptText("fixture-secret"),
                 events: ["recording.deleted"],
             });
-            const both = Promise.withResolvers<void>();
+            const reached = Promise.withResolvers<void>();
             const release = Promise.withResolvers<void>();
-            let count = 0;
+            let audioDeletes = 0;
             vi.spyOn(storage, "deleteFile").mockImplementation(async (key) => {
                 if (key !== `test/${id}.ogg`) return;
-                if (++count === 2) both.resolve();
+                audioDeletes++;
+                reached.resolve();
                 await release.promise;
             });
-            const deleting = Promise.all([call(), call()]);
+            const first = call();
+            await Promise.race([reached.promise, first]);
+            // The first request deletes the audio under the recording lock;
+            // the second has passed the live read and waits for that lock.
+            const second = call();
             try {
-                await Promise.race([both.promise, deleting]);
-                expect(count).toBe(2);
+                await vi.waitFor(
+                    async () => {
+                        const [row] = await database.sql`
+                        select exists (
+                            select 1 from pg_stat_activity
+                            where datname = current_database()
+                            and wait_event_type = 'Lock'
+                        ) as waiting
+                    `;
+                        expect(row.waiting).toBe(true);
+                    },
+                    { timeout: 3000 },
+                );
             } finally {
                 release.resolve();
-                expect((await deleting).map(({ status }) => status)).toEqual([
-                    200, 200,
-                ]);
             }
+            expect(
+                (await Promise.all([first, second])).map(
+                    ({ status }) => status,
+                ),
+            ).toEqual([200, 200]);
+            expect(audioDeletes).toBe(1);
             expect(
                 await database.db
                     .select()

@@ -72,6 +72,7 @@ import {
     writerRefusalError,
 } from "@/lib/sharing/writer";
 import { createUserStorageProvider } from "@/lib/storage/factory";
+import type { StorageProvider } from "@/lib/storage/types";
 import {
     deleteItemTaskDataInTx,
     lockItemTaskGraphInTx,
@@ -456,20 +457,42 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
     });
 });
 
+// Bounds how long a slow storage backend holds the Organization tree lock.
+const DELETE_FILES_UNDER_LOCK_MS = 10_000;
+
+function storageDeleteFailed(id: string, storageError: unknown): AppError {
+    console.error(
+        `Failed to delete storage files for recording ${id}:`,
+        storageError,
+    );
+    return new AppError(
+        ErrorCode.STORAGE_ERROR,
+        "Failed to delete all recording files. Please retry.",
+        500,
+    );
+}
+
 /**
  * Soft-delete a recording.
  *
- * Order of operations is important:
+ * One transaction takes the owner's key-share fence and the Organization
+ * tree, item task graph and recording locks, in that order, then:
  *
- * 1. Hard-delete the audio file from storage. If the storage provider fails
- *    for any reason other than "already gone", abort with 500 — we do NOT
- *    tombstone, so the user can retry instead of being left with an orphan
- *    blob that storage-usage stats can't see.
- * 2. Run all DB writes (transcription rows, AI-enhancement rows, tombstone
- *    update on `recordings.deletedAt`) inside a single transaction. Either
- *    they all commit or none do, so a partial failure can't leave the user
- *    with a half-deleted recording (e.g. transcript gone but row still
- *    visible).
+ * 1. Hard-deletes the recording's files from storage at the path the locked
+ *    row holds. "Already gone" counts as deleted; any other storage failure
+ *    rolls the transaction back with a 500, so the recording stays intact
+ *    and visible and the user can retry.
+ * 2. Deletes the child rows, redacts webhook delivery payloads and writes
+ *    the tombstone on `recordings.deletedAt`. Either all of it commits or
+ *    none does, so a partial failure can't leave a half-deleted recording.
+ *
+ * Plaud sync and Restore audio write the audio under the recording lock and
+ * skip a tombstoned row, so each such write either finishes first, and its
+ * object is deleted here, or sees the tombstone and writes nothing. Storage
+ * is deleted before any child-row write, so it waits under those locks
+ * only, and for at most `DELETE_FILES_UNDER_LOCK_MS`: storage that does not
+ * answer in time fails the delete like any other storage error. Screenshots
+ * are not deleted here: their keys go to the deletion ledger with the rows.
  *
  * The tombstone (instead of a hard delete) exists because sync is keyed on
  * `recordings.plaudFileId`. Without it, the next pull from Plaud would
@@ -483,7 +506,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
     const userId = session.user.id;
 
     const [recording] = await db
-        .select()
+        .select({ id: recordings.id })
         .from(recordings)
         .where(
             and(
@@ -502,29 +525,13 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
         );
     }
 
-    // 1. Storage delete first. Treat "already gone" as success; surface
-    //    every other error so the user can retry.
+    let storage: StorageProvider;
     try {
-        const storage = await createUserStorageProvider(userId);
-        await deleteRecordingStorageArtifacts(
-            storage,
-            recording.storagePath,
-            "all",
-        );
+        storage = await createUserStorageProvider(userId);
     } catch (storageError) {
-        console.error(
-            `Failed to delete storage files for recording ${id}:`,
-            storageError,
-        );
-        throw new AppError(
-            ErrorCode.STORAGE_ERROR,
-            "Failed to delete all recording files. Please retry.",
-            500,
-        );
+        throw storageDeleteFailed(id, storageError);
     }
 
-    // 2. Atomic DB writes: child rows, webhook delivery payload redaction,
-    //    and tombstone in one transaction.
     let wasShared = false;
     // Before the transaction, which must not take a second pooled
     // connection while it holds the recording lock.
@@ -551,7 +558,10 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // us (their rows get deleted by the child-row deletes below) or
             // after us (they observe `deletedAt != null` and bail).
             const [locked] = await tx
-                .select({ deletedAt: recordings.deletedAt })
+                .select({
+                    deletedAt: recordings.deletedAt,
+                    storagePath: recordings.storagePath,
+                })
                 .from(recordings)
                 .where(
                     and(eq(recordings.id, id), eq(recordings.userId, userId)),
@@ -562,6 +572,18 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // A concurrent DELETE already tombstoned and committed; nothing
             // for us to do. Return false so we don't emit a duplicate event.
             if (!locked || locked.deletedAt) return false;
+            // Under the recording lock, so no writer recreates a file before
+            // the tombstone commits; a throw here rolls everything back.
+            try {
+                await deleteRecordingStorageArtifacts(
+                    storage,
+                    locked.storagePath,
+                    "all",
+                    AbortSignal.timeout(DELETE_FILES_UNDER_LOCK_MS),
+                );
+            } catch (storageError) {
+                throw storageDeleteFailed(id, storageError);
+            }
             await releaseRecordingScreenshotsInTx(
                 tx,
                 userId,

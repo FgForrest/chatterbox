@@ -54,6 +54,7 @@ import {
     sharingOrgUserId,
     writerRefusalError,
 } from "@/lib/sharing/writer";
+import { awaitStorageOperation } from "@/lib/storage/abortable";
 import { StorageObjectMissingError } from "@/lib/storage/errors";
 import { createUserStorageProvider } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -108,15 +109,26 @@ export function isStorageNotFoundError(error: unknown): boolean {
     );
 }
 
+/**
+ * Delete the storage objects of one erase scope; an object already gone counts as deleted.
+ * With `signal`, every delete is bounded by it and the call rejects with its reason once it aborts,
+ * even if the adapter does not stop its request.
+ */
 export async function deleteRecordingStorageArtifacts(
     storage: StorageProvider,
     audioPath: string,
     scope: LocalEraseScope | "all",
+    signal?: AbortSignal,
 ): Promise<void> {
     for (const key of storageKeysForErase(audioPath, scope)) {
         try {
-            await storage.deleteFile(key);
+            await (signal
+                ? awaitStorageOperation(signal, () =>
+                      storage.deleteFile(key, signal),
+                  )
+                : storage.deleteFile(key));
         } catch (error) {
+            if (signal?.aborted) throw signal.reason;
             if (!isStorageNotFoundError(error)) throw error;
         }
     }
