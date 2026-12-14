@@ -1,7 +1,7 @@
 ---
 title: The recorder asks before stopping while others were heard in the last 15 seconds
 date: 2026-12-14
-updated: 2026-12-14 13:50
+updated: 2026-12-14 13:59
 status: accepted
 kind: feature
 issues: []
@@ -130,7 +130,9 @@ dismissal, confirmation, the agenda choices, closing when the capture ends and a
 `recording-controls.test.js` (61) and `meeting-banner.test.js` (67) cover the dialog on the shared
 controls and the pill: default focus, the focus trap, each dismissal, both agenda choices and the
 combined question. `agenda-stop-worker.test.js` passes its 42 tests unchanged. The recorder suite
-passes 1,249 tests with 25 skipped.
+passes 1,249 tests with 25 skipped. The popup, recorder window, confirmation window and pill were
+rendered in headless Chromium with stubbed extension APIs, in English and Czech, light and dark:
+the popup grows from 265 to 348 px so the three-button dialog fits without scrolling.
 
 ## Consequences & open follow-ups
 

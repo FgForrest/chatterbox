@@ -26,7 +26,8 @@ recording offline.
 
 On agenda tabs the icon opens the agenda panel with the same recording controls.
 Unconfirmed Auto policy opens Options. Once the policy is confirmed, Auto keeps
-its direct toolbar start and stop action.
+its direct toolbar start and stop action; from 0.11.0 that stop asks first while
+the meeting still runs (see below).
 
 1. In the popup, click
    **Consent confirmed · Record this tab**. This records the current tab directly,

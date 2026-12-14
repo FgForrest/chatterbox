@@ -173,6 +173,11 @@ button.link {
     background: rgb(20 30 45 / 0.4);
 }
 
+/* The popup and recorder window size to their content; keep room for the whole dialog. */
+body:has(.stop-dialog) {
+    min-height: 320px;
+}
+
 .stop-dialog-card {
     box-sizing: border-box;
     display: grid;

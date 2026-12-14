@@ -5,6 +5,10 @@ body {
     background: var(--surface);
 }
 
+body:has(.stop-dialog) {
+    min-height: 0;
+}
+
 .stop-dialog {
     position: static;
     padding: 0;
