@@ -173,6 +173,103 @@ describe("#221 explicit processing response", () => {
         });
     });
 
+    it.each([
+        {
+            rerun: { learn: true, summary: true },
+            skipped: false,
+            learn: "pending",
+            summary: "pending",
+            taskReview: "pending",
+        },
+        {
+            rerun: { learn: false, summary: true },
+            skipped: false,
+            learn: "done",
+            summary: "pending",
+            taskReview: "pending",
+        },
+        {
+            rerun: { learn: true, summary: false },
+            skipped: false,
+            learn: "pending",
+            summary: "done",
+            taskReview: "done",
+        },
+        {
+            rerun: { learn: true, summary: true },
+            skipped: true,
+            learn: "pending",
+            summary: "pending",
+            taskReview: "done",
+        },
+    ] as const)("shows the steps a new transcript runs again as first-run pending ($rerun, Task review skipped: $skipped)", ({
+        rerun,
+        skipped,
+        learn,
+        summary,
+        taskReview,
+    }) => {
+        const transcription = {
+            ...job("processing"),
+            kind: "transcription",
+            unbound: true,
+        };
+        const firstRun = projectProcessing(
+            { ...base, phases: {} },
+            [transcription],
+            owner,
+            now,
+        );
+        const { steps } = projectProcessing(
+            {
+                ...processed,
+                taskReviewSkipped: skipped,
+                rerunAfterTranscript: rerun,
+            },
+            [transcription],
+            owner,
+            now,
+        );
+
+        expect(steps.transcribe.state).toBe("running");
+        expect(steps.learn.state).toBe(learn);
+        expect(steps.summary.state).toBe(summary);
+        expect(steps.taskReview.state).toBe(taskReview);
+        if (learn === "pending")
+            expect(steps.learn).toEqual(firstRun.steps.learn);
+        if (summary === "pending")
+            expect(steps.summary).toEqual(firstRun.steps.summary);
+        if (taskReview === "pending")
+            expect(steps.taskReview).toEqual(firstRun.steps.taskReview);
+    });
+
+    it("leaves a Learn step that is not done as it is when a new transcript runs Learn again", () => {
+        const waiting = {
+            ...processed,
+            learnFindingsWaiting: 1,
+            phases: {
+                ...processed.phases,
+                learn: {
+                    ...completed,
+                    state: "waiting" as const,
+                    reason: "review_pending",
+                },
+            },
+        };
+        const before = projectProcessing(waiting, [], owner, now);
+        const after = projectProcessing(
+            {
+                ...waiting,
+                rerunAfterTranscript: { learn: true, summary: false },
+            },
+            [],
+            owner,
+            now,
+        );
+        expect(after.steps.learn).toEqual(before.steps.learn);
+        expect(after.steps.learn.actions).toEqual(["reviewLearn"]);
+    });
+
     it("checks again within five seconds while an advance is pending", () => {
         const idle = projectProcessing(base, [], owner, now);
         const permissions = { ...owner, advancePending: true };
