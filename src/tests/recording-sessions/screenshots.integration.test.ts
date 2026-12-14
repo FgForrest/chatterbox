@@ -141,6 +141,8 @@ const state = vi.hoisted(() => ({
         BETTER_AUTH_SECRET: "example-lookup-secret",
         ENCRYPTION_KEY: "01".repeat(32),
         DEFAULT_STORAGE_TYPE: "local",
+        // Node 22.20 aborts the process on statfs(undefined) in Settings storage.
+        LOCAL_STORAGE_PATH: "",
         APP_URL: "https://example.test",
     },
 }));
@@ -253,6 +255,7 @@ describe.skipIf(!databaseUrl)(
             directory = await mkdtemp(
                 join(tmpdir(), "meeting-screenshot-tests-"),
             );
+            state.env.LOCAL_STORAGE_PATH = directory;
         }, 120_000);
 
         beforeEach(async () => {
