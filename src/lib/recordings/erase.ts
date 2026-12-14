@@ -44,7 +44,6 @@ import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
 import { sidecarKey } from "@/lib/recordings/storage-files";
-import { notifyIfShared } from "@/lib/sharing/notify";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import { recordingJobSubject } from "@/lib/sharing/view";
 import {
@@ -541,7 +540,6 @@ export async function eraseLocalArtifact(
     );
 
     if (withdrew) await orgTreeChanged();
-    else if (removedScreenshots) await notifyIfShared(recordingId);
     // Screenshot files go through the deletion ledger.
     if (scope === "screenshots") return;
 
