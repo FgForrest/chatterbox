@@ -11,6 +11,7 @@ import {
 import {
     aiEnhancements,
     chatterItems,
+    itemProcessing,
     mailContents,
     mailMessages,
     recordingFolderAssignments,
@@ -20,6 +21,7 @@ import {
 } from "@/db/schema";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
+import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -356,6 +358,13 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
                         ),
                     );
 
+                await db().insert(itemProcessing).values({
+                    itemId: ITEM,
+                    userId: OWNER,
+                    view: "private",
+                    manualOnly: true,
+                });
+
                 expect(await readSummary()).toMatchObject({
                     olderContent: false,
                 });
@@ -370,8 +379,21 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
                     OWNER,
                     ITEM,
                 );
+                if (!beforePresentation)
+                    throw new Error("item processing presentation missing");
+
+                expect(
+                    deriveWorkflowStatus(
+                        beforePresentation,
+                        "audio",
+                    ).steps.find(({ id }) => id === "summary"),
+                ).toMatchObject({
+                    state: "done",
+                    reason: "completed",
+                });
+
                 const previousVersion =
-                    beforePresentation?.versions.summaries.riffado;
+                    beforePresentation.versions.summaries.riffado;
 
                 expect(previousVersion).toEqual(expect.any(String));
 
@@ -391,15 +413,29 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
                     OWNER,
                     ITEM,
                 );
+                if (!afterPresentation)
+                    throw new Error("item processing presentation missing");
 
-                expect(afterPresentation?.versions.summaries.riffado).not.toBe(
-                    previousVersion,
-                );
+                expect(
+                    deriveWorkflowStatus(afterPresentation, "audio").steps.find(
+                        ({ id }) => id === "summary",
+                    ),
+                ).toMatchObject({
+                    state: "outdated",
+                    reason: "content_changed",
+                });
+
+                const nextVersion =
+                    afterPresentation.versions.summaries.riffado;
+                expect(nextVersion).toEqual(expect.any(String));
+                expect(nextVersion).not.toBe(previousVersion);
             });
         }
 
         if (kind === "audio") {
-            it("compares the recorded transcript source when other sources coexist", async () => {
+            it("compares the preferred Plaud revision when no Riffado transcript exists", async () => {
+                await removeContent();
+
                 await db()
                     .insert(transcriptions)
                     .values({
@@ -412,6 +448,13 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
                         provider: "plaud",
                         model: "plaud",
                     });
+                await writeInputs({
+                    contentId: "plaud-content",
+                    contentSourceId: "plaud",
+                    itemProfileRevisionId: null,
+                    contentRevision: 3,
+                });
+
                 expect(await readSummary()).toMatchObject({
                     olderContent: false,
                 });
