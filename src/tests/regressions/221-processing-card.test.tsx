@@ -294,6 +294,151 @@ describe("#221 processing card", () => {
             );
         expect(onReviewLearn).toHaveBeenCalledTimes(role === "member" ? 0 : 1);
     });
+    it.each([
+        ["outdated", true, 0, "Share now"],
+        ["manual", false, 0, "Share now"],
+        ["outdated", true, 1, "Review tasks"],
+    ] as const)("keeps Summarize beside the leading action for a %s manual-only summary: %s with %i task change waiting", (state, offered, taskReviewWaiting, leading) => {
+        const initial = {
+            ...data(),
+            manualOnly: true,
+            learnFindingsWaiting: 0,
+            taskReviewWaiting,
+            intents: [
+                {
+                    folderId: "folder-card-veln",
+                    name: "Team",
+                    path: "Organization › Team",
+                    confirmationRequired: true,
+                    confirmed: false,
+                },
+            ],
+        };
+        initial.steps.summary = {
+            state,
+            reason: state === "outdated" ? "content_changed" : "manual_only",
+            waitingFor: null,
+            actions: ["summarize"],
+        };
+        if (taskReviewWaiting)
+            initial.steps.taskReview = {
+                state: "waiting",
+                reason: "needs_review",
+                waitingFor: { kind: "taskReview" },
+                actions: ["reviewTasks"],
+            };
+        initial.steps.share = {
+            state: "waiting",
+            reason: "confirmation_required",
+            waitingFor: { kind: "shareConfirmation" },
+            actions: ["shareNow"],
+        };
+        const onSummary = vi.fn();
+        render(
+            <ItemWorkflow
+                itemId={initial.itemId}
+                kind="audio"
+                initialData={initial}
+                folders={[]}
+                folderAssignments={[]}
+                onSelectFolder={vi.fn()}
+                onAddToFolder={vi.fn()}
+                onRemoveFromFolder={vi.fn()}
+                onSummary={onSummary}
+            />,
+        );
+        const status = document.querySelector("output");
+        expect(status?.querySelector("button:last-of-type")?.textContent).toBe(
+            leading,
+        );
+        const summarize = screen.queryByRole("button", { name: "Summarize" });
+        expect(Boolean(summarize)).toBe(offered);
+        if (summarize) fireEvent.click(summarize);
+        expect(onSummary).toHaveBeenCalledTimes(offered ? 1 : 0);
+    });
+    it("names why the Summarize beside Share now is disabled", () => {
+        const initial = {
+            ...data(),
+            manualOnly: true,
+            learnFindingsWaiting: 0,
+            intents: [
+                {
+                    folderId: "folder-card-veln",
+                    name: "Team",
+                    path: "Organization › Team",
+                    confirmationRequired: true,
+                    confirmed: false,
+                },
+            ],
+        };
+        initial.steps.summary = {
+            state: "outdated",
+            reason: "content_changed",
+            waitingFor: null,
+            actions: ["summarize"],
+        };
+        initial.steps.share = {
+            state: "waiting",
+            reason: "confirmation_required",
+            waitingFor: { kind: "shareConfirmation" },
+            actions: ["shareNow"],
+        };
+        render(
+            <ItemWorkflow
+                itemId={initial.itemId}
+                kind="audio"
+                initialData={initial}
+                folders={[]}
+                folderAssignments={[]}
+                onSelectFolder={vi.fn()}
+                onAddToFolder={vi.fn()}
+                onRemoveFromFolder={vi.fn()}
+                transcriptActionDisabled={{
+                    summary: "A summary is being written",
+                    busy: true,
+                }}
+            />,
+        );
+        const summarize = screen.getByRole<HTMLButtonElement>("button", {
+            name: "Summarize, A summary is being written",
+        });
+        expect(summarize.disabled).toBe(true);
+        expect(summarize.getAttribute("aria-busy")).toBe("true");
+        expect(summarize.title).toBe("A summary is being written");
+    });
+    it("shows one Summarize button when an outdated summary leads the status line", () => {
+        const initial = {
+            ...data(),
+            manualOnly: true,
+            learnFindingsWaiting: 0,
+        };
+        initial.steps.summary = {
+            state: "outdated",
+            reason: "content_changed",
+            waitingFor: null,
+            actions: ["summarize"],
+        };
+        render(
+            <ItemWorkflow
+                itemId={initial.itemId}
+                kind="audio"
+                initialData={initial}
+                folders={[]}
+                folderAssignments={[]}
+                onSelectFolder={vi.fn()}
+                onAddToFolder={vi.fn()}
+                onRemoveFromFolder={vi.fn()}
+            />,
+        );
+        expect(
+            screen.getByText(
+                "This summary comes from an earlier transcript. Summarize again when you are ready.",
+            ),
+        ).toBeTruthy();
+        expect(
+            screen.getAllByRole("button", { name: "Summarize" }),
+        ).toHaveLength(1);
+    });
     it("shows the stale line after two failures and the retry button clears it on success", async () => {
         const initial = data();
         const fetchMock = vi

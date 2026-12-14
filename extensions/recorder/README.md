@@ -26,7 +26,8 @@ recording offline.
 
 On agenda tabs the icon opens the agenda panel with the same recording controls.
 Unconfirmed Auto policy opens Options. Once the policy is confirmed, Auto keeps
-its direct toolbar start and stop action.
+its direct toolbar start and stop action; from 0.11.0 that stop asks first while
+the meeting still runs (see below).
 
 1. In the popup, click
    **Consent confirmed · Record this tab**. This records the current tab directly,
@@ -51,6 +52,31 @@ its direct toolbar start and stop action.
    Chatterbox has saved the recording. It returns to the ready screen and opens
    the new recording in an existing Chatterbox tab, or a new tab if none is open.
    You can download a playable copy from that authenticated recording page.
+
+From 0.11.0, a stop asks first while the meeting still runs, meaning the
+selected source was heard (above -50 dB) within the last 15 seconds. Stop in
+the pill, popup, side panel or recorder window opens **The meeting is still
+going** as a dialog with **Keep recording** focused; Escape, a click outside it
+or **Keep recording** keep the recording. The keyboard shortcut and Auto's
+one-click toolbar stop open the same question in a small window centered over
+the focused browser window. Pressing the shortcut again focuses that window and
+never stops; closing it keeps recording. This window needs no new permission.
+An untouched agenda adds **Stop and attach agenda** and **Stop without agenda**
+to the same dialog. Closing the recorded tab, leaving the meeting page and the
+quiet timer still stop at once.
+
+Also from 0.11.0, Chrome's **Stop sharing** no longer ends a picker recording
+while the meeting still runs (the same 15-second test). The microphone keeps
+recording into the same file, and the recorder window comes forward with
+**Sharing ended, microphone still recording** and **Share again**, which opens
+Chrome's dialog and feeds the new source into the running recording. The popup
+and pill say that only the microphone records, and a notification does too.
+Without a new source the recording stops and is saved after 5 minutes, or at
+once if the microphone fails too. The confirmation itself has no timeout.
+Closing a shared tab or window other than the recorded meeting tab ends the
+source the same way, so it also keeps the microphone. Without a working
+microphone, after a quiet stretch, or in a tab recording, **Stop sharing**
+still ends the recording.
 
 Choose **Target folder in Chatterbox** before starting, or change it while
 recording in the popup, recorder window, or in-page recording pill. The pill has

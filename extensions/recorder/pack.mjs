@@ -40,6 +40,7 @@ for (const entry of [
     "popup",
     "picker",
     "request",
+    "confirm",
     "options",
     "agenda",
     "icons",

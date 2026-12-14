@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+    act,
     cleanup,
     fireEvent,
     render,
@@ -302,6 +303,37 @@ describe("independent transcript and summary pipelines", () => {
         summarize.mockClear();
         fireEvent.click(button);
         expect(summarize).toHaveBeenCalledOnce();
+    });
+
+    it("opens the own summary when the strip's Summarize opens a Plaud-only card", () => {
+        render(
+            <TranscriptionPanel
+                recording={{
+                    id: "rec-plaud-only",
+                    filename: "Meeting.ogg",
+                    duration: 60_000,
+                    filesize: 1024,
+                    startTime: new Date(0).toISOString(),
+                    deviceSn: "SN-1",
+                }}
+                transcripts={[
+                    {
+                        source: "plaud",
+                        text: "Plaud text",
+                        provider: "plaud",
+                        model: "plaud-native",
+                    },
+                ]}
+                isTranscribing={false}
+                onTranscribe={vi.fn()}
+            />,
+        );
+        expect(summaryOptions.at(-1)?.summarySource).toBe("plaud");
+        act(() => openWidget("recording-summary-rec-plaud-only", "plaud"));
+        expect(summaryOptions.at(-1)).toMatchObject({
+            summarySource: "riffado",
+            transcriptionText: "Plaud text",
+        });
     });
 
     it("switches the summary without changing the visible transcript", () => {

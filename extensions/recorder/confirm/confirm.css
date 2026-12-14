@@ -1,0 +1,35 @@
+body {
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    background: var(--surface);
+}
+
+body:has(.stop-dialog) {
+    min-height: 0;
+}
+
+.stop-dialog {
+    position: static;
+    padding: 0;
+    background: none;
+    animation: none;
+}
+
+.stop-dialog-card {
+    width: 100%;
+    max-height: none;
+    padding: 20px;
+    border: 0;
+    border-top: 3px solid var(--primary);
+    border-radius: 0;
+    box-shadow: none;
+}
+
+#confirm-status {
+    margin: 20px 20px 10px;
+}
+
+#confirm-close {
+    margin: 0 20px 20px;
+}

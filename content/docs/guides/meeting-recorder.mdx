@@ -176,6 +176,25 @@ Chrome's picker opens in a large window centered over your browser. After you
 choose, it becomes a small recorder window with microphone and source levels.
 You can minimize it; closing it stops capture and uploads the saved audio.
 
+**Stopping while the meeting still runs (0.11.0).** If others were heard in the
+last 15 seconds, Stop first asks **The meeting is still going**. **Keep
+recording** is preselected; **Escape** or a click outside the dialog also keeps
+recording. The keyboard shortcut and the one-click **Auto** stop ask in a small
+window in the middle of your browser window. Pressing the shortcut again only
+brings that window forward, and closing it keeps recording. Right after the
+last goodbye, Stop may still ask once. Closing the recorded tab, leaving the
+meeting page and the quiet auto-stop end the recording without asking.
+
+**Stop sharing by mistake (0.11.0).** When the recording runs in the recorder
+window and you press Chrome's **Stop sharing** while others are still talking,
+the recording keeps your microphone. The recorder window comes forward with **Sharing ended,
+microphone still recording**; **Share again** opens Chrome's dialog, and the
+source you pick joins the same recording. If you share nothing within 5
+minutes, the recording stops and is saved. Closing a shared window, or a shared
+tab other than the meeting tab, counts as **Stop sharing** too. After a quiet stretch, without a
+microphone, or when the extension records the meeting tab directly, **Stop
+sharing** ends the recording at once.
+
 Choose **Target folder in Chatterbox** before starting or change it while
 recording in the popup, the recorder window or the in-page recording pill. Type at least two characters to
 search; **File later** leaves the recording for you to file in Chatterbox.
@@ -253,11 +272,13 @@ the server is updated.
   recording block stays available.
 - **Stopping with an untouched agenda (0.10.1).** If your recording is linked to an agenda you
   can edit and nobody has ticked any point, the Stop button offers **Stop and attach agenda**
-  and **Stop without agenda**. The second choice keeps the folder shown in the recorder and
-  leaves the agenda editable for the next recording in that room. Press **Escape**, click
-  elsewhere or move focus away to keep recording. With any point ticked, one click stops
-  the recording. The shortcut and automatic stops use the existing attachment behavior.
-  The Stop button also uses it when the agenda cannot be checked.
+  and **Stop without agenda**; from 0.11.0 they appear in a dialog with **Keep recording**.
+  The second choice keeps the folder shown in the recorder and leaves the agenda editable for
+  the next recording in that room. Press **Escape**, click outside the dialog or choose
+  **Keep recording** to keep recording. With any point ticked, one click stops the recording.
+  The shortcut offers these choices only when it asks because the meeting still runs;
+  otherwise the shortcut and automatic stops use the existing attachment behavior. The Stop
+  button also uses it when the agenda cannot be checked.
 - **Meetings that run over (0.10.1).** While you record the meeting tab, its panel keeps the
   agenda it shows until the recording is saved, also past the planned end and when the next
   meeting in the same room starts matching. This holds whether the recording started directly or

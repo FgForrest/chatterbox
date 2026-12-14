@@ -233,37 +233,39 @@ async function startCapture({
     micSource?.connect(micAnalyser);
     const systemAnalyser = context.createAnalyser();
     systemAnalyser.fftSize = 1024;
-    systemSource.connect(systemAnalyser);
 
     const destination = context.createMediaStreamDestination();
 
+    let mix;
+    let systemChannel = 0;
     if (isSplit && micSource) {
         // Microphone -> left channel, system -> right channel.
-        const merger = context.createChannelMerger(2);
-        micSource.connect(merger, 0, 0);
-        systemSource.connect(merger, 0, 1);
-        merger.connect(destination);
+        mix = context.createChannelMerger(2);
+        micSource.connect(mix, 0, 0);
+        systemChannel = 1;
     } else {
         // Natural centered mix (also the mic-less path). Sum through a limiter
         // so a loud moment on both at once cannot clip the combined signal.
-        const limiter = context.createDynamicsCompressor();
-        limiter.threshold.value = -3;
-        limiter.knee.value = 0;
-        limiter.ratio.value = 20;
-        limiter.attack.value = 0.003;
-        limiter.release.value = 0.25;
-        micSource?.connect(limiter);
-        systemSource.connect(limiter);
-        limiter.connect(destination);
+        mix = context.createDynamicsCompressor();
+        mix.threshold.value = -3;
+        mix.knee.value = 0;
+        mix.ratio.value = 20;
+        mix.attack.value = 0.003;
+        mix.release.value = 0.25;
+        micSource?.connect(mix);
     }
+    mix.connect(destination);
 
-    // Capturing a tab's audio silences it for the user; route the tab audio
-    // to the speakers so the meeting stays audible while recording. Desktop
-    // capture already plays through the system, so routing it back would
-    // double it and echo -- only do this in tab mode.
-    if (isTab) {
-        systemSource.connect(context.destination);
-    }
+    const connectSystem = (source) => {
+        source.connect(systemAnalyser);
+        source.connect(mix, 0, systemChannel);
+        // Capturing a tab's audio silences it for the user; route the tab audio
+        // to the speakers so the meeting stays audible while recording. Desktop
+        // capture already plays through the system, so routing it back would
+        // double it and echo -- only do this in tab mode.
+        if (isTab) source.connect(context.destination);
+    };
+    connectSystem(systemSource);
 
     const recorder = new MediaRecorder(destination.stream, {
         mimeType: RECORDER_MIME_TYPE,
@@ -275,6 +277,8 @@ async function startCapture({
         recorder,
         context,
         streams: [systemStream, micStream].filter(Boolean),
+        system: { stream: systemStream, source: systemSource, connect: connectSystem },
+        owner,
         captureId: pending.captureId,
         clientRecordingId,
         key,
@@ -357,10 +361,7 @@ async function startCapture({
         });
     };
 
-    // The user pressing Chrome's own "Stop sharing" ends the system track.
-    systemStream.getAudioTracks()[0]?.addEventListener("ended", () => {
-        send({ type: "stream-ended", ...owner });
-    });
+    watchSystemStream(active, systemStream);
     micStream?.getAudioTracks()[0]?.addEventListener("ended", () => {
         if (active?.captureId === pending.captureId) {
             send({ type: "mic-unavailable", ...owner, errorName: "TrackEnded" });
@@ -392,6 +393,33 @@ async function startCapture({
     send({ type: "recording-started", ...owner });
     if (micErrorName)
         send({ type: "mic-unavailable", ...owner, errorName: micErrorName });
+}
+
+// The user pressing Chrome's own "Stop sharing" ends the system track; the
+// microphone and the recorder keep running until the worker decides to stop.
+function watchSystemStream(session, stream) {
+    stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+        if (active === session && session.system.stream === stream) {
+            send({ type: "stream-ended", ...session.owner });
+        }
+    });
+}
+
+/** Feed a newly shared source into the running recording in place of the ended one. */
+function replaceSystemSource(stream) {
+    const session = active;
+    if (session?.recorder.state !== "recording") return false;
+    if (!stream.getAudioTracks().some((track) => track.readyState === "live")) return false;
+    const previous = session.system;
+    const source = session.context.createMediaStreamSource(stream);
+    previous.connect(source);
+    previous.source.disconnect();
+    for (const track of previous.stream.getTracks()) track.stop();
+    session.system = { ...previous, stream, source };
+    session.streams = [stream, ...session.streams.filter((item) => item !== previous.stream)];
+    watchSystemStream(session, stream);
+    send({ type: "source-resumed", ...session.owner });
+    return true;
 }
 
 /** Tear down capture resources. Called from onstop, after the final flush. */
@@ -440,6 +468,7 @@ function stop(captureId) {
 return {
     start,
     stop,
+    replaceSystemSource,
     isRecording: () => Boolean(active),
     isCapturing: () => active?.recorder.state === "recording",
     captureId: () => active?.captureId ?? (pendingCapture?.stopRequested ? null : pendingCapture?.captureId ?? null),

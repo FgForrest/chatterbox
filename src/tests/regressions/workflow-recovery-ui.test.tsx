@@ -94,6 +94,60 @@ describe("workflow recovery presentation", () => {
     });
 
     it.each([
+        { rerun: { learn: true, summary: true }, waiting: true },
+        { rerun: undefined, waiting: false },
+    ])("renders Learn, Summary and Task review during a re-transcription that reruns them: $waiting", ({
+        rerun,
+        waiting,
+    }) => {
+        const data = processing();
+        const at = new Date().toISOString();
+        const summary = data.phases.summary?.steps?.summary;
+        if (!summary) throw new Error("summary step missing");
+        summary.state = "done";
+        summary.reason = "generated";
+        data.outputs.summary = true;
+        data.outputs.learn = true;
+        data.jobs.transcription = "running";
+        data.phases.learn = {
+            generation: 1,
+            at,
+            state: "done",
+            reason: "released",
+        };
+        data.phases.taskReview = {
+            state: "done",
+            reason: "reviewed",
+            generation: 1,
+            at,
+        };
+        const workflow = deriveWorkflowStatus(
+            processingFixture({
+                ...data,
+                ...(rerun ? { rerunAfterTranscript: rerun } : {}),
+            }),
+            "audio",
+        );
+        render(<WorkflowStrip workflow={workflow} />);
+
+        expect(
+            screen.getByRole("listitem", { name: "Transcribe, Running" }),
+        ).toBeTruthy();
+        const state = waiting ? "Waiting" : "Done";
+        for (const [name, position] of [
+            ["Learn", "4"],
+            ["Summarize", "5"],
+            ["Task review", "6"],
+        ] as const) {
+            const step = screen.getByRole("listitem", {
+                name: `${name}, ${state}`,
+            });
+            if (waiting) expect(within(step).getByText(position)).toBeTruthy();
+            else expect(within(step).queryByText(position)).toBeNull();
+        }
+    });
+
+    it.each([
         "queued",
         "running",
     ] as const)("shows an active %s transcription ahead of an old failure with no retry", (status) => {

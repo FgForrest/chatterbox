@@ -328,6 +328,28 @@ describe("WorkflowStrip", () => {
         expect(onAction).toHaveBeenCalledWith("transcribe");
     });
 
+    it("explains an outdated summary and offers Summarize again", () => {
+        const onAction = vi.fn();
+        render(
+            <WorkflowStrip
+                workflow={workflow({
+                    status: {
+                        actor: "yours",
+                        message: "outdatedSummary",
+                        action: "summarize",
+                    },
+                })}
+                onAction={onAction}
+            />,
+        );
+
+        expect(screen.getByRole("status").textContent).toContain(
+            "This summary comes from an earlier transcript. Summarize again when you are ready.",
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Summarize" }));
+        expect(onAction).toHaveBeenCalledWith("summarize");
+    });
+
     it.each([
         ["learnRunning", "Learn is reading the message with your Almanac."],
         ["summaryRunning", "Writing the summary and title."],

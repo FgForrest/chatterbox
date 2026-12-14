@@ -53,7 +53,9 @@ import {
     effectiveManualOnly,
     effectiveProfilePinSql,
 } from "@/lib/pipeline/effective-profile";
+import { gatherFacts } from "@/lib/pipeline/facts";
 import { processAgainPending } from "@/lib/pipeline/outdated";
+import { rerunsAfterNewTranscript } from "@/lib/pipeline/plan";
 import {
     type ProcessingRequestOrigin,
     processingStartedBy,
@@ -1060,6 +1062,36 @@ export async function loadPrivateItemProcessing(
         if (run) learn[source] = learnRunVersion(run);
     }
     const preferredContent = preferredTranscript(transcripts);
+    const summaryContent = content ?? preferredContent;
+    const savedSummary = summaries.find(
+        (row) => row.source === "riffado" && row.hasSummary,
+    );
+    const summaryInputs = savedSummary?.inputs;
+    let savedSummaryReason:
+        | "completed"
+        | "content_changed"
+        | "learn_changed"
+        | undefined;
+    if (savedSummary) {
+        if (
+            summaryContent &&
+            typeof summaryInputs?.contentId === "string" &&
+            typeof summaryInputs.contentRevision === "number" &&
+            (summaryInputs.contentId !== summaryContent.id ||
+                summaryInputs.contentRevision !== summaryContent.revision)
+        ) {
+            savedSummaryReason = "content_changed";
+        } else if (
+            phases.summary?.reason === "learn_changed" &&
+            savedSummary.inputFingerprint !== phases.summary.staleFingerprint
+        ) {
+            savedSummaryReason = "learn_changed";
+        } else {
+            savedSummaryReason = "completed";
+        }
+    }
+    const onlyImportedSummary =
+        !savedSummary && summaries.some(({ hasSummary }) => hasSummary);
     const hasPipelineTranscript =
         preferredContent?.source === "plaud" &&
         transcriptionPolicy?.plaudTranscript === "use"
@@ -1241,17 +1273,56 @@ export async function loadPrivateItemProcessing(
         ),
         failures: processingFailures(phases),
     };
+    const advancePending =
+        (item.processedGeneration ?? 0) < (item.requestedGeneration ?? 0);
+    const transcriptionLive = processingJobs.some(
+        (job) =>
+            job.kind === TRANSCRIPTION_JOB_KIND &&
+            (job.status === "pending" || job.status === "processing"),
+    );
+    const madeFromReplacedTranscript = (phase: "learn" | "summary") => {
+        const record = phases[phase];
+        if (item.kind !== "audio" || record?.state !== "done") return false;
+        if (transcriptionLive) return true;
+        return Boolean(
+            advancePending &&
+                preferredContent &&
+                record.inputs &&
+                (record.inputs.contentId !== preferredContent.id ||
+                    record.inputs.contentRevision !==
+                        preferredContent.revision ||
+                    record.inputs.contentSourceId !== preferredContent.source),
+        );
+    };
+    const replaced = {
+        learn: madeFromReplacedTranscript("learn"),
+        summary: madeFromReplacedTranscript("summary"),
+    };
+    const reruns =
+        replaced.learn || replaced.summary
+            ? rerunsAfterNewTranscript(
+                  await gatherFacts(itemId, driver.view, ownerUserId),
+              )
+            : undefined;
     const projected = projectProcessing(
         {
             ...presentation,
+            savedSummaryReason,
+            onlyImportedSummary,
             taskReviewSkipped: Boolean(taskReviewMarkers?.skipped),
+            ...(reruns
+                ? {
+                      rerunAfterTranscript: {
+                          learn: reruns.learn && replaced.learn,
+                          summary: reruns.summary && replaced.summary,
+                      },
+                  }
+                : {}),
         },
         processingJobs,
         {
             hasEligibleTranscript: hasPipelineTranscript,
-            advancePending:
-                (item.processedGeneration ?? 0) <
-                (item.requestedGeneration ?? 0),
+            advancePending,
             canChange:
                 (isOwner || restrictedViewer.isCurator) &&
                 (!placementRows.some((folder) => folder.userId === orgUserId) ||

@@ -3,7 +3,7 @@ import {
     markPhasesOutdatedForProfileChange,
     processAgainPending,
 } from "@/lib/pipeline/outdated";
-import { planAdvance } from "@/lib/pipeline/plan";
+import { planAdvance, rerunsAfterNewTranscript } from "@/lib/pipeline/plan";
 import type { PipelineFacts } from "@/lib/pipeline/types";
 
 const OLD_INPUT = {
@@ -324,5 +324,125 @@ describe("outdated pipeline results", () => {
         expect(planAdvance(rerun).actions).toContainEqual(
             expect.objectContaining({ type: "queueSummary" }),
         );
+    });
+});
+
+function automaticLearn(overrides: Partial<PipelineFacts> = {}): PipelineFacts {
+    const current = facts(overrides);
+    if (!current.profile) throw new Error("Expected profile facts");
+    current.profile.learn = { automatic: true };
+    current.profile.automatic.learn = true;
+    return current;
+}
+
+describe("steps a new transcript runs again", () => {
+    const summary = (overrides: Partial<PipelineFacts["summary"]>) => ({
+        exists: true,
+        stale: false,
+        jobActive: false,
+        afterNewTranscript: { replaceable: true, stale: true },
+        ...overrides,
+    });
+
+    it.each([
+        {
+            case: "Summary alone in the profile",
+            facts: facts({ summary: summary({}) }),
+            reruns: { learn: false, summary: true },
+        },
+        {
+            case: "Summary alone, a summary without a reading fingerprint",
+            facts: facts({
+                summary: summary({
+                    afterNewTranscript: { replaceable: true, stale: false },
+                }),
+            }),
+            reruns: { learn: false, summary: true },
+        },
+        {
+            case: "Learn and Summary",
+            facts: automaticLearn({ summary: summary({}) }),
+            reruns: { learn: true, summary: true },
+        },
+        {
+            case: "Learn and Summary, a summary without a reading fingerprint",
+            facts: automaticLearn({
+                summary: summary({
+                    afterNewTranscript: { replaceable: true, stale: false },
+                }),
+            }),
+            reruns: { learn: true, summary: false },
+        },
+        {
+            case: "Learn and Summary, no summary yet",
+            facts: automaticLearn({
+                summary: summary({
+                    exists: false,
+                    afterNewTranscript: undefined,
+                }),
+            }),
+            reruns: { learn: true, summary: true },
+        },
+        {
+            case: "Learn and Summary, a requested refresh",
+            facts: automaticLearn({
+                summary: summary({
+                    refreshRequested: true,
+                    afterNewTranscript: { replaceable: true, stale: false },
+                }),
+            }),
+            reruns: { learn: true, summary: true },
+        },
+        {
+            case: "a summary the new transcript may not replace",
+            facts: facts({
+                summary: summary({
+                    afterNewTranscript: { replaceable: false, stale: true },
+                }),
+            }),
+            reruns: { learn: false, summary: false },
+        },
+        {
+            case: "a hand-edited summary",
+            facts: automaticLearn({ summary: summary({ edited: true }) }),
+            reruns: { learn: true, summary: false },
+        },
+        {
+            case: "no summary provider",
+            facts: facts({
+                summary: summary({}),
+                hasEnhancementCredential: false,
+                stepAvailability: { summary: "no_provider" },
+            }),
+            reruns: { learn: false, summary: false },
+        },
+        {
+            case: "no Learn provider",
+            facts: automaticLearn({
+                summary: summary({}),
+                learnAvailability: "no_provider",
+            }),
+            reruns: { learn: false, summary: true },
+        },
+        {
+            case: "a manual-only item",
+            facts: automaticLearn({ manualOnly: true, summary: summary({}) }),
+            reruns: { learn: false, summary: false },
+        },
+        {
+            case: "mail",
+            facts: automaticLearn({
+                item: {
+                    exists: true,
+                    deleted: false,
+                    kind: "mail",
+                    ownerUserId: "user-1",
+                },
+                summary: summary({}),
+            }),
+            reruns: { learn: false, summary: false },
+        },
+    ])("reads $case", ({ facts: current, reruns }) => {
+        expect(rerunsAfterNewTranscript(current)).toEqual(reruns);
     });
 });

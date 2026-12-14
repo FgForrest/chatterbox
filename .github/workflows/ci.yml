@@ -53,6 +53,20 @@ jobs:
       - name: Check message catalog drift
         run: pnpm i18n:check
 
+  review-skill-scripts:
+    name: Review skill scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Test the untrusted-PR review scripts
+        run: python3 -I -B -m unittest discover -s .claude/skills/reviewing-untrusted-prs/scripts -p 'test_*.py' -v
+
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest

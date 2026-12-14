@@ -163,35 +163,97 @@ button.link {
     flex: 1;
 }
 
-.stop-agenda-choice {
+.stop-dialog {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-    flex: 1;
-    min-width: 0;
+    place-items: center;
+    padding: 12px;
+    background: rgb(20 30 45 / 0.4);
 }
 
-.stop-agenda-choice .hint {
-    grid-column: 1 / -1;
+/* The popup and recorder window size to their content; keep room for the whole dialog. */
+body:has(.stop-dialog) {
+    min-height: 320px;
+}
+
+.stop-dialog-card {
+    box-sizing: border-box;
+    display: grid;
+    gap: 10px;
+    width: min(360px, 100%);
+    max-height: calc(100vh - 24px);
+    overflow: auto;
+    padding: 16px;
+    border: 1px solid var(--primary);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--foreground);
+    box-shadow:
+        0 16px 40px -14px rgb(20 30 45 / 0.5),
+        0 2px 6px rgb(20 30 45 / 0.12);
+}
+
+.stop-dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.stop-dialog-logo {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+}
+
+.stop-dialog-card h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.35;
+}
+
+.stop-dialog-card p {
     margin: 0;
 }
 
-.stop-agenda-choice button {
+.stop-dialog-card .hint {
+    font-size: 12px;
+}
+
+.stop-dialog-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.stop-dialog-actions.stacked {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.stop-dialog-actions button {
     box-sizing: border-box;
+    width: 100%;
     overflow-wrap: anywhere;
 }
 
-.recorder-controls .stop-agenda-choice,
+@media (prefers-reduced-motion: no-preference) {
+    .stop-dialog {
+        animation: stop-dialog-in 120ms ease-out;
+    }
+}
+
+@keyframes stop-dialog-in {
+    from {
+        opacity: 0;
+    }
+}
+
 .recorder-controls .stop-error {
     grid-column: 1 / -1;
-}
-
-#picker-controls:has(.stop-agenda-choice) {
-    flex-wrap: wrap;
-}
-
-#picker-controls .stop-agenda-choice {
-    flex-basis: 100%;
 }
 
 .check {

@@ -229,6 +229,52 @@ describe("Learn prerequisite planning", () => {
 });
 
 describe("Learn hold and timeout planning", () => {
+    const shareIntent: PipelineFacts["categorization"] = {
+        placementFolderIds: [],
+        intendedFolderIds: ["org-folder"],
+        profileAssigned: true,
+        resolution: "resolved",
+    };
+
+    function closedManualReview() {
+        return facts({
+            generation: 3,
+            learnRunOpen: false,
+            learnRunInFlight: false,
+            learnRunReadyForReview: false,
+            latestLearnRun: { status: "finished", input: INPUT },
+            categorization: shareIntent,
+            share: { problems: [] },
+            summary: {
+                exists: true,
+                stale: false,
+                jobActive: false,
+                phaseJobActive: false,
+            },
+            phases: {
+                learn: {
+                    ...phase("waiting", "manual_review_pending"),
+                    inputs: INPUT,
+                },
+                summary: {
+                    ...phase("done", "generated"),
+                    inputs: INPUT,
+                    steps: {
+                        summary: {
+                            contentId: INPUT.contentId,
+                            contentRevision: INPUT.contentRevision,
+                            generation: 2,
+                        },
+                    },
+                },
+                share: {
+                    ...phase("waiting", "gate_blocked"),
+                    problems: [],
+                },
+            },
+        });
+    }
+
     it("makes mail wait for Learn and summarizes only after release", () => {
         const mail = facts({
             item: { ...facts().item, kind: "mail" },
@@ -343,12 +389,7 @@ describe("Learn hold and timeout planning", () => {
         const open = facts({
             learnRunOpen: true,
             learnRunInFlight: true,
-            categorization: {
-                placementFolderIds: [],
-                intendedFolderIds: ["org-folder"],
-                profileAssigned: true,
-                resolution: "resolved",
-            },
+            categorization: shareIntent,
             share: {
                 problems: [],
             },
@@ -394,42 +435,7 @@ describe("Learn hold and timeout planning", () => {
             expect.objectContaining({ type: "queueSummary" }),
         );
 
-        const closed = facts({
-            generation: 3,
-            learnRunOpen: false,
-            learnRunInFlight: false,
-            learnRunReadyForReview: false,
-            categorization: open.categorization,
-            share: { problems: [] },
-            summary: {
-                exists: true,
-                stale: false,
-                jobActive: false,
-                phaseJobActive: false,
-            },
-            phases: {
-                learn: {
-                    ...phase("waiting", "manual_review_pending"),
-                    inputs: INPUT,
-                },
-                summary: {
-                    ...phase("done", "generated"),
-                    inputs: INPUT,
-                    steps: {
-                        summary: {
-                            contentId: INPUT.contentId,
-                            contentRevision: INPUT.contentRevision,
-                            generation: 2,
-                        },
-                    },
-                },
-                share: {
-                    ...phase("waiting", "gate_blocked"),
-                    problems: [],
-                },
-            },
-        });
-        const closedPlan = planAdvance(closed);
+        const closedPlan = planAdvance(closedManualReview());
         expect(learnMark(closedPlan)).toEqual(
             expect.objectContaining({
                 record: expect.objectContaining({
@@ -444,6 +450,35 @@ describe("Learn hold and timeout planning", () => {
                 (action) => action.type === "executeShares",
             ),
         ).toHaveLength(1);
+    });
+
+    it.each([
+        {
+            run: "superseded",
+            latestLearnRun: { status: "superseded", input: INPUT },
+        },
+        {
+            run: "cancelled",
+            latestLearnRun: { status: "cancelled", input: INPUT },
+        },
+        {
+            run: "finished on a replaced transcript",
+            latestLearnRun: { status: "finished" },
+        },
+    ] as const)("restarts Learn when the latest manual review was $run", ({
+        latestLearnRun,
+    }) => {
+        const result = planAdvance({
+            ...closedManualReview(),
+            latestLearnRun,
+        });
+
+        expect(learnMark(result)).toBeUndefined();
+        expect(result.actions).toContainEqual({
+            type: "startAutoLearn",
+            input: INPUT,
+            source: "riffado",
+        });
     });
 });
 
@@ -769,5 +804,116 @@ describe("Share planning", () => {
             type: "queueTopics",
             strict: true,
         });
+    });
+});
+
+describe("Hand Learn on the Plaud transcript beside the own transcript", () => {
+    const PLAUD = {
+        contentId: "plaud-1",
+        contentSourceId: "plaud",
+        contentRevision: 0,
+    };
+
+    function handPlaudRun(overrides: Partial<PipelineFacts> = {}) {
+        return facts({
+            generation: 3,
+            latestLearnRun: { status: "finished", input: PLAUD },
+            ...overrides,
+            phases: {
+                learn: { ...phase("done", "released"), inputs: PLAUD },
+                ...overrides.phases,
+            },
+        });
+    }
+
+    function learnMarks(result: ReturnType<typeof planAdvance>) {
+        return result.actions.flatMap((action) =>
+            action.type === "markPhase" && action.phase === "learn"
+                ? [`${action.record.state}/${action.record.reason}`]
+                : [],
+        );
+    }
+
+    it.each([
+        {
+            learn: "automatic, nothing finished on the own transcript",
+            change: {},
+            marks: ["outdated/content_changed"],
+            next: "startAutoLearn",
+        },
+        {
+            learn: "automatic, a finished run on the own transcript",
+            change: { preferredLearnFinished: true },
+            marks: ["outdated/content_changed", "done/manual_finished"],
+            next: "queueSummary",
+        },
+        {
+            learn: "not automatic",
+            change: { profile: profile({ automatic: false }) },
+            marks: ["outdated/content_changed", "done/manual_finished"],
+            next: "queueSummary",
+        },
+    ])("settles a run with nothing to review when Learn is $learn", ({
+        change,
+        marks,
+        next,
+    }) => {
+        const result = planAdvance(handPlaudRun(change));
+
+        expect(learnMarks(result)).toEqual(marks);
+        expect(result.actions).toContainEqual(
+            expect.objectContaining({ type: next }),
+        );
+    });
+
+    it.each([
+        {
+            change: "the transcript the run read",
+            learn: { ...phase("done", "manual_finished"), inputs: INPUT },
+            run: { status: "finished" as const },
+            marks: ["outdated/content_changed"],
+        },
+        {
+            change: "the transcript the Learn record names",
+            learn: {
+                ...phase("done", "manual_finished"),
+                inputs: { ...INPUT, contentRevision: 0 },
+            },
+            run: { status: "finished" as const },
+            marks: ["outdated/content_changed"],
+        },
+        {
+            change: "nothing",
+            learn: { ...phase("done", "manual_finished"), inputs: INPUT },
+            run: { status: "finished" as const, input: PLAUD },
+            marks: [],
+        },
+        {
+            change: "the transcript a superseded run read",
+            learn: { ...phase("done", "manual_finished"), inputs: INPUT },
+            run: { status: "superseded" as const },
+            marks: [],
+        },
+        {
+            change: "the transcript an automatic run read",
+            learn: { ...phase("done", "released"), inputs: INPUT },
+            run: { status: "finished" as const },
+            marks: [],
+        },
+    ])("marks a finished hand run Outdated once when $change changed", ({
+        learn,
+        run,
+        marks,
+    }) => {
+        const result = planAdvance(
+            facts({
+                generation: 3,
+                profile: profile({ automatic: false }),
+                latestLearnRun: run,
+                phases: { learn },
+            }),
+        );
+
+        expect(learnMarks(result)).toEqual(marks);
     });
 });
