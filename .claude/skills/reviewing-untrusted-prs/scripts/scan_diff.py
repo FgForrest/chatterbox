@@ -5,7 +5,7 @@ Scans a unified diff (and optionally free-text files such as the PR body or
 comments) without any language model, so the result can be read by an agent
 that must not read the payload itself.
 
-    python3 -I scan_diff.py [DIFF] [--numstat PATH] [--text LABEL=PATH ...] [--no-snippets]
+    python3 -I scan_diff.py [DIFF] [--numstat PATH] [--text LABEL=PATH ...] [--snippets]
 
 Verdicts and exit codes:
     CLEAN  (0)  nothing matched
@@ -13,8 +13,10 @@ Verdicts and exit codes:
     STOP   (2)  the payload must not enter the main agent's context; only the
                 isolated reviewer and a human read it
 
-Text matched by the hidden-character and instruction rules is never printed,
-only its location and the rule, so the report itself cannot carry the payload.
+Snippets are off by default. With --snippets, a code finding shows its line
+only when that line matches no hidden-character or instruction rule: such text
+is never printed, only its location and the rule, so the report itself cannot
+carry the payload.
 """
 
 from __future__ import annotations
@@ -197,6 +199,14 @@ def unquote_path(raw: str) -> str:
     return raw
 
 
+def carries_payload(text: str) -> bool:
+    """Whether a line holds hidden characters or text addressed to a model, so it must never be printed."""
+    if "\r" in text.rstrip("\r") or any(invisible_name(ord(ch)) for ch in text):
+        return True
+    rules = INSTRUCTION_RULES_STOP + INSTRUCTION_RULES_WARN
+    return any(re.search(pattern, text, re.I) for _, pattern in rules)
+
+
 class Scanner:
     def __init__(self, snippets: bool) -> None:
         self.findings: list[Finding] = []
@@ -207,7 +217,12 @@ class Scanner:
         self.added_expect = 0
 
     def add(self, level: str, rule: str, where: str, detail: str = "", text: str | None = None) -> None:
-        snippet = safe_snippet(text) if (text is not None and self.snippets) else None
+        snippet = None
+        if text is not None and self.snippets:
+            if carries_payload(text):
+                detail = (detail + "; " if detail else "") + "text withheld"
+            else:
+                snippet = safe_snippet(text)
         self.findings.append(Finding(level, rule, where, detail, snippet))
 
     def scan_chars(self, text: str, where: str) -> None:
@@ -388,10 +403,12 @@ def main() -> int:
                     help="output of git diff --numstat for the same range; totals must match the parsed diff")
     ap.add_argument("--text", action="append", default=[], metavar="LABEL=PATH",
                     help="untrusted free text to scan (PR body, comments, commit messages)")
-    ap.add_argument("--no-snippets", action="store_true", help="never print code snippets")
+    ap.add_argument("--snippets", action="store_true",
+                    help="print the line of a code finding, unless it carries hidden or instruction text")
+    ap.add_argument("--no-snippets", action="store_true", help="the default; kept for existing command lines")
     args = ap.parse_args()
 
-    sc = Scanner(snippets=not args.no_snippets)
+    sc = Scanner(snippets=args.snippets and not args.no_snippets)
     files: dict[str, FileState] = {}
     if args.diff:
         with open(args.diff, encoding="utf-8", errors="surrogateescape", newline="") as fh:
