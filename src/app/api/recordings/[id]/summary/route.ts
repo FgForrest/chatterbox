@@ -12,7 +12,6 @@ import {
     processingProfileRevisions,
     processingProfiles,
     recordings,
-    transcriptions,
 } from "@/db/schema";
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
@@ -60,7 +59,7 @@ import {
     SUMMARY_TIMEOUT_MS,
 } from "@/lib/summary/summary-job";
 import { dropTasksWithoutSummaryInTx } from "@/lib/tasks/store";
-import { readPreferredTranscript } from "@/lib/transcription/read-source";
+import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 
 type IdContext = { params: Promise<{ id: string }> };
 
@@ -680,41 +679,28 @@ async function summaryUsesOlderContent(
     if (source !== "mail" && source !== "riffado" && source !== "plaud") {
         return false;
     }
-    const [current] =
+    const current =
         source === "mail"
-            ? await db
-                  .select({
-                      id: mailContents.id,
-                      revision: mailContents.revision,
-                  })
-                  .from(mailContents)
-                  .where(
-                      and(
-                          eq(mailContents.itemId, itemId),
-                          eq(mailContents.userId, userId),
-                      ),
-                  )
-                  .limit(1)
-            : stored.editedAt
-              ? [await readPreferredTranscript(itemId, userId)]
-              : await db
-                    .select({
-                        id: transcriptions.id,
-                        revision: transcriptions.revision,
-                    })
-                    .from(transcriptions)
-                    .where(
-                        and(
-                            eq(transcriptions.recordingId, itemId),
-                            eq(transcriptions.userId, userId),
-                            eq(transcriptions.source, source),
-                        ),
-                    )
-                    .limit(1);
+            ? (
+                  await db
+                      .select({
+                          contentId: mailContents.id,
+                          contentRevision: mailContents.revision,
+                      })
+                      .from(mailContents)
+                      .where(
+                          and(
+                              eq(mailContents.itemId, itemId),
+                              eq(mailContents.userId, userId),
+                          ),
+                      )
+                      .limit(1)
+              )[0]
+            : await readPreferredTranscriptInput(itemId, userId);
     return (
-        current !== undefined &&
-        (inputs.contentId !== current.id ||
-            inputs.contentRevision !== current.revision)
+        current != null &&
+        (inputs.contentId !== current.contentId ||
+            inputs.contentRevision !== current.contentRevision)
     );
 }
 

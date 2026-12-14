@@ -1116,8 +1116,7 @@ export async function loadPrivateItemProcessing(
         const source = row.inputs.contentSourceId;
         if (source === "mail") return content;
         if (source !== "riffado" && source !== "plaud") return undefined;
-        if (row.editedAt) return preferredContent;
-        return transcripts.find((transcript) => transcript.source === source);
+        return preferredContent;
     };
     const summaryVersions = Object.fromEntries(
         summaries.map((row) => {
