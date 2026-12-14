@@ -12,7 +12,6 @@ import {
     processingProfileRevisions,
     processingProfiles,
     recordings,
-    transcriptions,
 } from "@/db/schema";
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
@@ -695,22 +694,7 @@ async function summaryUsesOlderContent(
                       ),
                   )
                   .limit(1)
-            : stored.editedAt
-              ? [await readPreferredTranscript(itemId, userId)]
-              : await db
-                    .select({
-                        id: transcriptions.id,
-                        revision: transcriptions.revision,
-                    })
-                    .from(transcriptions)
-                    .where(
-                        and(
-                            eq(transcriptions.recordingId, itemId),
-                            eq(transcriptions.userId, userId),
-                            eq(transcriptions.source, source),
-                        ),
-                    )
-                    .limit(1);
+            : [await readPreferredTranscript(itemId, userId)];
     return (
         current !== undefined &&
         (inputs.contentId !== current.id ||

@@ -11,6 +11,7 @@ import {
 import {
     aiEnhancements,
     chatterItems,
+    itemProcessing,
     mailContents,
     mailMessages,
     recordingFolderAssignments,
@@ -18,6 +19,8 @@ import {
     transcriptions,
     users,
 } from "@/db/schema";
+import { gatherFacts } from "@/lib/pipeline/facts";
+import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -60,6 +63,7 @@ vi.mock("@/lib/env", () => ({
 }));
 vi.mock("@/lib/org/config", () => ({
     getOrgUserId: async () => "summary-org",
+    isOrgScopeEnabled: () => false,
     isOrgScopeVisible: () => true,
 }));
 vi.mock("@/lib/auth-server", () => ({
@@ -115,7 +119,12 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
         const source = kind === "mail" ? "mail" : "riffado";
 
         function inputs(contentId = CONTENT, contentRevision = 0) {
-            return { contentId, contentSourceId: source, contentRevision };
+            return {
+                contentId,
+                contentSourceId: source,
+                contentRevision,
+                itemProfileRevisionId: null,
+            };
         }
 
         async function writeContent(
@@ -311,6 +320,85 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
             expect(await readSummary()).toMatchObject({ olderContent: false });
         });
 
+        if (kind === "audio" && view === "private") {
+            it("marks a Plaud summary older when the owner's transcript becomes preferred", async () => {
+                await removeContent();
+
+                const plaudInputs = {
+                    contentId: "plaud-content",
+                    contentSourceId: "plaud",
+                    itemProfileRevisionId: null,
+                    contentRevision: 0,
+                };
+
+                await db()
+                    .insert(transcriptions)
+                    .values({
+                        id: plaudInputs.contentId,
+                        userId: OWNER,
+                        recordingId: ITEM,
+                        text: encryptText("Imported transcript"),
+                        source: "plaud",
+                        revision: 0,
+                        provider: "plaud",
+                        model: "plaud",
+                    });
+
+                await db()
+                    .update(aiEnhancements)
+                    .set({
+                        transcriptionId: plaudInputs.contentId,
+                        inputs: plaudInputs,
+                    })
+                    .where(
+                        and(
+                            eq(aiEnhancements.itemId, ITEM),
+                            eq(aiEnhancements.userId, OWNER),
+                        ),
+                    );
+
+                expect(await readSummary()).toMatchObject({
+                    olderContent: false,
+                });
+
+                const beforeFacts = await gatherFacts(ITEM, "private", OWNER);
+                expect(beforeFacts.summary).toMatchObject({
+                    current: true,
+                    stale: false,
+                });
+
+                const beforePresentation = await loadPrivateItemProcessing(
+                    OWNER,
+                    ITEM,
+                );
+                const previousVersion =
+                    beforePresentation?.versions.summaries.riffado;
+
+                expect(previousVersion).toEqual(expect.any(String));
+
+                await writeContent("riffado-content");
+
+                expect(await readSummary()).toMatchObject({
+                    olderContent: true,
+                });
+
+                const afterFacts = await gatherFacts(ITEM, "private", OWNER);
+                expect(afterFacts.summary).toMatchObject({
+                    current: false,
+                    stale: false,
+                });
+
+                const afterPresentation = await loadPrivateItemProcessing(
+                    OWNER,
+                    ITEM,
+                );
+
+                expect(afterPresentation?.versions.summaries.riffado).not.toBe(
+                    previousVersion,
+                );
+            });
+        }
+
         if (kind === "audio") {
             it("compares the recorded transcript source when other sources coexist", async () => {
                 await db()
@@ -331,6 +419,7 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
                 await writeInputs({
                     contentId: "plaud-content",
                     contentSourceId: "plaud",
+                    itemProfileRevisionId: null,
                     contentRevision: 2,
                 });
                 expect(await readSummary()).toMatchObject({
