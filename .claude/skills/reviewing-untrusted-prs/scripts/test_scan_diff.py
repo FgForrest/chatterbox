@@ -139,6 +139,16 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
 
+class FailClosedTests(unittest.TestCase):
+    def test_unreadable_input_stops(self) -> None:
+        for args in (["/nonexistent/pr.diff"], ["--text", "body=/nonexistent/body.md"]):
+            with self.subTest(args):
+                result = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args], capture_output=True,
+                                        text=True, check=False)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("VERDICT: STOP", result.stdout)
+
+
 class RemergeTests(unittest.TestCase):
     def test_conflict_resolved_in_a_merge_is_parsed_and_flagged(self) -> None:
         code, out = scan(remerge())

@@ -18,8 +18,8 @@ reports every file of the merged branch as an add/add conflict.
 Git skips the remerge diff of an octopus merge (more than two parents), so such
 a commit is a STOP: the series is written, the exit code is 2.
 
-Exit codes: 0 written, 2 written but a commit needs a human, 1 git failed
-(nothing written).
+Exit codes: 0 written, 2 written but a commit needs a human, 1 git failed or
+the range holds no commit (nothing written: an empty series would scan CLEAN).
 """
 
 from __future__ import annotations
@@ -63,6 +63,8 @@ def main() -> int:
     try:
         rows = git(args.repo, "rev-list", "--reverse", "--parents", f"{args.base}..{args.head}").decode("ascii")
         commits = [row.split() for row in rows.splitlines() if row.strip()]
+        if not commits:
+            raise GitError(f"no commit in {args.base}..{args.head}: check both refs")
         for sha, *parents in commits:
             patch = show(args.repo, sha)
             chunks.append(patch if patch.endswith(b"\n") else patch + b"\n")

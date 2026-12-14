@@ -130,6 +130,11 @@ class CommitSeriesTests(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("octopus", out)
 
+    def test_an_empty_range_writes_nothing(self) -> None:
+        code, out, diff = self.series(head="dev")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(diff, "")
+
     def test_a_git_failure_writes_nothing(self) -> None:
         code, out, diff = self.series(head="no-such-ref")
         self.assertEqual(code, 1, out)

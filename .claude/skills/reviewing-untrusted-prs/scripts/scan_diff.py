@@ -13,6 +13,9 @@ Verdicts and exit codes:
     STOP   (2)  the payload must not enter the main agent's context; only the
                 isolated reviewer and a human read it
 
+Any failure of the scanner itself (an unreadable input, a crash) is a STOP too:
+an uncaught error would otherwise exit 1 and read as REVIEW.
+
 Snippets are off by default. With --snippets, a code finding shows its line
 only when that line matches no hidden-character or instruction rule: such text
 is never printed, only its location and the rule, so the report itself cannot
@@ -452,6 +455,15 @@ def overall_verdict(findings: list[Finding]) -> str:
 
 
 def main() -> int:
+    try:
+        return run()
+    except Exception as error:  # fail closed; the message could quote the payload, the type cannot
+        print("VERDICT: STOP")
+        print(f"[STOP] scanner:error ({type(error).__name__})")
+        return 2
+
+
+def run() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("diff", nargs="?", help="unified diff from git diff --no-ext-diff --no-textconv")
     ap.add_argument("--numstat", metavar="PATH",
