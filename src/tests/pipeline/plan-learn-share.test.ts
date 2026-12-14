@@ -771,3 +771,114 @@ describe("Share planning", () => {
         });
     });
 });
+
+describe("Hand Learn on the Plaud transcript beside the own transcript", () => {
+    const PLAUD = {
+        contentId: "plaud-1",
+        contentSourceId: "plaud",
+        contentRevision: 0,
+    };
+
+    function handPlaudRun(overrides: Partial<PipelineFacts> = {}) {
+        return facts({
+            generation: 3,
+            latestLearnRun: { status: "finished", input: PLAUD },
+            ...overrides,
+            phases: {
+                learn: { ...phase("done", "released"), inputs: PLAUD },
+                ...overrides.phases,
+            },
+        });
+    }
+
+    function learnMarks(result: ReturnType<typeof planAdvance>) {
+        return result.actions.flatMap((action) =>
+            action.type === "markPhase" && action.phase === "learn"
+                ? [`${action.record.state}/${action.record.reason}`]
+                : [],
+        );
+    }
+
+    it.each([
+        {
+            learn: "automatic, nothing finished on the own transcript",
+            change: {},
+            marks: ["outdated/content_changed"],
+            next: "startAutoLearn",
+        },
+        {
+            learn: "automatic, a finished run on the own transcript",
+            change: { preferredLearnFinished: true },
+            marks: ["outdated/content_changed", "done/manual_finished"],
+            next: "queueSummary",
+        },
+        {
+            learn: "not automatic",
+            change: { profile: profile({ automatic: false }) },
+            marks: ["outdated/content_changed", "done/manual_finished"],
+            next: "queueSummary",
+        },
+    ])("settles a run with nothing to review when Learn is $learn", ({
+        change,
+        marks,
+        next,
+    }) => {
+        const result = planAdvance(handPlaudRun(change));
+
+        expect(learnMarks(result)).toEqual(marks);
+        expect(result.actions).toContainEqual(
+            expect.objectContaining({ type: next }),
+        );
+    });
+
+    it.each([
+        {
+            change: "the transcript the run read",
+            learn: { ...phase("done", "manual_finished"), inputs: INPUT },
+            run: { status: "finished" as const },
+            marks: ["outdated/content_changed"],
+        },
+        {
+            change: "the transcript the Learn record names",
+            learn: {
+                ...phase("done", "manual_finished"),
+                inputs: { ...INPUT, contentRevision: 0 },
+            },
+            run: { status: "finished" as const },
+            marks: ["outdated/content_changed"],
+        },
+        {
+            change: "nothing",
+            learn: { ...phase("done", "manual_finished"), inputs: INPUT },
+            run: { status: "finished" as const, input: PLAUD },
+            marks: [],
+        },
+        {
+            change: "the transcript a superseded run read",
+            learn: { ...phase("done", "manual_finished"), inputs: INPUT },
+            run: { status: "superseded" as const },
+            marks: [],
+        },
+        {
+            change: "the transcript an automatic run read",
+            learn: { ...phase("done", "released"), inputs: INPUT },
+            run: { status: "finished" as const },
+            marks: [],
+        },
+    ])("marks a finished hand run Outdated once when $change changed", ({
+        learn,
+        run,
+        marks,
+    }) => {
+        const result = planAdvance(
+            facts({
+                generation: 3,
+                profile: profile({ automatic: false }),
+                latestLearnRun: run,
+                phases: { learn },
+            }),
+        );
+
+        expect(learnMarks(result)).toEqual(marks);
+    });
+});

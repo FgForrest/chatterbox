@@ -1210,6 +1210,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         contentRevision: content.contentRevision,
     };
     const learnBeforeOutdating = facts.phases.learn;
+    const latestRun = facts.latestLearnRun;
     const summary = facts.phases.summary;
     const keepStoredTopics =
         !facts.summary.refreshRequested &&
@@ -1226,6 +1227,21 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         facts.summary.staleFingerprint,
         keepStoredTopics && facts.summary.manualRefreshOnly === true,
     );
+    if (
+        learnBeforeOutdating?.reason === "manual_finished" &&
+        sameInput(learnBeforeOutdating, input) &&
+        latestRun?.status === "finished" &&
+        !latestRun.input
+    ) {
+        outdated.phases.learn = {
+            ...learnBeforeOutdating,
+            state: "outdated",
+            reason: "content_changed",
+            generation: facts.generation,
+            at: facts.at,
+        };
+        outdated.changed.push("learn");
+    }
     for (const phase of outdated.changed) {
         const record = outdated.phases[phase];
         if (record) actions.push({ type: "markPhase", phase, record });
@@ -1289,14 +1305,18 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         }
     }
 
+    const learn = facts.phases.learn;
+    const jobSettledCurrentRun =
+        latestRun?.status === "finished" &&
+        latestRun.input !== undefined &&
+        sameInput(learnBeforeOutdating, latestRun.input) &&
+        (sameInput(learnBeforeOutdating, input) ||
+            sameInput(facts.phases.transcribe, input));
+    const jobSettledDone =
+        jobSettledCurrentRun &&
+        learnBeforeOutdating?.state === "done" &&
+        learn?.state === "outdated";
     if (facts.manualOnly) {
-        const learn = facts.phases.learn;
-        const latestRun = facts.latestLearnRun;
-        const jobSettledCurrentRun =
-            latestRun?.input !== undefined &&
-            sameInput(learnBeforeOutdating, latestRun.input) &&
-            (sameInput(learnBeforeOutdating, input) ||
-                sameInput(facts.phases.transcribe, input));
         if (trimHolds(facts.phases.trim)) {
             actions.push({ type: "resolveTrim", reason: "profile_off" });
             return { actions };
@@ -1346,10 +1366,9 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
                     learn.reason === "manual_review_pending" &&
                     sameInput(learn, input)) ||
                 (jobSettledCurrentRun &&
-                    ((learnBeforeOutdating?.state === "waiting" &&
-                        learnBeforeOutdating.reason === "review_pending") ||
-                        (learnBeforeOutdating?.state === "done" &&
-                            learn?.state === "outdated")))) &&
+                    learnBeforeOutdating?.state === "waiting" &&
+                    learnBeforeOutdating.reason === "review_pending") ||
+                jobSettledDone) &&
             !facts.learnRunOpen &&
             !facts.learnCorrectionInFlight
         ) {
@@ -1436,7 +1455,6 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
             }
         }
     }
-    const learn = facts.phases.learn;
     const timedOut = !facts.summaryDueAt && learnReviewTimedOut(learn, input);
     if (
         learn?.jobId &&
@@ -1651,12 +1669,17 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
     }
 
     if (
-        ((learn?.state === "running" && learn.reason === "manual") ||
+        (((learn?.state === "running" && learn.reason === "manual") ||
             (learn?.state === "waiting" &&
                 learn.reason === "manual_review_pending")) &&
-        sameInput(learn, input) &&
-        (minimumGeneration === undefined ||
-            learn.generation >= minimumGeneration)
+            sameInput(learn, input) &&
+            (minimumGeneration === undefined ||
+                learn.generation >= minimumGeneration)) ||
+        (jobSettledDone &&
+            (learnSkipReason(facts, content) !== null ||
+                facts.preferredLearnFinished) &&
+            (minimumGeneration === undefined ||
+                learnBeforeOutdating.generation >= minimumGeneration))
     ) {
         actions.push(
             markPhase(facts, "learn", "done", "manual_finished", input),
