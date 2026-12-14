@@ -910,25 +910,32 @@ export function ItemWorkflow({
             </Button>
         );
     } else if (
-        action === "shareNow" &&
+        (action === "shareNow" || action === "reviewTasks") &&
         summaryStep?.state === "outdated" &&
         summaryStep.actions?.includes("summarize")
     ) {
+        const summarizeLabel = i18n("Summarize");
+        const summarizeDisabled = transcriptActionDisabled?.summary;
         secondaryAction = (
             <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={Boolean(transcriptActionDisabled?.summary)}
+                disabled={Boolean(summarizeDisabled)}
                 aria-busy={
-                    transcriptActionDisabled?.summary
-                        ? transcriptActionDisabled.busy
+                    summarizeDisabled
+                        ? transcriptActionDisabled?.busy
                         : undefined
                 }
-                title={transcriptActionDisabled?.summary}
+                aria-label={
+                    summarizeDisabled
+                        ? `${summarizeLabel}, ${summarizeDisabled}`
+                        : undefined
+                }
+                title={summarizeDisabled}
                 onClick={() => handleAction("summarize")}
             >
-                {i18n("Summarize")}
+                {summarizeLabel}
             </Button>
         );
     }
