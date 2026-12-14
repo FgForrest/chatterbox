@@ -3,7 +3,10 @@ import {
     markPhasesOutdatedForInputs,
     processAgainPending,
 } from "@/lib/pipeline/outdated";
-import { automaticTitleSettled } from "@/lib/pipeline/title-step";
+import {
+    automaticTitleSettled,
+    automaticTitleStepSettled,
+} from "@/lib/pipeline/title-step";
 import {
     currentTranscriptionPhase,
     learnHoldReleased,
@@ -83,6 +86,22 @@ function phaseMatches(
             record.generation >= minimumGeneration) &&
         (!input || sameInput(record, input))
     );
+}
+
+function markManualOnlyPhase(
+    facts: PipelineFacts,
+    phase: "transcribe" | "learn" | "summary",
+): PipelineAction {
+    const action = markPhase(facts, phase, "skipped", "manual_only");
+    const title =
+        phase === "summary" ? facts.phases.summary?.steps?.title : undefined;
+    if (
+        action.type === "markPhase" &&
+        title &&
+        automaticTitleStepSettled(title)
+    )
+        action.record.steps = { title };
+    return action;
 }
 
 const PROVIDER_BLOCKED_REASONS = new Set([
@@ -1122,7 +1141,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
                 ) {
                     continue;
                 }
-                actions.push(markPhase(facts, phase, "skipped", "manual_only"));
+                actions.push(markManualOnlyPhase(facts, phase));
             }
             actions.push(...taskReviewActions(facts, true));
             planShare(facts, actions);
@@ -1371,13 +1390,20 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
                     ))
             )
                 continue;
-            if (
+            if (current?.state === "outdated") {
+                if (
+                    phase !== "summary" ||
+                    current.reason !== "learn_changed" ||
+                    facts.summary.stale ||
+                    facts.summary.jobActive
+                )
+                    continue;
+            } else if (
                 (phase !== "learn" || current?.state !== "running") &&
                 placementPreservesStartedPhase(facts, current)
             )
                 continue;
             if (phase === "learn" && current?.state === "done") continue;
-            if (current?.state === "outdated") continue;
             if (
                 current?.state === "skipped" &&
                 current.reason === "manual_only" &&
@@ -1386,7 +1412,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
             ) {
                 continue;
             }
-            actions.push(markPhase(facts, phase, "skipped", "manual_only"));
+            actions.push(markManualOnlyPhase(facts, phase));
         }
         actions.push(...taskReviewActions(facts, true));
         planShare(facts, actions);

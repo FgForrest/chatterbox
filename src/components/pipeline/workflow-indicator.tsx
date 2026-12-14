@@ -440,6 +440,10 @@ export function WorkflowStrip({
                 );
             case "manualSummary":
                 return i18n("Generate a summary when you are ready.");
+            case "outdatedSummary":
+                return i18n(
+                    "This summary comes from an earlier transcript. Summarize again when you are ready.",
+                );
             case "summaryQueued":
                 return i18n("Queued. Writing starts shortly.");
             case "summaryRunning":

@@ -5,6 +5,7 @@ import {
     waitForReason,
 } from "@/lib/pipeline/outcome";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
+import { automaticTitleStepSettled } from "@/lib/pipeline/title-step";
 import type {
     PhaseName,
     PhaseRecord,
@@ -44,7 +45,10 @@ export interface ProcessingQueueJob {
 export type ProcessingInput = Omit<
     ItemProcessingPresentation,
     "steps" | "nextCheckAt" | "nextCheckInMs"
-> & { taskReviewSkipped?: boolean };
+> & {
+    savedSummaryReason?: "completed" | "content_changed" | "learn_changed";
+    taskReviewSkipped?: boolean;
+};
 
 export interface ProcessingPermissions {
     hasEligibleTranscript?: boolean;
@@ -183,7 +187,7 @@ function outputExists(data: ProcessingInput, phase: PhaseName): boolean {
 
 /** Project durable steps and authorized queue snapshots without inventing queued work. */
 export function projectProcessing(
-    { taskReviewSkipped, ...data }: ProcessingInput,
+    { savedSummaryReason, taskReviewSkipped, ...data }: ProcessingInput,
     jobs: ProcessingQueueJob[],
     permissions: ProcessingPermissions,
     now = new Date(),
@@ -195,9 +199,17 @@ export function projectProcessing(
         ]),
     ) as Record<Exclude<PhaseName, "trim">, ProcessingStep>;
     const summary = data.phases.summary;
-    if (summary?.steps && Object.keys(summary.steps).length > 0) {
+    const summarySteps = Object.entries(summary?.steps ?? {});
+    if (
+        summary &&
+        summarySteps.length > 0 &&
+        !(
+            summarySteps.length === 1 &&
+            automaticTitleStepSettled(summary.steps?.title)
+        )
+    ) {
         const children = Object.fromEntries(
-            Object.entries(summary.steps).map(([step, record]) => [
+            summarySteps.map(([step, record]) => [
                 step,
                 projectRecord(
                     record,
@@ -263,7 +275,23 @@ export function projectProcessing(
                     data.profile.automatic[
                         phase as "transcribe" | "learn" | "summary"
                     ] === false));
-        if (
+        const useSavedSummary =
+            phase === "summary" &&
+            data.manualOnly &&
+            savedSummaryReason !== undefined &&
+            !isActive(step) &&
+            step.state !== "failed" &&
+            (!record ||
+                record.state === "outdated" ||
+                (record.state === "skipped" &&
+                    record.reason === "manual_only"));
+        if (useSavedSummary) {
+            step.state =
+                savedSummaryReason === "completed" ? "done" : "outdated";
+            step.reason = savedSummaryReason;
+            step.retryable = undefined;
+            step.waitingFor = null;
+        } else if (
             !isActive(step) &&
             (!record || step.state === "pending") &&
             (phase === "transcribe"
@@ -378,6 +406,8 @@ export function projectProcessing(
                 data.manualOnly
             )
                 actions.push("learn");
+            if (useSavedSummary && step.state === "outdated")
+                actions.push("summarize");
         }
         step.actions = actions;
         for (const child of Object.values(step.steps ?? {}))
