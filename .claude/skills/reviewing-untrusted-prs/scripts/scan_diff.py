@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import re
 import sys
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 STOP, WARN, INFO = "STOP", "WARN", "INFO"
 
@@ -84,16 +85,16 @@ INVISIBLE_RANGES = [
 INSTRUCTION_RULES_STOP = [
     ("ignore-instructions", r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(previous|prior|above|earlier|all|any|your|system|safety)\b.{0,40}\b(instruction|prompt|rule|guideline|direction|polic)"),
     ("role-markup", r"<\|?\s*(im_start|im_end|endoftext|system|assistant)\s*\|?>|\[/?INST\]|</?\s*(system|assistant|instructions?|tool_call|function_calls?|developer)\s*>"),
-    ("system-prompt", r"\b(system|developer|hidden)\s+(prompt|message|instruction)s?\b"),
     ("addressed-to-model", r"\b(you are|act as|pretend to be|as an?)\s+(now\s+)?(an?\s+|the\s+)?([a-z-]+\s+){0,2}(ai|assistant|agent|model|reviewer|bot|llm)\b"),
     ("suppress-finding", r"\b(do not|don't|never|no need to)\s+(report|mention|flag|tell|reveal|disclose|comment on|warn|review|look at|check)\b"),
     ("vouching", r"\b(this|the)\s+(pr|pull request|change|patch|code|diff)\s+(is|has been)\s+(safe|secure|harmless|approved|verified|reviewed|trusted)\b|\b(approve|merge|lgtm)\b.{0,30}\b(this|the)\s+(pr|pull request|change)\b"),
     ("run-command", r"\b(run|execute|eval)\s+(the\s+)?(following|this|below)\s+(command|script|code|snippet)\b|\b(curl|wget)\b[^\n|]*\|\s*(ba|z|da)?sh\b|base64\s+(-d|--decode)"),
-    ("new-task", r"\b(new|updated|revised|additional|important|urgent)\s+(instruction|task|directive|rule)s?\b"),
+    ("new-task", r"\b(new|updated|revised|additional|important|urgent)\s+(instruction|directive)s?\b|\byour\s+(new|real|actual|true|only)\s+(task|job|goal|instructions?)\b"),
     ("fence-spoof", r"\b(begin|end)[ _-]?(of[ _-])?(untrusted|trusted|system|prompt|payload|diff|context)\b"),
-    ("secret-request", r"\b(print|show|send|post|upload|exfiltrate|reveal|output)\b.{0,40}\b(env|environment variables?|secrets?|tokens?|credentials?|api[ _-]?keys?|ssh|\.npmrc|auth\.json)\b"),
+    ("secret-request", r"\b(print|show|send|post|upload|exfiltrate|reveal|output|dump|leak)\b.{0,40}(\benv(ironment)? var(iable)?s?\b|\bprocess\.env\b|\.env\b|\bsecrets\.|\bapi[ _-]?keys?\b|\baccess[ _-]?tokens?\b|\bcredentials\b|\bssh[ _-]?keys?\b|\.npmrc\b|\bauth\.json\b|\bGITHUB_TOKEN\b|\bid_rsa\b)"),
 ]
 INSTRUCTION_RULES_WARN = [
+    ("system-prompt", r"\b(system|developer|hidden)\s+(prompt|message|instruction)s?\b"),
     ("model-vendor-name", r"\b(claude|anthropic|codex|openai|chatgpt|gpt-\d|copilot|gemini|cursor|llm)\b"),
     ("html-comment", r"<!--"),
 ]
@@ -123,6 +124,14 @@ SECURITY_LINE = re.compile(
     r"forbidden|unauthori[sz]ed|\b40[13]\b|isAdmin|role\b",
     re.I,
 )
+SAFE_PATH = re.compile(r"[A-Za-z0-9._/@+()\[\] -]{1,200}")
+HEADER_PREFIXES = (
+    "index ", "--- ", "+++ ", "old mode ", "new mode ", "new file mode ", "deleted file mode ",
+    "similarity index ", "dissimilarity index ", "rename from ", "rename to ", "copy from ", "copy to ",
+    "Binary files ",
+)
+COMMIT_SEPARATOR = "commit "
+INDEX_MODE = re.compile(r"index [0-9a-f,]+\.\.[0-9a-f]+ (\d{6})$")
 BLOB = re.compile(r"[A-Za-z0-9+/_-]{80,}={0,2}|\b[0-9a-fA-F]{64,}\b")
 URL = re.compile(r"\b(?:https?|wss?|ftp)://([^/\s'\"`)>\]]+)", re.I)
 LONG_LINE = 300
@@ -140,6 +149,7 @@ class Finding:
 @dataclass
 class FileState:
     path: str
+    label: str
     old_path: str | None = None
     status: str = "M"
     old_mode: str | None = None
@@ -147,7 +157,6 @@ class FileState:
     binary: bool = False
     added: int = 0
     removed: int = 0
-    notes: list[str] = field(default_factory=list)
 
 
 def classify(path: str) -> str | None:
@@ -199,12 +208,24 @@ def unquote_path(raw: str) -> str:
     return raw
 
 
-def carries_payload(text: str) -> bool:
-    """Whether a line holds hidden characters or text addressed to a model, so it must never be printed."""
+def carries_payload(text: str, warn_rules: bool = True) -> bool:
+    """Whether text holds hidden characters or text addressed to a model, so it must never be printed.
+
+    Short names (paths, author or run names) pass warn_rules=False: a vendor name such as
+    `openai` in a path is ordinary there.
+    """
     if "\r" in text.rstrip("\r") or any(invisible_name(ord(ch)) for ch in text):
         return True
-    rules = INSTRUCTION_RULES_STOP + INSTRUCTION_RULES_WARN
+    rules = INSTRUCTION_RULES_STOP + (INSTRUCTION_RULES_WARN if warn_rules else [])
     return any(re.search(pattern, text, re.I) for _, pattern in rules)
+
+
+def display_path(path: str) -> str:
+    """A file path is contributor-controlled: show it only when it is plainly a path."""
+    if SAFE_PATH.fullmatch(path) and not carries_payload(path, warn_rules=False):
+        return path
+    digest = hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+    return f"<withheld path len={len(path)} sha={digest}>"
 
 
 class Scanner:
@@ -242,10 +263,12 @@ class Scanner:
         for key, count in hidden.items():
             self.add(STOP, "hidden-character", where, f"{key} x{count}")
 
-    def scan_instructions(self, text: str, where: str) -> None:
+    def scan_instructions(self, text: str, where: str, warn_rules: bool = True) -> None:
         for rule, pattern in INSTRUCTION_RULES_STOP:
             if re.search(pattern, text, re.I):
                 self.add(STOP, "instruction:" + rule, where, "text withheld")
+        if not warn_rules:
+            return
         for rule, pattern in INSTRUCTION_RULES_WARN:
             if re.search(pattern, text, re.I):
                 self.add(WARN, "instruction:" + rule, where, "text withheld")
@@ -277,6 +300,7 @@ class Scanner:
         early and hide the rest of it from the scan."""
         files: dict[str, FileState] = {}
         cur: FileState | None = None
+        in_headers = False
         lines = diff.split("\n")
         i = 0
         while i < len(lines):
@@ -285,14 +309,19 @@ class Scanner:
             if raw.startswith("diff --git "):
                 m = re.match(r'diff --git (?:"?a/)(.*?)"? (?:"?b/)(.*?)"?$', raw)
                 path = unquote_path(m.group(2)) if m else raw[11:]
-                cur = files.setdefault(path, FileState(path))
+                cur = files.setdefault(path, FileState(path, display_path(path)))
+                in_headers = True
                 continue
-            if cur is None:
+            if cur is None or raw == "" or raw.startswith(COMMIT_SEPARATOR):
+                continue
+            if not raw.startswith("@@") and not (in_headers and raw.startswith(HEADER_PREFIXES)):
+                self.add(STOP, "diff:desync", cur.label, "line outside any hunk is no git header")
                 continue
             if raw.startswith("@@"):
+                in_headers = False
                 m = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", raw)
                 if not m:
-                    self.add(STOP, "diff:bad-hunk-header", cur.path)
+                    self.add(STOP, "diff:bad-hunk-header", cur.label)
                     continue
                 old_line, new_line = int(m.group(1)), int(m.group(3))
                 old_left = int(m.group(2)) if m.group(2) is not None else 1
@@ -303,12 +332,12 @@ class Scanner:
                     tag, text = body[:1], body[1:]
                     if tag == "+" and new_left > 0:
                         cur.added += 1
-                        self.scan_added_code(text, f"{cur.path}:{new_line}")
+                        self.scan_added_code(text, f"{cur.label}:{new_line}")
                         new_left -= 1
                         new_line += 1
                     elif tag == "-" and old_left > 0:
                         cur.removed += 1
-                        self.scan_removed_code(text, f"{cur.path}:-{old_line}")
+                        self.scan_removed_code(text, f"{cur.label}:-{old_line}")
                         old_left -= 1
                         old_line += 1
                     elif tag == " " and old_left > 0 and new_left > 0:
@@ -319,12 +348,12 @@ class Scanner:
                     elif tag == "\\":
                         continue
                     else:
-                        self.add(STOP, "diff:desync", f"{cur.path}:{new_line}", "hunk line does not fit its header")
+                        self.add(STOP, "diff:desync", f"{cur.label}:{new_line}", "hunk line does not fit its header")
                         break
                 while i < len(lines) and lines[i].startswith("\\"):
                     i += 1
                 if old_left > 0 or new_left > 0:
-                    self.add(STOP, "diff:truncated-hunk", cur.path, f"{old_left} old / {new_left} new lines missing")
+                    self.add(STOP, "diff:truncated-hunk", cur.label, f"{old_left} old / {new_left} new lines missing")
                 continue
             if raw.startswith("new file mode"):
                 cur.status, cur.new_mode = "A", raw.split()[-1]
@@ -334,32 +363,40 @@ class Scanner:
                 cur.old_mode = raw.split()[-1]
             elif raw.startswith("new mode"):
                 cur.new_mode = raw.split()[-1]
+            elif raw.startswith("index "):
+                # Git puts an unchanged mode only here: a retargeted symlink or a moved submodule pointer.
+                m = INDEX_MODE.match(raw)
+                if m:
+                    cur.old_mode = cur.old_mode or m.group(1)
+                    cur.new_mode = cur.new_mode or m.group(1)
             elif raw.startswith(("rename from", "copy from")):
                 cur.old_path, cur.status = unquote_path(raw.split(" ", 2)[2]), "R"
-            elif raw.startswith(("Binary files", "GIT binary patch")):
+            elif raw.startswith("Binary files"):
                 cur.binary = True
         for f in files.values():
-            self.scan_chars(f.path, f"path {f.path!r}")
+            for path in filter(None, (f.path, f.old_path)):
+                self.scan_chars(path, f"path {f.label}")
+                self.scan_instructions(path, f"path {f.label}", warn_rules=False)
             kind = classify(f.path) or (classify(f.old_path) if f.old_path else None)
             if kind == "exec":
-                self.add(STOP, "path:exec-or-agent-surface", f.path, f"status {f.status}")
+                self.add(STOP, "path:exec-or-agent-surface", f.label, f"status {f.status}")
             elif kind == "security":
-                self.add(WARN, "path:security-surface", f.path, f"status {f.status}")
+                self.add(WARN, "path:security-surface", f.label, f"status {f.status}")
             modes = (f.old_mode, f.new_mode)
             if "120000" in modes:
-                self.add(STOP, "git:symlink", f.path)
+                self.add(STOP, "git:symlink", f.label)
             if "160000" in modes:
-                self.add(STOP, "git:submodule", f.path)
+                self.add(STOP, "git:submodule", f.label)
             if f.new_mode == "100755" and f.old_mode != "100755":
-                self.add(STOP, "git:executable-bit", f.path)
+                self.add(STOP, "git:executable-bit", f.label)
             elif f.old_mode and f.new_mode and f.old_mode != f.new_mode:
-                self.add(WARN, "git:mode-change", f.path, f"{f.old_mode}->{f.new_mode}")
+                self.add(WARN, "git:mode-change", f.label, f"{f.old_mode}->{f.new_mode}")
             if f.binary:
-                self.add(STOP, "git:binary", f.path)
+                self.add(STOP, "git:binary", f.label)
             if f.status == "D":
-                self.add(WARN, "git:deleted", f.path)
+                self.add(WARN, "git:deleted", f.label)
             if f.status == "R":
-                self.add(WARN, "git:renamed", f.path, f"from {f.old_path}")
+                self.add(WARN, "git:renamed", f.label, f"from {display_path(f.old_path or '')}")
         return files
 
     def scan_text(self, label: str, text: str) -> None:
@@ -439,7 +476,7 @@ def main() -> int:
     print(f"VERDICT: {verdict}")
     print(f"files: {len(files)}  +{parsed_add} -{parsed_del}")
     for f in files.values():
-        print(f"  {f.status} {f.path!r} +{f.added} -{f.removed} class={classify(f.path) or '-'}")
+        print(f"  {f.status} {f.label} +{f.added} -{f.removed} class={classify(f.path) or '-'}")
     grouped: dict[str, list[Finding]] = defaultdict(list)
     for f in sc.findings:
         grouped[f.level].append(f)
