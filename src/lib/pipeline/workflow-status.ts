@@ -60,6 +60,7 @@ export type WorkflowMessageCode =
     | "manualLearnReview"
     | "learnTimedOut"
     | "manualSummary"
+    | "outdatedSummary"
     | "summaryQueued"
     | "summaryRunning"
     | "taskReviewQueued"
@@ -303,7 +304,7 @@ function sentence(
                     : {}),
             },
         });
-    if (step.waitingFor?.kind === "taskReview")
+    if (step.waitingFor?.kind === "taskReview" && data.taskReviewWaiting > 0)
         return withAction({
             actor: "yours",
             message: "taskReview",
@@ -324,8 +325,12 @@ function sentence(
         });
     if (action === "transcribe" && step.reason === "needs_transcript")
         return { actor: "yours", message: "manualTranscription", action };
-    if (action === "summarize" && step.reason === "no_provider")
-        return { actor: "yours", message: "manualSummary", action };
+    if (action === "summarize") {
+        if (step.state === "outdated")
+            return { actor: "yours", message: "outdatedSummary", action };
+        if (step.reason === "no_provider")
+            return { actor: "yours", message: "manualSummary", action };
+    }
     if (step.state === "outdated" && action === "processAgain")
         return withAction({ actor: "yours", message: "profileChanged" });
     if (step.state === "pending" && data.phases[phase])
@@ -371,6 +376,10 @@ export function deriveWorkflowStatus(
         step: data.steps[phase],
         status: sentence(phase, data.steps[phase], data),
     }));
+    const shareOffered = actionable.some(
+        ({ phase, step }) =>
+            phase === "share" && step.actions.includes("shareNow"),
+    );
     const selected =
         actionable.find(
             ({ phase, status }) => phase === "categorize" && status,
@@ -383,7 +392,11 @@ export function deriveWorkflowStatus(
         actionable.find(({ step }) =>
             ["failed", "stalled", "not_processed"].includes(step.state),
         ) ??
-        actionable.find(({ status }) => status !== null);
+        actionable.find(
+            ({ status }) =>
+                status !== null &&
+                !(status.message === "outdatedSummary" && shareOffered),
+        );
     const status = selected?.status ?? null;
     const shareReviewWaiting =
         data.steps.share?.waitingFor?.kind === "shareGate" &&

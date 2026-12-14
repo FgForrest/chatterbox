@@ -1060,6 +1060,36 @@ export async function loadPrivateItemProcessing(
         if (run) learn[source] = learnRunVersion(run);
     }
     const preferredContent = preferredTranscript(transcripts);
+    const summaryContent = content ?? preferredContent;
+    const savedSummary = summaries.find(
+        (row) => row.source === "riffado" && row.hasSummary,
+    );
+    const summaryInputs = savedSummary?.inputs;
+    let savedSummaryReason:
+        | "completed"
+        | "content_changed"
+        | "learn_changed"
+        | undefined;
+    if (savedSummary) {
+        if (
+            summaryContent &&
+            typeof summaryInputs?.contentId === "string" &&
+            typeof summaryInputs.contentRevision === "number" &&
+            (summaryInputs.contentId !== summaryContent.id ||
+                summaryInputs.contentRevision !== summaryContent.revision)
+        ) {
+            savedSummaryReason = "content_changed";
+        } else if (
+            phases.summary?.reason === "learn_changed" &&
+            savedSummary.inputFingerprint !== phases.summary.staleFingerprint
+        ) {
+            savedSummaryReason = "learn_changed";
+        } else {
+            savedSummaryReason = "completed";
+        }
+    }
+    const onlyImportedSummary =
+        !savedSummary && summaries.some(({ hasSummary }) => hasSummary);
     const hasPipelineTranscript =
         preferredContent?.source === "plaud" &&
         transcriptionPolicy?.plaudTranscript === "use"
@@ -1245,6 +1275,8 @@ export async function loadPrivateItemProcessing(
     const projected = projectProcessing(
         {
             ...presentation,
+            savedSummaryReason,
+            onlyImportedSummary,
             taskReviewSkipped: Boolean(taskReviewMarkers?.skipped),
         },
         processingJobs,
