@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const deleteTranscriptsForRecording = vi.fn();
 const deleteSummaryForRecording = vi.fn();
 const reapAudioForRecording = vi.fn();
+const reapScreenshotsForRecording = vi.fn();
 const clearReapedMarkers = vi.fn();
 const claimRemoteOriginalReap = vi.fn();
 const releaseRemoteOriginalReapClaim = vi.fn();
@@ -15,6 +16,8 @@ vi.mock("@/db/queries/retention", () => ({
         deleteSummaryForRecording(...args),
     reapAudioForRecording: (...args: unknown[]) =>
         reapAudioForRecording(...args),
+    reapScreenshotsForRecording: (...args: unknown[]) =>
+        reapScreenshotsForRecording(...args),
     clearReapedMarkers: (...args: unknown[]) => clearReapedMarkers(...args),
     claimRemoteOriginalReap: (...args: unknown[]) =>
         claimRemoteOriginalReap(...args),
@@ -25,9 +28,13 @@ vi.mock("@/lib/recordings/erase", () => ({
     movePlaudRecordingToTrash: (...args: unknown[]) =>
         movePlaudRecordingToTrash(...args),
 }));
+vi.mock("@/lib/sharing/notify", () => ({
+    notifyIfShared: vi.fn(),
+}));
 
 import type { ReapCandidate, RetentionPolicy } from "@/db/queries/retention";
 import { reapRecording, unmarkReaped } from "@/lib/retention/reap";
+import { notifyIfShared } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
 const NOW = new Date("2026-09-13T12:00:00.000Z");
@@ -74,6 +81,7 @@ describe("reapRecording", () => {
         vi.clearAllMocks();
         deleteTranscriptsForRecording.mockResolvedValue(0);
         deleteSummaryForRecording.mockResolvedValue(0);
+        reapScreenshotsForRecording.mockResolvedValue(0);
         // Whether the policy still governs the recording, and the markers,
         // are tested against a real database
         // (`org-retention.integration.test.ts`); here the deletion runs.
@@ -231,6 +239,7 @@ describe("reapRecording", () => {
     it("reaps every selected kind in one pass", async () => {
         deleteTranscriptsForRecording.mockResolvedValue(1);
         deleteSummaryForRecording.mockResolvedValue(1);
+        reapScreenshotsForRecording.mockResolvedValue(1);
         const s = storage();
 
         const result = await reapRecording(
@@ -240,7 +249,13 @@ describe("reapRecording", () => {
             NOW,
         );
 
-        expect(result.reaped).toEqual(["audio", "transcript", "summary"]);
+        expect(result.reaped).toEqual([
+            "screenshots",
+            "audio",
+            "transcript",
+            "summary",
+        ]);
+        expect(notifyIfShared).toHaveBeenCalledWith("rec-1");
     });
 
     it("applies each kind's retention period independently", async () => {

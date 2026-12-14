@@ -15,6 +15,10 @@ import {
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import {
+    lockScreenshotOwner,
+    releaseRecordingScreenshotsInTx,
+} from "@/db/queries/recording-screenshots";
+import {
     aiEnhancements,
     asyncJobs,
     chatterItems,
@@ -531,6 +535,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // Withdrawing takes the Organization tree lock before the
             // recording's, as every change to the tree does, so no folder move
             // can file the recording again beside this delete.
+            if (!(await lockScreenshotOwner(tx, userId))) return false;
             if (orgUserId) await lockOrgTree(tx);
             await lockItemTaskGraphInTx(tx, {
                 itemId: id,
@@ -557,6 +562,12 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // A concurrent DELETE already tombstoned and committed; nothing
             // for us to do. Return false so we don't emit a duplicate event.
             if (!locked || locked.deletedAt) return false;
+            await releaseRecordingScreenshotsInTx(
+                tx,
+                userId,
+                id,
+                "recording-deleted",
+            );
             await cancelRecordingCorrectionsInTx(
                 tx,
                 id,

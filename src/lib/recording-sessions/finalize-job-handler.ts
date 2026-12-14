@@ -29,6 +29,7 @@ import {
     markRecordingSessionFailed,
     publishRecordingSessionInTx,
     type RecordingFinalizeAttempt,
+    reconcileRecordingSession,
 } from "./finalize-publication";
 import { buildMeetingTitle, readRecordingSessionMetadata } from "./metadata";
 import {
@@ -178,6 +179,14 @@ export const recordingSessionFinalizeJobHandler: JobHandler<RecordingSessionFina
         maxAttempts: RECORDING_SESSION_FINALIZE_MAX_ATTEMPTS,
         timeoutMs: RECORDING_SESSION_FINALIZE_TIMEOUT_MS,
         parsePayload: parseRecordingSessionFinalizePayload,
+        async onTerminalFailure({ userId, jobId, payload }) {
+            await reconcileRecordingSession(
+                userId,
+                payload.sessionId,
+                new Date(),
+                jobId,
+            );
+        },
 
         async run({
             payload,

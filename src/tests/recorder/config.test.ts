@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/deployment-brand", () => ({
+    deploymentProductName: () => "Example Recorder",
+}));
+
 vi.mock("@/lib/env", () => ({
     env: {
         APP_URL: "https://riffado.example.com",
@@ -11,9 +15,11 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 
+import { deploymentProductName } from "@/lib/deployment-brand";
+import { env } from "@/lib/env";
+import { defaultLocale } from "@/lib/i18n/config";
 import {
     DEFAULT_RECORDER_EXTENSION_ID,
-    DEFAULT_RECORDER_NOTICE_TEXT,
     getRecorderServerConfig,
     resolveAutoRecordPlatforms,
     serializeRecorderServerConfig,
@@ -57,11 +63,28 @@ describe("getRecorderServerConfig", () => {
             "zoom",
         ]);
         expect(config.defaults.autoStopQuietSeconds).toBe(240);
-        expect(config.defaults.noticeText).toBe(DEFAULT_RECORDER_NOTICE_TEXT);
+        expect(config.defaults.noticeText).toBe(
+            `Meetings I record with ${deploymentProductName(defaultLocale)} are transcribed and summarized and may include screenshots. I will inform the other participants before recording.`,
+        );
         expect(config.defaults.noticeTextIsDefault).toBe(true);
         expect(config.defaults.lockDefaults).toBe(true);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("bogus"));
         warn.mockRestore();
+    });
+
+    it("preserves an operator notice and flags it as custom", () => {
+        const original = env.RECORDER_NOTICE_TEXT;
+        env.RECORDER_NOTICE_TEXT =
+            "Please tell the participants before recording.";
+        try {
+            const wire = serializeRecorderServerConfig(
+                getRecorderServerConfig(),
+            );
+            expect(wire.defaults.notice_text).toBe(env.RECORDER_NOTICE_TEXT);
+            expect(wire.defaults.notice_text_is_default).toBe(false);
+        } finally {
+            env.RECORDER_NOTICE_TEXT = original;
+        }
     });
 
     it("serializes to the snake_case wire shape", () => {

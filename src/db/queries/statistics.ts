@@ -142,8 +142,8 @@ export async function loadStatistics(
     }
     const snapshotAudio =
         scope === "organization"
-            ? storageDailySnapshots.sharedAudioBytes
-            : storageDailySnapshots.audioBytes;
+            ? sql`${storageDailySnapshots.sharedAudioBytes} + ${storageDailySnapshots.sharedScreenshotBytes}`
+            : sql`${storageDailySnapshots.audioBytes} + ${storageDailySnapshots.screenshotBytes}`;
     const snapshotMail =
         scope === "organization"
             ? storageDailySnapshots.sharedMailBytes

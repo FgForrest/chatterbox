@@ -9,7 +9,7 @@
  * create scratch databases on.
  */
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
     afterAll,
     beforeAll,
@@ -20,9 +20,18 @@ import {
     vi,
 } from "vitest";
 import {
+    aiEnhancements,
+    asyncJobs,
     chatterItems,
+    itemProcessing,
+    knowledgeFactEvidence,
+    knowledgeFacts,
+    knowledgeScopeGenerations,
+    people,
     recordingFolders,
+    recordingScreenshots,
     recordings,
+    storageDeletions,
     taskContentVectors,
     transcriptions,
     userSettings,
@@ -34,7 +43,7 @@ import {
     type TestPostgresDatabase,
 } from "@/tests/integration/postgres";
 
-const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
+const { dbProxy, dbRef, mockEnv, deleteSidecar } = vi.hoisted(() => {
     const ref: { current: Record<PropertyKey, unknown> | null } = {
         current: null,
     };
@@ -56,6 +65,7 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
     return {
         dbProxy: proxy,
         dbRef: ref,
+        deleteSidecar: vi.fn(),
         mockEnv: {
             IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
@@ -75,6 +85,9 @@ vi.mock("@/lib/posthog-server", () => ({
     captureServerEvent: vi.fn().mockResolvedValue(undefined),
     captureServerException: vi.fn(),
 }));
+vi.mock("@/lib/storage/factory", () => ({
+    createUserStorageProvider: async () => ({ deleteFile: deleteSidecar }),
+}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -86,10 +99,12 @@ import {
     listReapCandidates,
     type RetentionPolicy,
 } from "@/db/queries/retention";
-import { encryptText } from "@/lib/encryption/fields";
+import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { eraseLocalArtifact } from "@/lib/recordings/erase";
 import { reapRecording } from "@/lib/retention/reap";
+import { recordingJobSubject } from "@/lib/sharing/view";
 import type { StorageProvider } from "@/lib/storage/types";
 import { insertRecordings } from "@/tests/integration/items";
 
@@ -141,6 +156,8 @@ describeWithDatabase("retention and the Organization (PostgreSQL)", () => {
     }, 30_000);
 
     beforeEach(async () => {
+        deleteSidecar.mockReset().mockResolvedValue(undefined);
+        await db().delete(storageDeletions);
         await db().delete(users);
         await db()
             .insert(users)
@@ -214,12 +231,14 @@ describeWithDatabase("retention and the Organization (PostgreSQL)", () => {
     async function orgPolicy(days: {
         audio?: number;
         transcript?: number;
+        summary?: number;
     }): Promise<RetentionPolicy> {
         await db()
             .update(userSettings)
             .set({
                 retentionLocalAudioDays: days.audio ?? null,
                 retentionLocalTranscriptDays: days.transcript ?? null,
+                retentionLocalSummaryDays: days.summary ?? null,
                 retentionRemoteOriginalDays: 1,
             })
             .where(eq(userSettings.userId, orgUserId));
@@ -243,6 +262,398 @@ describeWithDatabase("retention and the Organization (PostgreSQL)", () => {
             transcript: recording?.transcript !== null,
         };
     }
+
+    async function addShot() {
+        const [shot] = await db()
+            .insert(recordingScreenshots)
+            .values({
+                recordingId: REC,
+                userId: OWNER,
+                clientShotId: "shot",
+                ordinal: 1,
+                state: "attached",
+                offsetMs: 2000,
+                capturedAt: new Date(),
+                width: 4,
+                height: 3,
+                mimeType: "image/jpeg",
+                byteSize: 24,
+                contentDigest: "seed",
+                storageKey: `retention/${crypto.randomUUID()}`,
+            })
+            .returning();
+        return shot;
+    }
+
+    it("previews and reaps screenshots independently under the current governor", async () => {
+        const now = new Date();
+        const shot = await addShot();
+        await db()
+            .delete(transcriptions)
+            .where(eq(transcriptions.recordingId, REC));
+        await db()
+            .insert(userSettings)
+            .values({ userId: OWNER, retentionLocalTranscriptDays: 30 })
+            .onConflictDoUpdate({
+                target: userSettings.userId,
+                set: { retentionLocalTranscriptDays: 30 },
+            });
+        const policy = await orgPolicy({ transcript: 30 });
+        expect(
+            await countReapCandidates(policy, now.getTime(), orgUserId),
+        ).toBe(1);
+        expect(await dueOnWithdrawal(REC, OWNER)).toEqual([
+            { kind: "screenshots", days: 30 },
+        ]);
+        const [candidate] = await listReapCandidates(
+            policy,
+            now,
+            10,
+            orgUserId,
+        );
+        await unshareRecording(OWNER, REC, { withdraw: true });
+        const storage = fakeStorage();
+        expect(
+            (await reapRecording(storage, policy, candidate, now, orgUserId))
+                .reaped,
+        ).toEqual([]);
+        expect(
+            (
+                await reapRecording(
+                    storage,
+                    { ...ownerAll30, audioDays: null, summaryDays: null },
+                    candidate,
+                    now,
+                    orgUserId,
+                )
+            ).reaped,
+        ).toEqual(["screenshots"]);
+        expect(await markers()).toMatchObject({
+            transcript: false,
+            audio: false,
+        });
+        expect(
+            await db()
+                .select()
+                .from(storageDeletions)
+                .where(eq(storageDeletions.storageKey, shot.storageKey)),
+        ).toMatchObject([{ reason: "screenshot-retention", state: "delete" }]);
+        expect(storage.deleted).toEqual([]);
+        expect(
+            await countReapCandidates(
+                { ...ownerAll30, audioDays: null, summaryDays: null },
+                now.getTime(),
+                orgUserId,
+            ),
+        ).toBe(0);
+    });
+
+    it("reaps screenshots under the Organization policy without changing trim, processing or retained knowledge", async () => {
+        const shot = await addShot();
+        const now = new Date();
+        await db()
+            .delete(transcriptions)
+            .where(eq(transcriptions.recordingId, REC));
+        const proposal = encryptJsonField({ id: "fixture-trim" });
+        await db()
+            .update(recordings)
+            .set({ trimProposal: proposal })
+            .where(eq(recordings.id, REC));
+        const processingScope = and(
+            eq(itemProcessing.itemId, REC),
+            eq(itemProcessing.userId, OWNER),
+        );
+        const phases = {
+            trim: {
+                state: "waiting" as const,
+                generation: 1,
+                proposalId: "fixture-trim",
+                at: now.toISOString(),
+            },
+        };
+        await db()
+            .insert(itemProcessing)
+            .values({ itemId: REC, userId: OWNER, view: "private", phases })
+            .onConflictDoUpdate({
+                target: [itemProcessing.itemId, itemProcessing.view],
+                set: { phases },
+            });
+        const readProcessing = () =>
+            db().select().from(itemProcessing).where(processingScope);
+        const beforeProcessing = await readProcessing();
+
+        await db()
+            .insert(people)
+            .values({
+                id: "fixture-person",
+                userId: OWNER,
+                displayName: encryptText("Taylor Example"),
+            });
+        await db()
+            .insert(knowledgeFacts)
+            .values({
+                id: "fixture-fact",
+                userId: OWNER,
+                subjectPersonId: "fixture-person",
+                subjectKey: "p:fixture-person",
+                relationKey: "role",
+                objectLiteral: encryptText("Coordinator"),
+                objectKey: "l:coordinator",
+                origin: "recording",
+            });
+        await db()
+            .insert(knowledgeFactEvidence)
+            .values({
+                id: "fixture-evidence",
+                userId: OWNER,
+                factId: "fixture-fact",
+                itemId: REC,
+                transcriptRevision: 0,
+                segmentIndex: 0,
+                charStart: 0,
+                charEnd: 10,
+                quote: encryptText("Coordinator"),
+            });
+        const readKnowledge = () =>
+            db()
+                .select()
+                .from(knowledgeScopeGenerations)
+                .where(eq(knowledgeScopeGenerations.userId, OWNER));
+        const beforeKnowledge = await readKnowledge();
+        const policy = await orgPolicy({ transcript: 30 });
+        const [candidate] = await listReapCandidates(
+            policy,
+            now,
+            10,
+            orgUserId,
+        );
+        expect(
+            (
+                await reapRecording(
+                    fakeStorage(),
+                    policy,
+                    candidate,
+                    now,
+                    orgUserId,
+                )
+            ).reaped,
+        ).toEqual(["screenshots"]);
+        expect(
+            await db().select().from(recordings).where(eq(recordings.id, REC)),
+        ).toMatchObject([{ trimProposal: proposal }]);
+        expect(await readProcessing()).toEqual(beforeProcessing);
+        expect(await readKnowledge()).toEqual(beforeKnowledge);
+        expect(
+            await db()
+                .select()
+                .from(knowledgeFacts)
+                .where(eq(knowledgeFacts.id, "fixture-fact")),
+        ).toHaveLength(1);
+        expect(
+            await db()
+                .select()
+                .from(knowledgeFactEvidence)
+                .where(eq(knowledgeFactEvidence.id, "fixture-evidence")),
+        ).toHaveLength(1);
+        expect(await db().select().from(storageDeletions)).toMatchObject([
+            { storageKey: shot.storageKey },
+        ]);
+        expect(await markers()).toMatchObject({ transcript: false });
+    });
+
+    it.each([
+        "none",
+        "private",
+        "org",
+    ] as const)("keeps the transcript marker decision on a sidecar retry with %s transcript intent", async (intent) => {
+        const shot = await addShot();
+        await db()
+            .delete(transcriptions)
+            .where(eq(transcriptions.recordingId, REC));
+        if (intent !== "none") {
+            await db()
+                .insert(asyncJobs)
+                .values({
+                    userId: intent === "private" ? OWNER : orgUserId,
+                    kind: "transcription",
+                    subjectId: recordingJobSubject(REC, intent),
+                    status: "pending",
+                    payload: {
+                        recordingId: REC,
+                        trigger: "manual",
+                        view: intent,
+                    },
+                });
+        }
+        deleteSidecar.mockRejectedValueOnce(new Error("fixture write failure"));
+        await expect(
+            eraseLocalArtifact(OWNER, REC, "transcript", { withdraw: true }),
+        ).rejects.toMatchObject({ code: "STORAGE_ERROR" });
+        const readMarker = async () =>
+            (
+                await db()
+                    .select({ marker: chatterItems.contentReapedAt })
+                    .from(chatterItems)
+                    .where(eq(chatterItems.id, REC))
+            )[0].marker;
+        const first = await readMarker();
+        if (intent === "none") expect(first).toBeNull();
+        else {
+            expect(first).toBeInstanceOf(Date);
+            expect(
+                await db()
+                    .select()
+                    .from(asyncJobs)
+                    .where(eq(asyncJobs.kind, "transcription")),
+            ).toMatchObject([{ status: "failed" }]);
+        }
+        await eraseLocalArtifact(OWNER, REC, "transcript", { withdraw: true });
+        expect(await readMarker()).toEqual(first);
+        expect(await db().select().from(storageDeletions)).toMatchObject([
+            { storageKey: shot.storageKey, reason: "transcript-erased" },
+        ]);
+        expect(deleteSidecar).toHaveBeenCalledTimes(4);
+    });
+
+    it("counts a transcript and its screenshots once and rechecks policy before deleting an already-marked recording's screenshots", async () => {
+        const now = new Date();
+        const shot = await addShot();
+        const orgBefore = await orgPolicy({ transcript: 30 });
+        expect(
+            await countReapCandidates(orgBefore, now.getTime(), orgUserId),
+        ).toBe(1);
+        await db()
+            .delete(transcriptions)
+            .where(eq(transcriptions.recordingId, REC));
+        const marked = new Date(now.getTime() - DAY);
+        await db()
+            .update(chatterItems)
+            .set({ contentReapedAt: marked })
+            .where(eq(chatterItems.id, REC));
+        const [candidate] = await listReapCandidates(
+            orgBefore,
+            now,
+            10,
+            orgUserId,
+        );
+        await orgPolicy({ transcript: 100, summary: 30 });
+        expect(
+            (
+                await reapRecording(
+                    fakeStorage(),
+                    orgBefore,
+                    candidate,
+                    now,
+                    orgUserId,
+                )
+            ).reaped,
+        ).toEqual([]);
+        expect(await db().select().from(recordingScreenshots)).toMatchObject([
+            { id: shot.id },
+        ]);
+        const orgAfter = await orgPolicy({ transcript: 30 });
+        expect(
+            (
+                await reapRecording(
+                    fakeStorage(),
+                    orgAfter,
+                    candidate,
+                    now,
+                    orgUserId,
+                )
+            ).reaped,
+        ).toEqual(["screenshots"]);
+        const [item] = await db()
+            .select()
+            .from(chatterItems)
+            .where(eq(chatterItems.id, REC));
+        expect(item.contentReapedAt).toEqual(marked);
+    });
+
+    it("keeps screenshots during summary retention and manual audio or summary erasure", async () => {
+        const shot = await addShot();
+        const addSummary = () =>
+            db()
+                .insert(aiEnhancements)
+                .values({
+                    userId: OWNER,
+                    itemId: REC,
+                    provider: "test",
+                    model: "test",
+                    summary: encryptText("Example summary"),
+                    source: "riffado",
+                });
+        await addSummary();
+        const policy = await orgPolicy({ transcript: 30, summary: 30 });
+        const now = new Date();
+        const [candidate] = await listReapCandidates(
+            policy,
+            now,
+            10,
+            orgUserId,
+        );
+        const summaryOnly = await orgPolicy({ summary: 30 });
+        expect(
+            (
+                await reapRecording(
+                    fakeStorage(),
+                    summaryOnly,
+                    candidate,
+                    now,
+                    orgUserId,
+                )
+            ).reaped,
+        ).toEqual(["summary"]);
+        expect(await db().select().from(aiEnhancements)).toEqual([]);
+        await addSummary();
+        await eraseLocalArtifact(OWNER, REC, "audio", { withdraw: true });
+        await eraseLocalArtifact(OWNER, REC, "summary");
+        expect(await db().select().from(aiEnhancements)).toEqual([]);
+        expect(await db().select().from(recordingScreenshots)).toMatchObject([
+            { id: shot.id },
+        ]);
+        expect(await db().select().from(storageDeletions)).toEqual([]);
+    });
+    it("keeps screenshots during audio retention and removes them in explicit transcript erasure", async () => {
+        const shot = await addShot();
+        const now = new Date();
+        const policy = await orgPolicy({ audio: 30 });
+        const [candidate] = await listReapCandidates(
+            policy,
+            now,
+            10,
+            orgUserId,
+        );
+        expect(
+            (
+                await reapRecording(
+                    fakeStorage(),
+                    policy,
+                    candidate,
+                    now,
+                    orgUserId,
+                )
+            ).reaped,
+        ).toEqual(["audio"]);
+        expect(await db().select().from(recordingScreenshots)).toMatchObject([
+            { id: shot.id },
+        ]);
+        await db()
+            .delete(transcriptions)
+            .where(eq(transcriptions.recordingId, REC));
+        await eraseLocalArtifact(OWNER, REC, "transcript", { withdraw: true });
+        expect(await markers()).toMatchObject({
+            transcript: false,
+            audio: true,
+        });
+        expect(await db().select().from(recordingScreenshots)).toEqual([]);
+        expect(
+            await db()
+                .select()
+                .from(storageDeletions)
+                .where(eq(storageDeletions.storageKey, shot.storageKey)),
+        ).toMatchObject([{ reason: "transcript-erased", state: "delete" }]);
+    });
 
     it("leaves a shared recording to the Organization's policy, whatever the owner's says", async () => {
         expect(

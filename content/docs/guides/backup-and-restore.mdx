@@ -29,6 +29,14 @@ while audio streams out of storage — and the panel reports progress.
 A recording whose audio cannot be read does not fail the archive; it is
 noted in the manifest and skipped, so you still get everything else.
 
+**Meeting screenshots** are included in manifest 2.6. A recording folder contains
+the original JPEG or WebP images under `screenshots/` and a `screenshots.json` index.
+The index records each image's number, position in the recording, original capture
+time, dimensions and file. Unavailable images have a reason in the index. Images
+can still be backed up after audio retention removes the recording's audio. Like
+audio, the archive carries image bytes and metadata for recovery outside the app.
+There is no ZIP import for either, and the archive contains decrypted images.
+
 **Tasks** come along per recording: `tasks.json` holds the accepted
 tasks and the proposals still waiting for review (with whether each is
 ticked), and `task-updates.json` the follow-ups heard on that recording
@@ -206,6 +214,7 @@ Three kinds can be selected independently:
 |---|---|---|
 | Audio | The blob in storage | No. Re-syncing only brings it back if Plaud bumps the recording's version. |
 | Transcript | The `transcriptions` rows | Only by re-transcribing, which needs the audio. |
+| Meeting screenshots | Attached images and their metadata, using the transcript retention period even when no transcript exists. | Recover the image and its metadata from an earlier backup. |
 | Summary | The `ai_enhancements` row | Only by regenerating, which needs the transcript. |
 
 Audio is almost all of the disk footprint, so "delete audio, keep the

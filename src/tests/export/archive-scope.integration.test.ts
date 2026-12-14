@@ -12,7 +12,11 @@
  */
 
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
+import { ZipArchive } from "archiver";
 import { eq, sql } from "drizzle-orm";
 import { PostgresJsPreparedQuery } from "drizzle-orm/postgres-js";
 import unzipper from "unzipper";
@@ -25,11 +29,14 @@ import {
     it,
     vi,
 } from "vitest";
+import { GET as readScreenshot } from "@/app/api/recordings/[id]/screenshots/[screenshotId]/route";
+import * as archivedScreenshots from "@/db/queries/archive-screenshots";
 import { upsertLearnSeenNamesInTx } from "@/db/queries/learn-seen-names";
 import {
     agendaPoints,
     aiEnhancements,
     aiUsageEvents,
+    apiKeys,
     chatterItems,
     exportJobs,
     folderDefaultProfiles,
@@ -49,8 +56,11 @@ import {
     personNotes,
     processingProfileRevisions,
     processingProfiles,
+    recordingCaptureKeys,
     recordingFolderAssignments,
     recordingFolders,
+    recordingScreenshots,
+    recordingSessions,
     recordings,
     recordingTasks,
     taskHomeMoves,
@@ -170,10 +180,12 @@ import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { proposePhrase } from "@/lib/knowledge/vocabulary";
 import { confirmedOverlays } from "@/lib/learn/llm-input";
 import { participantProposals } from "@/lib/learn/mail-candidates";
+import { readSpeakerMeasurementArchive } from "@/lib/learn/speaker-measurement-archive";
 import { localPartHash } from "@/lib/mail/hash";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
+import { screenshotStorageAad } from "@/lib/recording-sessions/screenshot-crypto";
 import { hasAudio } from "@/lib/recordings/audio-availability";
 import { loadRecordingContent } from "@/lib/recordings/content";
 import type { StoredTrimProposal } from "@/lib/recordings/trim-proposal";
@@ -181,9 +193,12 @@ import {
     recordingReadCondition,
     requireRecordingView,
 } from "@/lib/sharing/access";
+import { StorageObjectMissingError } from "@/lib/storage/errors";
+import * as storageFactory from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import { readStoredSummaries } from "@/lib/summary/read-summary";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { jpegHeader } from "@/tests/fixtures/recorder-screenshot";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -422,6 +437,687 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         return { text: [...files.values()].join("\n"), json, files };
     }
 
+    const capturedAt = new Date("2026-09-01T10:00:04Z");
+
+    async function addShot(
+        recordingId: string,
+        userId: string,
+        ordinal: number,
+        image: Buffer,
+        offset = 4000,
+        metadata?: Pick<
+            typeof recordingScreenshots.$inferInsert,
+            "width" | "height" | "capturedAt" | "mimeType"
+        >,
+    ) {
+        const [shot] = await db()
+            .insert(recordingScreenshots)
+            .values({
+                recordingId,
+                userId,
+                ordinal,
+                offsetMs: offset,
+                state: "attached",
+                storageKey: `test-screens/${recordingId}/${ordinal}`,
+                capturedAt,
+                clientShotId: `shot-${ordinal}`,
+                width: 4,
+                height: 3,
+                mimeType: "image/jpeg",
+                contentDigest: "test-digest",
+                byteSize: image.length,
+                ...metadata,
+            })
+            .returning();
+        return shot;
+    }
+
+    function screenshotSource(objects: Map<string, Buffer>) {
+        const storage = new ArchiveStorage();
+        storage.openRead.mockImplementation(async (key) => {
+            const payload = objects.get(key);
+            if (!payload) throw new StorageObjectMissingError();
+            return {
+                body: new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(payload);
+                        controller.close();
+                    },
+                }),
+                range: null,
+                totalSize: payload.length,
+            };
+        });
+        return storage;
+    }
+
+    async function exportZip(scope: ArchiveScope, storage: ArchiveStorage) {
+        await buildAndUploadExportArchive({
+            scope,
+            sourceStorage: storage,
+            destinationStorage: storage,
+            storageKey: "export.zip",
+        });
+        return unzipper.Open.buffer(storage.uploaded);
+    }
+
+    function screenshotArchiveScope(
+        kind: "personal" | "organization" | "published",
+        userId = ALICE,
+    ): ArchiveScope {
+        return kind === "personal"
+            ? { kind, userId }
+            : {
+                  kind: "organization",
+                  orgUserId,
+                  ...(kind === "published"
+                      ? { publishedOnly: true as const }
+                      : {}),
+              };
+    }
+
+    it.each([
+        "personal",
+        "organization",
+        "published",
+    ] as const)("round-trips 2.6 screenshots through restored GET and re-export in %s scope", async (kind) => {
+        await db()
+            .update(recordings)
+            .set({ audioReapedAt: capturedAt })
+            .where(eq(recordings.id, SHARED));
+        const firstImage = jpegHeader();
+        const secondImage = Buffer.from(
+            "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA",
+            "base64",
+        );
+        const later = new Date(capturedAt.getTime() + 1000);
+        const first = await addShot(SHARED, ALICE, 1, firstImage);
+        const second = await addShot(SHARED, ALICE, 3, secondImage, 5000, {
+            width: 1,
+            height: 1,
+            mimeType: "image/webp",
+            capturedAt: later,
+        });
+        await addShot(SHARED, ALICE, 5, firstImage);
+        const corrupt = await addShot(SHARED, ALICE, 6, firstImage);
+        const foreign = await addShot(PRIVATE_BRAVO, BRAVO, 9, firstImage);
+        const tombstoneId = "discarded-recording";
+        await recording(tombstoneId, ALICE, "Discarded");
+        await addShot(tombstoneId, ALICE, 10, firstImage);
+        await db()
+            .update(recordings)
+            .set({ deletedAt: new Date() })
+            .where(eq(recordings.id, tombstoneId));
+        const source = screenshotSource(
+            new Map([
+                [
+                    first.storageKey,
+                    encryptBuffer(
+                        firstImage,
+                        screenshotStorageAad(ALICE, first.id),
+                    ),
+                ],
+                [
+                    second.storageKey,
+                    encryptBuffer(
+                        secondImage,
+                        screenshotStorageAad(ALICE, second.id),
+                    ),
+                ],
+                [corrupt.storageKey, Buffer.alloc(firstImage.length)],
+                [
+                    foreign.storageKey,
+                    encryptBuffer(
+                        firstImage,
+                        screenshotStorageAad(BRAVO, foreign.id),
+                    ),
+                ],
+            ]),
+        );
+        const summary = "See ![Example](#screenshot-3).";
+        await db()
+            .insert(aiEnhancements)
+            .values({
+                userId: ALICE,
+                itemId: SHARED,
+                source: "riffado",
+                provider: "test",
+                model: "test",
+                summary: encryptText(summary),
+            });
+        const zipped = await exportZip(screenshotArchiveScope(kind), source);
+        const summaryEntry = zipped.files.find(({ path }) =>
+            path.endsWith("/summary.json"),
+        );
+        expect((await summaryEntry?.buffer())?.toString()).toContain(summary);
+        if (kind === "published") {
+            const directory = await mkdtemp(
+                join(tmpdir(), "archive-2-6-measurement-"),
+            );
+            try {
+                const path = join(directory, "archive.zip");
+                await writeFile(path, source.uploaded);
+                expect(await readSpeakerMeasurementArchive(path)).toMatchObject(
+                    {
+                        version: "2.6",
+                        publishedOnly: true,
+                    },
+                );
+            } finally {
+                await rm(directory, { recursive: true, force: true });
+            }
+        }
+
+        const manifestFile = zipped.files.find(
+            ({ path }) => path === "manifest.json",
+        );
+        if (!manifestFile) throw new Error("Missing archive manifest");
+        const manifestText = (await manifestFile.buffer()).toString();
+        const manifest = JSON.parse(manifestText);
+        expect(manifest.version).toBe("2.6");
+        expect(manifest.recordings).toContainEqual(
+            expect.objectContaining({
+                id: SHARED,
+                audio: expect.objectContaining({ included: false }),
+                screenshots: expect.objectContaining({
+                    count: 2,
+                    included: true,
+                }),
+            }),
+        );
+        expect(manifest.recordings).not.toContainEqual(
+            expect.objectContaining({ id: tombstoneId }),
+        );
+        expect(source.openRead.mock.calls.map(([path]) => path)).not.toContain(
+            foreign.storageKey,
+        );
+        const sidecar = zipped.files.find(({ path }) =>
+            path.endsWith("/screenshots.json"),
+        );
+        if (!sidecar) throw new Error("Missing screenshot sidecar");
+        const sidecarText = (await sidecar.buffer()).toString();
+        expect(manifestText + sidecarText).not.toContain(first.storageKey);
+        expect(manifestText + sidecarText).not.toContain(first.contentDigest);
+        const rows: {
+            ordinal: number;
+            offset_ms: number;
+            captured_at: string;
+            width: number;
+            height: number;
+            mime_type: "image/jpeg" | "image/webp";
+            file: string | null;
+            reason?: string;
+        }[] = JSON.parse(sidecarText);
+        expect(rows).toMatchObject([
+            {
+                ordinal: 1,
+                offset_ms: 4000,
+                captured_at: capturedAt.toISOString(),
+                width: 4,
+                height: 3,
+                mime_type: "image/jpeg",
+                file: "screenshots/01-00m04s.jpg",
+            },
+            {
+                ordinal: 3,
+                offset_ms: 5000,
+                captured_at: later.toISOString(),
+                width: 1,
+                height: 1,
+                mime_type: "image/webp",
+                file: "screenshots/03-00m05s.webp",
+            },
+            { ordinal: 5, file: null, reason: "Screenshot file not found" },
+            { ordinal: 6, file: null, reason: "Screenshot could not be read" },
+        ]);
+
+        const restored = "restored-recording";
+        await recording(restored, BRAVO, "Restored");
+        if (kind !== "personal") {
+            const [root] = await db()
+                .select({ id: recordingFolders.id })
+                .from(recordingFolders)
+                .where(eq(recordingFolders.userId, orgUserId));
+            await db().insert(recordingFolderAssignments).values({
+                userId: BRAVO,
+                itemId: restored,
+                folderId: root.id,
+            });
+        }
+        await db()
+            .delete(recordingScreenshots)
+            .where(eq(recordingScreenshots.recordingId, PRIVATE_BRAVO));
+        const objects = new Map<string, Buffer>();
+        const restoredStorage = screenshotSource(objects);
+        sessionUser.id = BRAVO;
+        const provider = vi
+            .spyOn(storageFactory, "createUserStorageProvider")
+            .mockResolvedValue(restoredStorage);
+        try {
+            for (const [i, row] of rows.entries()) {
+                if (!row.file) continue;
+                const entry = zipped.files.find(
+                    ({ path }) =>
+                        path ===
+                        sidecar.path.replace(
+                            "screenshots.json",
+                            row.file ?? "",
+                        ),
+                );
+                if (!entry) throw new Error("Missing screenshot original");
+                const bytes = await entry.buffer();
+                expect(bytes).toEqual([firstImage, secondImage][i]);
+                const shot = await addShot(
+                    restored,
+                    BRAVO,
+                    row.ordinal,
+                    bytes,
+                    row.offset_ms,
+                    {
+                        capturedAt: new Date(row.captured_at),
+                        width: row.width,
+                        height: row.height,
+                        mimeType: row.mime_type,
+                    },
+                );
+                objects.set(
+                    shot.storageKey,
+                    encryptBuffer(bytes, screenshotStorageAad(BRAVO, shot.id)),
+                );
+                const response = await readScreenshot(
+                    new Request("https://example.test/"),
+                    {
+                        params: Promise.resolve({
+                            id: restored,
+                            screenshotId: shot.id,
+                        }),
+                    },
+                );
+                expect(response.status).toBe(200);
+                expect(response.headers.get("content-type")).toBe(
+                    row.mime_type,
+                );
+                expect(Buffer.from(await response.arrayBuffer())).toEqual(
+                    bytes,
+                );
+            }
+        } finally {
+            provider.mockRestore();
+        }
+        const again = await exportZip(
+            screenshotArchiveScope(kind, BRAVO),
+            restoredStorage,
+        );
+        const againManifest = again.files.find(
+            ({ path }) => path === "manifest.json",
+        );
+        if (!againManifest) throw new Error("Missing restored manifest");
+        const againEntries: {
+            id: string;
+            screenshots: { path: string | null };
+        }[] = JSON.parse((await againManifest.buffer()).toString()).recordings;
+        const restoredPath = againEntries.find(({ id }) => id === restored)
+            ?.screenshots.path;
+        const restoredIndex = again.files.find(
+            ({ path }) => path === restoredPath,
+        );
+        if (!restoredIndex) throw new Error("Missing restored index");
+        expect(JSON.parse((await restoredIndex.buffer()).toString())).toEqual(
+            rows.filter(({ file }) => file),
+        );
+        const restoredFiles = again.files.filter(({ path }) =>
+            path.startsWith(
+                restoredIndex.path.replace("screenshots.json", "screenshots/"),
+            ),
+        );
+        expect(
+            await Promise.all(restoredFiles.map((file) => file.buffer())),
+        ).toEqual([firstImage, secondImage]);
+    });
+
+    it.each([
+        "personal",
+        "organization",
+        "published",
+    ] as const)("limits screenshot reads against a paused %s archive sink", async (kind) => {
+        const scope = screenshotArchiveScope(kind);
+        const image = Buffer.concat([
+            jpegHeader(),
+            Buffer.alloc(2 * 1024 * 1024),
+        ]);
+        const first = await addShot(SHARED, ALICE, 1, image);
+        const second = await addShot(SHARED, ALICE, 2, image);
+        const objects = new Map(
+            [first, second].map((shot) => [
+                shot.storageKey,
+                encryptBuffer(image, screenshotStorageAad(ALICE, shot.id)),
+            ]),
+        );
+        if (kind === "personal") {
+            const smallImage = jpegHeader();
+            for (let ordinal = 3; ordinal <= 100; ordinal++) {
+                const shot = await addShot(SHARED, ALICE, ordinal, smallImage);
+                objects.set(
+                    shot.storageKey,
+                    encryptBuffer(
+                        smallImage,
+                        screenshotStorageAad(ALICE, shot.id),
+                    ),
+                );
+            }
+        }
+        const storage = screenshotSource(objects);
+        const pause = Promise.withResolvers<void>();
+        const blocked = Promise.withResolvers<void>();
+        const firstOpen = Promise.withResolvers<void>();
+        const open = storage.openRead.getMockImplementation();
+        storage.openRead.mockImplementation(async (...args) => {
+            firstOpen.resolve();
+            if (!open) throw new Error("Missing source");
+            return open(...args);
+        });
+        vi.spyOn(storage, "uploadStream").mockImplementation(
+            async (key, stream) => {
+                let bytes = 0;
+                const chunks: Buffer[] = [];
+                for await (const chunk of stream) {
+                    chunks.push(Buffer.from(chunk));
+                    bytes += chunk.length;
+                    if (bytes >= 100_000) {
+                        blocked.resolve();
+                        await pause.promise;
+                    }
+                }
+                storage.uploaded = Buffer.concat(chunks);
+                return key;
+            },
+        );
+        const imageQueued = Promise.withResolvers<ZipArchive>();
+        const append = ZipArchive.prototype.append;
+        const appendSpy = vi
+            .spyOn(ZipArchive.prototype, "append")
+            .mockImplementation(function (this: ZipArchive, ...args) {
+                if (args[1]?.name?.endsWith(".jpg")) imageQueued.resolve(this);
+                return append.apply(this, args);
+            });
+        const current = vi.spyOn(
+            archivedScreenshots,
+            "archiveScreenshotIsCurrent",
+        );
+        const pending = exportZip(scope, storage);
+        try {
+            await Promise.race([
+                Promise.all([firstOpen.promise, blocked.promise]),
+                pending,
+            ]);
+            const writer = await imageQueued.promise;
+            expect(storage.openRead).toHaveBeenCalledTimes(1);
+            expect(current).toHaveBeenCalledTimes(2);
+            writer.emit("entry", { name: "unrelated.json" });
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(current).toHaveBeenCalledTimes(2);
+        } finally {
+            appendSpy.mockRestore();
+            current.mockRestore();
+            pause.resolve();
+            const zip = await pending;
+            expect(
+                zip.files.filter(({ path }) => path.endsWith(".jpg")),
+            ).toHaveLength(objects.size);
+        }
+        expect(storage.openRead).toHaveBeenCalledTimes(objects.size);
+    });
+
+    it.each([
+        "request abort",
+        "destination failure",
+    ] as const)("cancels the active screenshot read after %s", async (cause) => {
+        const image = jpegHeader();
+        await addShot(SHARED, ALICE, 1, image);
+        await addShot(SHARED, ALICE, 2, image);
+        const storage = new ArchiveStorage();
+        const activeRead = Promise.withResolvers<void>();
+        const sourceAborted = vi.fn();
+        storage.openRead.mockImplementation(async (_key, _range, signal) => ({
+            body: new ReadableStream({
+                start(controller) {
+                    signal?.addEventListener(
+                        "abort",
+                        () => {
+                            sourceAborted();
+                            controller.error(signal.reason);
+                        },
+                        { once: true },
+                    );
+                    activeRead.resolve();
+                },
+            }),
+            range: null,
+            totalSize: null,
+        }));
+        const request = new AbortController();
+        const failDestination = Promise.withResolvers<never>();
+        if (cause === "destination failure") {
+            vi.spyOn(storage, "uploadStream").mockReturnValue(
+                failDestination.promise,
+            );
+        }
+        const pending = buildAndUploadExportArchive({
+            scope: { kind: "personal", userId: ALICE },
+            sourceStorage: storage,
+            destinationStorage: storage,
+            storageKey: "export.zip",
+            signal: request.signal,
+        });
+        const failure = expect(pending).rejects.toThrow(
+            cause === "request abort" ? "Export aborted" : cause,
+        );
+        await activeRead.promise;
+        if (cause === "request abort") {
+            request.abort();
+        } else {
+            failDestination.reject(new Error(cause));
+        }
+        await failure;
+        expect(sourceAborted).toHaveBeenCalledOnce();
+        expect(storage.openRead).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        "cut",
+        "withdrawal",
+    ] as const)("rechecks a delegated screenshot after %s during the read", async (change) => {
+        const image = jpegHeader();
+        const shot = await addShot(SHARED, ALICE, 1, image);
+        const storage = screenshotSource(
+            new Map([
+                [
+                    shot.storageKey,
+                    encryptBuffer(image, screenshotStorageAad(ALICE, shot.id)),
+                ],
+            ]),
+        );
+        const open = storage.openRead.getMockImplementation();
+        storage.openRead.mockImplementationOnce(async (...args) => {
+            if (change === "cut") {
+                await db().transaction(async (tx) => {
+                    await tx
+                        .update(recordings)
+                        .set({ cutAt: new Date(), duration: 9000 })
+                        .where(eq(recordings.id, SHARED));
+                    await tx
+                        .update(recordingScreenshots)
+                        .set({ offsetMs: 2000 })
+                        .where(eq(recordingScreenshots.id, shot.id));
+                });
+            } else {
+                await db()
+                    .delete(recordingFolderAssignments)
+                    .where(eq(recordingFolderAssignments.itemId, SHARED));
+            }
+            if (!open) throw new Error("Missing source");
+            return open(...args);
+        });
+        const zip = await exportZip(
+            { kind: "organization", orgUserId, publishedOnly: true },
+            storage,
+        );
+        expect(zip.files.some(({ path }) => path.endsWith(".jpg"))).toBe(false);
+        const sidecar = zip.files.find(({ path }) =>
+            path.endsWith("/screenshots.json"),
+        );
+        expect(JSON.parse((await sidecar?.buffer())?.toString() ?? "")).toEqual(
+            [
+                expect.objectContaining({
+                    ordinal: 1,
+                    offset_ms: 4000,
+                    file: null,
+                    reason: expect.stringContaining("no longer available"),
+                }),
+            ],
+        );
+    });
+
+    it("never opens screenshots from restricted, withdrawn or staged rows in a published backup", async () => {
+        const image = jpegHeader();
+        const shared = await addShot(SHARED, ALICE, 1, image);
+        const withdrawn = await addShot(PRIVATE_ALICE, ALICE, 2, image);
+        const restricted = await addShot(PRIVATE_BRAVO, BRAVO, 3, image);
+        const [root] = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(eq(recordingFolders.userId, orgUserId));
+        await db()
+            .insert(recordingFolders)
+            .values({
+                id: "restricted-archive",
+                userId: orgUserId,
+                parentId: root.id,
+                name: encryptText("Restricted fixture"),
+                nameHash: "restricted-fixture",
+                restrictedAt: new Date(),
+            });
+        await db()
+            .insert(recordingFolderAssignments)
+            .values([
+                { itemId: PRIVATE_ALICE, userId: ALICE, folderId: root.id },
+                {
+                    itemId: PRIVATE_BRAVO,
+                    userId: BRAVO,
+                    folderId: "restricted-archive",
+                },
+            ]);
+        await db()
+            .delete(recordingFolderAssignments)
+            .where(eq(recordingFolderAssignments.itemId, PRIVATE_ALICE));
+        await db().insert(apiKeys).values({
+            id: "fixture-recorder",
+            userId: ALICE,
+            name: "Fixture recorder",
+            keyHash: "fixture-hash",
+            keyPrefix: "test",
+        });
+        await db()
+            .insert(recordingCaptureKeys)
+            .values({
+                id: "fixture-capture",
+                userId: ALICE,
+                apiKeyId: "fixture-recorder",
+                clientRecordingId: "fixture-recording",
+                expiresAt: new Date(Date.now() + 3600000),
+            });
+        await db().insert(recordingSessions).values({
+            id: "fixture-session",
+            userId: ALICE,
+            apiKeyId: "fixture-recorder",
+            captureKeyId: "fixture-capture",
+            clientRecordingId: "fixture-recording",
+            startedAt: new Date(),
+            mimeType: "audio/webm",
+        });
+        const staged = {
+            ...shared,
+            id: "fixture-staged",
+            recordingId: null,
+            sessionId: "fixture-session",
+            ordinal: null,
+            state: "staged" as const,
+            storageKey: "test-screens/staged",
+            apiKeyId: "fixture-recorder",
+        };
+        await db().insert(recordingScreenshots).values(staged);
+        const storage = screenshotSource(
+            new Map(
+                [shared, withdrawn, restricted, staged].map((shot) => [
+                    shot.storageKey,
+                    encryptBuffer(
+                        image,
+                        screenshotStorageAad(shot.userId, shot.id),
+                    ),
+                ]),
+            ),
+        );
+        const zip = await exportZip(
+            screenshotArchiveScope("published"),
+            storage,
+        );
+        expect(storage.openRead.mock.calls.map(([path]) => path)).toEqual([
+            shared.storageKey,
+        ]);
+        expect(
+            zip.files.filter(({ path }) => path.endsWith(".jpg")),
+        ).toHaveLength(1);
+    });
+
+    it("skips a cut that wins after collecting the screenshot snapshot and before opening its bytes", async () => {
+        const image = jpegHeader();
+        const shot = await addShot(SHARED, ALICE, 1, image);
+        const storage = screenshotSource(
+            new Map([
+                [
+                    shot.storageKey,
+                    encryptBuffer(image, screenshotStorageAad(ALICE, shot.id)),
+                ],
+            ]),
+        );
+        const isCurrent = archivedScreenshots.archiveScreenshotIsCurrent;
+        const cut = vi
+            .spyOn(archivedScreenshots, "archiveScreenshotIsCurrent")
+            .mockImplementationOnce(async (...args) => {
+                await db().transaction(async (tx) => {
+                    await tx
+                        .update(recordings)
+                        .set({ cutAt: new Date(), duration: 9000 })
+                        .where(eq(recordings.id, SHARED));
+                    await tx
+                        .update(recordingScreenshots)
+                        .set({ offsetMs: 2000 })
+                        .where(eq(recordingScreenshots.id, shot.id));
+                });
+                return isCurrent(...args);
+            });
+        try {
+            const zip = await exportZip(
+                screenshotArchiveScope("personal"),
+                storage,
+            );
+            expect(storage.openRead).not.toHaveBeenCalled();
+            const sidecar = zip.files.find(({ path }) =>
+                path.endsWith("/screenshots.json"),
+            );
+            expect(
+                JSON.parse((await sidecar?.buffer())?.toString() ?? ""),
+            ).toMatchObject([
+                {
+                    offset_ms: 4000,
+                    file: null,
+                    reason: expect.stringContaining("no longer available"),
+                },
+            ]);
+        } finally {
+            cut.mockRestore();
+        }
+    });
     it("starts curator metadata upload inside its publication snapshot", async () => {
         const storage = new ArchiveStorage();
         const transaction = db().transaction.bind(db());

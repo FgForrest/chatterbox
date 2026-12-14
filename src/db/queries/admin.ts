@@ -11,8 +11,10 @@ import {
     sql,
     sum,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
+import { recordingMediaBytes } from "@/db/queries/recording-media-bytes";
 import {
     adminAuditLog,
     aiEnhancements,
@@ -29,6 +31,8 @@ import {
 // apiCredentials.apiKey. Aggregates and metadata only.
 
 const DAY_MS = 86_400_000;
+
+const aliasedMediaBytes = recordingMediaBytes(alias(recordings, "r"));
 
 export async function fleetOverview() {
     const now = Date.now();
@@ -134,14 +138,14 @@ export async function fleetOverview() {
             .where(isNull(recordings.deletedAt))
             .then((rows) => rows[0]),
         db
-            .select({ b: sum(recordings.filesize) })
+            .select({ b: sum(recordingMediaBytes()) })
             .from(recordings)
             .where(isNull(recordings.deletedAt))
             .then((rows) => rows[0]),
         db
             .select({
                 type: recordings.storageType,
-                b: sum(recordings.filesize),
+                b: sum(recordingMediaBytes()),
             })
             .from(recordings)
             .where(isNull(recordings.deletedAt))
@@ -179,7 +183,7 @@ export async function fleetOverview() {
             )
             .then((rows) => rows[0]),
         db
-            .select({ b: sum(recordings.filesize) })
+            .select({ b: sum(recordingMediaBytes()) })
             .from(recordings)
             .where(
                 and(
@@ -189,7 +193,7 @@ export async function fleetOverview() {
             )
             .then((rows) => rows[0]),
         db
-            .select({ b: sum(recordings.filesize) })
+            .select({ b: sum(recordingMediaBytes()) })
             .from(recordings)
             .where(
                 and(
@@ -459,7 +463,7 @@ export async function listUsers(opts: {
         left join (
             select user_id,
                    count(*)::int as recording_count,
-                   sum(filesize)::bigint as storage_bytes
+                   sum(${recordingMediaBytes()})::bigint as storage_bytes
             from recordings
             where deleted_at is null
             group by user_id
@@ -567,7 +571,7 @@ export async function getUserDetail(
             .limit(1)
             .then((rows) => rows[0]),
         db
-            .select({ n: count(), b: sum(recordings.filesize) })
+            .select({ n: count(), b: sum(recordingMediaBytes()) })
             .from(recordings)
             .where(
                 and(
@@ -646,7 +650,7 @@ export async function storageHistogram() {
     }>(sql`
         with per_user as (
             select u.id as user_id,
-                   coalesce(sum(r.filesize) filter (where r.deleted_at is null), 0)::bigint as bytes
+                   coalesce(sum(${aliasedMediaBytes}) filter (where r.deleted_at is null), 0)::bigint as bytes
             from users u
             left join recordings r on r.user_id = u.id
             group by u.id
@@ -681,7 +685,7 @@ export async function topStorageUsers(limit = 50) {
     }>(sql`
         select u.id as user_id, u.email,
                count(r.id)::int as recording_count,
-               coalesce(sum(r.filesize), 0)::bigint as bytes
+               coalesce(sum(${aliasedMediaBytes}), 0)::bigint as bytes
         from users u
         left join recordings r on r.user_id = u.id and r.deleted_at is null
         group by u.id, u.email
@@ -751,7 +755,7 @@ export async function pricingSnapshot() {
     const since30 = new Date(Date.now() - 30 * DAY_MS).toISOString();
     const [storage, recordingCounts, serverTx] = await Promise.all([
         db.execute<{ bytes: number }>(sql`
-            select coalesce(sum(r.filesize) filter (where r.deleted_at is null), 0)::bigint as bytes
+            select coalesce(sum(${aliasedMediaBytes}) filter (where r.deleted_at is null), 0)::bigint as bytes
             from users u
             left join recordings r on r.user_id = u.id
             group by u.id

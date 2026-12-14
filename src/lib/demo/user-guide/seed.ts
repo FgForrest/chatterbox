@@ -3,6 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import { insertAudioItem } from "@/db/items";
+import { queueAccountScreenshotDeletionsInTx } from "@/db/queries/storage-deletions";
 import {
     accounts,
     aiUsageEvents,
@@ -142,8 +143,23 @@ export async function seedUserGuideDemo(
     now = new Date(),
 ): Promise<DemoSeedResult> {
     // The demo starts from nothing, mail addresses included.
-    await db.delete(mailAddresses);
-    await db.delete(users);
+    await db.transaction(async (tx) => {
+        const owners = await tx
+            .select({ id: users.id })
+            .from(users)
+            .orderBy(users.id)
+            .for("update");
+        for (const { id } of owners)
+            await queueAccountScreenshotDeletionsInTx(tx, id);
+        await tx.delete(mailAddresses);
+        if (owners.length)
+            await tx.delete(users).where(
+                inArray(
+                    users.id,
+                    owners.map(({ id }) => id),
+                ),
+            );
+    });
     await seedCoreVocabulary();
     const orgUserId = await ensureOrgAccount();
     if (!orgUserId) {

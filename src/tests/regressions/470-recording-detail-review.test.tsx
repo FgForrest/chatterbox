@@ -813,6 +813,28 @@ it("refreshes row actions once for a same-title transcription and once for a cut
     expect(mocks.router.refresh).toHaveBeenCalledTimes(2);
 });
 
+it("lets an owner erase screenshots when the recording has no transcript", async () => {
+    serve(projection({ transcript: false }));
+    dashboard({ ...row, hasTranscript: false, hasScreenshots: true });
+    fireEvent.keyDown(
+        screen.getByRole("button", { name: "Erase recording artifacts" }),
+        { key: "Enter" },
+    );
+    const menuItem = await screen.findByRole("menuitem", {
+        name: "Erase screenshots",
+    });
+    expect(menuItem.hasAttribute("data-disabled")).toBe(false);
+    fireEvent.click(menuItem);
+    const dialog = await screen.findByRole("dialog", {
+        name: "Erase screenshots for this recording?",
+    });
+    expect(
+        within(dialog).getByText(
+            "This removes every screenshot attached to the recording.",
+        ),
+    ).toBeTruthy();
+});
+
 it("keeps the manual Transcribe action and skips a dashboard refresh for an alternate-only item", async () => {
     const alternate = {
         ...variant,

@@ -106,6 +106,17 @@ docker compose pull && docker compose up -d
 Do not start the previous image against the upgraded database. It can show
 settled proposals as pending and accepting one can apply an obsolete change.
 
+### Meeting screenshots
+
+The screenshot lifecycle and backup update adds two storage measurement
+columns on normal startup. It requires no settings changes and leaves receipt
+of new screenshots off. Before enabling screenshot intake in a later release,
+upgrade all app and background worker processes to a version with screenshot
+lifecycle and backup support. Once a screenshot upload or cleanup record
+exists, keep the screenshot migrations and roll back only to a version that
+supports screenshot lifecycle and backup. A custom `RECORDER_NOTICE_TEXT`
+stays in effect, so review it when enabling screenshot intake.
+
 ## Backing up before an upgrade
 
 Before upgrading, create a logical `pg_dump` of the Chatterbox database. Also back

@@ -1,9 +1,14 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin, touchRecording } from "@/db/items";
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { purgeMeetSourceInTx } from "@/db/queries/meet-roster-lifecycle";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
+import { lockPipelineTargetsInTx } from "@/db/queries/pipeline-jobs";
+import {
+    lockScreenshotOwner,
+    releaseRecordingScreenshotsInTx,
+} from "@/db/queries/recording-screenshots";
 import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
 import {
     aiEnhancements,
@@ -39,6 +44,7 @@ import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
 import { sidecarKey } from "@/lib/recordings/storage-files";
+import { notifyIfShared } from "@/lib/sharing/notify";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import { recordingJobSubject } from "@/lib/sharing/view";
 import {
@@ -48,6 +54,7 @@ import {
     sharingOrgUserId,
     writerRefusalError,
 } from "@/lib/sharing/writer";
+import { StorageObjectMissingError } from "@/lib/storage/errors";
 import { createUserStorageProvider } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
@@ -80,6 +87,7 @@ export function storageKeysForErase(
 }
 
 export function isStorageNotFoundError(error: unknown): boolean {
+    if (error instanceof StorageObjectMissingError) return true;
     if (!error || typeof error !== "object") return false;
     const candidate = error as {
         code?: unknown;
@@ -142,6 +150,49 @@ async function cancelArtifactJobs(
         );
 }
 
+async function hasTranscriptOrPendingRunInTx(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    userId: string,
+    recordingId: string,
+    shared: boolean,
+): Promise<boolean> {
+    await lockPipelineTargetsInTx(tx, [{ itemId: recordingId, userId }]);
+    const [transcript] = await tx
+        .select({ id: transcriptions.id })
+        .from(transcriptions)
+        .where(
+            and(
+                eq(transcriptions.recordingId, recordingId),
+                eq(transcriptions.userId, userId),
+            ),
+        )
+        .limit(1);
+    if (transcript) return true;
+    const [job] = await tx
+        .select({ id: asyncJobs.id })
+        .from(asyncJobs)
+        .where(
+            and(
+                eq(asyncJobs.kind, "transcription"),
+                inArray(asyncJobs.status, ["pending", "processing"]),
+                or(
+                    and(
+                        eq(asyncJobs.userId, userId),
+                        eq(asyncJobs.subjectId, recordingId),
+                    ),
+                    shared
+                        ? eq(
+                              asyncJobs.subjectId,
+                              recordingJobSubject(recordingId, "org"),
+                          )
+                        : undefined,
+                ),
+            ),
+        )
+        .limit(1);
+    return job !== undefined;
+}
+
 /**
  * Erase one kind of a recording's local artifact. When this removes the last
  * artifact, its derived task data is removed too.
@@ -181,6 +232,7 @@ export async function eraseLocalArtifact(
     // connection while it looks the account up.
     const orgUserId = await sharingOrgUserId();
     let withdrew = false;
+    let removedScreenshots = 0;
     await retryOnDeadlock(() =>
         db.transaction(async (tx) => {
             const now = new Date();
@@ -188,6 +240,16 @@ export async function eraseLocalArtifact(
             // once at the end.
             const scopes = new Set<string>();
             // Before the recording lock, as withdrawing takes them.
+            if (
+                scope === "transcript" &&
+                !(await lockScreenshotOwner(tx, userId))
+            ) {
+                throw new AppError(
+                    ErrorCode.RECORDING_NOT_FOUND,
+                    "Recording not found",
+                    404,
+                );
+            }
             if (orgUserId && options.withdraw) await lockOrgTree(tx);
             await lockItemTaskGraphInTx(tx, {
                 itemId: recordingId,
@@ -217,11 +279,19 @@ export async function eraseLocalArtifact(
                     404,
                 );
             }
-            if (
-                orgUserId &&
-                (await isRecordingShared(recordingId, orgUserId, tx))
-            ) {
-                if (!options.withdraw) throw recordingShared();
+            const shared = orgUserId
+                ? await isRecordingShared(recordingId, orgUserId, tx)
+                : false;
+            if (shared && !options.withdraw) throw recordingShared();
+            const suppressTranscription =
+                scope === "transcript" &&
+                (await hasTranscriptOrPendingRunInTx(
+                    tx,
+                    userId,
+                    recordingId,
+                    shared,
+                ));
+            if (orgUserId && shared) {
                 for (const scope of await withdrawRecordingInTx(
                     tx,
                     orgUserId,
@@ -237,6 +307,21 @@ export async function eraseLocalArtifact(
                 (scope === "audio" || locked.audioReapedAt !== null) &&
                 (scope === "transcript" || locked.contentReapedAt !== null) &&
                 (scope === "summary" || locked.summaryReapedAt !== null);
+            if (scope === "transcript") {
+                removedScreenshots = await releaseRecordingScreenshotsInTx(
+                    tx,
+                    userId,
+                    recordingId,
+                    "transcript-erased",
+                );
+                if (!suppressTranscription && !erasedAsWhole) {
+                    if (removedScreenshots)
+                        await touchRecording(tx, recordingId, userId, now);
+                    await bumpScopeInTx(tx, scopes);
+                    return;
+                }
+            }
+
             await resolveTrimInTx(tx, {
                 userId,
                 recordingId,
@@ -382,7 +467,9 @@ export async function eraseLocalArtifact(
                     .update(chatterItems)
                     // No transcript left for what waited for Learn.
                     .set({
-                        contentReapedAt: now,
+                        ...(suppressTranscription
+                            ? { contentReapedAt: locked.contentReapedAt ?? now }
+                            : {}),
                         updatedAt: now,
                         summaryDueAt: null,
                     })
@@ -437,6 +524,7 @@ export async function eraseLocalArtifact(
     );
 
     if (withdrew) await orgTreeChanged();
+    else if (removedScreenshots) await notifyIfShared(recordingId);
 
     try {
         const storage = await createUserStorageProvider(userId);

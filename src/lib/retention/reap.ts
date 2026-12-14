@@ -8,9 +8,11 @@ import {
     type RetentionKind,
     type RetentionPolicy,
     reapAudioForRecording,
+    reapScreenshotsForRecording,
     releaseRemoteOriginalReapClaim,
 } from "@/db/queries/retention";
 import { movePlaudRecordingToTrash } from "@/lib/recordings/erase";
+import { notifyIfShared } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
 export type { RetentionKind } from "@/db/queries/retention";
@@ -75,6 +77,23 @@ export async function reapRecording(
         }
         return audioPresent;
     };
+
+    if (isDue(recording.startTime, policy.transcriptDays, now)) {
+        try {
+            const count = await reapScreenshotsForRecording(
+                recording.id,
+                recording.userId,
+                governor,
+                now,
+            );
+            if (count) {
+                reaped.push("screenshots");
+                await notifyIfShared(recording.id);
+            }
+        } catch (error) {
+            failed.screenshots = error;
+        }
+    }
 
     if (
         isDue(recording.startTime, policy.remoteOriginalDays, now) &&
