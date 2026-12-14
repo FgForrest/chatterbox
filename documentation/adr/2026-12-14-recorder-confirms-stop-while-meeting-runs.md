@@ -1,7 +1,7 @@
 ---
 title: While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing
 date: 2026-12-14
-updated: 2026-12-14 14:20
+updated: 2026-12-14 14:33
 status: accepted
 kind: feature
 issues: []
@@ -104,7 +104,9 @@ to keep it, and the recorder window can feed a newly chosen source into the same
 - **Pros:** One recording keeps the whole meeting, with only the other side missing for the gap.
   Nothing changes on the server.
 - **Cons:** The gap is silent on the source channel, and a user who stopped sharing on purpose
-  while others talked gets 5 more minutes of microphone unless they press Stop.
+  while others talked gets 5 more minutes of microphone unless they press Stop. The host sees
+  only that the shared track ended, so closing a shared window, or a shared tab other than the
+  recorded meeting tab, keeps the microphone the same way.
 
 ### Start a new recording when a source is shared again (declined)
 
@@ -147,7 +149,8 @@ Chrome's **Stop sharing** during a picker recording keeps the microphone when th
 test holds and the microphone works. The worker brings the recorder window forward, shows a
 notification, and the popup and pill say that only the microphone records. **Share again** opens
 Chrome's dialog and adds the chosen source to the running recording. Without one, the recording
-stops after 5 minutes with the stop reason `stream-ended`. While the source is ended, Stop does
+stops after 5 minutes with the stop reason `stream-ended`, and at once if the microphone fails
+during that stretch. While the source is ended, Stop does
 not ask about the running meeting. A tab recording, a recording without a working microphone, or
 a quiet source still ends at once.
 
@@ -174,21 +177,25 @@ a quiet source still ends at once.
 - In the worker, `keepsMicrophoneAfterSourceEnded` is the whole gate. `sourceEndedAt` in the
   recording state drives the recorder window's card and the popup notice; the pill payload gets
   only the boolean `sourceEnded`. `ALARMS.sourceEnded` and `SOURCE_ENDED_STOP_MS` bound the
-  microphone-only stretch, and every stop clears the alarm and the notification. `source-resumed`
-  passes the same picker sender checks as the other capture events.
+  microphone-only stretch. The stop request and the stopped capture both clear the alarm and the
+  notification, and `noteSourceEnded` clears them again if a stop overtook it, so the
+  `requireInteraction` notice never outlives the recording. `source-resumed` passes the same
+  picker sender checks as the other capture events.
 - During **Share again** the recorder window grows to the picker size and holds
   `html.choosing-source` (`min-height: 100vh`), so `fitWindowToContent` does not shrink it under
   Chrome's dialog; the width change back lets the fitter shrink it.
 
 ## Verification
 
-`stop-confirm-worker.test.js` passes 16 tests: the source-heard time, the popup and pill answers,
+`stop-confirm-worker.test.js` passes 19 tests: the source-heard time, the popup and pill answers,
 the quiet window, `askConfirm`, the centered shortcut window, focus on a repeated press, a window
 Chrome no longer has, the immediate shortcut stop and an immediate stop on tab close; for Stop
 sharing, the kept microphone with its alarm, notification, window focus and pill flag, the resume,
-a resume from a foreign sender, the 5-minute stop, and the immediate stop in a tab recording,
-after a quiet stretch and without a working microphone. Switching the keep branch off fails four
-of them. `capture-host.test.js` passes 11 tests, three of them for the kept microphone and the
+a resume from a foreign sender, the 5-minute stop, the immediate stop in a tab recording, after a
+quiet stretch and without a working microphone, a microphone failing during the stretch, and the
+meeting tab closing together with **Stop sharing** in either order without a notice left behind.
+Switching the keep branch off fails four of them, and dropping the extra notice clears fails both
+orderings. `capture-host.test.js` passes 11 tests, three of them for the kept microphone and the
 swap in the mixed and split graphs, and `source-recovery-picker.test.js` passes 4 for **Share
 again**: the swap and window restore, a late stream, a source without audio and a dismissed
 dialog.
@@ -197,7 +204,7 @@ dismissal, confirmation, the agenda choices, closing when the capture ends and a
 `recording-controls.test.js` (62) and `meeting-banner.test.js` (68) cover the dialog on the shared
 controls and the pill: default focus, the focus trap, each dismissal, both agenda choices and the
 combined question, and the microphone-only notice. `agenda-stop-worker.test.js` passes its 42
-tests unchanged. The recorder suite passes 1,266 tests with 25 skipped. The popup,
+tests unchanged. The recorder suite passes 1,269 tests with 25 skipped. The popup,
 recorder window, confirmation window and pill were rendered in headless Chromium with stubbed
 extension APIs, in English and Czech, light and dark: the popup grows from 265 to 348 px so the
 three-button dialog fits without scrolling.

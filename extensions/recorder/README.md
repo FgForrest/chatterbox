@@ -71,9 +71,12 @@ recording into the same file, and the recorder window comes forward with
 **Sharing ended, microphone still recording** and **Share again**, which opens
 Chrome's dialog and feeds the new source into the running recording. The popup
 and pill say that only the microphone records, and a notification does too.
-Without a new source the recording stops and is saved after 5 minutes. The
-confirmation itself has no timeout. Without a working microphone, after a quiet
-stretch, or in a tab recording, **Stop sharing** still ends the recording.
+Without a new source the recording stops and is saved after 5 minutes, or at
+once if the microphone fails too. The confirmation itself has no timeout.
+Closing a shared tab or window other than the recorded meeting tab ends the
+source the same way, so it also keeps the microphone. Without a working
+microphone, after a quiet stretch, or in a tab recording, **Stop sharing**
+still ends the recording.
 
 Choose **Target folder in Chatterbox** before starting, or change it while
 recording in the popup, recorder window, or in-page recording pill. The pill has

@@ -340,3 +340,54 @@ it.each([
         expect.anything(),
     );
 });
+
+it.each([
+    ["Stop sharing first", true],
+    ["the tab close first", false],
+])("leaves no microphone notice when the shared meeting tab closes, %s", async (_order, endedFirst) => {
+    const captureId = await startDesktop();
+    await levels(captureId, -20, pickerSender());
+    const ended = () =>
+        h.listeners.message(
+            { type: "stream-ended", captureId },
+            pickerSender(),
+            () => {},
+        );
+    if (endedFirst) ended();
+    const closing = h.listeners.tabRemoved(7);
+    if (!endedFirst) ended();
+    await closing;
+    await hostEvent(
+        {
+            type: "recording-stopped",
+            captureId,
+            chunkCount: 1,
+            stoppedAt: new Date().toISOString(),
+        },
+        pickerSender(),
+    );
+    expect(stopCalls()).toHaveLength(1);
+    const id = sourceNotice(captureId);
+    const order = (mock) =>
+        mock.mock.calls.flatMap(([callId], index) =>
+            callId === id ? [mock.mock.invocationCallOrder[index]] : [],
+        );
+    const created = order(chrome.notifications.create);
+    const cleared = order(chrome.notifications.clear);
+    if (created.length)
+        expect(Math.max(...cleared)).toBeGreaterThan(Math.max(...created));
+});
+
+it("stops when the microphone also fails while only it was recording", async () => {
+    const captureId = await startDesktop();
+    await stopSharing(captureId);
+    await hostEvent(
+        { type: "mic-unavailable", captureId, errorName: "TrackEnded" },
+        pickerSender(),
+    );
+    expect(stopCalls()).toHaveLength(1);
+    expect(h.session.recordingState.stopReason).toBe("stream-ended");
+    expect(chrome.notifications.clear).toHaveBeenCalledWith(
+        sourceNotice(captureId),
+    );
+});

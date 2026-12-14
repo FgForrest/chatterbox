@@ -1325,13 +1325,16 @@ function showCaptureWindow(state) {
 }
 
 async function noteSourceEnded(state) {
-    if (!(await setState({ sourceEndedAt: Date.now() }, state))) return;
+    const stillLive = (current, owner) => sameCapture(current, owner) && isLiveCapture(current) && !current.captureStopping;
+    if (!(await setState({ sourceEndedAt: Date.now() }, state, stillLive))) return;
     await chrome.alarms.create(ALARMS.sourceEnded, { delayInMinutes: SOURCE_ENDED_STOP_MS / 60_000 });
     await showCaptureWindow(state);
     await notify(t("sourceEndedTitle"), t("sourceEndedBody"), {
         id: `${SOURCE_ENDED_NOTICE}${captureIdOf(state)}`,
         requireInteraction: true,
     });
+    const current = await getState();
+    if (!current.sourceEndedAt || !stillLive(current, state)) await clearSourceEnded(state);
 }
 
 async function clearSourceEnded(state) {
@@ -4110,6 +4113,10 @@ async function handleCaptureEvent(message, sender) {
 async function handleMicrophoneFailure(message) {
     const state = await getState();
     if (!messageMatchesCapture(state, message) || state.state !== STATE.recording) return;
+    if (state.sourceEndedAt) {
+        await stopRecording("stream-ended", { captureId: captureIdOf(state) });
+        return;
+    }
     const warning = t("micUnavailableBody", microphoneError(message.errorName));
     await setState({ micWarning: warning }, state);
     await notify(t("micUnavailable"), warning, {
@@ -4128,6 +4135,7 @@ async function handleRecordingStopped(message, owner) {
 async function recordCaptureStopped(message, owner) {
     const state = await getState();
     if (!sameCapture(state, owner) || state.stopped) return;
+    if (state.sourceEndedAt) await clearSourceEnded(state);
     void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     const meta = await markStopped(captureId, {
