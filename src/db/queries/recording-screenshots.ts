@@ -7,6 +7,7 @@ import {
     recordingSessions,
     recordings,
     storageDeletions,
+    users,
 } from "@/db/schema";
 import { decrypt } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
@@ -376,6 +377,11 @@ export async function settleScreenshotUpload(
 ): Promise<boolean> {
     const ownedShot = forShot({ id: shot.id, userId: input.userId });
     return db.transaction(async (tx) => {
+        await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.id, input.userId))
+            .for("key share");
         await tx
             .select({ id: recordingSessions.id })
             .from(recordingSessions)

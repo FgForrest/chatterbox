@@ -4948,6 +4948,10 @@ export const recordingScreenshots = pgTable(
             "recording_screenshots_dimensions_check",
             sql`${table.offsetMs} >= 0 and ${table.width} > 0 and ${table.height} > 0 and ${table.byteSize} > 0`,
         ),
+        mime: check(
+            "recording_screenshots_mime_type_check",
+            sql`${table.mimeType} in ('image/jpeg', 'image/webp')`,
+        ),
         sessionShot: unique("recording_screenshots_session_shot_unique").on(
             table.sessionId,
             table.clientShotId,

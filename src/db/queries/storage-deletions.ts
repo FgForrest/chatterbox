@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import { recordingScreenshots, storageDeletions } from "@/db/schema";
@@ -15,6 +15,15 @@ type Removal = {
     outcome?: "settled" | "uncertain";
     dispatchDeadline?: Date;
 };
+
+function queuedDeletionState(settled: boolean | SQL, uncertain = false) {
+    return sql`case
+        when ${settled} then 'delete'::storage_deletion_state
+        when ${storageDeletions.state} in ('writing', 'uncertain') or ${uncertain}
+            then 'uncertain'::storage_deletion_state
+        else 'delete'::storage_deletion_state
+    end`;
+}
 
 /** Transfer ownership of a removed object or upload attempt to the deletion sweep. */
 export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
@@ -33,12 +42,7 @@ export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
             target: storageDeletions.storageKey,
             setWhere: eq(storageDeletions.ownerId, ownerId),
             set: {
-                state:
-                    outcome === "settled"
-                        ? "delete"
-                        : sql`case when ${storageDeletions.state} in ('writing', 'uncertain')
-                        or ${uncertain} then 'uncertain'::storage_deletion_state
-                        else 'delete'::storage_deletion_state end`,
+                state: queuedDeletionState(outcome === "settled", uncertain),
                 ...(dispatchDeadline && {
                     dispatchDeadline: sql`greatest(${storageDeletions.dispatchDeadline}, ${dispatchDeadline.toISOString()}::timestamptz)`,
                 }),
@@ -51,6 +55,43 @@ export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
         })
         .returning({ id: storageDeletions.id });
     if (!row) throw new Error("Storage deletion owner does not match");
+}
+
+/** Queue an account's screenshot objects before its locked user row is deleted. */
+export async function queueAccountScreenshotDeletionsInTx(
+    tx: Tx,
+    userId: string,
+): Promise<void> {
+    const settled = sql`not exists (
+        select 1 from ${recordingScreenshots}
+        where ${recordingScreenshots.userId} = ${userId}
+          and ${recordingScreenshots.storageKey} = ${storageDeletions.storageKey}
+          and ${recordingScreenshots.state} = 'uploading'
+    )`;
+    const [result] = await tx.execute<{ all_queued: boolean }>(sql`
+        with owned_shots as materialized (
+            select ${recordingScreenshots.storageKey}
+            from ${recordingScreenshots}
+            where ${recordingScreenshots.userId} = ${userId}
+        ), queued as (
+            insert into ${storageDeletions} (id, owner_id, storage_key, state, reason)
+            select gen_random_uuid()::text, ${userId}, storage_key, 'delete', ${"account-deleted"}
+            from owned_shots
+            order by storage_key
+            on conflict (storage_key) do update set
+                state = ${queuedDeletionState(settled)},
+                reason = excluded.reason,
+                attempts = 0,
+                next_attempt_at = excluded.next_attempt_at,
+                claim_token = null,
+                lease_expires_at = null
+            where ${storageDeletions.ownerId} = ${userId}
+            returning id
+        )
+        select (select count(*) from owned_shots) = (select count(*) from queued) as all_queued
+    `);
+    if (!result.all_queued)
+        throw new Error("Storage deletion owner does not match");
 }
 
 export async function claimStorageDeletions(

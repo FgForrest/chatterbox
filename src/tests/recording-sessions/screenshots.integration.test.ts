@@ -24,6 +24,7 @@ import {
 } from "@/app/api/v1/recording-sessions/[id]/route";
 import { PUT as putScreenshot } from "@/app/api/v1/recording-sessions/[id]/screenshots/[shotId]/route";
 import { claimDueJobs } from "@/db/queries/async-jobs";
+import { deleteUser } from "@/db/queries/billing";
 import {
     authorizeScreenshotDispatch,
     getReadableScreenshot,
@@ -466,6 +467,38 @@ describe.skipIf(!databaseUrl)(
             return id;
         }
 
+        async function addAttachedScreenshot(
+            owner: Capture,
+            recordingId: string,
+        ) {
+            const image = jpegHeader();
+            const [shot] = await database.db
+                .insert(recordingScreenshots)
+                .values({
+                    ...shotMetadata(),
+                    userId: owner.userId,
+                    recordingId,
+                    ordinal: 1,
+                    state: "attached",
+                    width: 4,
+                    height: 3,
+                    byteSize: image.length,
+                    contentDigest: "test",
+                    storageKey: `${owner.userId}/.screenshots/${randomUUID()}.enc`,
+                })
+                .returning();
+            const ciphertext = encryptBuffer(
+                image,
+                screenshotStorageAad(owner.userId, shot.id),
+            );
+            await storage.uploadFile(
+                shot.storageKey,
+                ciphertext,
+                "application/octet-stream",
+            );
+            return { shot, image, ciphertext };
+        }
+
         function stallNextWrite() {
             const started = Promise.withResolvers<string>();
             const release = Promise.withResolvers<void>();
@@ -683,6 +716,35 @@ describe.skipIf(!databaseUrl)(
             ).rejects.toMatchObject({ cause: { code: "23514" } });
         });
 
+        it("rejects a screenshot MIME type outside JPEG and WebP in PostgreSQL", async () => {
+            const capture = await start();
+            const { shot } = await addAttachedScreenshot(
+                capture,
+                await addRecording(capture),
+            );
+            const owned = and(
+                eq(recordingScreenshots.userId, capture.userId),
+                eq(recordingScreenshots.id, shot.id),
+            );
+            await expect(
+                database.db
+                    .update(recordingScreenshots)
+                    .set({ mimeType: sql`${"image/png"}` })
+                    .where(owned),
+            ).rejects.toMatchObject({
+                cause: {
+                    code: "23514",
+                    constraint_name: "recording_screenshots_mime_type_check",
+                },
+            });
+            await expect(
+                database.db
+                    .update(recordingScreenshots)
+                    .set({ mimeType: "image/webp" })
+                    .where(owned),
+            ).resolves.toBeDefined();
+        });
+
         it("rejects foreign owners and keys, elects one writer, and returns idempotent retries at the count limit", async () => {
             const owner = await start();
             const other = await start("other");
@@ -788,10 +850,19 @@ describe.skipIf(!databaseUrl)(
                                 capture.session.captureKeyId,
                             ),
                         );
-                if (change === "account cascade")
-                    await database.db
-                        .delete(users)
-                        .where(eq(users.id, capture.userId));
+                if (change === "account cascade") {
+                    expect(await deleteUser(capture.userId)).toBe(true);
+                    expect(
+                        await database.db.select().from(storageDeletions),
+                    ).toMatchObject([
+                        {
+                            storageKey: key,
+                            state: "uncertain",
+                            dispatchDeadline: expect.any(Date),
+                        },
+                    ]);
+                    expect(await storage.exists(key)).toBe(false);
+                }
             } finally {
                 stall.release();
             }
@@ -802,8 +873,152 @@ describe.skipIf(!databaseUrl)(
             expect(
                 await database.db.select().from(storageDeletions),
             ).toMatchObject([{ storageKey: key, state: "delete" }]);
+            expect(await storage.exists(key)).toBe(true);
             expect((await runStorageDeletionSweep()).deleted).toBe(1);
             expect(await storage.exists(key)).toBe(false);
+        });
+
+        it("queues every screenshot state before hosted account deletion and drains the surviving ledger", async () => {
+            state.env.IS_HOSTED = true;
+            const owner = await start();
+            const acceptedCapture = await start(owner.userId, owner);
+            const other = await start("other");
+
+            expect((await put(owner)).status).toBe(201);
+            const [staged] = await shots(owner);
+            expect((await put(acceptedCapture)).status).toBe(201);
+            await addChunk(acceptedCapture);
+            expect((await complete(acceptedCapture, [FIRST_SHOT])).status).toBe(
+                202,
+            );
+            const [accepted] = await shots(acceptedCapture);
+            const { shot: attached } = await addAttachedScreenshot(
+                owner,
+                await addRecording(owner),
+            );
+
+            const image = jpegHeader();
+            const reserve = (id: string) =>
+                reserveScreenshot(binding(owner), {
+                    ...shotMetadata(id),
+                    byteSize: image.length,
+                    width: 4,
+                    height: 3,
+                    contentDigest: screenshotContentDigest(
+                        owner.userId,
+                        id,
+                        image,
+                    ),
+                });
+            const reserved = await reserve(SECOND_SHOT);
+            const writing = await reserve(THIRD_SHOT);
+            if (reserved.duplicate || writing.duplicate)
+                throw new Error("Missing test reservations");
+            const dispatchDeadline = await authorizeScreenshotDispatch(
+                binding(owner),
+                writing.shot,
+            );
+            await storage.uploadFile(
+                writing.shot.storageKey,
+                encryptBuffer(
+                    image,
+                    screenshotStorageAad(owner.userId, writing.shot.id),
+                ),
+                "application/octet-stream",
+            );
+            await database.db
+                .update(storageDeletions)
+                .set({
+                    attempts: 2,
+                    nextAttemptAt: dispatchDeadline,
+                    claimToken: "example-stale-claim",
+                    leaseExpiresAt: dispatchDeadline,
+                })
+                .where(
+                    and(
+                        eq(storageDeletions.ownerId, owner.userId),
+                        eq(
+                            storageDeletions.storageKey,
+                            writing.shot.storageKey,
+                        ),
+                    ),
+                );
+
+            expect((await put(other)).status).toBe(201);
+            const [otherShot] = await shots(other);
+            expect(
+                await deleteUser(owner.userId, { onlyIfDeletionDue: true }),
+            ).toBe(false);
+            expect(
+                await database.db
+                    .select()
+                    .from(recordingScreenshots)
+                    .where(eq(recordingScreenshots.userId, owner.userId)),
+            ).toHaveLength(5);
+            await database.db
+                .update(users)
+                .set({
+                    accountDeletionScheduledAt: new Date(Date.now() - 1000),
+                })
+                .where(eq(users.id, owner.userId));
+            expect(
+                await deleteUser(owner.userId, { onlyIfDeletionDue: true }),
+            ).toBe(true);
+            expect(
+                await database.db
+                    .select()
+                    .from(users)
+                    .where(eq(users.id, owner.userId)),
+            ).toEqual([]);
+            expect(
+                await database.db
+                    .select()
+                    .from(recordingScreenshots)
+                    .where(eq(recordingScreenshots.userId, owner.userId)),
+            ).toEqual([]);
+            const deletions = await database.db.select().from(storageDeletions);
+            expect(deletions).toHaveLength(5);
+            for (const ownedShot of [
+                staged,
+                accepted,
+                attached,
+                reserved.shot,
+            ]) {
+                expect(deletions).toContainEqual(
+                    expect.objectContaining({
+                        storageKey: ownedShot.storageKey,
+                        state: "delete",
+                        ownerId: owner.userId,
+                        reason: "account-deleted",
+                    }),
+                );
+            }
+            expect(deletions).toContainEqual(
+                expect.objectContaining({
+                    storageKey: writing.shot.storageKey,
+                    state: "uncertain",
+                    dispatchDeadline,
+                    attempts: 0,
+                    claimToken: null,
+                    leaseExpiresAt: null,
+                    ownerId: owner.userId,
+                }),
+            );
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(
+                new Date(dispatchDeadline.getTime() + 60 * 60 * 1000 + 1),
+            );
+            expect((await runStorageDeletionSweep()).deleted).toBe(4);
+            expect((await runStorageDeletionSweep()).deleted).toBe(1);
+            expect(await database.db.select().from(storageDeletions)).toEqual(
+                [],
+            );
+            for (const deletion of deletions)
+                expect(await storage.exists(deletion.storageKey)).toBe(false);
+            expect(await storage.exists(otherShot.storageKey)).toBe(true);
+            expect(await shots(other)).toMatchObject([
+                { id: otherShot.id, state: "staged" },
+            ]);
         });
 
         it("reserves bytes across sessions atomically and leaves the hosted audio budget available", async () => {
@@ -1791,6 +2006,32 @@ describe.skipIf(!databaseUrl)(
             expect(bytes).toBe(MAX_SESSION_SCREENSHOT_BYTES);
         }, 30_000);
 
+        it("serves an attached screenshot to its owner with acceptance closed", async () => {
+            const owner = await start();
+            const recordingId = await addRecording(owner);
+            const { shot, image } = await addAttachedScreenshot(
+                owner,
+                recordingId,
+            );
+            state.enabled = false;
+            state.viewer = owner.userId;
+            const response = await readImage(
+                new Request("https://example.test/recording"),
+                {
+                    params: Promise.resolve({
+                        id: recordingId,
+                        screenshotId: shot.id,
+                    }),
+                },
+            );
+            expect(response.status).toBe(200);
+            expect(response.headers.get("content-type")).toBe("image/jpeg");
+            expect(response.headers.get("cache-control")).toBe(
+                "private, no-store",
+            );
+            expect(Buffer.from(await response.arrayBuffer())).toEqual(image);
+        });
+
         it("serves live attached bytes with Owner, Organization and recipient visibility and rechecks withdrawal", async () => {
             const owner = await start();
             await addOwner("member");
@@ -1804,30 +2045,9 @@ describe.skipIf(!databaseUrl)(
                 randomUUID(),
                 "other-file",
             );
-            const image = jpegHeader();
-            const [shot] = await database.db
-                .insert(recordingScreenshots)
-                .values({
-                    ...shotMetadata(),
-                    userId: owner.userId,
-                    recordingId,
-                    ordinal: 1,
-                    state: "attached",
-                    width: 4,
-                    height: 3,
-                    byteSize: image.length,
-                    contentDigest: "test",
-                    storageKey: "owner/.screenshots/read.enc",
-                })
-                .returning();
-            const ciphertext = encryptBuffer(
-                image,
-                screenshotStorageAad(owner.userId, shot.id),
-            );
-            await storage.uploadFile(
-                shot.storageKey,
-                ciphertext,
-                "application/octet-stream",
+            const { shot, image, ciphertext } = await addAttachedScreenshot(
+                owner,
+                recordingId,
             );
             expect(
                 decryptBuffer(
