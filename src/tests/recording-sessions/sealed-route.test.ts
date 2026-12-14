@@ -7,6 +7,7 @@ import { POST as create } from "@/app/api/v1/recording-sessions/sealed/route";
 import {
     recorderOfflineKeys,
     recordingCaptureKeys,
+    recordingScreenshots,
     recordingSessionChunks,
     recordingSessions,
 } from "@/db/schema";
@@ -94,7 +95,8 @@ const savedRecipient = { privateKey: encrypt(vector.recipient.privateKey) };
 type SelectedTable =
     | typeof recorderOfflineKeys
     | typeof recordingSessions
-    | typeof recordingCaptureKeys;
+    | typeof recordingCaptureKeys
+    | typeof recordingScreenshots;
 
 function selected(
     table: SelectedTable,
@@ -114,6 +116,16 @@ function selected(
                         for: () => ({ limit: async () => rows }),
                         limit: async () => rows,
                     };
+                    if (selectedTable === recordingScreenshots) {
+                        return {
+                            orderBy: () => ({
+                                for: async (lock: string) => {
+                                    expect(lock).toBe("update");
+                                    return rows;
+                                },
+                            }),
+                        };
+                    }
                     return { ...result, orderBy: () => result };
                 },
             };
@@ -384,6 +396,7 @@ it("re-derives the original key during recovery after rollback clears an expired
         [capture.id, owner.userId, owner.apiKeyId],
     );
     selected(recorderOfflineKeys, [savedRecipient], [owner.userId, vector.kid]);
+    selected(recordingScreenshots, [], [owner.userId, session.id]);
     inserted([{ ...session, id: "replacement" }]);
     const response = await recover(request({}, "session/recover"), {
         params: Promise.resolve({ id: session.id }),

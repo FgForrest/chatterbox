@@ -8,6 +8,10 @@ import {
 } from "@/lib/recorder/config";
 import { getOrCreateRecorderOfflineKey } from "@/lib/recording-sessions/offline-key";
 import { gateRecordingSessionRequest } from "@/lib/recording-sessions/route-gate";
+import {
+    RECORDING_SCREENSHOTS_ENABLED,
+    SCREENSHOT_LIMITS,
+} from "@/lib/recording-sessions/screenshot-config";
 
 /**
  * `GET /api/v1/recorder/config` — server defaults for the Meeting Recorder.
@@ -41,7 +45,9 @@ const config = apiHandler(async (request: Request) => {
                 .digest("base64url"),
         },
         ...(offlineKey ? { offlineKey } : {}),
+        ...(RECORDING_SCREENSHOTS_ENABLED ? { limits: SCREENSHOT_LIMITS } : {}),
         features: {
+            ...(RECORDING_SCREENSHOTS_ENABLED ? { screenshots: 1 } : {}),
             agendas: true,
             nextMeeting: true,
             agendaLive: true,

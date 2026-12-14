@@ -13,8 +13,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { queries, housekeeping } = vi.hoisted(() => ({
+const { queries, housekeeping, storageSweep } = vi.hoisted(() => ({
     housekeeping: { runHousekeeping: vi.fn() },
+    storageSweep: { runStorageDeletionSweep: vi.fn() },
     queries: {
         claimDueJobs: vi.fn(),
         completeJob: vi.fn(),
@@ -31,6 +32,7 @@ const { queries, housekeeping } = vi.hoisted(() => ({
 
 vi.mock("@/db/queries/async-jobs", () => queries);
 vi.mock("@/lib/jobs/housekeeping", () => housekeeping);
+vi.mock("@/lib/jobs/storage-deletion-sweep", () => storageSweep);
 vi.mock("@/lib/org/config", () => ({ getOrgUserId: async () => null }));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),
@@ -121,6 +123,10 @@ describe("job worker", () => {
         queries.reclaimStaleJobs.mockResolvedValue(0);
         queries.buryExhaustedStaleJobs.mockResolvedValue(0);
         housekeeping.runHousekeeping.mockResolvedValue({});
+        storageSweep.runStorageDeletionSweep.mockResolvedValue({
+            deleted: 0,
+            more: false,
+        });
         queries.heartbeatJob.mockResolvedValue(true);
         queries.prepareClaimedPipelineJob.mockResolvedValue(true);
         queries.completeJob.mockResolvedValue(true);
@@ -640,6 +646,19 @@ describe("job worker", () => {
 
         await runTick();
         expect(housekeeping.runHousekeeping).toHaveBeenCalledTimes(1);
+    });
+
+    it("continues bounded storage sweep passes on subsequent ticks while housekeeping stays idle", async () => {
+        storageSweep.runStorageDeletionSweep
+            .mockResolvedValueOnce({ deleted: 4, more: true })
+            .mockResolvedValueOnce({ deleted: 4, more: true })
+            .mockResolvedValueOnce({ deleted: 1, more: false });
+        for (let pass = 0; pass < 4; pass++) {
+            await tick();
+            await waitForIdle();
+        }
+        expect(storageSweep.runStorageDeletionSweep).toHaveBeenCalledTimes(3);
+        expect(housekeeping.runHousekeeping).toHaveBeenCalledOnce();
     });
 
     it("keeps claiming while housekeeping is still running", async () => {

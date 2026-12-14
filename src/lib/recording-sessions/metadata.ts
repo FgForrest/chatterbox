@@ -9,6 +9,7 @@ import {
     MAX_PLATFORM_HINT_LENGTH,
     STOP_REASONS,
 } from "./constants";
+import { parseScreenshotManifest } from "./screenshot-input";
 
 /** Capture facts the extension declares when it opens a session. */
 export interface RecordingSessionMetadata {
@@ -34,7 +35,18 @@ export interface CreateRecordingSessionInput {
     folderId: string | null;
 }
 
+export function hasScreenshotManifest(
+    body: unknown,
+): body is { screenshots: unknown } {
+    return (
+        body !== null &&
+        typeof body === "object" &&
+        Object.hasOwn(body, "screenshots")
+    );
+}
+
 export interface CompleteRecordingSessionInput {
+    screenshots?: string[];
     agendaId?: string | null;
     folderId?: string | null;
     chunkCount: number;
@@ -239,6 +251,9 @@ export function parseCompleteRecordingSessionBody(
 ): CompleteRecordingSessionInput {
     const raw = (body ?? {}) as Record<string, unknown>;
 
+    const screenshots = hasScreenshotManifest(body)
+        ? parseScreenshotManifest(body.screenshots)
+        : undefined;
     const chunkCount = raw.chunkCount;
     if (
         typeof chunkCount !== "number" ||
@@ -294,6 +309,7 @@ export function parseCompleteRecordingSessionBody(
             "agendaId",
         );
     return {
+        ...(screenshots !== undefined ? { screenshots } : {}),
         ...(raw.agendaId !== undefined
             ? { agendaId: raw.agendaId as string | null }
             : {}),

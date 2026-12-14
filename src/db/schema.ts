@@ -4808,6 +4808,10 @@ export const recordingSessions = pgTable(
         recordingId: text("recording_id").references(() => recordings.id, {
             onDelete: "set null",
         }),
+        screenshotManifestDigest: text("screenshot_manifest_digest"),
+        screenshotsAccepted: integer("screenshots_accepted"),
+        screenshotsAttached: integer("screenshots_attached"),
+        screenshotsDropped: integer("screenshots_dropped"),
         jobId: text("job_id"),
         // Mapped, user-safe message (same rule as `async_jobs.last_error`).
         lastError: text("last_error"),
@@ -4820,6 +4824,29 @@ export const recordingSessions = pgTable(
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
     },
     (table) => ({
+        screenshotReceipt: check(
+            "recording_sessions_screenshot_receipt_check",
+            sql`(
+                ${table.screenshotManifestDigest} is null
+                and ${table.screenshotsAccepted} is null
+                and ${table.screenshotsAttached} is null
+                and ${table.screenshotsDropped} is null
+            ) or (
+                ${table.screenshotManifestDigest} is not null
+                and ${table.screenshotsAccepted} is not null
+                and ${table.screenshotsAccepted} >= 0
+                and (
+                    (${table.screenshotsAttached} is null and ${table.screenshotsDropped} is null)
+                    or (
+                        ${table.screenshotsAttached} is not null
+                        and ${table.screenshotsDropped} is not null
+                        and ${table.screenshotsAttached} >= 0
+                        and ${table.screenshotsDropped} >= 0
+                        and ${table.screenshotsAttached} + ${table.screenshotsDropped} = ${table.screenshotsAccepted}
+                    )
+                )
+            )`,
+        ),
         userIdIdx: index("recording_sessions_user_id_idx").on(table.userId),
         captureKeyIdx: index("recording_sessions_capture_key_id_idx").on(
             table.captureKeyId,
@@ -4861,6 +4888,122 @@ export const recordingSessionChunks = pgTable(
     },
     (table) => ({
         pk: primaryKey({ columns: [table.sessionId, table.index] }),
+    }),
+);
+
+export const recordingScreenshotStateEnum = pgEnum(
+    "recording_screenshot_state",
+    ["uploading", "staged", "accepted", "attached"],
+);
+
+export const recordingScreenshots = pgTable(
+    "recording_screenshots",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        recordingId: text("recording_id").references(() => recordings.id, {
+            onDelete: "cascade",
+        }),
+        sessionId: text("session_id").references(() => recordingSessions.id, {
+            onDelete: "cascade",
+        }),
+        clientShotId: text("client_shot_id").notNull(),
+        state: recordingScreenshotStateEnum("state").notNull(),
+        ordinal: integer("ordinal"),
+        offsetMs: integer("offset_ms").notNull(),
+        capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+        width: integer("width").notNull(),
+        height: integer("height").notNull(),
+        mimeType: text("mime_type")
+            .$type<"image/jpeg" | "image/webp">()
+            .notNull(),
+        byteSize: integer("byte_size").notNull(),
+        contentDigest: text("content_digest").notNull(),
+        storageKey: text("storage_key").notNull().unique(),
+        createdAt: timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .defaultNow(),
+    },
+    (table) => ({
+        parent: check(
+            "recording_screenshots_parent_check",
+            sql`(
+                ${table.state} in ('uploading', 'staged', 'accepted')
+                and ${table.sessionId} is not null
+                and ${table.recordingId} is null
+                and ${table.ordinal} is null
+            ) or (
+                ${table.state} = 'attached'
+                and ${table.recordingId} is not null
+                and ${table.sessionId} is null
+                and ${table.ordinal} is not null
+                and ${table.ordinal} > 0
+            )`,
+        ),
+        dimensions: check(
+            "recording_screenshots_dimensions_check",
+            sql`${table.offsetMs} >= 0 and ${table.width} > 0 and ${table.height} > 0 and ${table.byteSize} > 0`,
+        ),
+        sessionShot: unique("recording_screenshots_session_shot_unique").on(
+            table.sessionId,
+            table.clientShotId,
+        ),
+        recordingOrdinal: unique(
+            "recording_screenshots_recording_ordinal_unique",
+        ).on(table.recordingId, table.ordinal),
+        timeline: index("recording_screenshots_timeline_idx").on(
+            table.recordingId,
+            table.offsetMs,
+        ),
+        ownerReservation: index("recording_screenshots_owner_reservation_idx")
+            .on(table.userId, table.state)
+            .where(sql`${table.state} <> 'attached'`),
+        staleUpload: index("recording_screenshots_stale_upload_idx")
+            .on(table.createdAt)
+            .where(sql`${table.state} = 'uploading'`),
+    }),
+);
+
+export const storageDeletionStateEnum = pgEnum("storage_deletion_state", [
+    "reserved",
+    "writing",
+    "delete",
+    "uncertain",
+]);
+
+export const storageDeletions = pgTable(
+    "storage_deletions",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        ownerId: text("owner_id").notNull(),
+        storageKey: text("storage_key").notNull().unique(),
+        state: storageDeletionStateEnum("state").notNull(),
+        reason: text("reason").notNull(),
+        attempts: integer("attempts").notNull().default(0),
+        nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+            .notNull()
+            .defaultNow(),
+        dispatchDeadline: timestamp("dispatch_deadline", {
+            withTimezone: true,
+        }),
+        claimToken: text("claim_token"),
+        leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+        createdAt: timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .defaultNow(),
+    },
+    (table) => ({
+        due: index("storage_deletions_due_idx").on(table.nextAttemptAt),
+        guard: check(
+            "storage_deletions_guard_check",
+            sql`${table.state} not in ('writing', 'uncertain') or ${table.dispatchDeadline} is not null`,
+        ),
     }),
 );
 

@@ -5,15 +5,19 @@ import {
     desc,
     eq,
     exists,
+    getTableColumns,
     inArray,
     isNotNull,
-    isNull,
     lt,
-    or,
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
 import { publishAgendaEventInTx } from "@/db/queries/agenda-events";
+import { lockRecorderCredential } from "@/db/queries/recorder-credentials";
+import {
+    freezeSessionScreenshotsInTx,
+    releaseSessionScreenshotsInTx,
+} from "@/db/queries/recording-screenshots";
 import {
     recordingCaptureKeys,
     recordingSessionChunks,
@@ -23,18 +27,20 @@ import {
 import { decrypt, encrypt } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertCategorizableFolderInput } from "@/lib/folders/folders";
+import { nudge } from "@/lib/jobs/nudge";
 import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import type { StorageProvider } from "@/lib/storage/types";
-import { MAX_SESSION_BYTES } from "./constants";
+import { CAPTURE_KEY_RETENTION_MS, MAX_SESSION_BYTES } from "./constants";
+import { enqueueRecordingSessionFinalize } from "./finalize-job";
 import type { RecordingSessionMetadata } from "./metadata";
 import { resolveSealedCaptureKey, type SealedCapture } from "./offline-key";
+import { screenshotManifestDigest } from "./screenshot-crypto";
 
 export type RecordingSessionRow = typeof recordingSessions.$inferSelect;
 export type RecordingSessionChunkRow =
     typeof recordingSessionChunks.$inferSelect;
 export type RecordingSessionStatus = RecordingSessionRow["status"];
-const CAPTURE_KEY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_DISCARD_ATTEMPTS = 5;
 type CaptureKeyRow = typeof recordingCaptureKeys.$inferSelect;
 
@@ -587,6 +593,12 @@ export async function replaceRecordingSession(input: {
                         eq(recordingCaptureKeys.apiKeyId, input.apiKeyId),
                     ),
                 );
+        await releaseSessionScreenshotsInTx(
+            tx,
+            old.userId,
+            old.id,
+            "session-replaced",
+        );
         return { session: replacement, sealed };
     });
 }
@@ -727,10 +739,7 @@ export async function retireRecordingCaptureKey(input: {
             and(
                 eq(recordingCaptureKeys.id, input.captureKeyId),
                 eq(recordingCaptureKeys.userId, input.userId),
-                or(
-                    isNull(recordingCaptureKeys.offlineKid),
-                    eq(recordingCaptureKeys.activeSessionId, input.sessionId),
-                ),
+                eq(recordingCaptureKeys.activeSessionId, input.sessionId),
             ),
         );
 }
@@ -986,23 +995,23 @@ export async function touchRecordingSession(
         );
 }
 
-/**
- * Move an `open` session to `completing`. Returns null when the session was
- * not open, which the route reports as a conflict rather than racing a
- * second finalize.
- */
+/** Atomically freeze the audio prefix and screenshot manifest and enqueue finalization. */
 export async function markRecordingSessionCompleting(input: {
     sessionId: string;
     userId: string;
+    apiKeyId: string;
+    screenshots?: string[];
+    folderError?: { error: unknown };
     endedAt: Date;
     stopReason: string;
     expectedChunkCount: number;
     folderId?: string | null;
     truncatedAtChunk: number | null;
     agendaId?: string | null;
-}): Promise<RecordingSessionRow | null> {
+}) {
     const viewer = input.agendaId ? await meetingViewer(input.userId) : null;
-    return db.transaction(async (tx) => {
+    const outcome = await db.transaction(async (tx) => {
+        await lockRecorderCredential(tx, input, "complete");
         let agendaAvailable = false;
         if (input.agendaId && viewer) {
             try {
@@ -1022,7 +1031,7 @@ export async function markRecordingSessionCompleting(input: {
             }
         }
         const [session] = await tx
-            .select({ status: recordingSessions.status })
+            .select()
             .from(recordingSessions)
             .where(
                 and(
@@ -1032,30 +1041,83 @@ export async function markRecordingSessionCompleting(input: {
             )
             .for("update")
             .limit(1);
-        if (!session || session.status !== "open") return null;
+        if (!session)
+            throw new AppError(
+                ErrorCode.NOT_FOUND,
+                "Recording session not found",
+                404,
+            );
+        if (session.apiKeyId !== input.apiKeyId)
+            throw new AppError(
+                ErrorCode.FORBIDDEN,
+                "Recorder key mismatch",
+                403,
+            );
         const chunks = await tx
-            .select({ index: recordingSessionChunks.index })
+            .select(getTableColumns(recordingSessionChunks))
             .from(recordingSessionChunks)
-            .where(eq(recordingSessionChunks.sessionId, input.sessionId))
+            .innerJoin(
+                recordingSessions,
+                eq(recordingSessions.id, recordingSessionChunks.sessionId),
+            )
+            .where(
+                and(
+                    eq(recordingSessionChunks.sessionId, session.id),
+                    eq(recordingSessions.userId, input.userId),
+                ),
+            )
             .orderBy(asc(recordingSessionChunks.index));
+        if (session.status !== "open") {
+            if (
+                input.screenshots !== undefined &&
+                (session.screenshotManifestDigest !==
+                    screenshotManifestDigest(input.screenshots) ||
+                    session.screenshotsAccepted !== input.screenshots.length)
+            ) {
+                throw new AppError(
+                    ErrorCode.CONFLICT,
+                    "The screenshot manifest is already frozen",
+                    409,
+                );
+            }
+            return { kind: "replay" as const, session, chunks };
+        }
+        if (input.folderError) throw input.folderError.error;
         const prefix = chunks.filter(
             (chunk) => chunk.index < input.expectedChunkCount,
         );
         if (
             prefix.length !== input.expectedChunkCount ||
-            prefix.some((chunk, index) => chunk.index !== index) ||
-            (!input.truncatedAtChunk &&
+            (input.truncatedAtChunk === null &&
                 chunks.length !== input.expectedChunkCount)
         ) {
             throw new AppError(
                 ErrorCode.INVALID_INPUT,
-                "Recording chunks changed while completing; retry with current server state",
+                `Expected ${input.expectedChunkCount} prefix chunks but ${prefix.length} were uploaded`,
                 422,
+                { field: "chunkCount" },
             );
         }
+        const gap = prefix.findIndex((chunk, index) => chunk.index !== index);
+        if (gap >= 0) {
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                `Recording is missing chunk ${gap}`,
+                422,
+                { missingChunk: gap },
+            );
+        }
+        const receipt = await freezeSessionScreenshotsInTx(
+            tx,
+            session,
+            input.screenshots,
+        );
+        const enqueued = await enqueueRecordingSessionFinalize(input, tx);
         const [row] = await tx
             .update(recordingSessions)
             .set({
+                ...receipt,
+                jobId: enqueued.job.id,
                 ...(input.folderId !== undefined
                     ? { folderId: input.folderId }
                     : {}),
@@ -1099,97 +1161,11 @@ export async function markRecordingSessionCompleting(input: {
             .returning();
         if (typeof row?.metadata?.liveAgendaId === "string")
             await publishAgendaEventInTx(tx, row.metadata.liveAgendaId, "0");
-        return row ?? null;
+        if (!row) throw new Error("Recording session update returned no row");
+        return { kind: "fresh" as const, session: row, chunks: prefix };
     });
-}
-
-export async function setRecordingSessionJob(
-    sessionId: string,
-    userId: string,
-    jobId: string,
-): Promise<void> {
-    await db
-        .update(recordingSessions)
-        .set({ jobId, updatedAt: new Date() })
-        .where(
-            and(
-                eq(recordingSessions.id, sessionId),
-                eq(recordingSessions.userId, userId),
-            ),
-        );
-}
-
-export async function markRecordingSessionCompleted(
-    sessionId: string,
-    userId: string,
-    recordingId: string,
-): Promise<boolean> {
-    return db.transaction(async (tx) => {
-        const [session] = await tx
-            .update(recordingSessions)
-            .set({
-                status: "completed",
-                recordingId,
-                lastError: null,
-                terminalCode: null,
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(recordingSessions.id, sessionId),
-                    eq(recordingSessions.userId, userId),
-                    eq(recordingSessions.status, "completing"),
-                ),
-            )
-            .returning({
-                captureKeyId: recordingSessions.captureKeyId,
-                metadata: recordingSessions.metadata,
-            });
-        if (!session) return false;
-        if (typeof session.metadata?.liveAgendaId === "string")
-            await publishAgendaEventInTx(
-                tx,
-                session.metadata.liveAgendaId,
-                "0",
-            );
-        await tx
-            .update(recordingCaptureKeys)
-            .set({
-                status: "completed",
-                encryptedKey: null,
-                activeSessionId: sealedSessionPointer,
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(recordingCaptureKeys.id, session.captureKeyId),
-                    eq(recordingCaptureKeys.userId, userId),
-                ),
-            );
-        return true;
-    });
-}
-
-export async function markRecordingSessionFailed(
-    sessionId: string,
-    userId: string,
-    message: string,
-): Promise<void> {
-    await db
-        .update(recordingSessions)
-        .set({
-            status: "failed",
-            lastError: message,
-            terminalCode: "finalize_failed",
-            updatedAt: new Date(),
-        })
-        .where(
-            and(
-                eq(recordingSessions.id, sessionId),
-                eq(recordingSessions.userId, userId),
-                eq(recordingSessions.status, "completing"),
-            ),
-        );
+    if (outcome.kind === "fresh") nudge();
+    return outcome;
 }
 
 /**

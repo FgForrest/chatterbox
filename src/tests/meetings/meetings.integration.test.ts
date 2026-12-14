@@ -8,6 +8,7 @@ import {
     it,
     vi,
 } from "vitest";
+import { claimDueJobs } from "@/db/queries/async-jobs";
 import {
     agendaPoints,
     agendaSuggestions,
@@ -31,6 +32,8 @@ import {
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { restoreMeetings } from "@/lib/meetings/restore";
+import { RECORDING_SESSION_FINALIZE_JOB_KIND } from "@/lib/recording-sessions/finalize-job";
+import { markRecordingSessionCompleted } from "@/lib/recording-sessions/finalize-publication";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -135,9 +138,6 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
         authn: { user: { id: principal.userId }, apiKeyId: "key" },
     }),
 }));
-vi.mock("@/lib/recording-sessions/finalize-job", () => ({
-    enqueueRecordingSessionFinalize: async () => ({ job: { id: "job" } }),
-}));
 
 import { GET as readMeeting } from "@/app/api/meetings/[id]/route";
 import { DELETE as deleteRecording } from "@/app/api/recordings/[id]/route";
@@ -185,7 +185,6 @@ import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-contex
 import { requestAdvance } from "@/lib/pipeline/trigger";
 import {
     createRecordingSession,
-    markRecordingSessionCompleted,
     markRecordingSessionCompleting,
 } from "@/lib/recording-sessions/store";
 import { searchApp } from "@/lib/search/app-search";
@@ -989,7 +988,7 @@ suite("meeting planning server (PostgreSQL)", () => {
             name: "Recorder",
             keyHash: "hash",
             keyPrefix: "test",
-            scopes: ["record"],
+            scopes: ["recordings:write"],
         });
         const { session } = await createRecordingSession({
             userId: "other",
@@ -1004,6 +1003,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         const input = {
             sessionId: session.id,
             userId: "other",
+            apiKeyId: "key",
             endedAt: new Date(start.getTime() + 3600000),
             stopReason: "user",
             expectedChunkCount: 0,
@@ -1013,7 +1013,7 @@ suite("meeting planning server (PostgreSQL)", () => {
             ...input,
             agendaId: meeting.id,
         });
-        expect(completing?.metadata).toEqual({
+        expect(completing.session.metadata).toEqual({
             channelLayout: ["system"],
             agendaId: meeting.id,
             agendaOutcome: { attached: true },
@@ -1066,7 +1066,7 @@ suite("meeting planning server (PostgreSQL)", () => {
             name: "Recorder",
             keyHash: "hash",
             keyPrefix: "test",
-            scopes: ["record"],
+            scopes: ["recordings:write"],
         });
         const { session } = await createRecordingSession({
             userId: "other",
@@ -1081,6 +1081,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         await markRecordingSessionCompleting({
             sessionId: session.id,
             userId: "other",
+            apiKeyId: "key",
             endedAt: new Date(start.getTime() + 3600000),
             stopReason: "user",
             expectedChunkCount: 0,
@@ -1749,7 +1750,7 @@ suite("meeting planning server (PostgreSQL)", () => {
                 name: "Recorder",
                 keyHash: "hash",
                 keyPrefix: "test",
-                scopes: ["record"],
+                scopes: ["recordings:write"],
             })
             .onConflictDoNothing();
         const { session } = await createRecordingSession({
@@ -1911,7 +1912,21 @@ suite("meeting planning server (PostgreSQL)", () => {
             (await requireMeetingAccess("owner", candidate.id)).agenda
                 .recordingItemId,
         ).toBe(agendaId === null ? null : "finalized");
-        await markRecordingSessionCompleted(session.id, "owner", "finalized");
+        const jobs = await claimDueJobs(
+            RECORDING_SESSION_FINALIZE_JOB_KIND,
+            100,
+        );
+        const job = jobs.find((candidate) => candidate.id === body.job_id);
+        if (!job) throw new Error("Missing test finalize claim");
+        await markRecordingSessionCompleted(
+            {
+                session,
+                jobId: job.id,
+                claimToken: job.claimToken,
+                signal: new AbortController().signal,
+            },
+            "finalized",
+        );
         await db.transaction((tx) =>
             requestArrivalInTx(tx, {
                 userId: "owner",

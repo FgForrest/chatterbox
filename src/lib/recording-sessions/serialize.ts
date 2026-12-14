@@ -13,6 +13,7 @@ export function serializeRecordingSession(
     session: RecordingSessionRow,
     chunks: Pick<RecordingSessionChunkRow, "index" | "size">[],
     phases?: PipelinePhases | null,
+    receivedScreenshots?: string[],
 ) {
     const indices = chunks.map((chunk) => chunk.index).sort((a, b) => a - b);
     const receivedBytes = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
@@ -31,6 +32,21 @@ export function serializeRecordingSession(
         notice_acknowledged_at: session.noticeAcknowledgedAt,
         expected_chunk_count: session.expectedChunkCount,
         truncated_at_chunk: session.truncatedAtChunk,
+        ...(receivedScreenshots !== undefined && {
+            received_screenshots: receivedScreenshots,
+        }),
+        ...(session.screenshotManifestDigest != null &&
+            session.screenshotsAccepted != null && {
+                screenshots: {
+                    digest: session.screenshotManifestDigest,
+                    accepted: session.screenshotsAccepted,
+                    ...(session.screenshotsAttached != null &&
+                        session.screenshotsDropped != null && {
+                            attached: session.screenshotsAttached,
+                            dropped: session.screenshotsDropped,
+                        }),
+                },
+            }),
         received_chunks: indices,
         received_bytes: receivedBytes,
         folder_id: session.folderId,

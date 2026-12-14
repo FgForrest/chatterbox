@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ getSession: vi.fn(), save: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: {} }));
-vi.mock("@/lib/jobs/retryable", () => ({ isRetryableError: () => false }));
+
 vi.mock("@/lib/recording-sessions/finalize-job", () => ({
     parseRecordingSessionFinalizePayload: (value) => value,
     RECORDING_SESSION_FINALIZE_JOB_KIND: "recording-session-finalize",
@@ -38,12 +38,20 @@ vi.mock("@/lib/recording-sessions/store", () => ({
     listRecordingSessionChunks: vi.fn(async () => [
         { index: 0, storageKey: "chunk-0" },
     ]),
-    markRecordingSessionCompleted: vi.fn(async () => true),
-    markRecordingSessionFailed: vi.fn(),
     purgeRecordingSessionChunks: vi.fn(),
 }));
 
+vi.mock("@/lib/recording-sessions/finalize-publication", () => ({
+    markRecordingSessionCompleted: vi.fn(),
+    markRecordingSessionFailed: vi.fn(),
+    publishRecordingSessionInTx: vi.fn(),
+}));
+
 import { recordingSessionFinalizeJobHandler } from "@/lib/recording-sessions/finalize-job-handler";
+import {
+    markRecordingSessionCompleted,
+    publishRecordingSessionInTx,
+} from "@/lib/recording-sessions/finalize-publication";
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -72,11 +80,29 @@ describe("finalize job folder target", () => {
         const result = await recordingSessionFinalizeJobHandler.run({
             payload: { sessionId: "session" },
             userId: "owner",
+            jobId: "job",
+            claimToken: "claim",
             attempt: 1,
             maxAttempts: 1,
             signal: new AbortController().signal,
         });
         expect(result.recordingId).toBe("recording");
+        expect(markRecordingSessionCompleted).toHaveBeenCalledWith(
+            expect.objectContaining({ jobId: "job", claimToken: "claim" }),
+            "recording",
+        );
+        const tx = {};
+        const recording = {
+            recordingId: "recording",
+            durationMs: 1000,
+            userId: "owner",
+        };
+        await mocks.save.mock.calls[0][0].publishRecorderInTx(tx, recording);
+        expect(publishRecordingSessionInTx).toHaveBeenCalledWith(
+            tx,
+            expect.objectContaining({ jobId: "job", claimToken: "claim" }),
+            recording,
+        );
         expect(mocks.getSession).toHaveBeenCalledWith("session", "owner");
         expect(mocks.save).toHaveBeenCalledWith(
             expect.objectContaining({

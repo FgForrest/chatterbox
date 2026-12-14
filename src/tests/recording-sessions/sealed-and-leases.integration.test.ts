@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { claimDueJobs } from "@/db/queries/async-jobs";
 import { queryRoomRecorders } from "@/db/queries/recorder-rooms";
 import {
     endRecordingSessionLease,
@@ -19,6 +20,8 @@ import {
 import { encrypt } from "@/lib/encryption";
 import { encryptText } from "@/lib/encryption/fields";
 import { recorderRoomKeyFor } from "@/lib/meetings/room-key";
+import { RECORDING_SESSION_FINALIZE_JOB_KIND } from "@/lib/recording-sessions/finalize-job";
+import { markRecordingSessionCompleted } from "@/lib/recording-sessions/finalize-publication";
 import {
     getOrCreateRecorderOfflineKey,
     type SealedCapture,
@@ -30,7 +33,6 @@ import {
     expireRecordingCaptureKeys,
     getRecordingCaptureKey,
     markRecordingSessionAborted,
-    markRecordingSessionCompleted,
     markRecordingSessionCompleting,
     replaceRecordingSession,
     retireRecordingCaptureKey,
@@ -778,8 +780,9 @@ describe.skipIf(!url)(
                 discard,
                 descriptor,
             );
-            await markRecordingSessionCompleting({
+            const ready = await markRecordingSessionCompleting({
                 sessionId: completed.id,
+                apiKeyId: completed.apiKeyId,
                 userId: owner,
                 expectedChunkCount: 0,
                 endedAt: new Date(),
@@ -798,7 +801,7 @@ describe.skipIf(!url)(
                 id: recordingId,
                 userId: owner,
                 deviceSn: "test-recorder",
-                plaudFileId: recordingId,
+                plaudFileId: `meeting-${completed.clientRecordingId}`,
                 duration: 1,
                 endTime: new Date(),
                 filesize: 1,
@@ -807,13 +810,23 @@ describe.skipIf(!url)(
                 storagePath: "test.ogg",
                 plaudVersion: "1",
             });
-            expect(
-                await markRecordingSessionCompleted(
-                    completed.id,
-                    owner,
-                    recordingId,
-                ),
-            ).toBe(true);
+            const claimed = await claimDueJobs(
+                RECORDING_SESSION_FINALIZE_JOB_KIND,
+                100,
+            );
+            const job = claimed.find(
+                (candidate) => candidate.id === ready.session.jobId,
+            );
+            if (!job) throw new Error("Missing test finalize claim");
+            await markRecordingSessionCompleted(
+                {
+                    session: ready.session,
+                    jobId: job.id,
+                    claimToken: job.claimToken,
+                    signal: new AbortController().signal,
+                },
+                recordingId,
+            );
             await markRecordingSessionAborted(
                 discarded.id,
                 owner,
