@@ -64,7 +64,10 @@ import { createProfile } from "@/lib/profiles/store";
 import { eraseLocalArtifact } from "@/lib/recordings/erase";
 import type * as storageFactory from "@/lib/storage/factory";
 import { summaryJobHandler } from "@/lib/summary/summary-job-handler";
-import { upsertTranscription } from "@/lib/transcription/persist";
+import {
+    upsertEnhancement,
+    upsertTranscription,
+} from "@/lib/transcription/persist";
 import { localActor } from "@/tests/helpers/session-actor";
 import { insertRecordings } from "@/tests/integration/items";
 import {
@@ -802,8 +805,8 @@ describeWithDatabase(
                             actions: ["summarize"],
                         });
                     expect.soft(status).toMatchObject({
-                        message: "outdatedSummary",
-                        action: "summarize",
+                        message: "shareConfirmation",
+                        action: "shareNow",
                     });
                 }
                 const response = await GET(
@@ -904,8 +907,8 @@ describeWithDatabase(
                     actions: ["summarize"],
                 });
             expect.soft(status).toMatchObject({
-                message: "outdatedSummary",
-                action: "summarize",
+                message: "shareConfirmation",
+                action: "shareNow",
             });
             return correction;
         }
@@ -1211,12 +1214,26 @@ describeWithDatabase(
         });
 
         it.each([
-            "imported",
-            "missing content id",
-            "missing revision",
-            "missing summary",
-            "missing transcript",
-        ] as const)("waits for explicit Summarize when the prior row has %s", async (artifact) => {
+            {
+                artifact: "missing content id",
+                summary: { state: "done", reason: "completed", actions: [] },
+            },
+            {
+                artifact: "missing revision",
+                summary: { state: "done", reason: "completed", actions: [] },
+            },
+            {
+                artifact: "missing summary",
+                summary: {
+                    state: "manual",
+                    reason: "manual_only",
+                    actions: ["summarize"],
+                },
+            },
+        ] as const)("reads a stored summary row with $artifact without starting a summary", async ({
+            artifact,
+            summary,
+        }) => {
             await prepare("item");
             const transcript = await transcriptInput();
             await db()
@@ -1225,7 +1242,7 @@ describeWithDatabase(
                     itemId: ITEM,
                     userId: OWNER,
                     transcriptionId: transcript.contentId,
-                    source: artifact === "imported" ? "plaud" : "riffado",
+                    source: "riffado",
                     summary:
                         artifact === "missing summary"
                             ? null
@@ -1244,27 +1261,95 @@ describeWithDatabase(
                             : { contentRevision: transcript.contentRevision }),
                     },
                 });
-            if (artifact === "missing transcript")
-                await db()
-                    .delete(transcriptions)
-                    .where(
-                        and(
-                            eq(transcriptions.id, transcript.contentId),
-                            eq(transcriptions.userId, OWNER),
+            for (let attempt = 0; attempt < 3; attempt++) {
+                await advance();
+                expect
+                    .soft(
+                        (await workflow()).strip.find(
+                            ({ id }) => id === "summary",
                         ),
-                    );
-            await advance();
-            await expectJobs([]);
-            if (artifact === "missing summary")
-                expect((await workflow()).steps.summary).toMatchObject({
-                    state: "manual",
-                    actions: ["summarize"],
-                });
-            if (artifact === "missing transcript") {
-                await expect(saveTranscript()).resolves.toMatchObject({
-                    committed: true,
-                });
+                    )
+                    .toMatchObject(summary);
             }
+            await expectJobs([]);
+            const summaryId = await summarize();
+            await expectDoneAfterAdvances(0);
+            await expectJobs([summaryId]);
+        });
+
+        it.each([
+            "item",
+            "placement",
+        ] as const)("keeps a hand-made summary Done after its transcript is erased under the %s policy", async (policy) => {
+            await prepare(policy);
+            const summaryId = await summarize();
+            await eraseLocalArtifact(OWNER, ITEM, "transcript");
+            for (let attempt = 0; attempt < 3; attempt++) {
+                await advance("transcript");
+                expect
+                    .soft(
+                        (await workflow()).strip.find(
+                            ({ id }) => id === "summary",
+                        ),
+                    )
+                    .toMatchObject({
+                        state: "done",
+                        reason: "completed",
+                        actions: [],
+                    });
+            }
+            await expectReadableSummary();
+            await expectJobs([summaryId]);
+        });
+
+        it.each([
+            "item",
+            "placement",
+        ] as const)("offers Summarize beside an imported Plaud summary under the %s policy", async (policy) => {
+            await prepare(policy, "audio", "plaud");
+            const withoutSummary = (await workflow()).steps.summary;
+            expect(withoutSummary).toMatchObject({
+                state: "manual",
+                reason: "manual_only",
+                actions: ["summarize"],
+            });
+            const [plaudTranscript] = await db()
+                .select({ id: transcriptions.id })
+                .from(transcriptions)
+                .where(
+                    and(
+                        eq(transcriptions.recordingId, ITEM),
+                        eq(transcriptions.userId, OWNER),
+                        eq(transcriptions.source, "plaud"),
+                    ),
+                );
+            if (!plaudTranscript) throw new Error("Plaud transcript missing");
+            await expect(
+                upsertEnhancement({
+                    userId: OWNER,
+                    recordingId: ITEM,
+                    transcriptionId: plaudTranscript.id,
+                    summary: "Imported notes",
+                    keyPoints: [],
+                    actionItems: [],
+                    source: "plaud",
+                    provider: "plaud",
+                    model: "plaud-native",
+                }),
+            ).resolves.toMatchObject({ committed: true });
+            for (let attempt = 0; attempt < 3; attempt++) {
+                await advance();
+                const { outputs, steps, strip } = await workflow();
+                expect(outputs.summary).toBe(true);
+                expect.soft(steps.summary).toEqual(withoutSummary);
+                expect
+                    .soft(strip.find(({ id }) => id === "summary"))
+                    .toMatchObject({
+                        state: "manual",
+                        actions: ["summarize"],
+                    });
+            }
+            await expectJobs([]);
             const summaryId = await summarize();
             await expectDoneAfterAdvances(0);
             await expectJobs([summaryId]);

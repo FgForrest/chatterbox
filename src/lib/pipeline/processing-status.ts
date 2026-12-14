@@ -47,6 +47,7 @@ export type ProcessingInput = Omit<
     "steps" | "nextCheckAt" | "nextCheckInMs"
 > & {
     savedSummaryReason?: "completed" | "content_changed" | "learn_changed";
+    onlyImportedSummary?: boolean;
     taskReviewSkipped?: boolean;
 };
 
@@ -175,23 +176,36 @@ function projectRecord(
     return result;
 }
 
-function outputExists(data: ProcessingInput, phase: PhaseName): boolean {
+function outputExists(
+    outputs: ProcessingInput["outputs"],
+    phase: PhaseName,
+): boolean {
     return phase === "transcribe"
-        ? data.outputs.transcript
+        ? outputs.transcript
         : phase === "learn"
-          ? data.outputs.learn
+          ? outputs.learn
           : phase === "summary"
-            ? data.outputs.summary
+            ? outputs.summary
             : false;
 }
 
 /** Project durable steps and authorized queue snapshots without inventing queued work. */
 export function projectProcessing(
-    { savedSummaryReason, taskReviewSkipped, ...data }: ProcessingInput,
+    {
+        savedSummaryReason,
+        onlyImportedSummary,
+        taskReviewSkipped,
+        ...data
+    }: ProcessingInput,
     jobs: ProcessingQueueJob[],
     permissions: ProcessingPermissions,
     now = new Date(),
 ): ItemProcessingPresentation {
+    const outputs = {
+        ...data.outputs,
+        summary:
+            data.outputs.summary && !(data.manualOnly && onlyImportedSummary),
+    };
     const steps = Object.fromEntries(
         phaseOrder.map((phase) => [
             phase,
@@ -296,7 +310,7 @@ export function projectProcessing(
             (!record || step.state === "pending") &&
             (phase === "transcribe"
                 ? (permissions.hasEligibleTranscript ?? data.outputs.transcript)
-                : outputExists(data, phase))
+                : outputExists(outputs, phase))
         ) {
             step.state = "done";
             step.reason = "content-available";
@@ -395,7 +409,7 @@ export function projectProcessing(
                 (permissions.canProcessAgain ?? permissions.canFile)
             )
                 actions.push("processAgain");
-            if (step.state === "manual" && !outputExists(data, phase)) {
+            if (step.state === "manual" && !outputExists(outputs, phase)) {
                 if (phase === "transcribe") actions.push("transcribe");
                 if (phase === "summary") actions.push("summarize");
                 if (phase === "learn") actions.push("learn");

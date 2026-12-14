@@ -294,6 +294,40 @@ describe("#221 explicit processing response", () => {
         ).toEqual([]);
     });
     it.each([
+        {
+            item: "an imported summary in a manual-only item",
+            manualOnly: true,
+            onlyImportedSummary: true,
+            summary: { state: "manual", actions: ["summarize"] },
+        },
+        {
+            item: "an own summary in a manual-only item",
+            manualOnly: true,
+            onlyImportedSummary: false,
+            summary: { state: "done", reason: "content-available" },
+        },
+        {
+            item: "an imported summary outside manual-only",
+            manualOnly: false,
+            onlyImportedSummary: true,
+            summary: { state: "done", reason: "content-available" },
+        },
+    ] as const)("projects Summary without a record from $item", ({
+        manualOnly,
+        onlyImportedSummary,
+        summary,
+    }) => {
+        const data: ProcessingInput = {
+            ...base,
+            manualOnly,
+            onlyImportedSummary,
+            outputs: { ...base.outputs, summary: true },
+        };
+        expect(
+            projectProcessing(data, [], owner, now).steps.summary,
+        ).toMatchObject(summary);
+    });
+    it.each([
         "review_pending_timeout",
         "manual_review_pending",
     ])("clears a carried Learn deadline for %s", (reason) => {

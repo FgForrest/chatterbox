@@ -376,6 +376,10 @@ export function deriveWorkflowStatus(
         step: data.steps[phase],
         status: sentence(phase, data.steps[phase], data),
     }));
+    const shareOffered = actionable.some(
+        ({ phase, step }) =>
+            phase === "share" && step.actions.includes("shareNow"),
+    );
     const selected =
         actionable.find(
             ({ phase, status }) => phase === "categorize" && status,
@@ -388,7 +392,11 @@ export function deriveWorkflowStatus(
         actionable.find(({ step }) =>
             ["failed", "stalled", "not_processed"].includes(step.state),
         ) ??
-        actionable.find(({ status }) => status !== null);
+        actionable.find(
+            ({ status }) =>
+                status !== null &&
+                !(status.message === "outdatedSummary" && shareOffered),
+        );
     const status = selected?.status ?? null;
     const shareReviewWaiting =
         data.steps.share?.waitingFor?.kind === "shareGate" &&

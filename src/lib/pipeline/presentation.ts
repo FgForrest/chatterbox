@@ -1070,25 +1070,26 @@ export async function loadPrivateItemProcessing(
         | "content_changed"
         | "learn_changed"
         | undefined;
-    if (
-        summaryContent &&
-        typeof summaryInputs?.contentId === "string" &&
-        typeof summaryInputs.contentRevision === "number"
-    ) {
+    if (savedSummary) {
         if (
-            summaryInputs.contentId !== summaryContent.id ||
-            summaryInputs.contentRevision !== summaryContent.revision
+            summaryContent &&
+            typeof summaryInputs?.contentId === "string" &&
+            typeof summaryInputs.contentRevision === "number" &&
+            (summaryInputs.contentId !== summaryContent.id ||
+                summaryInputs.contentRevision !== summaryContent.revision)
         ) {
             savedSummaryReason = "content_changed";
         } else if (
             phases.summary?.reason === "learn_changed" &&
-            savedSummary?.inputFingerprint !== phases.summary.staleFingerprint
+            savedSummary.inputFingerprint !== phases.summary.staleFingerprint
         ) {
             savedSummaryReason = "learn_changed";
         } else {
             savedSummaryReason = "completed";
         }
     }
+    const onlyImportedSummary =
+        !savedSummary && summaries.some(({ hasSummary }) => hasSummary);
     const hasPipelineTranscript =
         preferredContent?.source === "plaud" &&
         transcriptionPolicy?.plaudTranscript === "use"
@@ -1275,6 +1276,7 @@ export async function loadPrivateItemProcessing(
         {
             ...presentation,
             savedSummaryReason,
+            onlyImportedSummary,
             taskReviewSkipped: Boolean(taskReviewMarkers?.skipped),
         },
         processingJobs,
