@@ -453,6 +453,9 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
     });
 });
 
+// Bounds how long a slow storage backend holds the Organization tree lock.
+const DELETE_FILES_UNDER_LOCK_MS = 10_000;
+
 function storageDeleteFailed(id: string, storageError: unknown): AppError {
     console.error(
         `Failed to delete storage files for recording ${id}:`,
@@ -483,7 +486,8 @@ function storageDeleteFailed(id: string, storageError: unknown): AppError {
  * skip a tombstoned row, so each such write either finishes first, and its
  * object is deleted here, or sees the tombstone and writes nothing. Storage
  * is deleted before any child-row write, so it waits under those three
- * locks only.
+ * locks only, and for at most `DELETE_FILES_UNDER_LOCK_MS`: storage that
+ * does not answer in time fails the delete like any other storage error.
  *
  * The tombstone (instead of a hard delete) exists because sync is keyed on
  * `recordings.plaudFileId`. Without it, the next pull from Plaud would
@@ -569,6 +573,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
                     storage,
                     locked.storagePath,
                     "all",
+                    AbortSignal.timeout(DELETE_FILES_UNDER_LOCK_MS),
                 );
             } catch (storageError) {
                 throw storageDeleteFailed(id, storageError);

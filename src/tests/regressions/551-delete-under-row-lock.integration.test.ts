@@ -52,6 +52,10 @@ const mocks = vi.hoisted(() => {
         inSyncTransaction: Omit<Pause, "key"> | null;
     } = { afterDelete: null, beforeUpload: null, inSyncTransaction: null };
     const failures = new Set<string>();
+    const hangs: { key: string | null; reached: (() => void) | null } = {
+        key: null,
+        reached: null,
+    };
     async function wait(pause: Pick<Pause, "reach" | "released">) {
         pause.reach();
         await pause.released;
@@ -68,6 +72,10 @@ const mocks = vi.hoisted(() => {
         },
         async deleteFile(key: string): Promise<void> {
             if (failures.has(key)) throw new Error("S3 internal error 503");
+            if (hangs.key === key) {
+                hangs.reached?.();
+                return new Promise<void>(() => {});
+            }
             if (!objects.delete(key)) {
                 throw Object.assign(
                     new Error(`ENOENT: no such file or directory '${key}'`),
@@ -115,6 +123,7 @@ const mocks = vi.hoisted(() => {
         objects,
         pauses,
         failures,
+        hangs,
         wait,
         storage,
         plaud,
@@ -294,6 +303,8 @@ describeWithDatabase(
             vi.mocked(emitEvent).mockClear();
             mocks.objects.clear();
             mocks.failures.clear();
+            mocks.hangs.key = null;
+            mocks.hangs.reached = null;
             mocks.pauses.afterDelete = null;
             mocks.pauses.beforeUpload = null;
             mocks.pauses.inSyncTransaction = null;
@@ -601,6 +612,46 @@ describeWithDatabase(
                 expect(emitEvent).not.toHaveBeenCalled();
 
                 mocks.failures.clear();
+                const retried = await deleteRecording();
+
+                expect(retried.status).toBe(200);
+                expect(await recordingState()).toEqual({
+                    deleted: true,
+                    itemDeleted: true,
+                });
+                expect(storedKeys()).toEqual([]);
+            }, 30_000);
+
+            it("gives up on storage that does not answer, keeps the recording and frees its locks", async () => {
+                const timeout = new AbortController();
+                const timer = vi
+                    .spyOn(AbortSignal, "timeout")
+                    .mockReturnValueOnce(timeout.signal);
+                mocks.hangs.key = AUDIO_KEY;
+                mocks.hangs.reached = () =>
+                    timeout.abort(
+                        new DOMException(
+                            "The operation timed out.",
+                            "TimeoutError",
+                        ),
+                    );
+                try {
+                    const failed = await deleteRecording();
+
+                    expect(failed.status).toBe(500);
+                    expect(await failed.json()).toMatchObject({
+                        code: ErrorCode.STORAGE_ERROR,
+                    });
+                } finally {
+                    timer.mockRestore();
+                }
+                expect(await recordingState()).toEqual({
+                    deleted: false,
+                    itemDeleted: false,
+                });
+                expect(emitEvent).not.toHaveBeenCalled();
+
+                mocks.hangs.key = null;
                 const retried = await deleteRecording();
 
                 expect(retried.status).toBe(200);

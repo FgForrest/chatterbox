@@ -669,7 +669,11 @@ describe("DELETE /api/recordings/[id]", () => {
             expect.anything(),
             { id: recordingId, userId, at: expect.any(Date) },
         );
-        expect(deleteFile).toHaveBeenCalledWith(storagePath);
+        // Bounded by a timeout, so slow storage cannot hold the locks.
+        expect(deleteFile).toHaveBeenCalledWith(
+            storagePath,
+            expect.any(AbortSignal),
+        );
         // Storage delete runs inside the transaction, under the recording
         // lock, before any child-row write.
         expect(deleteFile.mock.invocationCallOrder[0]).toBeGreaterThan(
