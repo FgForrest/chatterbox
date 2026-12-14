@@ -25,7 +25,12 @@ jobs:
   review:
     # The action refuses a bot as the actor, which turned every Dependabot PR
     # red. Skipped by PR author, so a rerun by a person does not change it.
-    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    # A fork gets no repository secret, so the review cannot post; outside PRs
+    # are reviewed with the reviewing-untrusted-prs skill. Never move this to
+    # pull_request_target: that hands the secret to the fork's code and text.
+    if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
