@@ -260,6 +260,44 @@ describe("server-provided workflow states", () => {
                 action: "reviewTasks",
             });
         });
+
+        it("shows Share now once no task change waits, before the review step settles", () => {
+            const data = processing({
+                manualOnly: true,
+                taskReviewWaiting: 0,
+                intents: [
+                    {
+                        folderId: "folder-2",
+                        name: "Team",
+                        path: "Organization › Team",
+                        confirmationRequired: true,
+                        confirmed: false,
+                    },
+                ],
+            });
+            data.steps.summary = {
+                state: "outdated",
+                reason: "content_changed",
+                waitingFor: null,
+                actions: ["summarize"],
+            };
+            data.steps.taskReview = {
+                state: "waiting",
+                reason: "needs_review",
+                waitingFor: { kind: "taskReview" },
+                actions: [],
+            };
+            data.steps.share = {
+                state: "waiting",
+                reason: "confirmation_required",
+                waitingFor: { kind: "shareConfirmation" },
+                actions: ["shareNow"],
+            };
+            expect(deriveWorkflowStatus(data, "audio").status).toMatchObject({
+                message: "shareConfirmation",
+                action: "shareNow",
+            });
+        });
     });
     it.each([
         ["no_provider", "failureNoProvider"],

@@ -327,6 +327,41 @@ describe("#221 explicit processing response", () => {
             projectProcessing(data, [], owner, now).steps.summary,
         ).toMatchObject(summary);
     });
+    it("reads only an imported summary as missing beside a provider-skipped summary step", () => {
+        const input = { contentId: "content-veln", contentRevision: 1 };
+        const project = (summary: boolean, onlyImportedSummary: boolean) =>
+            projectProcessing(
+                {
+                    ...base,
+                    manualOnly: true,
+                    onlyImportedSummary,
+                    outputs: { ...base.outputs, summary },
+                    phases: {
+                        summary: {
+                            ...completed,
+                            steps: {
+                                title: { ...completed, ...input },
+                                summary: {
+                                    ...completed,
+                                    ...input,
+                                    state: "skipped",
+                                    reason: "no_provider",
+                                },
+                            },
+                        },
+                    },
+                },
+                [],
+                owner,
+                now,
+            ).steps.summary;
+        expect(project(false, false)).toMatchObject({
+            state: "manual",
+            reason: "no_provider",
+            actions: ["summarize"],
+        });
+        expect(project(true, true)).toEqual(project(false, false));
+    });
     it.each([
         "review_pending_timeout",
         "manual_review_pending",

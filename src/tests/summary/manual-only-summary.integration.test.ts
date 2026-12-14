@@ -64,6 +64,8 @@ import { createProfile } from "@/lib/profiles/store";
 import { eraseLocalArtifact } from "@/lib/recordings/erase";
 import type * as storageFactory from "@/lib/storage/factory";
 import { summaryJobHandler } from "@/lib/summary/summary-job-handler";
+import { taskViewerById } from "@/lib/tasks/access";
+import { acceptReview } from "@/lib/tasks/tasks";
 import {
     upsertEnhancement,
     upsertTranscription,
@@ -1274,6 +1276,75 @@ describeWithDatabase(
             await expectJobs([]);
             const summaryId = await summarize();
             await expectDoneAfterAdvances(0);
+            await expectJobs([summaryId]);
+        });
+
+        it.each([
+            "item",
+            "placement",
+        ] as const)("reads an uncomparable hand summary Outdated after a Learn correction under the %s policy", async (policy) => {
+            await prepare(policy);
+            const summaryId = await summarize();
+            await db()
+                .update(aiEnhancements)
+                .set({ inputs: { contentSourceId: "riffado" } })
+                .where(
+                    and(
+                        eq(aiEnhancements.itemId, ITEM),
+                        eq(aiEnhancements.userId, OWNER),
+                        eq(aiEnhancements.source, "riffado"),
+                    ),
+                );
+            await advance();
+            expect(
+                (await workflow()).strip.find(({ id }) => id === "summary"),
+            ).toMatchObject({
+                state: "done",
+                reason: "completed",
+                actions: [],
+            });
+            await correctReading();
+            await advance();
+            expect(
+                (await workflow()).strip.find(({ id }) => id === "summary"),
+            ).toMatchObject({
+                state: "outdated",
+                reason: "learn_changed",
+                actions: ["summarize"],
+            });
+            await expectJobs([summaryId]);
+        });
+
+        it.each([
+            "item",
+            "placement",
+        ] as const)("puts Task review before Share now and Share now right after the last decision under the %s policy", async (policy) => {
+            await prepare(policy);
+            const summaryId = await summarize(true);
+            await expect(
+                saveTranscript("The checklist now has another section."),
+            ).resolves.toMatchObject({ committed: true });
+            await advance("transcript");
+            expect((await workflow()).status).toMatchObject({
+                message: "taskReview",
+                params: { count: 1 },
+                action: "reviewTasks",
+            });
+            await acceptReview(await taskViewerById(OWNER), ITEM);
+            for (const settled of [false, true]) {
+                if (settled) await runPendingAdvance();
+                const { strip, status, taskReviewWaiting } = await workflow();
+                expect(taskReviewWaiting).toBe(0);
+                expect(status).toMatchObject({
+                    message: "shareConfirmation",
+                    action: "shareNow",
+                });
+                expect(strip.find(({ id }) => id === "summary")).toMatchObject({
+                    state: "outdated",
+                    reason: "content_changed",
+                    actions: ["summarize"],
+                });
+            }
             await expectJobs([summaryId]);
         });
 

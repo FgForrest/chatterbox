@@ -2,7 +2,13 @@
 
 import { FileText, Loader2, Users, X } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    type ReactNode,
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+} from "react";
 import { toast } from "sonner";
 import { useItemDetail } from "@/components/items/item-detail-store";
 import { ItemFolderSaving } from "@/components/items/item-folder-chip";
@@ -889,6 +895,43 @@ export function ItemWorkflow({
         workflow.status.params?.step === "learn"
             ? data?.failedLearnRunId
             : undefined;
+    const summaryStep = workflow?.steps.find((step) => step.id === "summary");
+    let secondaryAction: ReactNode;
+    if (failedLearnRunId) {
+        secondaryAction = (
+            <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={skippingLearn}
+                onClick={() => void skipLearn(failedLearnRunId)}
+            >
+                {i18n("Skip")}
+            </Button>
+        );
+    } else if (
+        action === "shareNow" &&
+        summaryStep?.state === "outdated" &&
+        summaryStep.actions?.includes("summarize")
+    ) {
+        secondaryAction = (
+            <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={Boolean(transcriptActionDisabled?.summary)}
+                aria-busy={
+                    transcriptActionDisabled?.summary
+                        ? transcriptActionDisabled.busy
+                        : undefined
+                }
+                title={transcriptActionDisabled?.summary}
+                onClick={() => handleAction("summarize")}
+            >
+                {i18n("Summarize")}
+            </Button>
+        );
+    }
     return (
         <>
             {processingEnabled && workflow && (
@@ -902,19 +945,7 @@ export function ItemWorkflow({
                             ? transcriptActionDisabled?.busy
                             : undefined
                     }
-                    secondaryAction={
-                        failedLearnRunId ? (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={skippingLearn}
-                                onClick={() => void skipLearn(failedLearnRunId)}
-                            >
-                                {i18n("Skip")}
-                            </Button>
-                        ) : undefined
-                    }
+                    secondaryAction={secondaryAction}
                 />
             )}
             {processingEnabled &&

@@ -363,7 +363,7 @@ export function projectProcessing(
         if (
             phase === "summary" &&
             !isActive(step) &&
-            !data.outputs.summary &&
+            !outputs.summary &&
             Object.values(step.steps ?? {}).some(
                 (child) =>
                     child.state === "skipped" && child.reason === "no_provider",

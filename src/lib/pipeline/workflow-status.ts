@@ -304,7 +304,7 @@ function sentence(
                     : {}),
             },
         });
-    if (step.waitingFor?.kind === "taskReview")
+    if (step.waitingFor?.kind === "taskReview" && data.taskReviewWaiting > 0)
         return withAction({
             actor: "yours",
             message: "taskReview",
