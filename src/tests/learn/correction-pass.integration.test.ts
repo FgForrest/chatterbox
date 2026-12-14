@@ -1369,6 +1369,201 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
         expect(passes).toHaveLength(1);
     });
 
+    describe.each([
+        { profile: "manual-only", manualOnly: true },
+        { profile: "automatic", manualOnly: false },
+    ])("Plaud Learn beside an own transcript in the $profile profile", ({
+        manualOnly,
+    }) => {
+        it.each([
+            { review: false, midAdvance: false },
+            { review: false, midAdvance: true },
+            { review: true, midAdvance: false },
+            { review: true, midAdvance: true },
+        ])("reads Learn Done after a hand run (review $review, advance during the job $midAdvance)", async ({
+            review,
+            midAdvance,
+        }) => {
+            await prepareItem({ manualOnly });
+            await advance("arrival");
+            await expect(saveTranscript(TURNS, "plaud")).resolves.toMatchObject(
+                { committed: true },
+            );
+            createCompletion
+                .mockResolvedValueOnce(reply({ mentions: [] }))
+                .mockResolvedValueOnce(
+                    reply({
+                        newRecords: [],
+                        speakers: [],
+                        corrections: [],
+                        facts: [],
+                        ...(review
+                            ? { language: { code: "en", confidence: 1 } }
+                            : {}),
+                    }),
+                );
+            const access = await requireRecordingView(OWNER, REC, "private", {
+                kinds: ALL_ITEM_KINDS,
+            });
+            const { jobId, runId } = await startLearnRun({
+                access,
+                actorUserId: OWNER,
+                source: "plaud",
+                trigger: "manual",
+            });
+            const [job] = await claimDueJobs(learnJobHandler.kind, 1);
+            if (!job || job.id !== jobId)
+                throw new Error("queued Learn job missing");
+
+            if (midAdvance) await advance("learn-started");
+
+            const result = await learnJobHandler.run({
+                payload: learnJobHandler.parsePayload(job.payload),
+                userId: job.userId,
+                jobId: job.id,
+                claimToken: job.claimToken,
+                attempt: job.attempts,
+                maxAttempts: job.maxAttempts,
+                signal: new AbortController().signal,
+                reportProgress: vi.fn(),
+            });
+            await expect(
+                completeJob({
+                    jobId: job.id,
+                    claimToken: job.claimToken,
+                    result: result ?? null,
+                }),
+            ).resolves.toBe(true);
+            expect(result).toMatchObject({
+                status: review ? "ready" : "finished",
+            });
+            if (review) {
+                await advance("step-settled");
+                expect(await learnStep()).toMatchObject({
+                    state: "review",
+                    actions: ["reviewLearn"],
+                });
+                const findings = await db()
+                    .select({
+                        id: learnReviewItems.id,
+                        version: learnReviewItems.version,
+                    })
+                    .from(learnReviewItems)
+                    .where(
+                        and(
+                            eq(learnReviewItems.runId, runId),
+                            eq(learnReviewItems.userId, OWNER),
+                        ),
+                    );
+                await expect(
+                    finishReview(access, OWNER, {
+                        runId,
+                        versions: Object.fromEntries(
+                            findings.map(({ id, version }) => [id, version]),
+                        ),
+                    }),
+                ).resolves.toMatchObject({ status: "finished" });
+            }
+
+            for (let n = 0; n < 3; n++) {
+                await advance("learn-finished");
+                expect(await learnStep()).toMatchObject({ state: "done" });
+            }
+        });
+
+        it.each([
+            "riffado",
+            "plaud",
+        ] as const)("offers Learn again when a new %s transcript outdates a hand run with nothing to review", async (source) => {
+            await prepareItem({ manualOnly });
+            await advance("arrival");
+            await expect(saveTranscript(TURNS, "plaud")).resolves.toMatchObject(
+                { committed: true },
+            );
+            const { result } = await runManualLearn("plaud");
+            expect(result).toMatchObject({
+                status: "finished",
+                outcome: { kind: "done", reason: "released" },
+            });
+            await advance("learn-finished");
+            expect(await learnStep()).toMatchObject({
+                state: "done",
+                actions: [],
+            });
+
+            await expect(
+                saveTranscript([{ ...TURNS[0], text: "Nový přepis." }], source),
+            ).resolves.toMatchObject({ committed: true });
+            for (let n = 0; n < 2; n++) {
+                await advance("transcription");
+                expect(await learnStep()).toMatchObject({
+                    state: "outdated",
+                    reason: "content_changed",
+                    actions: ["learn"],
+                });
+            }
+        });
+
+        it("keeps Learn Done after a Plaud Finish whose correction pass writes fixes", async () => {
+            await prepareItem({ manualOnly, correctAfterLearn: true });
+            await advance("arrival");
+            await saveTranscript(TURNS, "plaud");
+            const { access, runId, versions } =
+                await runManualLearnToReview("plaud");
+            await advance("step-settled");
+            await expect(
+                finishReview(access, OWNER, { runId, versions }),
+            ).resolves.toMatchObject({ status: "finished", correcting: true });
+            await advance();
+            createCompletion.mockResolvedValueOnce(
+                reply({
+                    fixes: [
+                        {
+                            turn: 0,
+                            heard: "Oryon",
+                            replacement: "Orion",
+                            context: "",
+                            target: { entityId: orion },
+                        },
+                    ],
+                }),
+            );
+            await expect(
+                completeCorrection(await claimCorrection()),
+            ).resolves.toMatchObject({ status: "finished" });
+            for (let n = 0; n < 3; n++) {
+                await advance();
+                expect(await learnStep()).toMatchObject({
+                    state: "done",
+                    actions: [],
+                });
+            }
+        });
+
+        it("keeps Learn on the own transcript Done when a new Plaud transcript arrives", async () => {
+            await prepareItem({ manualOnly });
+            await advance("arrival");
+            await saveTranscript(TURNS, "plaud");
+            const { result } = await runManualLearn("riffado", false);
+            expect(result).toMatchObject({ status: "finished" });
+            await advance("learn-finished");
+            expect(await learnStep()).toMatchObject({ state: "done" });
+            await expect(
+                saveTranscript(
+                    [{ ...TURNS[0], text: "Nový přepis." }],
+                    "plaud",
+                ),
+            ).resolves.toMatchObject({ committed: true });
+            for (let n = 0; n < 3; n++) {
+                await advance("transcription");
+                expect(await learnStep()).toMatchObject({
+                    state: "done",
+                    actions: [],
+                });
+            }
+        });
+    });
+
     describe("manual Learn in an automatic profile", () => {
         async function switchAutomaticLearnOff() {
             const revisions = await db()

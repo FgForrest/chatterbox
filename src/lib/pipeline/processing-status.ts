@@ -420,7 +420,8 @@ export function projectProcessing(
             if (
                 phase === "learn" &&
                 step.state === "outdated" &&
-                data.manualOnly
+                (data.manualOnly ||
+                    (manual && step.reason === "content_changed"))
             )
                 actions.push("learn");
             if (useSavedSummary && step.state === "outdated")

@@ -391,6 +391,38 @@ describe("#221 explicit processing response", () => {
         ).toEqual([]);
     });
     it.each([
+        [false, "content_changed", ["learn"]],
+        [true, "content_changed", []],
+        [false, "profile_changed", []],
+    ] as const)("offers Learn on an outdated step only when the profile's Learn is manual (automatic: %s, %s)", (automaticLearn, reason, actions) => {
+        const outdated = { ...completed, state: "outdated" as const, reason };
+        const data: ProcessingInput = {
+            ...processed,
+            profile: {
+                id: "profile-veln",
+                name: "Meetings",
+                scope: "personal",
+                revisionId: "revision-veln",
+                automatic: {
+                    transcribe: true,
+                    learn: automaticLearn,
+                    summary: false,
+                },
+            },
+            phases: { ...processed.phases, learn: outdated },
+        };
+        const { steps } = projectProcessing(data, [], owner, now);
+        expect(steps.learn).toMatchObject({ state: "outdated", actions });
+        expect(
+            projectProcessing(
+                data,
+                [],
+                { canChange: false, canFile: false },
+                now,
+            ).steps.learn.actions,
+        ).toEqual([]);
+    });
+    it.each([
         {
             item: "an imported summary in a manual-only item",
             manualOnly: true,
