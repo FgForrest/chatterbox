@@ -612,7 +612,8 @@
         const folderNotice = el("start-folder-notice");
         const notice = state.startFolderNotice ?? "";
         if (folderNotice.textContent !== notice) folderNotice.textContent = notice;
-        text("action-error", state.uploadNotice || state.error || "");
+        const notices = [state.sourceEnded ? t("sourceEndedNotice") : "", state.uploadNotice || state.error || ""];
+        text("action-error", notices.filter(Boolean).join(" "));
         updateCollapsed();
         const tick = () => {
             if (!chrome.runtime?.id) {

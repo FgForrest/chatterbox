@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import {
+    ALARMS,
     MEETING_ACTIVE_WINDOW_MS,
+    SOURCE_ENDED_STOP_MS,
     STOP_CONFIRM_KEY,
 } from "../../../extensions/recorder/lib/constants.js";
 import {
@@ -25,15 +27,42 @@ async function start() {
     return h.session.recordingState.captureId;
 }
 
-async function levels(captureId, systemDb) {
-    h.listeners.message(
-        { type: "levels", captureId, micDb: -70, systemDb },
-        offscreen,
-        () => {},
+function pickerSender() {
+    const { pickerRequestId, captureWindowId } = h.session.recordingState;
+    return {
+        ...extension,
+        url: `chrome-extension://test/picker/picker.html?requestId=${pickerRequestId}`,
+        tab: { windowId: captureWindowId },
+    };
+}
+
+async function startDesktop() {
+    expect(await startFromPopup({ forceDesktop: true })).toMatchObject({
+        ok: true,
+    });
+    expect(
+        await message(
+            {
+                type: "desktop-capture-ready",
+                requestId: h.session.recordingState.pickerRequestId,
+            },
+            pickerSender(),
+        ),
+    ).toMatchObject({ ok: true });
+    await vi.waitFor(() =>
+        expect(h.session.recordingState.sessionId).toBeTruthy(),
     );
     await settle();
-    await settle();
+    return h.session.recordingState.captureId;
 }
+
+async function hostEvent(event, from) {
+    h.listeners.message(event, from, () => {});
+    for (let i = 0; i < 4; i++) await settle();
+}
+
+const levels = (captureId, systemDb, from = offscreen) =>
+    hostEvent({ type: "levels", captureId, micDb: -70, systemDb }, from);
 
 const stopCalls = () =>
     chrome.runtime.sendMessage.mock.calls.filter(
@@ -182,4 +211,132 @@ it("keeps lifecycle stops immediate while the meeting still sounds", async () =>
     await h.listeners.tabRemoved(7);
     expect(stopCalls()).toHaveLength(1);
     expect(confirmWindows()).toHaveLength(0);
+});
+
+const sourceNotice = (captureId) => `source-ended:${captureId}`;
+
+async function stopSharing(captureId) {
+    await levels(captureId, -20, pickerSender());
+    await hostEvent({ type: "stream-ended", captureId }, pickerSender());
+}
+
+it("keeps a picker recording's microphone after Stop sharing while others were just heard", async () => {
+    const captureId = await startDesktop();
+    await stopSharing(captureId);
+    expect(stopCalls()).toHaveLength(0);
+    expect(h.session.recordingState).toMatchObject({
+        stopped: false,
+        captureStopping: false,
+        sourceEndedAt: expect.any(Number),
+    });
+    expect(chrome.alarms.create).toHaveBeenCalledWith(ALARMS.sourceEnded, {
+        delayInMinutes: SOURCE_ENDED_STOP_MS / 60_000,
+    });
+    expect(chrome.windows.update).toHaveBeenCalledWith(77, {
+        state: "normal",
+        focused: true,
+    });
+    expect(chrome.notifications.create).toHaveBeenCalledWith(
+        sourceNotice(captureId),
+        expect.objectContaining({
+            title: "sourceEndedTitle",
+            message: "sourceEndedBody",
+            requireInteraction: true,
+        }),
+    );
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+        7,
+        expect.objectContaining({
+            view: "recording",
+            state: expect.objectContaining({ sourceEnded: true }),
+        }),
+        { frameId: 0 },
+    );
+    expect(JSON.stringify(chrome.tabs.sendMessage.mock.calls)).not.toContain(
+        "sourceEndedAt",
+    );
+
+    expect(await clickStop(captureId)).toEqual({ ok: true });
+    expect(stopCalls()).toHaveLength(1);
+    expect(chrome.alarms.clear).toHaveBeenCalledWith(ALARMS.sourceEnded);
+    expect(chrome.notifications.clear).toHaveBeenCalledWith(
+        sourceNotice(captureId),
+    );
+});
+
+it("returns to a full recording when the picker shares a source again", async () => {
+    const captureId = await startDesktop();
+    await stopSharing(captureId);
+    chrome.alarms.clear.mockClear();
+    await hostEvent({ type: "source-resumed", captureId }, pickerSender());
+    expect(h.session.recordingState.sourceEndedAt).toBeNull();
+    expect(chrome.alarms.clear).toHaveBeenCalledWith(ALARMS.sourceEnded);
+    expect(chrome.notifications.clear).toHaveBeenCalledWith(
+        sourceNotice(captureId),
+    );
+    expect(stopCalls()).toHaveLength(0);
+
+    await levels(captureId, -20, pickerSender());
+    expect(await clickStop(captureId)).toEqual({
+        ok: true,
+        meetingActive: true,
+    });
+});
+
+it("ignores a source-resumed message that does not come from the picker window", async () => {
+    const captureId = await startDesktop();
+    await stopSharing(captureId);
+    await hostEvent({ type: "source-resumed", captureId }, extension);
+    expect(h.session.recordingState.sourceEndedAt).toEqual(expect.any(Number));
+});
+
+it("stops and saves when sharing does not resume in time", async () => {
+    const captureId = await startDesktop();
+    await stopSharing(captureId);
+    await h.listeners.alarm({ name: ALARMS.sourceEnded });
+    expect(stopCalls()).toHaveLength(1);
+    expect(h.session.recordingState.stopReason).toBe("stream-ended");
+    expect(chrome.notifications.create).toHaveBeenLastCalledWith(
+        undefined,
+        expect.objectContaining({
+            title: "recordingStopped",
+            message: "sourceEndedStopped",
+        }),
+    );
+
+    await h.listeners.alarm({ name: ALARMS.sourceEnded });
+    expect(stopCalls()).toHaveLength(1);
+});
+
+it.each([
+    [
+        "a tab recording",
+        async () => {
+            const captureId = await start();
+            await levels(captureId, -20);
+            return { captureId, from: offscreen };
+        },
+    ],
+    [
+        "a picker recording after the meeting went quiet",
+        async () => ({ captureId: await startDesktop(), from: pickerSender() }),
+    ],
+    [
+        "a picker recording without a working microphone",
+        async () => {
+            const captureId = await startDesktop();
+            await levels(captureId, -20, pickerSender());
+            h.session.recordingState.micWarning = "Microphone unavailable";
+            return { captureId, from: pickerSender() };
+        },
+    ],
+])("ends %s at once when sharing stops", async (_case, setup) => {
+    const { captureId, from } = await setup();
+    await hostEvent({ type: "stream-ended", captureId }, from);
+    expect(stopCalls()).toHaveLength(1);
+    expect(h.session.recordingState.sourceEndedAt).toBeNull();
+    expect(chrome.alarms.create).not.toHaveBeenCalledWith(
+        ALARMS.sourceEnded,
+        expect.anything(),
+    );
 });

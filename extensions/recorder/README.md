@@ -62,8 +62,18 @@ one-click toolbar stop open the same question in a small window centered over
 the focused browser window. Pressing the shortcut again focuses that window and
 never stops; closing it keeps recording. This window needs no new permission.
 An untouched agenda adds **Stop and attach agenda** and **Stop without agenda**
-to the same dialog. Closing the recorded tab, leaving the meeting page, the
-quiet timer and Chrome's **Stop sharing** still stop at once.
+to the same dialog. Closing the recorded tab, leaving the meeting page and the
+quiet timer still stop at once.
+
+Also from 0.11.0, Chrome's **Stop sharing** no longer ends a picker recording
+while the meeting still runs (the same 15-second test). The microphone keeps
+recording into the same file, and the recorder window comes forward with
+**Sharing ended, microphone still recording** and **Share again**, which opens
+Chrome's dialog and feeds the new source into the running recording. The popup
+and pill say that only the microphone records, and a notification does too.
+Without a new source the recording stops and is saved after 5 minutes. The
+confirmation itself has no timeout. Without a working microphone, after a quiet
+stretch, or in a tab recording, **Stop sharing** still ends the recording.
 
 Choose **Target folder in Chatterbox** before starting, or change it while
 recording in the popup, recorder window, or in-page recording pill. The pill has

@@ -91,6 +91,12 @@ export const SOURCE_SPEECH_DB = -50;
  */
 export const MEETING_ACTIVE_WINDOW_MS = 15_000;
 
+/**
+ * How long a picker recording keeps only the microphone after Chrome's Stop sharing ended
+ * the selected source, before it stops. The picker and notification copy name this limit.
+ */
+export const SOURCE_ENDED_STOP_MS = 5 * 60_000;
+
 /** Per-platform recording modes. */
 export const PLATFORM_MODES = ["off", "prompt", "auto"];
 export const DEFAULT_PLATFORM_MODE = "off";
@@ -108,6 +114,8 @@ export const ALARMS = {
     uploadRetry: "upload-retry",
     /** `quiet:<tabId>` -- fires when an auto recording's tab has been silent long enough. */
     quietPrefix: "quiet:",
+    /** Fires when a picker recording's shared source stayed ended for SOURCE_ENDED_STOP_MS. */
+    sourceEnded: "source-ended",
 };
 
 /** Message types shared with the Chatterbox web app (page <-> extension). */

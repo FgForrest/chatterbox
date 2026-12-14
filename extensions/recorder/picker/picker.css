@@ -49,3 +49,11 @@ body {
 body.recorder-picker:has([data-combobox-popup]) {
     min-height: calc(600px - 40px);
 }
+
+#picker-source-ended p {
+    margin: 4px 0 0;
+}
+
+html.choosing-source {
+    min-height: 100vh;
+}

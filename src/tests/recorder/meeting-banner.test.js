@@ -601,6 +601,24 @@ describe("in-meeting banner", () => {
         expect(el("action-error").textContent).toBe("Could not stop recording");
         expect(el("stop").disabled).toBe(false);
     });
+    it("says in the pill when only the microphone records after sharing ended", () => {
+        render("recording", { state: { ...state, sourceEnded: true } });
+        expect(el("action-error").textContent).toBe(
+            messages.sourceEndedNotice.message,
+        );
+        render("recording", {
+            state: {
+                ...state,
+                sourceEnded: true,
+                uploadNotice: "Upload paused",
+            },
+        });
+        expect(el("action-error").textContent).toBe(
+            `${messages.sourceEndedNotice.message} Upload paused`,
+        );
+        render("recording", { state });
+        expect(el("action-error").textContent).toBe("");
+    });
     it("shows an existing recording error and removes all UI on disarm", () => {
         render("error", { state: { ...state, error: "Capture failed" } });
         expect(root.querySelector('[role="status"]').textContent).toBe(

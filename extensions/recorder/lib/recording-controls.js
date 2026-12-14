@@ -490,6 +490,8 @@ export async function mountRecordingControls(
         if (badge) badge.hidden = !live || !unavailable;
         const storageWarning = el("local-storage-warning");
         if (storageWarning) storageWarning.hidden = !live || !state.localStorageWarning;
+        const sourceEnded = el("source-ended-notice");
+        if (sourceEnded) sourceEnded.hidden = !live || !state.sourceEndedAt;
         onState(state);
         void meetingCard?.render();
         if (state.state !== STATE.idle)

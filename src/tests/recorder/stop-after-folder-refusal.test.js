@@ -4,6 +4,7 @@ import { act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as bundle from "../../../extensions/recorder/bundle/folders.jsx";
 import {
+    PICKER_WINDOW_SIZE,
     SOURCE_SPEECH_DB,
     STATE,
 } from "../../../extensions/recorder/lib/constants.js";
@@ -299,6 +300,7 @@ it("sends stop-recording from the picker after the real bundled folder save is r
     new Function(
         "createCaptureHost",
         "openSystemAudio",
+        "PICKER_WINDOW_SIZE",
         "RECORDER_WINDOW_WIDTH",
         "SOURCE_SPEECH_DB",
         "STATE",
@@ -313,6 +315,7 @@ it("sends stop-recording from the picker after the real bundled folder save is r
     )(
         () => ({}),
         vi.fn(),
+        PICKER_WINDOW_SIZE,
         430,
         SOURCE_SPEECH_DB,
         STATE,

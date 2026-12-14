@@ -603,6 +603,30 @@ describe.each([
             "agendaUnavailable",
         );
     });
+    it("says in the popup when only the microphone records after sharing ended", async () => {
+        await mount();
+        const recording = {
+            state: "recording",
+            sessionId: "one",
+            startedAt: new Date().toISOString(),
+            uploaded: [],
+        };
+        listener({ type: "state", state: recording });
+        await settle();
+        expect(el("source-ended-notice").hidden).toBe(true);
+        listener({
+            type: "state",
+            state: { ...recording, sourceEndedAt: Date.now() },
+        });
+        await settle();
+        expect(el("source-ended-notice").hidden).toBe(false);
+        listener({
+            type: "state",
+            state: { ...recording, sourceEndedAt: Date.now(), stopped: true },
+        });
+        await settle();
+        expect(el("source-ended-notice").hidden).toBe(true);
+    });
     it("sends Stop while agenda and folder saves are still pending", async () => {
         const saving = Promise.withResolvers();
         h.wait = saving.promise;

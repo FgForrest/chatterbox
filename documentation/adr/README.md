@@ -40,7 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-14 | [The recorder asks before stopping while others were heard in the last 15 seconds](2026-12-14-recorder-confirms-stop-while-meeting-runs.md) | feature | accepted |  |
+| 2026-12-14 | [While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing](2026-12-14-recorder-confirms-stop-while-meeting-runs.md) | feature | accepted | [PR #546](https://github.com/FgForrest/chatterbox/pull/546) |
 | 2026-12-12 | [Live meetings lock agenda structure and allow top-level points to be appended](2026-12-12-live-meeting-locks-agenda-structure.md) | feature | accepted | [#528](https://github.com/FgForrest/chatterbox/issues/528), [PR #533](https://github.com/FgForrest/chatterbox/pull/533) |
 | 2026-12-12 | [MCP exposes transcript chapters and reads them using dashboard paragraphs](2026-12-12-mcp-transcript-chapters.md) | feature | accepted | [#529](https://github.com/FgForrest/chatterbox/issues/529), [PR #532](https://github.com/FgForrest/chatterbox/pull/532) |
 | 2026-12-08 | [Repeated speaker confirmations link Meet accounts in the Almanac](2026-12-08-meet-identities-from-speaker-confirmations.md) | feature | accepted | [#517](https://github.com/FgForrest/chatterbox/issues/517), [PR #522](https://github.com/FgForrest/chatterbox/pull/522) |

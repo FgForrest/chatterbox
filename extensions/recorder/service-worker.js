@@ -99,6 +99,7 @@ import {
     MEETING_ACTIVE_WINDOW_MS,
     MESSAGES,
     SESSION_MIME_TYPE,
+    SOURCE_ENDED_STOP_MS,
     SOURCE_SPEECH_DB,
     STORAGE_KEYS,
     STATE,
@@ -287,6 +288,7 @@ const promptIcon = createPromptIconBlink(agendaRoutesLoaded, clearPromptBlinkCop
     restoreBadge: restorePromptBadge,
 });
 const COMPLETION_PREFIX = "completed:";
+const SOURCE_ENDED_NOTICE = "source-ended:";
 const COMPLETION_DISPLAY_MS = 3500;
 const CONNECTION_ALARM = "recorder-connection-probe";
 const METADATA_DRAIN_MS = 10_000;
@@ -528,6 +530,7 @@ const IDLE_STATE = Object.freeze({
     withoutMicrophone: false,
     levels: { micDb: -100, systemDb: -100 },
     sourceHeardAt: null,
+    sourceEndedAt: null,
 });
 
 /** @returns {Promise<RecordingState>} */
@@ -586,6 +589,7 @@ async function writeState(patch, owner, matches, canWrite) {
     const bannerFields = [
         "state", "tabId", "startedAt", "stopped", "folderId", "folderLabel", "folderScope",
         "recordingFolderOverride", "startFolderNotice", "error", "agendaId", "uploadNotice", "connecting", "captureStopping",
+        "sourceEndedAt",
     ];
     if (Object.keys(patch).some((key) => bannerFields.includes(key))) {
         // State writes must bypass bannerUpdates so capture never waits for a queued agenda lookup.
@@ -761,6 +765,7 @@ async function handleDesktopWindowClosed(windowId) {
     if (!captureIdOf(state) && state.state === STATE.awaitingPicker) {
         await resetState();
     } else if (isLiveCapture(state)) {
+        if (state.sourceEndedAt) await clearSourceEnded(state);
         await queueCaptureStop(state, "stream-ended", true);
         void pumpUploads().catch(() => {});
     }
@@ -1046,7 +1051,7 @@ async function startCapturedRecording({
     await setState({
         ...source, captureId, bufferId: captureId, sessionId: null, startPath: null, connecting, protocol,
         storedParts: 0, bufferedBytes: 0, bufferedOffline: disconnected, localStorageWarning: storageWarning,
-        sourceHeardAt: null,
+        sourceHeardAt: null, sourceEndedAt: null,
     });
     if (startCancelled) {
         const current = await getState();
@@ -1304,8 +1309,34 @@ async function stopFromControl(message, expected) {
 
 /** Whether the other side was heard within MEETING_ACTIVE_WINDOW_MS, so a stop asks first. */
 function meetingStillRunning(state) {
-    return canStreamMeetingLevels(state) && Number.isFinite(state.sourceHeardAt) &&
+    return canStreamMeetingLevels(state) && !state.sourceEndedAt && Number.isFinite(state.sourceHeardAt) &&
         Date.now() - state.sourceHeardAt <= MEETING_ACTIVE_WINDOW_MS;
+}
+
+/** Whether Chrome's Stop sharing leaves the microphone recording instead of ending the capture. */
+function keepsMicrophoneAfterSourceEnded(state) {
+    return state.captureMode === "desktop" && !state.withoutMicrophone && !state.micWarning &&
+        meetingStillRunning(state);
+}
+
+function showCaptureWindow(state) {
+    if (state.captureWindowId == null) return;
+    return chrome.windows.update(state.captureWindowId, { state: "normal", focused: true }).catch(() => {});
+}
+
+async function noteSourceEnded(state) {
+    if (!(await setState({ sourceEndedAt: Date.now() }, state))) return;
+    await chrome.alarms.create(ALARMS.sourceEnded, { delayInMinutes: SOURCE_ENDED_STOP_MS / 60_000 });
+    await showCaptureWindow(state);
+    await notify(t("sourceEndedTitle"), t("sourceEndedBody"), {
+        id: `${SOURCE_ENDED_NOTICE}${captureIdOf(state)}`,
+        requireInteraction: true,
+    });
+}
+
+async function clearSourceEnded(state) {
+    await chrome.alarms.clear(ALARMS.sourceEnded);
+    await safe(chrome.notifications.clear(`${SOURCE_ENDED_NOTICE}${captureIdOf(state)}`));
 }
 
 async function stopFromInvocation(state) {
@@ -1368,6 +1399,7 @@ function messageCaptureHost(state, type) {
 async function requestCaptureStop(state, reason) {
     if (state.captureStopping) return { ok: true };
     if (state.tabId != null) await chrome.alarms.clear(`${ALARMS.quietPrefix}${state.tabId}`);
+    if (state.sourceEndedAt) await clearSourceEnded(state);
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
     if (state.captureId) {
@@ -2624,6 +2656,14 @@ chrome.notifications.onClicked.addListener(async (notificationId) => {
         void chrome.notifications.clear(notificationId);
         return;
     }
+    if (notificationId.startsWith(SOURCE_ENDED_NOTICE)) {
+        await safe(chrome.notifications.clear(notificationId));
+        const state = await getState();
+        if (state.sourceEndedAt && captureIdOf(state) === notificationId.slice(SOURCE_ENDED_NOTICE.length)) {
+            await showCaptureWindow(state);
+        }
+        return;
+    }
     if (notificationId.startsWith(COMPLETION_PREFIX)) {
         const url = decodeURIComponent(
             notificationId.slice(COMPLETION_PREFIX.length),
@@ -2893,6 +2933,7 @@ async function renderMeetingBanner(tabId, cachedOnly, isCurrent) {
             connecting: state.connecting,
             offline: recording && disconnected,
             uploadNotice: state.uploadNotice,
+            sourceEnded: Boolean(state.sourceEndedAt),
             folderId: state.folderId,
             folderLabel: state.folderLabel,
             folderScope: state.folderScope ?? null,
@@ -3480,6 +3521,13 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
         await refreshServerConfig().catch(() => {});
         return;
     }
+    if (alarm.name === ALARMS.sourceEnded) {
+        const state = await getState();
+        if (!state.sourceEndedAt || !isLiveCapture(state) || state.captureStopping) return;
+        if (!(await stopRecording("stream-ended", { captureId: captureIdOf(state) })).ok) return;
+        await notify(t("recordingStopped"), t("sourceEndedStopped"));
+        return;
+    }
     if (alarm.name.startsWith(ALARMS.quietPrefix)) {
         const tabId = Number.parseInt(alarm.name.slice(ALARMS.quietPrefix.length), 10);
         const state = await getState();
@@ -3978,6 +4026,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case "recording-stopped":
         case "mic-unavailable":
         case "stream-ended":
+        case "source-resumed":
         case "capture-error":
             void handleCaptureEvent(message, sender).catch(() => {});
             return false;
@@ -4032,7 +4081,13 @@ async function handleCaptureEvent(message, sender) {
             await handleMicrophoneFailure(message);
             return;
         case "stream-ended":
-            await stopRecording("stream-ended", { captureId });
+            if (keepsMicrophoneAfterSourceEnded(state)) await noteSourceEnded(state);
+            else await stopRecording("stream-ended", { captureId });
+            return;
+        case "source-resumed":
+            if (!state.sourceEndedAt) return;
+            await setState({ sourceEndedAt: null }, state);
+            await clearSourceEnded(state);
             return;
         case "capture-error":
             await withCapture(captureId, async () => {
@@ -4110,9 +4165,7 @@ async function recordCaptureStopped(message, owner) {
         ...(state.blocked ? { state: STATE.error, error: state.error ?? state.uploadNotice, uploadNotice: null } : {}),
         recoverablePrefix: state.recoverablePrefix ?? (prefix > 0 && prefix < meta.chunkCount ? prefix : null),
     }, state);
-    if (state.captureMode === "desktop" && state.captureWindowId != null) {
-        await chrome.windows.update(state.captureWindowId, { state: "normal", focused: true }).catch(() => {});
-    }
+    if (state.captureMode === "desktop") await showCaptureWindow(state);
 }
 
 async function cleanEmptyCapture(state) {

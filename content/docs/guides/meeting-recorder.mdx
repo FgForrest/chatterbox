@@ -183,8 +183,16 @@ recording. The keyboard shortcut and the one-click **Auto** stop ask in a small
 window in the middle of your browser window. Pressing the shortcut again only
 brings that window forward, and closing it keeps recording. Right after the
 last goodbye, Stop may still ask once. Closing the recorded tab, leaving the
-meeting page, the quiet auto-stop and Chrome's **Stop sharing** end the
-recording without asking.
+meeting page and the quiet auto-stop end the recording without asking.
+
+**Stop sharing by mistake (0.11.0).** When the recording runs in the recorder
+window and you press Chrome's **Stop sharing** while others are still talking,
+the recording keeps your microphone. The recorder window comes forward with **Sharing ended,
+microphone still recording**; **Share again** opens Chrome's dialog, and the
+source you pick joins the same recording. If you share nothing within 5
+minutes, the recording stops and is saved. After a quiet stretch, without a
+microphone, or when the extension records the meeting tab directly, **Stop
+sharing** ends the recording at once.
 
 Choose **Target folder in Chatterbox** before starting or change it while
 recording in the popup, the recorder window or the in-page recording pill. Type at least two characters to
