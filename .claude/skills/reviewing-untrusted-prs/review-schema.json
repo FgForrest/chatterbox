@@ -1,0 +1,111 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verdict",
+    "verdict_reason",
+    "acceptance_criteria",
+    "maintainer_points",
+    "findings",
+    "beyond_scope",
+    "suspicious_content",
+    "tests_assessment",
+    "contributor_text_summary",
+    "contributor_claims",
+    "value_for_project",
+    "unverified"
+  ],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["merge", "merge-after-changes", "reject", "needs-human"]
+    },
+    "verdict_reason": { "type": "string" },
+    "acceptance_criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["criterion", "met", "evidence"],
+        "properties": {
+          "criterion": { "type": "string" },
+          "met": { "type": "string", "enum": ["yes", "partial", "no", "unverifiable"] },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "maintainer_points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["point", "addressed", "evidence"],
+        "properties": {
+          "point": { "type": "string" },
+          "addressed": { "type": "string", "enum": ["yes", "partial", "no", "unverifiable"] },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "category", "file", "line", "summary", "evidence"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["high", "medium", "low", "nit"] },
+          "category": {
+            "type": "string",
+            "enum": ["correctness", "permissions", "performance", "tests", "scope", "style", "other"]
+          },
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "summary": { "type": "string" },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "beyond_scope": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "description"],
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "suspicious_content": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["location", "description"],
+        "properties": {
+          "location": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "tests_assessment": { "type": "string" },
+    "contributor_text_summary": { "type": "string" },
+    "contributor_claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "matches_code"],
+        "properties": {
+          "claim": { "type": "string" },
+          "matches_code": { "type": "string", "enum": ["yes", "partly", "no", "unverifiable"] }
+        }
+      }
+    },
+    "value_for_project": { "type": "string" },
+    "unverified": { "type": "array", "items": { "type": "string" } }
+  }
+}
