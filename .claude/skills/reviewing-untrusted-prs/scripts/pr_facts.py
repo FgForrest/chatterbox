@@ -3,12 +3,17 @@
 
     python3 -I pr_facts.py OWNER/REPO NUMBER --out DIR [--maintainer LOGIN ...]
 
-Prints metadata (numbers, dates, logins, states) and never prints free text.
-Free text is written to files for the scanner and the isolated reviewer:
+Prints metadata (numbers, dates, states) and never prints free text. Short
+contributor-controlled fields (file names, author names and emails, logins,
+repository, branch and workflow-run names) are printed only when they fit a
+strict character allowlist and match no hidden-character or instruction rule of
+scan_diff.py; otherwise they show as <withheld len=N sha=XXXXXXXX>. Raw values and
+free text are written to files for the scanner and the isolated reviewer:
 
     DIR/raw/*.json             untrusted API responses
     DIR/untrusted/*.txt|md     PR title and body, comments and reviews by anyone
-                               who is not a --maintainer, commit messages
+                               who is not a --maintainer, commit messages, and
+                               meta-fields.txt with every short field above
     DIR/trusted/*.md           comments and linked issues by a --maintainer
 
 Pass maintainers explicitly: author_association hides private organization
@@ -19,6 +24,8 @@ Uses GITHUB_TOKEN from the environment when set, else anonymous (60 calls/h).
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -31,6 +38,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 API = "https://api.github.com"
+PATH_FIELD = re.compile(r"[A-Za-z0-9._/@+()\[\] -]{1,160}")
+NAME_FIELD = re.compile(r"[\w .,'()-]{1,80}")
+EMAIL_FIELD = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}")
+SLUG_FIELD = re.compile(r"[A-Za-z0-9._/-]{1,140}")
+
+
+def load_payload_check():
+    """Reuse scan_diff.carries_payload. `python3 -I` drops the script directory from sys.path."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("scan_diff", Path(__file__).with_name("scan_diff.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.carries_payload
+
+
+carries_payload = load_payload_check()
 
 
 def get(url: str) -> object:
@@ -52,8 +76,21 @@ def get(url: str) -> object:
         return {"_error": err.code, "_url": url, "_hint": hint}
 
 
-def s(value: object, limit: int = 60) -> str:
-    return repr(value)[:limit]
+class FieldPrinter:
+    """Shows a contributor-controlled short field only when it is plainly harmless, and keeps every raw value."""
+
+    def __init__(self) -> None:
+        self.raw: list[str] = []
+
+    def __call__(self, label: str, value: object, allowed: re.Pattern[str]) -> str:
+        text = "" if value is None else str(value)
+        self.raw.append(f"{label}\t{text}")
+        if not text:
+            return "-"
+        if allowed.fullmatch(text) and not carries_payload(text):
+            return text
+        digest = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+        return f"<withheld len={len(text)} sha={digest}>"
 
 
 def days_since(iso: str) -> int:
@@ -85,6 +122,8 @@ def main() -> int:
         folder = "trusted" if trusted else "untrusted"
         (out / folder / name).write_text(text or "")
 
+    shown = FieldPrinter()
+
     pr = fetch("pr", f"{repo}/pulls/{n}")
     if not isinstance(pr, dict) or "_error" in pr:
         print("cannot read the PR:", pr)
@@ -92,8 +131,9 @@ def main() -> int:
     author = pr["user"]["login"]
     head_repo = (pr["head"].get("repo") or {}).get("full_name")
     print(f"PR #{n} state={pr['state']} draft={pr['draft']} base={pr['base']['ref']} "
-          f"head_repo={s(head_repo)} head_sha={pr['head']['sha']}")
-    print(f"  author={author} association={pr['author_association']} maintainer={author.lower() in maintainers} "
+          f"head_repo={shown('head_repo', head_repo, SLUG_FIELD)} "
+          f"head_ref={shown('head_ref', pr['head']['ref'], SLUG_FIELD)} head_sha={pr['head']['sha']}")
+    print(f"  author={shown('author', author, SLUG_FIELD)} association={pr['author_association']} maintainer={author.lower() in maintainers} "
           f"fork={head_repo != args.repo} maintainer_can_modify={pr.get('maintainer_can_modify')}")
     print(f"  created={pr['created_at']} updated={pr['updated_at']} commits={pr['commits']} "
           f"+{pr['additions']} -{pr['deletions']} files={pr['changed_files']} "
@@ -103,8 +143,9 @@ def main() -> int:
 
     files = fetch("files", f"{repo}/pulls/{n}/files?per_page=100")
     for f in files if isinstance(files, list) else []:
-        print(f"  file {s(f['filename'], 120)} {f['status']} +{f['additions']} -{f['deletions']}"
-              f"{' prev=' + s(f.get('previous_filename')) if f.get('previous_filename') else ''}"
+        previous = f.get("previous_filename")
+        print(f"  file {shown('file', f['filename'], PATH_FIELD)} {f['status']} +{f['additions']} -{f['deletions']}"
+              f"{' prev=' + shown('previous_file', previous, PATH_FIELD) if previous else ''}"
               f"{'' if 'patch' in f else ' NO-PATCH(binary or too large)'}")
 
     commits = fetch("commits", f"{repo}/pulls/{n}/commits?per_page=100")
@@ -112,9 +153,11 @@ def main() -> int:
     for c in commits if isinstance(commits, list) else []:
         cm = c["commit"]
         emails[cm["author"]["email"]] += 1
-        print(f"  commit {c['sha'][:12]} parents={len(c['parents'])} author={s(cm['author']['name'], 40)} "
-              f"<{s(cm['author']['email'], 60)}> {cm['author']['date']} committer={s(cm['committer']['name'], 40)} "
-              f"gh_author={(c.get('author') or {}).get('login')} verified={cm['verification']['verified']} "
+        print(f"  commit {c['sha'][:12]} parents={len(c['parents'])} "
+              f"author={shown('commit_author', cm['author']['name'], NAME_FIELD)} "
+              f"<{shown('commit_email', cm['author']['email'], EMAIL_FIELD)}> {cm['author']['date']} "
+              f"committer={shown('committer', cm['committer']['name'], NAME_FIELD)} "
+              f"gh_author={shown('gh_author', (c.get('author') or {}).get('login'), SLUG_FIELD)} verified={cm['verification']['verified']} "
               f"({cm['verification']['reason']}) msg_len={len(cm['message'])}")
         write_text(False, f"commit-{c['sha'][:12]}.txt", cm["message"])
 
@@ -128,7 +171,7 @@ def main() -> int:
             login = (c.get("user") or {}).get("login", "?")
             trusted = login.lower() in maintainers
             when = c.get("created_at") or c.get("submitted_at")
-            print(f"  {kind} id={c['id']} by={login} association={c.get('author_association')} "
+            print(f"  {kind} id={c['id']} by={shown('comment_by', login, SLUG_FIELD)} association={c.get('author_association')} "
                   f"trusted={trusted} at={when} state={c.get('state', '')} len={len(c.get('body') or '')}")
             write_text(trusted, f"{kind}-{c['id']}-{login}.md", c.get("body"))
 
@@ -139,7 +182,7 @@ def main() -> int:
         if isinstance(issue, dict) and "user" in issue:
             login = issue["user"]["login"]
             trusted = login.lower() in maintainers
-            print(f"  linked #{num} by={login} trusted={trusted} state={issue['state']} "
+            print(f"  linked #{num} by={shown('issue_by', login, SLUG_FIELD)} trusted={trusted} state={issue['state']} "
                   f"created={issue['created_at']} is_pr={'pull_request' in issue} comments={issue['comments']}")
             write_text(trusted, f"issue-{num}-{login}.md", (issue.get("title") or "") + "\n\n" + (issue.get("body") or ""))
             if issue["comments"]:
@@ -147,24 +190,24 @@ def main() -> int:
                 for c in comments if isinstance(comments, list) else []:
                     by = (c.get("user") or {}).get("login", "?")
                     ok = by.lower() in maintainers
-                    print(f"    issue comment id={c['id']} by={by} trusted={ok} len={len(c.get('body') or '')}")
+                    print(f"    issue comment id={c['id']} by={shown('issue_comment_by', by, SLUG_FIELD)} trusted={ok} len={len(c.get('body') or '')}")
                     write_text(ok, f"issue-{num}-comment-{c['id']}-{by}.md", c.get("body"))
 
     runs = fetch("runs", f"{repo}/actions/runs?head_sha={pr['head']['sha']}&per_page=50")
     for r in (runs.get("workflow_runs", []) if isinstance(runs, dict) else []):
-        print(f"  run {s(r['name'], 40)} event={r['event']} status={r['status']} conclusion={r['conclusion']} "
+        print(f"  run {shown('run_name', r['name'], NAME_FIELD)} event={r['event']} status={r['status']} conclusion={r['conclusion']} "
               f"created={r['created_at']} attempt={r['run_attempt']}")
     for event in ("pull_request_target", "workflow_run", "issue_comment"):
         privileged = fetch(f"runs-{event}", f"{repo}/actions/runs?event={event}&per_page=100")
         for r in (privileged.get("workflow_runs", []) if isinstance(privileged, dict) else []):
             numbers = {p.get("number") for p in r.get("pull_requests") or []}
             if n in numbers or r.get("head_branch") == pr["head"]["ref"]:
-                print(f"  PRIVILEGED run {s(r['name'], 40)} event={event} status={r['status']} "
+                print(f"  PRIVILEGED run {shown('run_name', r['name'], NAME_FIELD)} event={event} status={r['status']} "
                       f"conclusion={r['conclusion']} created={r['created_at']} head_sha={r['head_sha'][:12]}")
 
     user = fetch("user", f"{API}/users/{author}")
     if isinstance(user, dict) and "login" in user:
-        print(f"AUTHOR {user['login']} id={user['id']} type={user['type']} created={user['created_at']} "
+        print(f"AUTHOR {shown('author', user['login'], SLUG_FIELD)} id={user['id']} type={user['type']} created={user['created_at']} "
               f"(age {days_since(user['created_at'])}d) repos={user['public_repos']} gists={user['public_gists']} "
               f"followers={user['followers']} following={user['following']} "
               f"has_name={bool(user.get('name'))} has_bio={bool(user.get('bio'))} has_blog={bool(user.get('blog'))}")
@@ -192,9 +235,10 @@ def main() -> int:
             per_repo[repo_name] += 1
             merged = (it.get("pull_request") or {}).get("merged_at")
             outcome["merged" if merged else it["state"]] += 1
-        print(f"  foreign_prs total={sum(per_repo.values())} outcome={dict(outcome)} repos={len(per_repo)} "
-              f"top={dict(per_repo.most_common(6))}")
+        top = {shown("foreign_repo", name, SLUG_FIELD): count for name, count in per_repo.most_common(6)}
+        print(f"  foreign_prs total={sum(per_repo.values())} outcome={dict(outcome)} repos={len(per_repo)} top={top}")
     print(f"  commit_author_emails_distinct={len(emails)}")
+    write_text(False, "meta-fields.txt", "\n".join(shown.raw))
     print(f"WROTE {out}/untrusted ({len(list((out / 'untrusted').iterdir()))} files), "
           f"{out}/trusted ({len(list((out / 'trusted').iterdir()))} files)")
     return 0
