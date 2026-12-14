@@ -326,6 +326,75 @@ describe("#221 explicit processing response", () => {
         ).toEqual([]);
     });
     it.each([
+        {
+            item: "an imported summary in a manual-only item",
+            manualOnly: true,
+            onlyImportedSummary: true,
+            summary: { state: "manual", actions: ["summarize"] },
+        },
+        {
+            item: "an own summary in a manual-only item",
+            manualOnly: true,
+            onlyImportedSummary: false,
+            summary: { state: "done", reason: "content-available" },
+        },
+        {
+            item: "an imported summary outside manual-only",
+            manualOnly: false,
+            onlyImportedSummary: true,
+            summary: { state: "done", reason: "content-available" },
+        },
+    ] as const)("projects Summary without a record from $item", ({
+        manualOnly,
+        onlyImportedSummary,
+        summary,
+    }) => {
+        const data: ProcessingInput = {
+            ...base,
+            manualOnly,
+            onlyImportedSummary,
+            outputs: { ...base.outputs, summary: true },
+        };
+        expect(
+            projectProcessing(data, [], owner, now).steps.summary,
+        ).toMatchObject(summary);
+    });
+    it("reads only an imported summary as missing beside a provider-skipped summary step", () => {
+        const input = { contentId: "content-veln", contentRevision: 1 };
+        const project = (summary: boolean, onlyImportedSummary: boolean) =>
+            projectProcessing(
+                {
+                    ...base,
+                    manualOnly: true,
+                    onlyImportedSummary,
+                    outputs: { ...base.outputs, summary },
+                    phases: {
+                        summary: {
+                            ...completed,
+                            steps: {
+                                title: { ...completed, ...input },
+                                summary: {
+                                    ...completed,
+                                    ...input,
+                                    state: "skipped",
+                                    reason: "no_provider",
+                                },
+                            },
+                        },
+                    },
+                },
+                [],
+                owner,
+                now,
+            ).steps.summary;
+        expect(project(false, false)).toMatchObject({
+            state: "manual",
+            reason: "no_provider",
+            actions: ["summarize"],
+        });
+        expect(project(true, true)).toEqual(project(false, false));
+    });
+    it.each([
         "review_pending_timeout",
         "manual_review_pending",
     ])("clears a carried Learn deadline for %s", (reason) => {
