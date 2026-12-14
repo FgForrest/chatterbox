@@ -1209,6 +1209,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         contentSourceId: content.contentSourceId,
         contentRevision: content.contentRevision,
     };
+    const learnBeforeOutdating = facts.phases.learn;
     const summary = facts.phases.summary;
     const keepStoredTopics =
         !facts.summary.refreshRequested &&
@@ -1290,6 +1291,12 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
 
     if (facts.manualOnly) {
         const learn = facts.phases.learn;
+        const latestRun = facts.latestLearnRun;
+        const jobSettledCurrentRun =
+            latestRun?.input !== undefined &&
+            sameInput(learnBeforeOutdating, latestRun.input) &&
+            (sameInput(learnBeforeOutdating, input) ||
+                sameInput(facts.phases.transcribe, input));
         if (trimHolds(facts.phases.trim)) {
             actions.push({ type: "resolveTrim", reason: "profile_off" });
             return { actions };
@@ -1332,22 +1339,23 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         ) {
             actions.push({ type: "releaseLearnHold" });
         } else if (
-            learn?.state === "running" &&
+            latestRun?.status === "finished" &&
+            latestRun.input &&
+            (learn?.state === "running" ||
+                (learn?.state === "waiting" &&
+                    learn.reason === "manual_review_pending" &&
+                    sameInput(learn, input)) ||
+                (jobSettledCurrentRun &&
+                    ((learnBeforeOutdating?.state === "waiting" &&
+                        learnBeforeOutdating.reason === "review_pending") ||
+                        (learnBeforeOutdating?.state === "done" &&
+                            learn?.state === "outdated")))) &&
             !facts.learnRunOpen &&
             !facts.learnCorrectionInFlight
         ) {
-            actions.push({
-                type: "markPhase",
-                phase: "learn",
-                record: {
-                    ...learn,
-                    state: "done",
-                    reason: "review_finished",
-                    generation: facts.generation,
-                    at: facts.at,
-                    inputs: input,
-                },
-            });
+            actions.push(
+                markPhase(facts, "learn", "done", "manual_finished", input),
+            );
         }
         for (const phase of ["learn", "summary"] as const) {
             const current = facts.phases[phase];
@@ -1363,7 +1371,12 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
                     ))
             )
                 continue;
-            if (placementPreservesStartedPhase(facts, current)) continue;
+            if (
+                (phase !== "learn" || current?.state !== "running") &&
+                placementPreservesStartedPhase(facts, current)
+            )
+                continue;
+            if (phase === "learn" && current?.state === "done") continue;
             if (current?.state === "outdated") continue;
             if (
                 current?.state === "skipped" &&
