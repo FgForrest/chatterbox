@@ -433,6 +433,25 @@ describeWithDatabase("summary content revisions (PostgreSQL)", () => {
         }
 
         if (kind === "audio") {
+            it("keeps a summary of the Riffado transcript current when a Plaud transcript is added", async () => {
+                await db()
+                    .insert(transcriptions)
+                    .values({
+                        id: "plaud-content",
+                        userId: OWNER,
+                        recordingId: ITEM,
+                        text: encryptText("Imported transcript"),
+                        source: "plaud",
+                        revision: 3,
+                        provider: "plaud",
+                        model: "plaud",
+                    });
+
+                expect(await readSummary()).toMatchObject({
+                    olderContent: false,
+                });
+            });
+
             it("compares the preferred Plaud revision when no Riffado transcript exists", async () => {
                 await removeContent();
 
