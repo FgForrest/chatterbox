@@ -775,6 +775,7 @@ export async function gatherFacts(
             candidate.revision === latestLearnRun.transcriptRevision &&
             (candidate.source === "mail"
                 ? latestLearnRun.transcriptionId === null &&
+                  // One content row per mail item: runs saved before inputs.contentId match by revision.
                   candidate.id === (latestLearnRun.contentId ?? candidate.id)
                 : candidate.id === latestLearnRun.transcriptionId),
     );

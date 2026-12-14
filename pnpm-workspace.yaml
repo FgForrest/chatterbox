@@ -13,9 +13,11 @@ allowBuilds:
 overrides:
   '@modelcontextprotocol/sdk>@hono/node-server': 2.1.6
   '@protobufjs/utf8': 1.1.1
+  archiver>readdir-glob: ^4.0.0
   defu: 6.1.5
   drizzle-kit>@esbuild-kit/esm-loader: '-'
   js-yaml: 4.3.2
+  mailauth>fast-xml-parser: ^5.12.1
   mailauth>joi: 18.3.1
   mailauth>nodemailer: 10.1.4
   mailauth>undici: 8.12.2
