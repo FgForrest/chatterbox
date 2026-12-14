@@ -394,7 +394,7 @@ describe("#221 explicit processing response", () => {
         [false, "content_changed", ["learn"]],
         [true, "content_changed", []],
         [false, "profile_changed", []],
-    ] as const)("offers Learn on an outdated step when the profile's Learn is automatic: %s (%s)", (automaticLearn, reason, actions) => {
+    ] as const)("offers Learn on an outdated step only when the profile's Learn is manual (automatic: %s, %s)", (automaticLearn, reason, actions) => {
         const outdated = { ...completed, state: "outdated" as const, reason };
         const data: ProcessingInput = {
             ...processed,
