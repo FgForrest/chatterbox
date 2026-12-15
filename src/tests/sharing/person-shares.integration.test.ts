@@ -705,6 +705,7 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
                             taskId: "missing-task",
                             updateId: "missing-update",
                             correctionId: "missing-correction",
+                            screenshotId: "missing-screenshot",
                         }),
                     },
                 );
@@ -1687,6 +1688,7 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
                         params: Promise.resolve({
                             id: itemId,
                             correctionId: "missing",
+                            screenshotId: "missing-screenshot",
                             folderId: "org-folder",
                             itemId: "missing",
                             taskId: "missing",

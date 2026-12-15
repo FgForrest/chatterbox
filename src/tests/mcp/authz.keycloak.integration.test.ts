@@ -172,7 +172,11 @@ const RECORDING_TOOLS = [
     "list_recordings",
     "list_attended_recordings",
 ];
-const TRANSCRIPT_TOOLS = ["get_transcript", "search_transcripts"];
+const TRANSCRIPT_TOOLS = [
+    "get_transcript",
+    "search_transcripts",
+    "get_screenshot",
+];
 const TASK_READ_TOOLS = ["list_tasks", "search_tasks"];
 const MEETING_READ_TOOLS = ["get_meeting", "list_meetings"];
 

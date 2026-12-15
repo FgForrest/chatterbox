@@ -2,6 +2,7 @@ import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import { recordingScreenshots, storageDeletions } from "@/db/schema";
+import { publishAccountScreenshotRemovalInTx } from "./screenshot-events";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type StorageDeletion = typeof storageDeletions.$inferSelect;
@@ -92,6 +93,7 @@ export async function queueAccountScreenshotDeletionsInTx(
     `);
     if (!result.all_queued)
         throw new Error("Storage deletion owner does not match");
+    await publishAccountScreenshotRemovalInTx(tx, userId);
 }
 
 export async function claimStorageDeletions(

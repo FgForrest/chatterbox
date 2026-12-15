@@ -135,7 +135,11 @@ const RECORDING_TOOLS = [
     "list_recordings",
     "list_attended_recordings",
 ];
-const TRANSCRIPT_TOOLS = ["get_transcript", "search_transcripts"];
+const TRANSCRIPT_TOOLS = [
+    "get_transcript",
+    "search_transcripts",
+    "get_screenshot",
+];
 const SUMMARY_TOOLS = ["get_summary", "search_summaries"];
 const TASK_READ_TOOLS = ["list_tasks", "search_tasks"];
 const TASK_TOOLS = [

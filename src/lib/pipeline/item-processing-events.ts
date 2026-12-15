@@ -9,16 +9,18 @@ function pruneInvalidations(now: number): void {
     }
 }
 
-type ContentInvalidation = "reload" | "clear";
+type ContentInvalidation = "reload" | "clear" | "screenshots";
 
 /** Ask every mounted projection of an item to refetch until its state moves. */
 export function invalidateItemProcessing(
     itemId: string,
     content?: ContentInvalidation,
 ): void {
-    const now = Date.now();
-    pruneInvalidations(now);
-    invalidatedAt.set(itemId, now);
+    if (content !== "screenshots") {
+        const now = Date.now();
+        pruneInvalidations(now);
+        invalidatedAt.set(itemId, now);
+    }
     if (typeof window === "undefined") return;
     window.dispatchEvent(
         new CustomEvent(ITEM_PROCESSING_INVALIDATED, {

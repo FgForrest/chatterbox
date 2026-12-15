@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import {
+    chatterItems,
     recordingCaptureKeys,
     recordingScreenshots,
     recordingSessions,
@@ -31,6 +32,11 @@ import {
     lockRecorderCredential,
     type RecorderCredential,
 } from "./recorder-credentials";
+import {
+    findRecordingScreenshot,
+    liveScreenshotRecordingItem,
+} from "./recording-screenshot-reads";
+import { publishScreenshotChangeInTx } from "./screenshot-events";
 import { queueStorageDeletionInTx } from "./storage-deletions";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -225,9 +231,17 @@ export async function releaseRecordingScreenshotsInTx(
     userId: string,
     recordingId: string,
     reason: string,
+    recordingDeleted = false,
 ): Promise<number> {
     const rows = await lockAttachedShots(tx, userId, recordingId);
     await removeShots(tx, rows, reason);
+    if (rows.length)
+        await publishScreenshotChangeInTx(
+            tx,
+            userId,
+            recordingId,
+            recordingDeleted,
+        );
     return rows.length;
 }
 
@@ -263,6 +277,7 @@ export async function cutRecordingScreenshotsInTx(
             })
             .where(attachedTo(userId, recordingId));
     }
+    await publishScreenshotChangeInTx(tx, userId, recordingId);
 }
 
 export async function reserveScreenshot(input: Upload, image: Reservation) {
@@ -723,27 +738,51 @@ export async function getSessionScreenshotStatus(
     };
 }
 
-export async function getReadableScreenshot(
+export function getReadableScreenshot(
     viewerId: string,
     access: RecordingAccess,
     screenshotId: string,
 ) {
-    const [row] = await db
-        .select({ shot: recordingScreenshots })
-        .from(recordingScreenshots)
-        .innerJoin(
-            recordings,
-            and(
-                eq(recordingScreenshots.recordingId, recordings.id),
-                eq(recordingScreenshots.userId, recordings.userId),
-            ),
-        )
-        .where(
-            and(
-                recordingReadCondition(viewerId, access),
-                eq(recordingScreenshots.id, screenshotId),
-                eq(recordingScreenshots.state, "attached"),
-            ),
-        );
-    return row?.shot ?? null;
+    return findRecordingScreenshot(recordingReadCondition(viewerId, access), {
+        id: screenshotId,
+    });
+}
+
+/** Release one attached original from a live recording owned by the caller. */
+export function deleteRecordingScreenshot(
+    userId: string,
+    recordingId: string,
+    screenshotId: string,
+) {
+    return db.transaction(async (tx) => {
+        if (!(await lockScreenshotOwner(tx, userId))) return false;
+        const [recording] = await tx
+            .select({ id: recordings.id })
+            .from(recordings)
+            .innerJoin(chatterItems, liveScreenshotRecordingItem)
+            .where(
+                and(
+                    eq(recordings.userId, userId),
+                    eq(recordings.id, recordingId),
+                    isNull(recordings.deletedAt),
+                ),
+            )
+            .for("update", { of: recordings });
+        if (!recording) return false;
+        const shots = await tx
+            .select()
+            .from(recordingScreenshots)
+            .where(
+                and(
+                    attachedTo(userId, recordingId),
+                    eq(recordingScreenshots.id, screenshotId),
+                ),
+            )
+            .for("update");
+        if (shots.length) {
+            await removeShots(tx, shots, "screenshot-deleted");
+            await publishScreenshotChangeInTx(tx, userId, recordingId);
+        }
+        return true;
+    });
 }

@@ -461,6 +461,7 @@ describeWithDatabase("MCP summary tools (PostgreSQL)", () => {
                 },
                 summary: "We agreed the pricing for the Orion launch.",
                 key_points: ["Discount capped at ten percent"],
+                screenshots: [],
                 source: "riffado",
                 produced_at: "2026-09-10T08:00:00.000Z",
                 resolved: undefined,

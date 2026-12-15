@@ -562,6 +562,7 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
                 confirmed_language: null,
                 detected_language: "cs",
                 timed: true,
+                screenshots: [],
                 turns: [
                     {
                         speaker: "Petra Malá",

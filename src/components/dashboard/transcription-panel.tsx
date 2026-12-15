@@ -77,6 +77,7 @@ import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
 import type { OverlayCorrection } from "@/lib/learn/render";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
+import { screenshotTurn } from "@/lib/recordings/screenshot-placement";
 import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
 import type { TranscriptTopic } from "@/lib/topics/timeline";
 import { formatSpeakerLabel } from "@/lib/transcription/diarization";
@@ -86,6 +87,7 @@ import {
 } from "@/lib/transcription/preferred-source";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import type { Recording } from "@/types/recording";
+import { useRecordingScreenshotGallery } from "./recording-screenshots";
 
 /** A transcript variant for a single source (Plaud, the user's own, etc.). */
 export interface TranscriptOption {
@@ -791,8 +793,35 @@ export function TranscriptionPanel({
           }
         : undefined;
 
+    const storedTurns = activeTranscript?.turns ?? [];
+    const timedScreenshots =
+        Boolean(storedTurns.length) && !isUntimed(storedTurns);
+    const gallery = useRecordingScreenshotGallery({
+        recordingId: recording.id,
+        view: recording.view,
+        screenshots: parts?.screenshots,
+        version: parts?.screenshotVersion,
+        canDelete: parts?.canDeleteScreenshots,
+        onInvalidated: parts?.revalidateScreenshots,
+        play: playback?.play,
+        speakerAt: (ms) => {
+            if (!timedScreenshots) return undefined;
+            const { index, speaking } = screenshotTurn(storedTurns, ms);
+            return speaking
+                ? speakerAttributions[speakerKey(storedTurns[index].speaker)]
+                      ?.name
+                : undefined;
+        },
+    });
+    const hasScreenshots = gallery.shots.length > 0;
+    const inlineScreenshots =
+        timedScreenshots &&
+        Boolean(activeTranscript?.text) &&
+        (!transcriptionRunning || activeTranscript?.source === "plaud");
+
     return (
         <div className="@container/transcription min-w-0 flex flex-col gap-4">
+            {gallery.lightbox}
             {correcting && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" />
@@ -801,7 +830,11 @@ export function TranscriptionPanel({
                     )}
                 </p>
             )}
-            {(!widgets || widgets.transcript.visible || contentError) && (
+            {(!widgets ||
+                widgets.transcript.visible ||
+                contentError ||
+                hasScreenshots ||
+                gallery.unavailable) && (
                 <div className="flex flex-col gap-3">
                     <RecordingCutPanel />
                     <WorkflowWidget
@@ -818,7 +851,8 @@ export function TranscriptionPanel({
                             else setTranscriptExpanded(next);
                         }}
                         inlineLine={
-                            transcriptLine ? (
+                            transcriptLine &&
+                            (!hasScreenshots || inlineScreenshots) ? (
                                 <WorkflowWidgetLine
                                     title={i18n("Transcription")}
                                     facts={
@@ -829,6 +863,7 @@ export function TranscriptionPanel({
                                     icon={<FileText className="size-4" />}
                                     tone={widgets?.transcript.tone ?? "quiet"}
                                     working={transcriptionRunning}
+                                    action={gallery.header}
                                     expanded={
                                         transcriptionRunning ? undefined : false
                                     }
@@ -877,6 +912,7 @@ export function TranscriptionPanel({
                         footer={transcriptFooter}
                         headerAction={
                             <div className="flex shrink-0 items-center justify-end gap-1">
+                                {gallery.header}
                                 {activeTranscript?.text && !readOnly && (
                                     <AlertDialog>
                                         <ActionTooltip
@@ -1025,6 +1061,13 @@ export function TranscriptionPanel({
                             </div>
                         }
                     >
+                        {!inlineScreenshots &&
+                            gallery.renderShots(gallery.shots)}
+                        {gallery.unavailable && (
+                            <output className="text-sm text-muted-foreground">
+                                {gallery.unavailable}
+                            </output>
+                        )}
                         {!activeTranscript?.text &&
                             !transcriptionRunning &&
                             contentLoading && (
@@ -1176,6 +1219,14 @@ export function TranscriptionPanel({
                                             scrollRef={transcriptSectionRef}
                                             topics={topics}
                                             jump={jump}
+                                            screenshots={
+                                                inlineScreenshots
+                                                    ? gallery.shots
+                                                    : undefined
+                                            }
+                                            renderScreenshots={
+                                                gallery.renderShots
+                                            }
                                             // A mix is not the transcript
                                             // Learn read.
                                             corrections={
@@ -1276,6 +1327,7 @@ export function TranscriptionPanel({
                         }
                         sourceLabel={name}
                         speakerAttributions={summarySpeakerAttributions}
+                        screenshots={parts?.screenshots}
                         speakerLabels={summarySpeakerTags.map(
                             (speaker) => speaker.speaker,
                         )}

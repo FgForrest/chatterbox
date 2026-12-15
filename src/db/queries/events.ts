@@ -5,8 +5,9 @@ import { db } from "@/db";
 export async function publishEvent(
     channel: string,
     event: object,
+    executor: Pick<typeof db, "execute"> = db,
 ): Promise<void> {
-    await db.execute(
+    await executor.execute(
         sql`select pg_notify(${channel}, ${JSON.stringify(event)})`,
     );
 }

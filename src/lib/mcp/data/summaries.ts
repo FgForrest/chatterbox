@@ -1,10 +1,113 @@
-import { and, asc, eq, exists, inArray, type SQL, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    eq,
+    exists,
+    inArray,
+    isNull,
+    type SQL,
+    sql,
+} from "drizzle-orm";
 import { db } from "@/db";
-import { aiEnhancements, recordings, transcriptions } from "@/db/schema";
+import { recordingItemJoin } from "@/db/items";
+import {
+    aiEnhancements,
+    chatterItems,
+    recordings,
+    transcriptions,
+} from "@/db/schema";
 import type { McpCaller } from "@/lib/mcp/caller";
 import type { FilteredRecording } from "@/lib/mcp/data/recordings";
+import {
+    findMcpScreenshot,
+    listMcpScreenshots,
+    mcpScreenshotScope,
+} from "@/lib/mcp/data/screenshots";
+import { notFound } from "@/lib/mcp/errors";
 import { mcpRecordingCondition } from "@/lib/mcp/scope";
+import { summaryScreenshotOrdinals } from "@/lib/recordings/screenshot-references";
+import {
+    selectStoredSummaryRow,
+    storedSummaryOf,
+} from "@/lib/summary/read-summary";
 import { getPreferredTranscriptSource } from "@/lib/v1/serialize";
+
+type Recording = { id: string; ownerUserId: string };
+const summaryReadSnapshot = {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+} as const;
+
+async function readVisibleStoredSummary(
+    executor: Pick<typeof db, "select">,
+    caller: McpCaller,
+    recording: Recording,
+) {
+    const [item] = await executor
+        .select({ summaryReapedAt: chatterItems.summaryReapedAt })
+        .from(recordings)
+        .innerJoin(
+            chatterItems,
+            and(
+                recordingItemJoin,
+                eq(chatterItems.userId, recordings.userId),
+                eq(chatterItems.kind, "audio"),
+                isNull(chatterItems.deletedAt),
+            ),
+        )
+        .where(mcpScreenshotScope(caller, recording));
+    if (!item) throw notFound();
+    if (item.summaryReapedAt !== null) return null;
+    const row = await selectStoredSummaryRow(
+        executor,
+        recording.ownerUserId,
+        recording.id,
+    );
+    return row ? storedSummaryOf(row) : null;
+}
+
+/** Read the selected summary revision and its attached references in one snapshot. */
+export function readMcpSummary(caller: McpCaller, recording: Recording) {
+    return db.transaction(async (tx) => {
+        const stored = await readVisibleStoredSummary(tx, caller, recording);
+        const ordinals = summaryScreenshotOrdinals(
+            stored?.summary ?? null,
+            stored?.keyPoints ?? [],
+        );
+        const screenshots =
+            ordinals.size > 0
+                ? (await listMcpScreenshots(tx, caller, recording)).filter(
+                      ({ ordinal }) => ordinals.has(ordinal),
+                  )
+                : [];
+        return { stored, screenshots };
+    }, summaryReadSnapshot);
+}
+
+/** Authorize an attached screenshot against the current visible summary revision. */
+export function readMcpSummaryScreenshot(
+    caller: McpCaller,
+    recording: Recording,
+    identity: { id: string } | { ordinal: number },
+) {
+    return db.transaction(async (tx) => {
+        const image = await findMcpScreenshot(caller, recording, identity, tx);
+        if (!image || image.shot.ordinal === null) return null;
+        const stored = await readVisibleStoredSummary(tx, caller, recording);
+        if (
+            !stored ||
+            !summaryScreenshotOrdinals(stored.summary, stored.keyPoints).has(
+                image.shot.ordinal,
+            )
+        )
+            return null;
+        return {
+            image,
+            summaryId: stored.id,
+            summaryRevision: stored.revision,
+        };
+    }, summaryReadSnapshot);
+}
 
 /** A recording's stored summary row (still encrypted) and its language. */
 export interface SummaryForSearch {

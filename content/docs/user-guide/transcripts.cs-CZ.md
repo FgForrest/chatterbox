@@ -89,6 +89,24 @@ Přednáška nebo dlouhý monolog se rozdělí do odstavců zhruba po půl minut
 
 <span id="playing-from-the-transcript" />
 
+<span id="meeting-screenshots"></span>
+
+### Snímky obrazovky ze schůzky
+
+Pokud nahrávka obsahuje snímky obrazovky, zobrazí se v odpovídajících místech
+časovaného přepisu. U přepisu bez časových údajů nebo u nahrávky bez přepisu
+jsou snímky v samostatném pásu. Galerii otevřete kliknutím na náhled nebo na
+počet snímků. Mezi snímky se pohybujete šipkami, volbou **Stáhnout** uložíte
+originál a volbou **Přehrát odsud** spustíte zvuk od času snímku, pokud je dostupný.
+
+Snímky můžete prohlížet a stahovat u všech nahrávek, ke kterým máte přístup.
+Smazat snímek může pouze vlastník nahrávky. Po volbě **Smazat snímek** máte pět
+sekund na vrácení změny.
+
+Ve shrnutí nahrávky zápis `![Schéma](#screenshot-3)` zobrazí snímek 3, pokud
+je stále připojený. Ve staženém souboru Markdown se zobrazí číslo a čas snímku.
+Po odebrání snímku zůstane čitelný jeho popis.
+
 ## Přehrávání z přepisu
 
 ![Zvýrazněná věta s tlačítkem přehrání](images/cs-CZ/sentence-playback.png)

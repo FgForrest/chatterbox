@@ -237,7 +237,11 @@ function WorkstationDetailContent({
     const hasSummary =
         processing?.outputs.summary ?? currentRecording?.hasSummary;
     const showTranscriptionPanel =
-        !unavailable && (!parts?.audioReaped || hasTranscript || hasSummary);
+        !unavailable &&
+        (!parts?.audioReaped ||
+            hasTranscript ||
+            hasSummary ||
+            Boolean(parts?.screenshots?.length));
     const pendingTranscriptReason =
         parts?.contentStatus === "loading"
             ? i18n("Loading…")

@@ -167,7 +167,12 @@ export async function POST(request: Request): Promise<Response> {
         return insufficientScope(tool.anyOf);
     }
 
-    const server = buildMcpServer(ALL_TOOLS, resolved.caller, ip);
+    const server = buildMcpServer(
+        ALL_TOOLS,
+        resolved.caller,
+        ip,
+        request.signal,
+    );
     const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,

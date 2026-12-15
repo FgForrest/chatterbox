@@ -418,7 +418,12 @@ export function ItemDetailProvider({
         };
         window.addEventListener("focus", onFocus);
         document.addEventListener("visibilitychange", onVisibility);
-        const unsubscribe = onItemProcessingInvalidated(itemId, invalidate);
+        const unsubscribe = onItemProcessingInvalidated(
+            itemId,
+            (at, content) => {
+                if (content !== "screenshots") invalidate(at);
+            },
+        );
         const unsubscribeTasks = onTasksChanged(() => void refresh(true));
 
         return () => {

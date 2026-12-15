@@ -298,6 +298,7 @@ export async function softDeleteRecording(
             r.userId,
             r.id,
             "admin-recording-deleted",
+            true,
         );
         await markRecordingDeleted(tx, {
             id: recordingId,

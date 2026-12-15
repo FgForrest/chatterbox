@@ -14,7 +14,10 @@ export function useOrgEvents(
     useEffect(() => {
         if (!enabled) return;
         return subscribeEvents((event) => {
-            if (event.type !== "mail" && event.type !== "share")
+            if (
+                event.type === "tree" ||
+                (event.type === "recording" && !event.screenshots)
+            )
                 onEventRef.current(event);
         });
     }, [enabled]);

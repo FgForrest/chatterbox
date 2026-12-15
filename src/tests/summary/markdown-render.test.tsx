@@ -8,9 +8,11 @@
  * can introduce an element we did not choose.
  */
 
+import { NextIntlClientProvider } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "@/components/markdown";
+import { messagesForLocale } from "@/lib/i18n/messages";
 
 function render(markdown: string, inline = false): string {
     return renderToStaticMarkup(
@@ -43,6 +45,70 @@ describe("markdown rendering", () => {
         // Every summary written before this feature is a bare paragraph.
         const html = render("A single paragraph with no formatting at all.");
         expect(html).toContain("A single paragraph with no formatting at all.");
+    });
+});
+
+describe("meeting screenshots in a summary", () => {
+    const screenshots = {
+        recordingId: "project-notes",
+        view: "received" as const,
+        attached: [
+            {
+                id: "image-3",
+                ordinal: 3,
+                offsetMs: 12000,
+                width: 1280,
+                height: 720,
+            },
+        ],
+    };
+
+    function renderSummary(markdown: string, inline = false) {
+        return renderToStaticMarkup(
+            <NextIntlClientProvider
+                locale="en"
+                messages={messagesForLocale("en")}
+                timeZone="UTC"
+            >
+                <Markdown inline={inline} screenshots={screenshots}>
+                    {markdown}
+                </Markdown>
+            </NextIntlClientProvider>,
+        );
+    }
+
+    it.each([
+        false,
+        true,
+    ])("renders the authorized image in prose and key points (inline=%s)", (inline) => {
+        const html = renderSummary("![Diagram](#screenshot-3)", inline);
+        expect(html).toContain(
+            '<img src="/api/recordings/project-notes/screenshots/image-3?view=received"',
+        );
+        expect(html).toContain('alt="Diagram"');
+        if (inline) expect(html).not.toContain("<p");
+    });
+
+    it("keeps image alt text when a reference is missing, obfuscated, or resolved from a link definition", () => {
+        const html = renderSummary(
+            [
+                "![Missing](#screenshot-4)",
+                "![Entity](#screenshot-&#51;)",
+                "![Remote](https://example.test/#screenshot-3)",
+                "![Definition][diagram]",
+                "",
+                "[diagram]: #screenshot-3",
+            ].join("\n\n"),
+        );
+        expect(html).not.toContain("<img");
+        for (const alt of ["Missing", "Entity", "Remote", "Definition"])
+            expect(html).toContain(`>${alt}</span>`);
+    });
+
+    it("preserves alt-only rendering for Markdown with no recording context", () => {
+        const html = render("![Diagram](#screenshot-3)");
+        expect(html).toContain(">Diagram</span>");
+        expect(html).not.toContain("<img");
     });
 });
 
