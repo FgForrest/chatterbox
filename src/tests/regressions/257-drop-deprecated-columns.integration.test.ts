@@ -242,7 +242,7 @@ describeWithDatabase("#257 deprecated recording column removal", () => {
         const file = zip.files.find((entry) => entry.path === "manifest.json");
         if (!file) throw new Error("archive has no manifest");
         const manifest = JSON.parse((await file.buffer()).toString("utf8"));
-        expect(manifest.version).toBe("2.5");
+        expect(manifest.version).toBe("2.6");
         expect(manifest.recordings).toHaveLength(1);
         expect(manifest.recordings[0]).toMatchObject({
             id: RECORDING_ID,

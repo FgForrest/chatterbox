@@ -12,6 +12,7 @@ interface LargestRecordingsProps {
         id: string;
         filename: string;
         filesize: number;
+        mediaBytes?: number;
         duration: number;
         startTime: string | Date;
     }[];
@@ -56,7 +57,7 @@ export function LargestRecordings({ items }: LargestRecordingsProps) {
                                 {formatDurationMs(r.duration)}
                             </span>
                             <span className="shrink-0 text-xs font-medium tabular-nums w-20 text-right">
-                                {formatBytes(r.filesize)}
+                                {formatBytes(r.mediaBytes ?? r.filesize)}
                             </span>
                         </Link>
                     </li>

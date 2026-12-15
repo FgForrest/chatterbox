@@ -18,6 +18,7 @@ import vector from "@/tests/fixtures/recorder-sealed-vectors.json";
 
 const mocks = vi.hoisted(() => ({
     gate: vi.fn(),
+    lockCredential: vi.fn(),
     db: { transaction: vi.fn(), select: vi.fn(), delete: vi.fn() },
     select: vi.fn(),
     insert: vi.fn(),
@@ -36,6 +37,12 @@ vi.mock("@/lib/org/config", () => ({ assertNotOrgAccount: vi.fn() }));
 vi.mock("@/lib/meetings/access", () => ({
     meetingViewer: vi.fn(),
     requireMeetingAccess: mocks.requireMeetingAccess,
+}));
+vi.mock("@/db/queries/recorder-credentials", () => ({
+    lockRecorderCredential: mocks.lockCredential,
+}));
+vi.mock("@/db/queries/recording-session-sweep", () => ({
+    releaseSessionChunksInTx: vi.fn(),
 }));
 vi.mock("@/db/queries/agenda-events", () => ({
     publishAgendaEventInTx: vi.fn(),
@@ -440,6 +447,24 @@ it("returns 404 from recovery with a different recorder key", async () => {
     expect(mocks.update).not.toHaveBeenCalled();
 });
 
+it("keeps a credential-lock revocation at 401 for a session that belongs to the recorder key", async () => {
+    mocks.lockCredential.mockRejectedValueOnce(
+        new AppError(ErrorCode.UNAUTHORIZED, "Unauthorized", 401),
+    );
+    selected(
+        recordingSessions,
+        [session],
+        [session.id, owner.userId, owner.apiKeyId],
+    );
+    const response = await recover(request({}, "session/recover"), {
+        params: Promise.resolve({ id: session.id }),
+    });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+});
+
 it("runs the regular recorder gate before accepting a sealed request", async () => {
     const error = new AppError(
         ErrorCode.ACCOUNT_LOCKED,
@@ -518,6 +543,7 @@ it("rechecks the current session under lock when a replacement wins the race wit
         selected(recordingCaptureKeys, [newBinding], scope);
         selected(recordingSessions, [replacement], [...scope, replacement.id]);
     }
+    selected(recordingScreenshots, [], [owner.userId, replacement.id]);
     mocks.db.delete.mockReturnValue({ where: async () => [] });
     const writeSession = vi.fn().mockReturnValue({
         where: async (condition: Parameters<PgDialect["sqlToQuery"]>[0]) => {

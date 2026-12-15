@@ -2,6 +2,10 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { markRecordingDeleted } from "@/db/items";
 import {
+    lockScreenshotOwner,
+    releaseRecordingScreenshotsInTx,
+} from "@/db/queries/recording-screenshots";
+import {
     adminActionLog,
     plaudConnections,
     recordings,
@@ -243,6 +247,22 @@ export async function softDeleteRecording(
 ): Promise<{ ok: true }> {
     assertReason(ctx.reason);
     return db.transaction(async (tx) => {
+        const [owner] = await tx
+            .select({ id: recordings.userId })
+            .from(recordings)
+            .where(
+                and(
+                    eq(recordings.id, recordingId),
+                    isNull(recordings.deletedAt),
+                ),
+            );
+        if (!owner || !(await lockScreenshotOwner(tx, owner.id))) {
+            throw new AppError(
+                ErrorCode.RECORDING_NOT_FOUND,
+                "Recording not found or already deleted",
+                404,
+            );
+        }
         // Row lock so two concurrent admin soft-deletes (or an admin
         // soft-delete racing the user-initiated DELETE handler, which
         // also takes FOR UPDATE on this row -- see
@@ -259,6 +279,7 @@ export async function softDeleteRecording(
             .where(
                 and(
                     eq(recordings.id, recordingId),
+                    eq(recordings.userId, owner.id),
                     isNull(recordings.deletedAt),
                 ),
             )
@@ -272,6 +293,12 @@ export async function softDeleteRecording(
             );
         }
         const deletedAt = new Date();
+        await releaseRecordingScreenshotsInTx(
+            tx,
+            r.userId,
+            r.id,
+            "admin-recording-deleted",
+        );
         await markRecordingDeleted(tx, {
             id: recordingId,
             userId: r.userId,

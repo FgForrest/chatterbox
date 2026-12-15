@@ -152,7 +152,7 @@ export function StorageSection({ view }: { view: StatisticsView }) {
         : null;
     const diskSeries = [
         {
-            label: i18n("Audio"),
+            label: i18n("Audio and screenshots"),
             color: SERIES[0],
             values: audio,
             estimatedUntil,

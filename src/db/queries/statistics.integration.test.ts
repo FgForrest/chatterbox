@@ -34,6 +34,7 @@ import {
     people,
     recordingFolderAssignments,
     recordingFolders,
+    recordingScreenshots,
     recordings,
     recordingTasks,
     storageDailySnapshots,
@@ -856,6 +857,38 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
             userId: "member",
             folderId: "shared",
         });
+        await database.db.insert(recordingScreenshots).values([
+            {
+                userId: "member",
+                recordingId: "shared-recording",
+                clientShotId: "shared-shot",
+                ordinal: 1,
+                offsetMs: 1,
+                capturedAt: at,
+                width: 4,
+                height: 3,
+                mimeType: "image/jpeg",
+                state: "attached",
+                byteSize: 100,
+                contentDigest: "seed",
+                storageKey: "test/shared.jpg.enc",
+            },
+            {
+                userId: "viewer",
+                recordingId: "old-reaped",
+                clientShotId: "private-shot",
+                ordinal: 1,
+                offsetMs: 1,
+                capturedAt: at,
+                width: 4,
+                height: 3,
+                mimeType: "image/jpeg",
+                state: "attached",
+                byteSize: 150,
+                contentDigest: "seed",
+                storageKey: "test/own.jpg.enc",
+            },
+        ]);
         await Promise.all([
             writeStorageSnapshots(at),
             writeStorageSnapshots(at),
@@ -872,6 +905,8 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 day: "2026-10-26",
                 audioBytes: 2000,
                 sharedAudioBytes: 1000,
+                screenshotBytes: 100,
+                sharedScreenshotBytes: 100,
                 mailBytes: 1500,
                 sharedMailBytes: 1500,
             },
@@ -880,6 +915,8 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 day: "2026-10-26",
                 audioBytes: 0,
                 sharedAudioBytes: 0,
+                screenshotBytes: 0,
+                sharedScreenshotBytes: 0,
                 mailBytes: 0,
                 sharedMailBytes: 0,
             },
@@ -888,6 +925,8 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 day: "2026-10-26",
                 audioBytes: 1000,
                 sharedAudioBytes: 0,
+                screenshotBytes: 150,
+                sharedScreenshotBytes: 0,
                 mailBytes: 250,
                 sharedMailBytes: 0,
             },
@@ -936,6 +975,7 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 userId: "viewer",
                 day: "2026-10-24",
                 audioBytes: 100,
+                screenshotBytes: 8,
                 sharedAudioBytes: 0,
                 mailBytes: 10,
                 sharedMailBytes: 0,
@@ -944,6 +984,8 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 userId: "member",
                 day: "2026-10-24",
                 audioBytes: 200,
+                screenshotBytes: 12,
+                sharedScreenshotBytes: 7,
                 sharedAudioBytes: 50,
                 mailBytes: 20,
                 sharedMailBytes: 5,
@@ -952,6 +994,7 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 userId: "org",
                 day: "2026-10-24",
                 audioBytes: 9000,
+                screenshotBytes: 900,
                 sharedAudioBytes: 0,
                 mailBytes: 9000,
                 sharedMailBytes: 0,
@@ -960,6 +1003,7 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 userId: "viewer",
                 day: "2026-10-26",
                 audioBytes: 150,
+                screenshotBytes: 11,
                 sharedAudioBytes: 0,
                 mailBytes: 15,
                 sharedMailBytes: 0,
@@ -968,6 +1012,8 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
                 userId: "member",
                 day: "2026-10-26",
                 audioBytes: 250,
+                screenshotBytes: 24,
+                sharedScreenshotBytes: 9,
                 sharedAudioBytes: 75,
                 mailBytes: 25,
                 sharedMailBytes: 7,
@@ -982,10 +1028,10 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
         expect(data.measuredFrom).toBe("2026-10-24");
         const expected =
             scope === "mine"
-                ? [100, 150, 10, 15]
+                ? [108, 161, 10, 15]
                 : scope === "organization"
-                  ? [50, 75, 5, 7]
-                  : [300, 400, 30, 40];
+                  ? [57, 84, 5, 7]
+                  : [320, 435, 30, 40];
         expect(data.daily[metricIndex.audioBytes].slice(362)).toEqual([
             expected[0],
             expected[0],

@@ -18,7 +18,6 @@ import {
     getRecordingSessionChunk,
     getRecordingSessionForUser,
     insertRecordingSessionChunk,
-    touchRecordingSession,
 } from "@/lib/recording-sessions/store";
 import { createMediaStorage } from "@/lib/storage/factory";
 
@@ -125,7 +124,11 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
         throw new AppError(ErrorCode.FILE_TOO_LARGE, "Chunk too large", 413);
     }
     const plaintextSha = createHash("sha256").update(plaintext).digest("hex");
-    const prior = await getRecordingSessionChunk(session.id, index);
+    const prior = await getRecordingSessionChunk(
+        session.id,
+        index,
+        authn.user.id,
+    );
     if (prior) {
         if (prior.sha256 !== plaintextSha) {
             throw new AppError(
@@ -134,11 +137,14 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
                 409,
             );
         }
-        await touchRecordingSession(
-            session.id,
-            authn.user.id,
-            session.captureKeyId,
-        );
+        await insertRecordingSessionChunk({
+            sessionId: session.id,
+            userId: authn.user.id,
+            index,
+            size: prior.size,
+            sha256: plaintextSha,
+            storageKey: prior.storageKey,
+        });
         return NextResponse.json(
             { index, size: prior.size, sha256: prior.sha256, duplicate: true },
             { status: 200 },
@@ -178,7 +184,11 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
             storageKey,
         });
     } catch (error) {
-        const existing = await getRecordingSessionChunk(session.id, index);
+        const existing = await getRecordingSessionChunk(
+            session.id,
+            index,
+            authn.user.id,
+        );
         if (existing?.storageKey !== storageKey) {
             await storage
                 .deleteFile(storageKey)
@@ -216,12 +226,6 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
         // just wrote has the same key as the committed one, so nothing to
         // clean up.
     }
-
-    await touchRecordingSession(
-        session.id,
-        authn.user.id,
-        session.captureKeyId,
-    );
 
     return NextResponse.json(
         {

@@ -55,7 +55,7 @@ Nejprve propojte svůj Google účet v **Nastavení → Účet Google**. Poté k
 V **Nastavení → Export/Záloha** si můžete vzít svá data s sebou:
 
 - **Exportovat text** vám okamžitě stáhne přepisy a souhrny ve formátu zvoleném v poli **Výchozí formát exportu** (JSON, TXT, SRT nebo VTT).
-- **Vytvořit plnou zálohu** vytvoří jeden archiv obsahující vše: audio, přepisy, souhrny, Váš Almanach, kontroly poznatků z Učení a úkoly. Velké knihovny mohou zabrat pár minut; jakmile je záloha připravena, přijde vám e-mail a objeví se tlačítko **Stáhnout**.
+- **Vytvořit plnou zálohu** vytvoří jeden archiv obsahující vše: audio, přepisy, snímky obrazovky ze schůzek, souhrny, váš Almanach, kontroly poznatků z Učení a úkoly. Velké knihovny mohou zabrat pár minut; jakmile je záloha připravena, přijde vám e-mail a objeví se tlačítko **Stáhnout**.
 - **Frekvence záloh** vytváří archiv denně, týdně nebo měsíčně – bez nutnosti si na to vzpomenout.
 
 Mezipaměti odvozené z obsahu, včetně vektorů obsahu úkolů, jsou odvozená data a do záloh se nezahrnují.
@@ -83,6 +83,10 @@ Archiv uchovává údaje o přílohách, například jejich názvy. Nezahrnuje z
 - **Vzdálený originál**: přesune originální soubor v cloudu vašeho rekordéru do Koše, ale až poté, co má Klepna vlastní kopii.
 - **Lokální audio**: kopie zvuku uložená v Klepně.
 - **Lokální přepis** a **Lokální shrnutí**: lze je vytvořit znovu, pokud zůstává zvuk.
+
+Lhůta uchování přepisů platí i pro snímky obrazovky ze schůzek, a to i u
+nahrávek bez přepisu. Ruční smazání přepisů odstraní také snímky nahrávky.
+Při automatickém smazání lokálního zvuku snímky zůstávají dostupné.
 
 Nahrávka zůstává ve vaší knihovně s poznámkou o tom, co bylo odstraněno, a Klepna ji sama znovu nestáhne. V horní části stránky Úložiště vidíte, kolik místa vaše nahrávky zabírají a které jsou největší.
 

@@ -1198,6 +1198,13 @@
       "when": 1797270280646,
       "tag": "0170_screenshot_mime_check",
       "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "7",
+      "when": 1797276292034,
+      "tag": "0171_screenshot_storage_snapshots",
+      "breakpoints": true
     }
   ]
 }

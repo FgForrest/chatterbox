@@ -53,6 +53,7 @@ async function sweepUser(
         remoteOriginal: 0,
         audio: 0,
         transcript: 0,
+        screenshots: 0,
         summary: 0,
     };
     let failures = 0;
@@ -90,10 +91,11 @@ async function sweepUser(
         totals.remoteOriginal +
         totals.audio +
         totals.transcript +
+        totals.screenshots +
         totals.summary;
     if (removed > 0 || failures > 0) {
         console.log(
-            `[retention] user ${policy.userId}: removed ${totals.remoteOriginal} remote original(s), ${totals.audio} local audio, ${totals.transcript} transcript(s), ${totals.summary} summary(ies)` +
+            `[retention] user ${policy.userId}: removed ${totals.remoteOriginal} remote original(s), ${totals.audio} local audio, ${totals.transcript} transcript(s), ${totals.screenshots} screenshot set(s), ${totals.summary} summary(ies)` +
                 (failures > 0 ? `; ${failures} failed, will retry` : ""),
         );
     }

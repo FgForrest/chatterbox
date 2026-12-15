@@ -1,0 +1,2 @@
+ALTER TABLE "storage_daily_snapshots" ADD COLUMN "screenshot_bytes" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "storage_daily_snapshots" ADD COLUMN "shared_screenshot_bytes" bigint DEFAULT 0 NOT NULL;

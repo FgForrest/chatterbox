@@ -17,6 +17,7 @@ import {
     chatterItems,
     knowledgeEntities,
     people,
+    recordingScreenshots,
     recordings,
     transcriptCorrections,
     transcriptions,
@@ -91,6 +92,7 @@ export function listDashboardRecordingRows(
     visibility: SQL,
     view: RecordingView,
     orgUserId: string | null,
+    viewerId: string,
 ) {
     return db
         .select({
@@ -112,6 +114,12 @@ export function listDashboardRecordingRows(
             ...(view === "private"
                 ? {}
                 : { ownerName: users.name, ownerEmail: users.email }),
+            hasScreenshots: sql<boolean>`${eq(recordings.userId, viewerId)} and exists (
+                select 1 from ${recordingScreenshots}
+                where ${recordingScreenshots.recordingId} = ${recordings.id}
+                  and ${eq(recordingScreenshots.userId, viewerId)}
+                  and ${eq(recordingScreenshots.state, "attached")}
+            )`,
             hasTranscript: sql<boolean>`${chatterItems.contentReapedAt} is null and exists (
                 select 1 from ${transcriptions}
                 where ${matchingTranscript}

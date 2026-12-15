@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
+import { recordingMediaBytes } from "@/db/queries/recording-media-bytes";
 import { chatterItems, recordings } from "@/db/schema";
 import { requireApiSession } from "@/lib/auth-server";
 import { decryptText } from "@/lib/encryption/fields";
@@ -19,10 +20,11 @@ export const GET = apiHandler(async (request: Request) => {
         isNull(recordings.deletedAt),
     );
 
+    const mediaBytes = recordingMediaBytes();
     const [[totals], largestRows] = await Promise.all([
         db
             .select({
-                usedBytes: sql<number>`coalesce(sum(${recordings.filesize}), 0)::bigint`,
+                usedBytes: sql<number>`coalesce(sum(${mediaBytes}), 0)::bigint`,
                 recordingCount: sql<number>`count(*)::int`,
                 totalDurationMs: sql<number>`coalesce(sum(${recordings.duration}), 0)::bigint`,
             })
@@ -33,13 +35,14 @@ export const GET = apiHandler(async (request: Request) => {
                 id: recordings.id,
                 filename: chatterItems.title,
                 filesize: recordings.filesize,
+                mediaBytes,
                 duration: recordings.duration,
                 startTime: chatterItems.occurredAt,
             })
             .from(recordings)
             .innerJoin(chatterItems, recordingItemJoin)
             .where(activeRecording)
-            .orderBy(desc(recordings.filesize))
+            .orderBy(desc(mediaBytes))
             .limit(5),
     ]);
     const largest = largestRows.map((r) => ({

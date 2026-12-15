@@ -94,6 +94,7 @@ interface StorageUsage {
         id: string;
         filename: string;
         filesize: number;
+        mediaBytes?: number;
         duration: number;
         startTime: string;
     }[];
@@ -121,8 +122,7 @@ export function StorageSection({ isHosted = false }: StorageSectionProps) {
         localTranscript: {
             label: i18n("Local transcript"),
             hint: i18n(
-                "Deleted from the {name} database. It can be regenerated if audio is still available.",
-                { name },
+                "The transcript retention period also applies to screenshots. Transcripts can be regenerated if audio is still available.",
             ),
         },
         localSummary: {
@@ -434,7 +434,7 @@ export function StorageSection({ isHosted = false }: StorageSectionProps) {
                     <BreakdownBar
                         segments={usage.largest.map((r) => ({
                             id: r.id,
-                            bytes: r.filesize,
+                            bytes: r.mediaBytes ?? r.filesize,
                         }))}
                         totalBytes={usage.usedBytes}
                     />

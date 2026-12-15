@@ -183,7 +183,86 @@ export async function releaseSessionScreenshotsInTx(
     sessionId: string,
     reason: string,
 ) {
-    await removeShots(tx, await sessionShots(tx, userId, sessionId), reason);
+    const shots = await sessionShots(tx, userId, sessionId);
+    await removeShots(tx, shots, reason);
+    return shots.length;
+}
+
+/** Fence a screenshot mutation against account deletion before taking parent locks. */
+export async function lockScreenshotOwner(
+    tx: Tx,
+    userId: string,
+    skipLocked = false,
+) {
+    const [owner] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for("key share", skipLocked ? { skipLocked: true } : undefined);
+    return owner !== undefined;
+}
+
+function attachedTo(userId: string, recordingId: string) {
+    return and(
+        eq(recordingScreenshots.userId, userId),
+        eq(recordingScreenshots.recordingId, recordingId),
+        eq(recordingScreenshots.state, "attached"),
+    );
+}
+
+function lockAttachedShots(tx: Tx, userId: string, recordingId: string) {
+    return tx
+        .select()
+        .from(recordingScreenshots)
+        .where(attachedTo(userId, recordingId))
+        .orderBy(asc(recordingScreenshots.id))
+        .for("update");
+}
+
+/** Release all screenshots from an owned, locked recording. */
+export async function releaseRecordingScreenshotsInTx(
+    tx: Tx,
+    userId: string,
+    recordingId: string,
+    reason: string,
+): Promise<number> {
+    const rows = await lockAttachedShots(tx, userId, recordingId);
+    await removeShots(tx, rows, reason);
+    return rows.length;
+}
+
+/** Apply a cut to the screenshots of an owned, locked recording. */
+export async function cutRecordingScreenshotsInTx(
+    tx: Tx,
+    input: {
+        userId: string;
+        recordingId: string;
+        startMs: number;
+        endMs: number;
+        durationMs: number;
+    },
+): Promise<void> {
+    const { userId, recordingId, startMs, endMs, durationMs } = input;
+    const rows = await lockAttachedShots(tx, userId, recordingId);
+    if (!rows.length) return;
+    await removeShots(
+        tx,
+        rows.filter(
+            ({ offsetMs }) =>
+                offsetMs < startMs ||
+                offsetMs >= endMs ||
+                offsetMs - startMs >= durationMs,
+        ),
+        "recording-cut",
+    );
+    if (startMs > 0) {
+        await tx
+            .update(recordingScreenshots)
+            .set({
+                offsetMs: sql`${recordingScreenshots.offsetMs} - ${startMs}`,
+            })
+            .where(attachedTo(userId, recordingId));
+    }
 }
 
 export async function reserveScreenshot(input: Upload, image: Reservation) {
@@ -417,12 +496,11 @@ export async function reapExpiredScreenshotUploads(
     excludedOwners: string[] = [],
 ) {
     const cutoff = new Date(now.getTime() - SCREENSHOT_RESERVATION_MS);
-    return db.transaction(async (tx) => {
-        const picked = await tx.execute<{
-            id: string;
-            user_id: string;
-            session_id: string;
-        }>(sql`
+    const picked = await db.execute<{
+        id: string;
+        user_id: string;
+        session_id: string;
+    }>(sql`
             with oldest as (
                 select distinct on (${recordingScreenshots.userId})
                     ${recordingScreenshots.id}, ${recordingScreenshots.userId},
@@ -437,11 +515,23 @@ export async function reapExpiredScreenshotUploads(
             from oldest join ${recordingSessions}
                 on ${recordingSessions.id} = oldest.session_id and ${recordingSessions.userId} = oldest.user_id
             order by oldest.created_at, oldest.id
-            limit ${limit}
-            for update of ${recordingSessions} skip locked
+            limit ${limit * 4}
         `);
-        const reaped: string[] = [];
-        for (const { id, user_id, session_id } of picked) {
+    const reaped: string[] = [];
+    for (const { id, user_id, session_id } of picked) {
+        const removed = await db.transaction(async (tx) => {
+            if (!(await lockScreenshotOwner(tx, user_id, true))) return false;
+            const [session] = await tx
+                .select({ id: recordingSessions.id })
+                .from(recordingSessions)
+                .where(
+                    and(
+                        eq(recordingSessions.id, session_id),
+                        eq(recordingSessions.userId, user_id),
+                    ),
+                )
+                .for("update", { skipLocked: true });
+            if (!session) return false;
             const rows = await tx
                 .select()
                 .from(recordingScreenshots)
@@ -455,10 +545,12 @@ export async function reapExpiredScreenshotUploads(
                 )
                 .for("update");
             await removeShots(tx, rows, "upload-expired");
-            if (rows.length) reaped.push(user_id);
-        }
-        return reaped;
-    });
+            return rows.length > 0;
+        });
+        if (removed) reaped.push(user_id);
+        if (reaped.length >= limit) break;
+    }
+    return reaped;
 }
 
 /** Freeze the requested staged IDs under the owning session lock. */

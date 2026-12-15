@@ -2,6 +2,7 @@ import { decryptBuffer, ENCRYPTED_BUFFER_OVERHEAD } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { StorageObjectMissingError } from "@/lib/storage/errors";
 import { createPlainStorage } from "@/lib/storage/factory";
+import type { StorageProvider } from "@/lib/storage/types";
 import { MAX_SCREENSHOT_BYTES } from "./screenshot-config";
 import { screenshotStorageAad } from "./screenshot-crypto";
 
@@ -9,12 +10,13 @@ import { screenshotStorageAad } from "./screenshot-crypto";
 export async function readStoredScreenshot(
     shot: { id: string; userId: string; storageKey: string; byteSize: number },
     signal: AbortSignal,
+    sourceStorage?: StorageProvider,
 ): Promise<Buffer> {
     try {
         if (shot.byteSize < 1 || shot.byteSize > MAX_SCREENSHOT_BYTES)
             throw new Error();
         const expected = shot.byteSize + ENCRYPTED_BUFFER_OVERHEAD;
-        const storage = createPlainStorage();
+        const storage = sourceStorage ?? createPlainStorage();
         const { body, totalSize } = await storage.openRead(
             shot.storageKey,
             null,

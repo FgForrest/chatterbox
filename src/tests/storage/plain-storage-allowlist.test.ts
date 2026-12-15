@@ -27,7 +27,7 @@ const PLAIN_STORAGE_USES: Record<string, { references: number; why: string }> =
         },
         "src/lib/export/worker.ts": {
             references: 1,
-            why: "the backup reads raw mail as stored",
+            why: "the backup reads raw mail and screenshots as stored",
         },
         "scripts/mail-segmentation-diff.ts": {
             references: 1,
@@ -51,7 +51,7 @@ const PLAIN_STORAGE_USES: Record<string, { references: number; why: string }> =
         },
         "src/lib/jobs/storage-deletion-sweep.ts": {
             references: 1,
-            why: "deletes screenshot objects recorded in storage_deletions",
+            why: "deletes the screenshots and recorder chunks queued in storage_deletions; a delete is the same in both stores",
         },
         "src/app/api/v1/recordings/[id]/audio/route.ts": {
             references: 1,
@@ -63,22 +63,25 @@ const PLAIN_STORAGE_USES: Record<string, { references: number; why: string }> =
         },
     };
 
-/** Modules that read or write recording media and must get the media store. */
-const MEDIA_STORAGE_CALLERS = [
-    "src/app/api/recordings/[id]/audio/route.ts",
-    "src/app/api/recordings/[id]/peaks/route.ts",
-    "src/app/api/v1/recordings/[id]/audio/route.ts",
-    "src/app/api/recordings/upload/route.ts",
-    "src/app/api/v1/recording-sessions/[id]/chunks/[index]/route.ts",
-    "src/lib/transcription/transcribe-recording.ts",
-    "src/lib/recordings/cut-job-handler.ts",
-    "src/lib/recordings/erase.ts",
-    "src/lib/recording-sessions/finalize-job-handler.ts",
-    "src/lib/uploads/video-extraction-job-handler.ts",
-    "src/lib/export/worker.ts",
-    "src/lib/folder-exports/execution.ts",
-    "src/lib/sync/sync-recordings.ts",
-];
+/** Every module that uses `createMediaStorage()` and how often; each reads, writes or deletes recording media. */
+const MEDIA_STORAGE_USES: Record<string, number> = {
+    "src/app/api/recordings/[id]/audio/route.ts": 1,
+    "src/app/api/recordings/[id]/peaks/route.ts": 1,
+    "src/app/api/recordings/[id]/route.ts": 1,
+    "src/app/api/recordings/upload/route.ts": 1,
+    "src/app/api/v1/recording-sessions/[id]/chunks/[index]/route.ts": 1,
+    "src/app/api/v1/recordings/[id]/audio/route.ts": 1,
+    "src/lib/export/worker.ts": 1,
+    "src/lib/folder-exports/execution.ts": 1,
+    "src/lib/hosted/billing/deletion.ts": 1,
+    "src/lib/recording-sessions/finalize-job-handler.ts": 2,
+    "src/lib/recordings/cut-job-handler.ts": 1,
+    "src/lib/recordings/erase.ts": 2,
+    "src/lib/retention/worker.ts": 1,
+    "src/lib/sync/sync-recordings.ts": 1,
+    "src/lib/transcription/transcribe-recording.ts": 1,
+    "src/lib/uploads/video-extraction-job-handler.ts": 1,
+};
 
 function sourceFiles(directory: string): string[] {
     return readdirSync(join(root, directory), { withFileTypes: true }).flatMap(
@@ -125,10 +128,8 @@ describe("storage factory uses", () => {
         );
     });
 
-    it("gives every recording media path the media store", () => {
-        const media = referencing("createMediaStorage");
-        for (const file of MEDIA_STORAGE_CALLERS)
-            expect(media[file] ?? 0).toBeGreaterThan(0);
+    it("lets only the listed recording media modules use the media store, as often as listed", () => {
+        expect(referencing("createMediaStorage")).toEqual(MEDIA_STORAGE_USES);
     });
 
     it("keeps the storage backends and the removed factories out of feature code", () => {

@@ -7,6 +7,7 @@ import type { RecordingView } from "@/lib/sharing/view";
 export interface RecordingQueryResult {
     confirmedLanguage?: string | null;
     hasAgenda?: boolean;
+    hasScreenshots?: boolean;
     agendaCandidateCount?: number;
     id: string;
     filename: string;

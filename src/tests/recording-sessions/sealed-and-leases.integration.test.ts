@@ -12,8 +12,10 @@ import {
     chatterItems,
     recorderOfflineKeys,
     recordingCaptureKeys,
+    recordingScreenshots,
     recordingSessions,
     recordings,
+    storageDeletions,
     userAccessStates,
     users,
 } from "@/db/schema";
@@ -503,6 +505,28 @@ describe.skipIf(!url)(
             );
         });
 
+        async function stageScreenshot(sessionId: string) {
+            const storageKey = `fixture/screenshots/${sessionId}`;
+            const [shot] = await database.db
+                .insert(recordingScreenshots)
+                .values({
+                    userId: owner,
+                    sessionId,
+                    clientShotId: randomUUID(),
+                    storageKey,
+                    state: "staged",
+                    width: 4,
+                    height: 3,
+                    mimeType: "image/jpeg",
+                    capturedAt: new Date(),
+                    byteSize: 24,
+                    offsetMs: 2000,
+                    contentDigest: "fixture",
+                })
+                .returning();
+            return shot;
+        }
+
         it("recovers sealed bytes after key material expiry, with the same descriptor and a stable replacement", async () => {
             const request = input(owner, vector.clientRecordingId);
             const { session } = await createSealedRecordingSession(
@@ -579,9 +603,22 @@ describe.skipIf(!url)(
                     })
                 )?.toString("base64url"),
             ).toBe(vector.derivedKey);
+            const staged = await stageScreenshot(replacement.id);
             expect(await replaceRecordingSession(recover)).toMatchObject({
                 session: { id: replacement.id },
             });
+            expect(
+                await database.db
+                    .select()
+                    .from(recordingScreenshots)
+                    .where(eq(recordingScreenshots.id, staged.id)),
+            ).toMatchObject([{ id: staged.id, state: "staged" }]);
+            expect(
+                await database.db
+                    .select()
+                    .from(storageDeletions)
+                    .where(eq(storageDeletions.storageKey, staged.storageKey)),
+            ).toEqual([]);
             expect(
                 await createSealedRecordingSession(request, descriptor),
             ).toMatchObject({ session: { id: replacement.id } });
@@ -745,7 +782,8 @@ describe.skipIf(!url)(
                 status: "open",
                 liveRoomKey: "test-room",
             });
-            for (const id of [original.id, replacement.id]) {
+            const staged = await stageScreenshot(replacement.id);
+            for (const id of [original.id, replacement.id, original.id]) {
                 expect(
                     await discardSealedRecordingCapture({
                         ...scope,
@@ -753,6 +791,24 @@ describe.skipIf(!url)(
                     }),
                 ).toEqual({ sessionId: replacement.id, purge: true });
             }
+            expect(
+                await database.db
+                    .select()
+                    .from(recordingScreenshots)
+                    .where(eq(recordingScreenshots.id, staged.id)),
+            ).toEqual([]);
+            expect(
+                await database.db
+                    .select()
+                    .from(storageDeletions)
+                    .where(eq(storageDeletions.storageKey, staged.storageKey)),
+            ).toMatchObject([
+                {
+                    ownerId: owner,
+                    state: "delete",
+                    reason: "session-discarded",
+                },
+            ]);
             expect(await readLease(replacement.id, owner)).toMatchObject({
                 status: "aborted",
                 terminalCode: "user_discard",

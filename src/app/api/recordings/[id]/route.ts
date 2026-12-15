@@ -15,6 +15,10 @@ import {
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import {
+    lockScreenshotOwner,
+    releaseRecordingScreenshotsInTx,
+} from "@/db/queries/recording-screenshots";
+import {
     aiEnhancements,
     asyncJobs,
     chatterItems,
@@ -471,8 +475,8 @@ function storageDeleteFailed(id: string, storageError: unknown): AppError {
 /**
  * Soft-delete a recording.
  *
- * One transaction takes the Organization tree, item task graph and
- * recording locks, in that order, then:
+ * One transaction takes the owner's key-share fence and the Organization
+ * tree, item task graph and recording locks, in that order, then:
  *
  * 1. Hard-deletes the recording's files from storage at the path the locked
  *    row holds. "Already gone" counts as deleted; any other storage failure
@@ -485,9 +489,10 @@ function storageDeleteFailed(id: string, storageError: unknown): AppError {
  * Plaud sync and Restore audio write the audio under the recording lock and
  * skip a tombstoned row, so each such write either finishes first, and its
  * object is deleted here, or sees the tombstone and writes nothing. Storage
- * is deleted before any child-row write, so it waits under those three
- * locks only, and for at most `DELETE_FILES_UNDER_LOCK_MS`: storage that
- * does not answer in time fails the delete like any other storage error.
+ * is deleted before any child-row write, so it waits under those locks
+ * only, and for at most `DELETE_FILES_UNDER_LOCK_MS`: storage that does not
+ * answer in time fails the delete like any other storage error. Screenshots
+ * are not deleted here: their keys go to the deletion ledger with the rows.
  *
  * The tombstone (instead of a hard delete) exists because sync is keyed on
  * `recordings.plaudFileId`. Without it, the next pull from Plaud would
@@ -537,6 +542,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // Withdrawing takes the Organization tree lock before the
             // recording's, as every change to the tree does, so no folder move
             // can file the recording again beside this delete.
+            if (!(await lockScreenshotOwner(tx, userId))) return false;
             if (orgUserId) await lockOrgTree(tx);
             await lockItemTaskGraphInTx(tx, {
                 itemId: id,
@@ -578,6 +584,12 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             } catch (storageError) {
                 throw storageDeleteFailed(id, storageError);
             }
+            await releaseRecordingScreenshotsInTx(
+                tx,
+                userId,
+                id,
+                "recording-deleted",
+            );
             await cancelRecordingCorrectionsInTx(
                 tx,
                 id,
