@@ -54,6 +54,19 @@ describe("proxy middleware matcher", () => {
         );
     });
 
+    // A handoff token is base64url segments joined by dots, so a segment
+    // can read "png" or "css"; the generic pattern skips such a path.
+    it("matches audio handoff links whatever their token holds", () => {
+        for (const token of [
+            "ah1.cmVjLTE.b3duZXI.1781510400.c2lnbmF0dXJl",
+            "ah1.png.b3duZXI.1781510400.c2lnbmF0dXJl",
+            "ah1.cmVjLTE.b3duZXI.1781510400.css",
+            "ah1.cmVjLTE.map",
+        ]) {
+            expect(matches(`/api/audio/handoff/${token}`)).toBe(true);
+        }
+    });
+
     // A raw mail may be 36 MB: past 10 MB Next cuts a proxied body off.
     it("skips the two mail ingest routes, and only those", () => {
         expect(matches("/api/internal/mail/precheck")).toBe(false);

@@ -75,6 +75,8 @@ export enum ErrorCode {
      * than implying the recording is broken. Served as 410 Gone.
      */
     RECORDING_DATA_REAPED = "RECORDING_DATA_REAPED",
+    /** The recording's audio changed after a link to it was issued (410). */
+    RECORDING_AUDIO_CHANGED = "RECORDING_AUDIO_CHANGED",
     /**
      * Sharing refused: the recording has no transcript, or speakers nobody
      * answered for. `details.problems` lists what is missing, as

@@ -34,6 +34,8 @@ vi.mock("@/lib/env", () => ({
         WHISPER_REQUEST_TIMEOUT_MS: 120_000,
         MYNAH_BASE_URL: "https://mynah.example.com",
         MYNAH_SERVICE_TOKEN: "test",
+        APP_URL: "https://chatterbox.example.com",
+        BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
     },
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({
@@ -49,15 +51,6 @@ vi.mock("@/lib/hosted/billing/enforcement", () => ({
     commitMynahReservation: vi.fn(),
     releaseMynahReservation: vi.fn(),
 }));
-vi.mock("@/lib/storage/factory", () => {
-    const createStorage = vi.fn(() => ({
-        getSignedUrl: async () => "https://example.com/audio",
-    }));
-    return {
-        createMediaStorage: createStorage,
-        createPlainStorage: createStorage,
-    };
-});
 
 const url = "https://provider.example.com/transcribe";
 const post = { method: "POST", body: "audio" };
@@ -703,7 +696,12 @@ describe("transcription adapters and usage tracking", () => {
         const result = expect(
             transcribeViaMynah({
                 userId: "actor",
-                storagePath: "audio.wav",
+                audio: {
+                    recordingId: "recording",
+                    ownerUserId: "owner",
+                    fileMd5: "md5",
+                    cutAt: null,
+                },
                 durationMs: 60_000,
                 fetch: createUsageFetch(usage, fetchWithoutIdleTimeout),
             }),

@@ -53,28 +53,19 @@ const PLAIN_STORAGE_USES: Record<string, { references: number; why: string }> =
             references: 1,
             why: "deletes the screenshots and recorder chunks queued in storage_deletions; a delete is the same in both stores",
         },
-        "src/app/api/v1/recordings/[id]/audio/route.ts": {
-            references: 1,
-            why: "presigned S3 redirect until the audio handoff URL replaces it",
-        },
-        "src/lib/hosted/transcription/mynah.ts": {
-            references: 1,
-            why: "presigned URL for Mynah until the audio handoff URL replaces it",
-        },
     };
 
 /** Every module that uses `createMediaStorage()` and how often; each reads, writes or deletes recording media. */
 const MEDIA_STORAGE_USES: Record<string, number> = {
-    "src/app/api/recordings/[id]/audio/route.ts": 1,
     "src/app/api/recordings/[id]/peaks/route.ts": 1,
     "src/app/api/recordings/[id]/route.ts": 1,
     "src/app/api/recordings/upload/route.ts": 1,
     "src/app/api/v1/recording-sessions/[id]/chunks/[index]/route.ts": 1,
-    "src/app/api/v1/recordings/[id]/audio/route.ts": 1,
     "src/lib/export/worker.ts": 1,
     "src/lib/folder-exports/execution.ts": 1,
     "src/lib/hosted/billing/deletion.ts": 1,
     "src/lib/recording-sessions/finalize-job-handler.ts": 2,
+    "src/lib/recordings/audio-stream.ts": 1,
     "src/lib/recordings/cut-job-handler.ts": 1,
     "src/lib/recordings/erase.ts": 2,
     "src/lib/retention/worker.ts": 1,
