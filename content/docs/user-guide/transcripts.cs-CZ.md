@@ -87,8 +87,6 @@ Návrhy mluvčích ukazují původ a u odhadu také vysvětlení modelu v nápov
 
 Přednáška nebo dlouhý monolog se rozdělí do odstavců zhruba po půl minutě – na konci věty a vždy, když začíná nové téma. Každý odstavec ukazuje čas začátku.
 
-<span id="playing-from-the-transcript" />
-
 <span id="meeting-screenshots"></span>
 
 ### Snímky obrazovky ze schůzky
@@ -106,6 +104,8 @@ sekund na vrácení změny.
 Ve shrnutí nahrávky zápis `![Schéma](#screenshot-3)` zobrazí snímek 3, pokud
 je stále připojený. Ve staženém souboru Markdown se zobrazí číslo a čas snímku.
 Po odebrání snímku zůstane čitelný jeho popis.
+
+<span id="playing-from-the-transcript" />
 
 ## Přehrávání z přepisu
 

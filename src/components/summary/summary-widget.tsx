@@ -93,6 +93,7 @@ interface SummaryWidgetProps {
     speakerAttributions?: SpeakerAttributions;
     speakerLabels?: readonly string[];
     screenshots?: readonly RecordingScreenshot[];
+    onScreenshotUnavailable?: (id: string) => void;
     widget?: WorkflowWidgetState;
     taskWidget?: WorkflowWidgetState;
     workflowVisible: boolean;
@@ -123,6 +124,7 @@ export function SummaryWidget({
     speakerAttributions = {},
     speakerLabels = [],
     screenshots,
+    onScreenshotUnavailable,
     widget,
     taskWidget,
     workflowVisible,
@@ -201,10 +203,27 @@ export function SummaryWidget({
     const working = isSummarizing || (pipelineWorking && !hasSummary);
     const showingProgress = working && !hasSummary;
     const summaryReadFailed = summaryReadStatus === "error";
-    const summaryScreenshots =
-        kind === "audio" && summaryReadStatus === "ready" && screenshots?.length
-            ? { recordingId: itemId, view, attached: screenshots }
-            : undefined;
+    const summaryScreenshots = useMemo(
+        () =>
+            kind === "audio" &&
+            summaryReadStatus === "ready" &&
+            screenshots?.length
+                ? {
+                      recordingId: itemId,
+                      view,
+                      attached: screenshots,
+                      onUnavailable: onScreenshotUnavailable,
+                  }
+                : undefined,
+        [
+            itemId,
+            kind,
+            onScreenshotUnavailable,
+            screenshots,
+            summaryReadStatus,
+            view,
+        ],
+    );
     const summaryOpen =
         summaryReadFailed ||
         (workflowVisible

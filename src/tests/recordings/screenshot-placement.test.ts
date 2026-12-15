@@ -80,4 +80,20 @@ describe("screenshot placement", () => {
         expect(placement.turns.get(0)?.get(1)?.[0].ordinal).toBe(1);
         expect(placement.turns.get(0)?.get(-1)?.[0].ordinal).toBe(2);
     });
+
+    it("keeps leading and trailing shots outside the speech of overlapping turns", () => {
+        const early = shot(0, 1);
+        const late = shot(11000, 2);
+        const placement = placeScreenshots(
+            [
+                { startMs: 1000, endMs: 10000 },
+                { startMs: 5000, endMs: 6000 },
+            ],
+            [early, late],
+            () => [],
+        );
+        expect(placement.leading).toEqual([early]);
+        expect(placement.turns.has(0)).toBe(false);
+        expect(placement.turns.get(1)?.get(-1)).toEqual([late]);
+    });
 });

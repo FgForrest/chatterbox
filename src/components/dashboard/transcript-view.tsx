@@ -285,15 +285,24 @@ export function TranscriptView({
     const bySentence = playback !== null && timed;
     const inlineScreenshots =
         timed && Boolean(screenshots?.length && renderScreenshots);
-    const placement = useMemo(
-        () =>
-            inlineScreenshots && storedTurns && screenshots
-                ? placeScreenshots(storedTurns, screenshots, (index) =>
-                      sentenceStarts(storedTurns[index]).map(({ ms }) => ms),
-                  )
-                : null,
-        [inlineScreenshots, screenshots, storedTurns],
+    const needsSentences = Boolean(
+        bySentence || cut?.open || cut?.proposalPreview || inlineScreenshots,
     );
+    const sentencesByTurn = useMemo(
+        () => (needsSentences ? storedTurns?.map(sentenceStarts) : undefined),
+        [needsSentences, storedTurns],
+    );
+    const placement = useMemo(() => {
+        if (!inlineScreenshots || !storedTurns || !screenshots) return null;
+        const times = sentencesByTurn?.map((sentences) =>
+            sentences.map(({ ms }) => ms),
+        );
+        return placeScreenshots(
+            storedTurns,
+            screenshots,
+            (index) => times?.[index] ?? [],
+        );
+    }, [inlineScreenshots, screenshots, sentencesByTurn, storedTurns]);
     // Each paragraph's text: corrections applied and review marks in place,
     // both anchored to the stored turn it is cut from, and cut into the
     // sentences that play.
@@ -311,14 +320,10 @@ export function TranscriptView({
         }
         turns.forEach((turn, turnIndex) => {
             const paragraphCuts = cutsByTurn.get(turnIndex) ?? [];
-            const stored =
-                bySentence ||
-                cut?.open ||
-                cut?.proposalPreview ||
-                inlineScreenshots
-                    ? storedTurns?.[turnIndex]
-                    : undefined;
-            const sentences = stored ? sentenceStarts(stored) : [];
+            const stored = needsSentences
+                ? storedTurns?.[turnIndex]
+                : undefined;
+            const sentences = sentencesByTurn?.[turnIndex] ?? [];
             const msAt = new Map(sentences.map(({ at, ms }) => [at, ms]));
             const sentenceAt = new Map(
                 sentences.map(({ at }, index) => [at, index]),
@@ -377,7 +382,8 @@ export function TranscriptView({
         marksByTurn,
         paragraphs,
         bySentence,
-        inlineScreenshots,
+        needsSentences,
+        sentencesByTurn,
         cut?.open,
         cut?.proposalPreview,
     ]);
@@ -487,7 +493,6 @@ export function TranscriptView({
             className="relative space-y-4"
             onClick={bySentence ? handleSentenceClick : undefined}
         >
-            {placement && renderScreenshots?.(placement.leading)}
             {paragraphs.map((paragraph, index) => {
                 const turnIndex = paragraph.turnIndex;
                 const turn = turns[turnIndex];
@@ -699,6 +704,9 @@ export function TranscriptView({
                                     </div>
                                 );
                             })}
+                            {index === 0 &&
+                                placement &&
+                                renderScreenshots?.(placement.leading)}
                             <div
                                 data-cut-removed={removed || undefined}
                                 data-turn-index={

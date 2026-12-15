@@ -171,6 +171,7 @@ function WorkstationDetailContent({
     const i18n = useExtracted();
     const [knowledgeItem, setKnowledgeItem] = useState<string | null>(null);
     const playerRef = useRef<RecordingPlayerHandle>(null);
+    const paneRef = useRef<HTMLDivElement>(null);
     const detail = useItemDetail();
     const parts = detail?.recordingParts;
     const unavailable = parts?.contentStatus === "unavailable";
@@ -302,6 +303,8 @@ function WorkstationDetailContent({
                 onChanged={onArtifactsChanged}
             >
                 <div
+                    ref={paneRef}
+                    tabIndex={-1}
                     className={cn(
                         "min-w-0 space-y-6 lg:block lg:self-start",
                         hiddenOnMobile && "hidden",
@@ -556,6 +559,9 @@ function WorkstationDetailContent({
                                                     }
                                                     shared={recordingShared}
                                                     processing={processing}
+                                                    screenshotFocusFallback={
+                                                        paneRef
+                                                    }
                                                 />
                                             )}
                                             {nextMeeting}

@@ -215,7 +215,12 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
             model: "test",
             outputLanguage: "cs",
             summary: encryptText(
-                "![Přehled](#screenshot-3)\n\n![Chybí](#screenshot-6)",
+                [
+                    "![Přehled](#screenshot-3)",
+                    "![Chybí](#screenshot-6)",
+                    "[![Mluvčí](#screenshot-3)](#speaker-1)",
+                    "[^unused]: ![Poznámka](#screenshot-3)",
+                ].join("\n\n"),
             ),
             keyPoints: encryptJsonField([
                 "![Bod](#screenshot-3)",
@@ -244,6 +249,8 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
         const czech = await response.text();
         expect(czech.match(/\(snímek 3, 00:04\)/g)).toHaveLength(2);
         expect(czech).toContain("Chybí");
+        expect(czech).toContain("[Mluvčí](#speaker-1)");
+        expect(czech).toContain("[^unused]: Poznámka");
         expect(czech).not.toContain("#screenshot-6");
         expect(czech).toContain("`![Kód](#screenshot-3)`");
         expect(czech).toContain("![Úkol](#screenshot-3)");
@@ -396,12 +403,12 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
             id: "another-recording",
             userId: owner,
         });
-        for (const response of [
-            await request(GET, id, shot.id, "member"),
-            await request(GET, "another-recording", shot.id, owner),
-            await request(DELETE, id, shot.id, ""),
-        ]) {
-            expect([401, 404]).toContain(response.status);
+        for (const [response, expectedStatus] of [
+            [await request(GET, id, shot.id, "member"), 404],
+            [await request(GET, "another-recording", shot.id, owner), 404],
+            [await request(DELETE, id, shot.id, ""), 401],
+        ] as const) {
+            expect(response.status).toBe(expectedStatus);
             expect(response.headers.get("Cache-Control")).toBe(
                 "private, no-store",
             );

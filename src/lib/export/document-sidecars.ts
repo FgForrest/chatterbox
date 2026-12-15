@@ -628,21 +628,19 @@ async function renderRecordingMarkdownDocument(
             : [];
     const screenshots = new Map(attached.map((shot) => [shot.ordinal, shot]));
     const projectScreenshots = (text: string) =>
-        references.size === 0
-            ? text
-            : projectScreenshotReferences(text, (ordinal) => {
-                  const shot = screenshots.get(ordinal);
-                  return shot
-                      ? translatedSourceMessage(
-                            locale,
-                            "(screenshot {number}, {time})",
-                            {
-                                number: String(shot.ordinal),
-                                time: formatClock(shot.offsetMs),
-                            },
-                        )
-                      : undefined;
-              });
+        projectScreenshotReferences(text, (ordinal) => {
+            const shot = screenshots.get(ordinal);
+            return shot
+                ? translatedSourceMessage(
+                      locale,
+                      "(screenshot {number}, {time})",
+                      {
+                          number: String(shot.ordinal),
+                          time: formatClock(shot.offsetMs),
+                      },
+                  )
+                : undefined;
+        });
     const speakerNumberOffset =
         storedSummarySpeakerNumberOffset(enhancement.inputs) ??
         inferSummarySpeakerNumberOffset(

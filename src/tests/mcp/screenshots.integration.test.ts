@@ -46,6 +46,7 @@ import {
 const mocks = vi.hoisted(() => ({
     database: null as TestPostgresDatabase | null,
     openRead: vi.fn(),
+    curates: vi.fn(),
 }));
 vi.mock("@/db", () => ({
     get db() {
@@ -67,6 +68,9 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
+vi.mock("@/lib/authz/curator", () => ({
+    userCuratesOrganizationNow: mocks.curates,
+}));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: async () => true }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
@@ -141,19 +145,30 @@ describe.skipIf(!url)("MCP meeting screenshots", () => {
                 role: id === "org" ? "org" : "user",
             })),
         );
-        await database.db.insert(recordingFolders).values({
-            id: "published",
-            userId: "org",
-            name: "Published",
-            nameHash: "c".repeat(64),
-            kind: "custom",
-        });
+        await database.db.insert(recordingFolders).values([
+            {
+                id: "published",
+                userId: "org",
+                name: "Published",
+                nameHash: "c".repeat(64),
+                kind: "custom",
+            },
+            {
+                id: "restricted",
+                userId: "org",
+                name: "Restricted",
+                nameHash: "d".repeat(64),
+                kind: "custom",
+                restrictedAt: new Date(),
+            },
+        ]);
     }, 120_000);
     afterAll(async () => {
         await database?.dispose();
     }, 30_000);
     beforeEach(async () => {
         mocks.openRead.mockReset();
+        mocks.curates.mockReset().mockResolvedValue(false);
         await database.db.delete(mcpAccessLog);
     });
 
@@ -303,6 +318,90 @@ describe.skipIf(!url)("MCP meeting screenshots", () => {
             arguments: { recording },
         });
     }
+
+    it.each([
+        ["unused footnote", "Prose.\n\n[^unused]: ![Diagram](#screenshot-3)"],
+        ["speaker link", "[![Diagram](#screenshot-3)](#speaker-1)"],
+    ])("denies a summary-only image referenced inside a %s", async (example, prose) => {
+        const id = `hidden-${example.replaceAll(" ", "-")}`;
+        const shot = await setup(id);
+        await addSummary(id, { prose });
+        await withClient(caller(owner, ["summaries:read"]), async (client) => {
+            expect(
+                (await getSummary(client, id)).structuredContent,
+            ).toMatchObject({
+                summary: prose,
+                screenshots: [],
+            });
+            expect(await getImage(client, id, shot.id)).toMatchObject({
+                isError: true,
+                content: [{ text: '{"error":"Not found"}' }],
+            });
+        });
+        expect(mocks.openRead).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        {
+            grant: "curator only",
+            retained: false,
+            permissions: ["transcripts:read"] as McpRole[],
+        },
+        {
+            grant: "summary via curator only",
+            retained: false,
+            permissions: ["summaries:read"] as McpRole[],
+        },
+        {
+            grant: "curator and direct share",
+            retained: true,
+            permissions: ["transcripts:read"] as McpRole[],
+        },
+    ])("rechecks current grants after curator revocation with $grant", async ({
+        grant,
+        retained,
+        permissions,
+    }) => {
+        const id = grant.replaceAll(" ", "-");
+        const shot = await setup(id);
+        await addSummary(id, { prose: "![Diagram](#screenshot-3)" });
+        await database.db.insert(recordingFolderAssignments).values({
+            itemId: id,
+            userId: owner,
+            folderId: "restricted",
+            withheld: true,
+        });
+        if (retained) {
+            await database.db.insert(itemShares).values({
+                itemId: id,
+                userId: owner,
+                receiverUserId: receiver,
+                state: "accepted",
+            });
+        }
+        mocks.curates.mockResolvedValue(true);
+        mocks.openRead.mockImplementationOnce(async () => {
+            mocks.curates.mockResolvedValue(false);
+            return original(shot.ciphertext);
+        });
+        await withClient(
+            { ...caller(receiver, permissions), isCurator: true },
+            async (client) => {
+                const result = await getImage(client, id, shot.id);
+                if (retained)
+                    expect(result.structuredContent).toMatchObject({
+                        id: shot.id,
+                    });
+                else
+                    expect(result).toMatchObject({
+                        isError: true,
+                        content: [{ text: '{"error":"Not found"}' }],
+                    });
+            },
+        );
+        expect(mocks.openRead).toHaveBeenCalledTimes(1);
+        expect(mocks.curates).toHaveBeenCalledExactlyOnceWith(receiver);
+    });
 
     it("shares the selected prose and key-point references between get_summary and the summary-only image tool", async () => {
         const id = "summary-scope";
@@ -553,10 +652,11 @@ describe.skipIf(!url)("MCP meeting screenshots", () => {
         const id = "aborted-image";
         const shot = await setup(id);
         const abort = new AbortController();
+        let captured: AbortSignal | undefined;
         mocks.openRead.mockImplementationOnce(
             async (_key, _range, signal: AbortSignal) => {
+                captured = signal;
                 abort.abort();
-                expect(signal.aborted).toBe(true);
                 return original(shot.ciphertext);
             },
         );
@@ -571,26 +671,31 @@ describe.skipIf(!url)("MCP meeting screenshots", () => {
             abort.signal,
         );
         expect(mocks.openRead).toHaveBeenCalledTimes(1);
+        expect(captured?.aborted).toBe(true);
     });
 
-    it("assigns screenshots only to the first piece when a paragraph spans several pages", async () => {
-        const id = "paginated-image";
+    it.each([
+        "overlapping",
+        "untimed",
+    ] as const)("assigns screenshots to their first piece across sequential %s transcript pages", async (timing) => {
+        const id = `paginated-${timing}`;
         await setup(id);
         await insertAttachedScreenshot(database.db, id, owner, 4, 11000);
+        await insertAttachedScreenshot(database.db, id, owner, 5, 100);
         await insertTranscript(database.db, id, owner);
         await database.db
             .update(transcriptions)
             .set({
                 turns: encryptJsonField([
                     {
-                        startMs: 0,
-                        endMs: 8000,
+                        startMs: 1000,
+                        endMs: timing === "untimed" ? 1000 : 10000,
                         speaker: "speaker_1",
                         text: "a".repeat(81_000),
                     },
                     {
-                        startMs: 10000,
-                        endMs: 12000,
+                        startMs: 5000,
+                        endMs: timing === "untimed" ? 5000 : 6000,
                         speaker: "speaker_2",
                         text: "Next.",
                     },
@@ -598,9 +703,10 @@ describe.skipIf(!url)("MCP meeting screenshots", () => {
             })
             .where(eq(transcriptions.recordingId, id));
         await withClient(caller(), async (client) => {
-            const seen: unknown[] = [];
             let cursor: string | undefined;
-            for (let page = 0; page < 5; page++) {
+            const pages =
+                timing === "untimed" ? [[5, 3, 4], [], []] : [[5, 3], [], [4]];
+            for (const [page, expected] of pages.entries()) {
                 const result = await client.callTool({
                     name: "get_transcript",
                     arguments: { recording: id, cursor },
@@ -612,15 +718,17 @@ describe.skipIf(!url)("MCP meeting screenshots", () => {
                         next_cursor: z.string().nullable(),
                     })
                     .parse(result.structuredContent);
-                if (page === 1) expect(content.screenshots).toEqual([]);
-                seen.push(...content.screenshots);
-                if (typeof content.next_cursor !== "string") break;
-                cursor = content.next_cursor;
+                expect(content.screenshots.map(({ number }) => number)).toEqual(
+                    expected,
+                );
+                if (page === pages.length - 1) {
+                    expect(content.next_cursor).toBeNull();
+                } else {
+                    expect(content.next_cursor).toEqual(expect.any(String));
+                    expect(content.next_cursor).not.toBe(cursor);
+                    cursor = content.next_cursor ?? undefined;
+                }
             }
-            expect(seen).toMatchObject([
-                { number: 3, at_ms: 4100 },
-                { number: 4, at_ms: 11000 },
-            ]);
         });
     });
 });

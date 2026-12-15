@@ -1,6 +1,7 @@
 "use client";
 
 import {
+    Camera,
     ChevronLeft,
     ChevronRight,
     Download,
@@ -9,10 +10,18 @@ import {
     Trash2,
 } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useRef, useState, useSyncExternalStore } from "react";
+import {
+    type RefObject,
+    useCallback,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import {
     queueScreenshotDelete,
+    SCREENSHOT_UNDO_MS,
     screenshotDeletionRevision,
     screenshotIsPending,
     subscribeScreenshotDeletions,
@@ -43,6 +52,7 @@ export function useRecordingScreenshotGallery({
     onInvalidated,
     play,
     speakerAt,
+    focusFallback,
 }: {
     recordingId: string;
     view?: RecordingView;
@@ -52,9 +62,10 @@ export function useRecordingScreenshotGallery({
     onInvalidated?: () => void;
     play?: (ms: number) => void;
     speakerAt: (ms: number) => string | undefined;
+    focusFallback?: RefObject<HTMLElement | null>;
 }) {
     const i18n = useExtracted();
-    useSyncExternalStore(
+    const deletionRevision = useSyncExternalStore(
         subscribeScreenshotDeletions,
         screenshotDeletionRevision,
         () => 0,
@@ -70,9 +81,15 @@ export function useRecordingScreenshotGallery({
     }>();
     const failed =
         unavailable?.display === display ? unavailable.ids : undefined;
-    const shots = screenshots.filter(
-        ({ id }) =>
-            !screenshotIsPending(recordingId, id) && !failed?.includes(id),
+    // biome-ignore lint/correctness/useExhaustiveDependencies: revision tracks the external pending set
+    const shots = useMemo(
+        () =>
+            screenshots.filter(
+                ({ id }) =>
+                    !screenshotIsPending(recordingId, id) &&
+                    !failed?.includes(id),
+            ),
+        [deletionRevision, failed, recordingId, screenshots],
     );
     const index =
         selection?.display === display
@@ -90,22 +107,34 @@ export function useRecordingScreenshotGallery({
         const next = shots[index + direction];
         if (next) setSelection({ display, id: next.id });
     };
-    const imageError = (id: string) => {
-        if (failed?.includes(id)) return;
-        setUnavailable((previous) => ({
-            display,
-            ids: [...(previous?.display === display ? previous.ids : []), id],
-        }));
-        onInvalidated?.();
-    };
+    const imageError = useCallback(
+        (id: string) => {
+            if (failed?.includes(id)) return;
+            setUnavailable((previous) => ({
+                display,
+                ids: [
+                    ...(previous?.display === display ? previous.ids : []),
+                    id,
+                ],
+            }));
+            onInvalidated?.();
+        },
+        [display, failed, onInvalidated],
+    );
     const remove = (id: string) => {
-        const undo = queueScreenshotDelete(recordingId, id, () =>
-            toast.error(i18n("Could not delete the screenshot")),
-        );
+        let notification: ReturnType<typeof toast> | undefined;
+        const undo = queueScreenshotDelete(recordingId, id, {
+            onDeadline: () => {
+                if (notification !== undefined) toast.dismiss(notification);
+            },
+            onDeleted: () => toast.success(i18n("Screenshot deleted")),
+            onFailure: () =>
+                toast.error(i18n("Could not delete the screenshot")),
+        });
         if (!undo) return;
         setSelection(undefined);
-        toast(i18n("Screenshot deleted"), {
-            duration: 5000,
+        notification = toast(i18n("Deleting…"), {
+            duration: SCREENSHOT_UNDO_MS,
             action: { label: i18n("Undo"), onClick: undo },
         });
     };
@@ -123,22 +152,31 @@ export function useRecordingScreenshotGallery({
                             time: formatClock(shot.offsetMs),
                         })}
                         onClick={(event) => open(shot.id, event.currentTarget)}
-                        className="relative aspect-video w-full max-w-[320px] overflow-hidden rounded-md border bg-muted focus-visible:ring-2"
+                        className="w-full max-w-[320px] space-y-1 rounded-md text-left focus-visible:ring-2"
                     >
-                        {/* biome-ignore lint/performance/noImgElement: authenticated originals use the recording route */}
-                        <img
-                            src={recordingScreenshotUrl(
-                                recordingId,
-                                shot.id,
-                                view,
-                            )}
-                            alt=""
-                            width={shot.width}
-                            height={shot.height}
-                            loading="lazy"
-                            className="absolute inset-0 size-full object-contain"
-                            onError={() => imageError(shot.id)}
-                        />
+                        <span
+                            aria-hidden="true"
+                            className="flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums"
+                        >
+                            <Camera className="size-3.5" />
+                            {formatClock(shot.offsetMs)}
+                        </span>
+                        <span className="relative block aspect-video overflow-hidden rounded-md border bg-muted">
+                            {/* biome-ignore lint/performance/noImgElement: authenticated originals use the recording route */}
+                            <img
+                                src={recordingScreenshotUrl(
+                                    recordingId,
+                                    shot.id,
+                                    view,
+                                )}
+                                alt=""
+                                width={shot.width}
+                                height={shot.height}
+                                loading="lazy"
+                                className="absolute inset-0 size-full object-contain"
+                                onError={() => imageError(shot.id)}
+                            />
+                        </span>
                     </button>
                 ))}
             </div>
@@ -166,11 +204,14 @@ export function useRecordingScreenshotGallery({
             <DialogContent
                 className="max-h-[90vh] overflow-y-auto sm:max-w-5xl"
                 onCloseAutoFocus={(event) => {
+                    const target = [
+                        origin.current,
+                        headerButton.current,
+                        focusFallback?.current,
+                    ].find((element) => element?.isConnected);
+                    if (!target) return;
                     event.preventDefault();
-                    (origin.current?.isConnected
-                        ? origin.current
-                        : headerButton.current
-                    )?.focus();
+                    target.focus();
                 }}
                 onKeyDown={(event) => {
                     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
@@ -281,6 +322,7 @@ export function useRecordingScreenshotGallery({
         header,
         renderShots,
         lightbox,
+        imageError,
         unavailable: failed?.length ? i18n("Screenshot unavailable") : null,
     };
 }

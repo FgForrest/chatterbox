@@ -66,16 +66,22 @@ describe("summary screenshot references", () => {
         "![Escaped](\\#screenshot-3)",
         "![Zero padded](#screenshot-03)",
         "![Unsafe integer](#screenshot-9007199254740992)",
+        "Prose.\n\n[^unused]: ![Diagram](#screenshot-3)",
+        "Visible[^note]\n\n[^note]: ![Diagram](#screenshot-3)",
+        "[![Diagram](#screenshot-3)](#speaker-1)",
+        "[![Diagram](#screenshot-3)][link]\n\n[link]: https://example.test",
     ])("does not grant a screenshot for %j", (source) => {
         expect(summaryScreenshotOrdinals(source, []).size).toBe(0);
     });
 
-    it("replaces only verified source spans and escapes missing-image alt text", () => {
+    it("replaces parsed images with labels or escaped alt text", () => {
         const input = [
             "![Chart](#screenshot-3)",
             "`![Chart](#screenshot-3)`",
             "![<i>Gone</i> *plot*](#screenshot-4)",
             "![Ref][label]\n\n[label]: #screenshot-3",
+            "[![Nested](#screenshot-3)](#speaker-1)",
+            "Prose.\n\n[^unused]: ![Footnote](#screenshot-3)",
         ].join("\n\n");
         const project = (number: number) =>
             number === 3 ? "(screenshot 3, 12:34)" : undefined;
@@ -84,6 +90,9 @@ describe("summary screenshot references", () => {
         expect(output).toContain("`![Chart](#screenshot-3)`");
         expect(output).toContain("Gone");
         expect(output).not.toContain("](#screenshot-4)");
-        expect(output).toContain("![Ref][label]");
+        expect(output).toContain("\n\nRef\n\n[label]:");
+        expect(output).toContain("[Nested](#speaker-1)");
+        expect(output).toContain("[^unused]: Footnote");
+        expect(output.match(/\(screenshot 3, 12:34\)/g)).toHaveLength(1);
     });
 });

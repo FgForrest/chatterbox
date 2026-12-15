@@ -7,7 +7,10 @@ export function screenshotTurn(ranges: readonly Range[], at: number) {
     let active = -1;
     let finished = -1;
     let startsHere = false;
+    let lastEnd = Number.NEGATIVE_INFINITY;
     for (const [index, range] of ranges.entries()) {
+        if (range.startMs < range.endMs)
+            lastEnd = Math.max(lastEnd, range.endMs);
         if (range.startMs === at) startsHere = true;
         if (
             range.startMs <= at &&
@@ -33,6 +36,8 @@ export function screenshotTurn(ranges: readonly Range[], at: number) {
         )
     )
         return { index: active, speaking: true };
+    if (finished >= 0 && at >= lastEnd)
+        return { index: ranges.length - 1, speaking: false };
     return {
         index: finished,
         speaking: startsHere && ranges[finished]?.endMs === at,

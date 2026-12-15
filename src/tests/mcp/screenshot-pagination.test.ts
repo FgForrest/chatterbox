@@ -31,6 +31,29 @@ function page(
 }
 
 describe("MCP screenshot ownership", () => {
+    it("gives leading and trailing silence to the first and last chapters even when their paragraphs overlap", () => {
+        const overlap = [
+            { startMs: 1000, endMs: 10000, label: "A", text: "First" },
+            { startMs: 5000, endMs: 6000, label: "B", text: "Last" },
+        ];
+        const images = [0, 5500, 11000].map((offsetMs, index) => ({
+            ...shots[index],
+            offsetMs,
+        }));
+        const offsets = (chapter: number) =>
+            screenshotsOnTranscriptPage(images, overlap, {
+                window: {},
+                chapterStart: chapter,
+                chapterEnd: chapter + 1,
+                firstChapter: chapter === 0,
+                firstPage: true,
+                emittedFirstPieces: new Set([chapter]),
+                timed: true,
+            }).map(({ offsetMs }) => offsetMs);
+        expect(offsets(0)).toEqual([0, 5500]);
+        expect(offsets(1)).toEqual([11000]);
+    });
+
     it("assigns overlaps and speech gaps to their original paragraph, once across pages", () => {
         expect(page([0])).toEqual([0, 150, 200, 450]);
         expect(page([], { firstPage: false })).toEqual([]);

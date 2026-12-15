@@ -15,7 +15,10 @@ import {
     recordingPartIdentity,
     recordingPartUrl,
 } from "@/components/items/recording-part-loader";
-import { useScreenshotEvents } from "@/components/items/use-screenshot-events";
+import {
+    type ScreenshotRevalidation,
+    useScreenshotEvents,
+} from "@/components/items/use-screenshot-events";
 import { useItemPartFetch } from "@/hooks/use-item-part-fetch";
 import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
@@ -252,14 +255,14 @@ export function useRecordingParts(
         reading: contentReading,
     } = content;
     const revalidateScreenshots = useCallback(
-        (clear = true) => {
+        (reason: ScreenshotRevalidation = "hint") => {
             if (!itemId) return;
-            if (clear)
+            if (reason === "hint")
                 setClearedScreenshots({
                     key: contentIdentity,
                     content: getCurrentContent() ?? null,
                 });
-            else if (contentReading()) return;
+            else if (reason === "background" && contentReading()) return;
             loader.invalidate(itemId, "content");
             void reloadContent();
         },

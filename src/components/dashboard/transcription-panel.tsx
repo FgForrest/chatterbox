@@ -2,7 +2,14 @@
 
 import { FileText, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+    type RefObject,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { toast } from "sonner";
 import { MarkdownActions } from "@/components/dashboard/markdown-actions";
 import { RecordingLanguage } from "@/components/dashboard/recording-language";
@@ -132,6 +139,7 @@ interface TranscriptionPanelProps {
     readOnly?: boolean;
     shared?: boolean;
     processing?: ItemProcessingPresentation | null;
+    screenshotFocusFallback?: RefObject<HTMLElement | null>;
 }
 
 const EMPTY_TRANSCRIPTS: readonly TranscriptOption[] = [];
@@ -200,6 +208,7 @@ export function TranscriptionPanel({
     readOnly = false,
     shared = false,
     processing = null,
+    screenshotFocusFallback,
 }: TranscriptionPanelProps) {
     const playback = usePlayback();
     const cut = useRecordingCut();
@@ -803,6 +812,7 @@ export function TranscriptionPanel({
         version: parts?.screenshotVersion,
         canDelete: parts?.canDeleteScreenshots,
         onInvalidated: parts?.revalidateScreenshots,
+        focusFallback: screenshotFocusFallback,
         play: playback?.play,
         speakerAt: (ms) => {
             if (!timedScreenshots) return undefined;
@@ -1327,7 +1337,8 @@ export function TranscriptionPanel({
                         }
                         sourceLabel={name}
                         speakerAttributions={summarySpeakerAttributions}
-                        screenshots={parts?.screenshots}
+                        screenshots={gallery.shots}
+                        onScreenshotUnavailable={gallery.imageError}
                         speakerLabels={summarySpeakerTags.map(
                             (speaker) => speaker.speaker,
                         )}

@@ -8,6 +8,7 @@
  * can introduce an element we did not choose.
  */
 
+import { fireEvent, render as mount, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -105,6 +106,55 @@ describe("meeting screenshots in a summary", () => {
             expect(html).toContain(`>${alt}</span>`);
     });
 
+    it("only exposes alt text inside links and displayed footnotes", () => {
+        const html = renderSummary(
+            [
+                "Prose[^shown].",
+                "[![Speaker chart](#screenshot-3)](#speaker-1)",
+                "[![Chart beside speaker](#screenshot-3) Speaker 1](https://example.test)",
+                "[![Linked diagram](#screenshot-3)][link]",
+                "[link]: https://example.test",
+                "[^shown]: ![Footnote diagram](#screenshot-3)",
+                "[^unused]: ![Hidden](#screenshot-3)",
+            ].join("\n\n"),
+        );
+        expect(html).not.toContain("<img");
+        expect(html).not.toContain("Hidden");
+        for (const alt of [
+            "Speaker chart",
+            "Chart beside speaker",
+            "Linked diagram",
+            "Footnote diagram",
+        ])
+            expect(html).toContain(`>${alt}</span>`);
+    });
+
+    it("keeps the original image element and its failed state across summary rerenders", () => {
+        const summary = (className: string) => (
+            <NextIntlClientProvider
+                locale="en"
+                messages={messagesForLocale("en")}
+                timeZone="UTC"
+            >
+                <Markdown
+                    className={className}
+                    screenshots={{ ...screenshots }}
+                >
+                    {"![Diagram](#screenshot-3)"}
+                </Markdown>
+            </NextIntlClientProvider>
+        );
+        const { rerender, unmount } = mount(summary("before"));
+        const image = screen.getByRole("img", { name: "Diagram" });
+        rerender(summary("after"));
+        expect(screen.getByRole("img", { name: "Diagram" })).toBe(image);
+        fireEvent.error(image);
+        rerender(summary("again"));
+        expect(screen.queryByRole("img")).toBeNull();
+        expect(screen.getByText("Diagram")).toBeDefined();
+        unmount();
+    });
+
     it("preserves alt-only rendering for Markdown with no recording context", () => {
         const html = render("![Diagram](#screenshot-3)");
         expect(html).toContain(">Diagram</span>");
@@ -165,3 +215,4 @@ describe("inline mode", () => {
         expect(html).toContain("<strong>important</strong>");
     });
 });
+// @vitest-environment jsdom

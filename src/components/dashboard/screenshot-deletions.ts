@@ -4,6 +4,7 @@ import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events"
 import { recordingScreenshotUrl } from "@/lib/recordings/screenshot-metadata";
 
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
+export const SCREENSHOT_UNDO_MS = 5000;
 const subscribers = new Set<() => void>();
 let revision = 0;
 
@@ -31,26 +32,36 @@ export function screenshotIsPending(recordingId: string, screenshotId: string) {
 export function queueScreenshotDelete(
     recordingId: string,
     screenshotId: string,
-    failed: () => void,
+    {
+        onDeadline,
+        onDeleted,
+        onFailure,
+    }: {
+        onDeadline: () => void;
+        onDeleted: () => void;
+        onFailure: () => void;
+    },
 ) {
     const url = recordingScreenshotUrl(recordingId, screenshotId);
     if (pending.has(url)) return;
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + SCREENSHOT_UNDO_MS;
     const timer = setTimeout(async () => {
+        onDeadline();
         try {
             const response = await fetch(url, {
                 method: "DELETE",
                 signal: AbortSignal.timeout(30_000),
             });
-            if (response.status !== 204) failed();
+            if (response.status === 204) onDeleted();
+            else onFailure();
         } catch {
-            failed();
+            onFailure();
         } finally {
             invalidateItemProcessing(recordingId, "screenshots");
             pending.delete(url);
             changed();
         }
-    }, 5000);
+    }, SCREENSHOT_UNDO_MS);
     pending.set(url, timer);
     changed();
     return () => {

@@ -9,10 +9,12 @@ import {
     screen,
     waitFor,
 } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRecordingScreenshotGallery } from "@/components/dashboard/recording-screenshots";
 import { TranscriptView } from "@/components/dashboard/transcript-view";
 import { useRecordingParts } from "@/components/items/use-recording-parts";
+import { Markdown } from "@/components/markdown";
 import type { ConnectionState } from "@/lib/events/client";
 import type { ClientEvent } from "@/lib/events/types";
 import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
@@ -24,8 +26,11 @@ const mocks = vi.hoisted(() => ({
     subscribe: vi.fn(),
     undo: undefined as (() => void) | undefined,
     error: vi.fn(),
+    dismiss: vi.fn(),
+    success: vi.fn(),
     event: undefined as ((event: ClientEvent) => void) | undefined,
     state: undefined as ((state: ConnectionState) => void) | undefined,
+    initialState: "connecting" as ConnectionState,
 }));
 vi.mock("@/lib/events/client", () => ({ subscribeEvents: mocks.subscribe }));
 vi.mock("sonner", () => ({
@@ -36,9 +41,10 @@ vi.mock("sonner", () => ({
                 options: { action: { onClick: () => void } },
             ) => {
                 mocks.undo = options.action.onClick;
+                return "screenshot-undo";
             },
         ),
-        { error: mocks.error },
+        { dismiss: mocks.dismiss, error: mocks.error, success: mocks.success },
     ),
 }));
 
@@ -61,30 +67,47 @@ function Gallery({
     play,
     owner = false,
     onInvalidated,
+    summary = false,
 }: {
     images?: RecordingScreenshot[];
     version?: string;
     play?: (ms: number) => void;
     owner?: boolean;
     onInvalidated?: () => void;
+    summary?: boolean;
 }) {
+    const pane = useRef<HTMLDivElement>(null);
+    const view = owner ? "private" : "received";
     const gallery = useRecordingScreenshotGallery({
         recordingId: row.id,
-        view: owner ? "private" : "received",
+        view,
         screenshots: images,
         version,
         play,
         canDelete: owner,
         speakerAt: (ms) => (ms === 3500 ? "Robin Vale" : undefined),
         onInvalidated,
+        focusFallback: pane,
     });
     return (
-        <>
+        <div ref={pane} tabIndex={-1} data-testid="recording-pane">
             {gallery.header}
             {gallery.renderShots(gallery.shots)}
             {gallery.lightbox}
             {gallery.unavailable}
-        </>
+            {summary && (
+                <Markdown
+                    screenshots={{
+                        recordingId: row.id,
+                        view,
+                        attached: gallery.shots,
+                        onUnavailable: gallery.imageError,
+                    }}
+                >
+                    {"![Diagram](#screenshot-3)"}
+                </Markdown>
+            )}
+        </div>
     );
 }
 
@@ -106,7 +129,10 @@ beforeEach(() => {
     mocks.undo = undefined;
     mocks.event = undefined;
     mocks.state = undefined;
+    mocks.initialState = "connecting";
     mocks.error.mockClear();
+    mocks.dismiss.mockClear();
+    mocks.success.mockClear();
     mocks.subscribe
         .mockReset()
         .mockImplementation(
@@ -116,7 +142,7 @@ beforeEach(() => {
             ) => {
                 mocks.event = event;
                 mocks.state = status;
-                status("connecting");
+                status(mocks.initialState);
                 return () => {
                     mocks.event = undefined;
                     mocks.state = undefined;
@@ -132,14 +158,16 @@ afterEach(() => {
 });
 
 describe("the recording screenshot gallery", () => {
-    it("opens from the count, browses with the keyboard, downloads the selected original and restores focus", () => {
+    it("opens from the count, browses with the keyboard, downloads the selected original and restores focus", async () => {
         const play = vi.fn();
         render(<Gallery play={play} />);
         const header = screen.getByRole("button", { name: "2 screenshots" });
         const thumbnail = screen.getByRole("button", {
             name: "Open screenshot at 00:02",
         });
-        expect(thumbnail.className).toContain("aspect-video");
+        expect(thumbnail.querySelector(".aspect-video")).not.toBeNull();
+        expect(thumbnail.querySelector("svg.lucide-camera")).not.toBeNull();
+        expect(thumbnail.textContent).toBe("00:02");
         expect(thumbnail.querySelector("img")?.getAttribute("loading")).toBe(
             "lazy",
         );
@@ -162,6 +190,7 @@ describe("the recording screenshot gallery", () => {
         fireEvent.click(header);
         fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
         expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => expect(document.activeElement).toBe(header));
     });
 
     it("unmounts the displayed bitmap when the authoritative set is cleared", async () => {
@@ -182,6 +211,11 @@ describe("the recording screenshot gallery", () => {
             screen.queryByRole("img", { name: "Screenshot at 00:02" }),
         ).toBeNull();
         expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => {
+            expect(document.activeElement).toBe(
+                screen.getByTestId("recording-pane"),
+            );
+        });
     });
 
     it("undoes without a DELETE, then sends one frozen target after the deadline and asks for a fresh read on failure", async () => {
@@ -193,7 +227,8 @@ describe("the recording screenshot gallery", () => {
         const refreshed = vi.fn();
         const stop = onItemProcessingInvalidated(row.id, refreshed);
         try {
-            const { unmount } = render(<Gallery owner />);
+            const { unmount } = render(<Gallery owner summary />);
+            expect(screen.getByRole("img", { name: "Diagram" })).toBeDefined();
             fireEvent.click(
                 screen.getByRole("button", { name: "2 screenshots" }),
             );
@@ -205,12 +240,15 @@ describe("the recording screenshot gallery", () => {
                     name: "Open screenshot at 00:02",
                 }),
             ).toBeNull();
+            expect(screen.queryByRole("img", { name: "Diagram" })).toBeNull();
             await act(async () => {
                 await vi.advanceTimersByTimeAsync(4999);
                 mocks.undo?.();
                 await vi.advanceTimersByTimeAsync(1);
             });
             expect(remove).not.toHaveBeenCalled();
+            expect(screen.getByRole("img", { name: "Diagram" })).toBeDefined();
+            refreshed.mockClear();
             fireEvent.click(
                 screen.getByRole("button", { name: "2 screenshots" }),
             );
@@ -218,6 +256,14 @@ describe("the recording screenshot gallery", () => {
                 screen.getByRole("button", { name: "Delete screenshot" }),
             );
             unmount();
+            await act(async () => vi.advanceTimersByTimeAsync(4999));
+            expect(mocks.dismiss).not.toHaveBeenCalled();
+            expect(remove).not.toHaveBeenCalled();
+            await act(async () => vi.advanceTimersByTimeAsync(1));
+            expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith(
+                "screenshot-undo",
+            );
+            mocks.undo?.();
             await act(async () => vi.advanceTimersByTimeAsync(5000));
             expect(remove).toHaveBeenCalledTimes(1);
             expect(remove).toHaveBeenCalledWith(
@@ -231,18 +277,25 @@ describe("the recording screenshot gallery", () => {
             expect(mocks.error).toHaveBeenCalledWith(
                 "Could not delete the screenshot",
             );
+            expect(mocks.success).not.toHaveBeenCalled();
         } finally {
             stop();
         }
     });
 
-    it("clears a failed image, closes the dialog and requests a fresh authorized set", () => {
+    it("clears all displayed copies after a summary image fails and requests a fresh authorized set", () => {
         const revalidate = vi.fn();
-        render(<Gallery onInvalidated={revalidate} />);
+        render(<Gallery onInvalidated={revalidate} summary />);
+        const summary = screen.getByRole("img", { name: "Diagram" });
         fireEvent.click(screen.getByRole("button", { name: "2 screenshots" }));
-        fireEvent.error(
-            screen.getByRole("img", { name: "Screenshot at 00:02" }),
-        );
+        fireEvent.error(summary);
+        expect(screen.queryByRole("img", { name: "Diagram" })).toBeNull();
+        expect(
+            screen.queryByRole("button", { name: "Open screenshot at 00:02" }),
+        ).toBeNull();
+        expect(
+            screen.getByRole("button", { name: "1 screenshot" }),
+        ).toBeDefined();
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(screen.getByText("Screenshot unavailable")).toBeDefined();
         expect(revalidate).toHaveBeenCalledTimes(1);
@@ -313,6 +366,11 @@ describe("screenshot revalidation in recording parts", () => {
         );
         await waitFor(() => expect(result.current.screenshots).toHaveLength(2));
         act(() => mocks.state?.("open"));
+        expect(count).toBe(1);
+        act(() => {
+            mocks.state?.("error");
+            mocks.state?.("open");
+        });
         expect(count).toBe(2);
         act(() => mocks.event?.(event));
         expect(result.current.screenshots).toEqual([]);
@@ -340,7 +398,7 @@ describe("screenshot revalidation in recording parts", () => {
         expect(mocks.subscribe).not.toHaveBeenCalled();
     });
 
-    it("reconciles changed versions after cut and stops fallback polling when the visible stream opens", async () => {
+    it("keeps polling on schedule through repeated failures and stops after the stream opens", async () => {
         vi.useFakeTimers();
         let reads = 0;
         vi.stubGlobal(
@@ -362,11 +420,50 @@ describe("screenshot revalidation in recording parts", () => {
         );
         await act(async () => vi.advanceTimersByTimeAsync(1));
         expect(result.current.screenshots).toHaveLength(2);
-        await act(async () => vi.advanceTimersByTimeAsync(30_000));
+        act(() => mocks.state?.("error"));
+        for (let attempt = 0; attempt < 6; attempt++) {
+            await act(async () => vi.advanceTimersByTimeAsync(5000));
+            act(() => mocks.state?.("error"));
+        }
         expect(reads).toBe(2);
         await act(async () => mocks.state?.("open"));
         expect(result.current.screenshotVersion).toBe("cut");
         await act(async () => vi.advanceTimersByTimeAsync(30_000));
         expect(reads).toBe(3);
+    });
+
+    it("skips an already-open stream's initial status and supersedes a pending read on reconnect", async () => {
+        mocks.initialState = "open";
+        const stale = Promise.withResolvers<Response>();
+        const fresh = Promise.withResolvers<Response>();
+        const reads: AbortSignal[] = [];
+        vi.stubGlobal(
+            "fetch",
+            vi.fn((path: string, { signal }: { signal: AbortSignal }) => {
+                if (path.endsWith("peaks")) return Promise.resolve(peaks());
+                reads.push(signal);
+                if (reads.length === 1) return Promise.resolve(content());
+                return reads.length === 2 ? stale.promise : fresh.promise;
+            }),
+        );
+        const { result } = renderHook(() =>
+            useRecordingParts(row, false, true, null, false),
+        );
+        await waitFor(() => expect(result.current.screenshots).toHaveLength(2));
+        expect(reads).toHaveLength(1);
+        act(() => window.dispatchEvent(new Event("focus")));
+        expect(reads).toHaveLength(2);
+        act(() => {
+            mocks.state?.("error");
+            mocks.state?.("open");
+        });
+        expect(reads).toHaveLength(3);
+        expect(reads[1].aborted).toBe(true);
+        await act(async () => {
+            fresh.resolve(new Response(null, { status: 404 }));
+            stale.resolve(content());
+        });
+        expect(result.current.screenshots).toEqual([]);
+        expect(result.current.contentStatus).toBe("unavailable");
     });
 });

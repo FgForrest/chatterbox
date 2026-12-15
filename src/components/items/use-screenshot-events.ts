@@ -6,24 +6,30 @@ import type { RecordingView } from "@/lib/sharing/view";
 
 const FALLBACK_MS = 30_000;
 
+export type ScreenshotRevalidation = "hint" | "background" | "reconnect";
+
 /** Revalidate the visible screenshot set on live hints or while its stream is down. */
 export function useScreenshotEvents(
     recordingId: string | undefined,
     view: RecordingView | undefined,
     active: boolean,
-    revalidate: (clear?: boolean) => void,
+    revalidate: (reason?: ScreenshotRevalidation) => void,
 ) {
     useEffect(() => {
         if (!active || !recordingId) return;
         let state: ConnectionState = "connecting";
+        let missedEvents = false;
         let timer: ReturnType<typeof setInterval> | undefined;
         const ifVisible = () => {
-            if (document.visibilityState !== "hidden") revalidate(false);
+            if (document.visibilityState !== "hidden") revalidate("background");
         };
         const updateTimer = () => {
-            clearInterval(timer);
-            if (state !== "open" && document.visibilityState !== "hidden")
+            if (state === "open" || document.visibilityState === "hidden") {
+                clearInterval(timer);
+                timer = undefined;
+            } else if (timer === undefined) {
                 timer = setInterval(ifVisible, FALLBACK_MS);
+            }
         };
         const unsubscribe = subscribeEvents(
             (event) => {
@@ -42,10 +48,14 @@ export function useScreenshotEvents(
                     revalidate();
             },
             (next) => {
-                const reopened = next === "open" && state !== "open";
                 state = next;
                 updateTimer();
-                if (reopened) ifVisible();
+                if (next === "error" || next === "unavailable")
+                    missedEvents = true;
+                if (next === "open" && missedEvents) {
+                    missedEvents = false;
+                    revalidate("reconnect");
+                }
             },
         );
         const visibilityChanged = () => {

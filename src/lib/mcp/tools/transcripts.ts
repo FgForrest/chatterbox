@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { deploymentProductName } from "@/lib/deployment-brand";
 import { decryptText } from "@/lib/encryption/fields";
+import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { piecesByParagraph } from "@/lib/learn/render";
 import type { McpCaller } from "@/lib/mcp/caller";
 import {
@@ -303,7 +304,9 @@ const getTranscript = defineTool({
             firstChapter: !chapterIndex,
             firstPage: args.cursor === undefined,
             emittedFirstPieces: page.emittedFirstPieces,
-            timed: transcript?.timed === true,
+            timed:
+                transcript?.timed === true &&
+                !isUntimed(transcript.storedTurns),
         });
         const name = transcript ? await speakerNamer(transcript) : () => null;
         return {

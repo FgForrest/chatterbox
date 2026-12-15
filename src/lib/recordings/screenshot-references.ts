@@ -1,4 +1,10 @@
-import type { Image, Paragraph, Root, RootContent } from "mdast";
+import type {
+    Image,
+    ImageReference,
+    Paragraph,
+    Root,
+    RootContent,
+} from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -15,8 +21,7 @@ export function screenshotReferenceOrdinal(destination: string): number | null {
     return Number.isSafeInteger(ordinal) ? ordinal : null;
 }
 
-/** Match an inline image with a literal screenshot destination in its source. */
-export function screenshotImageReference(node: Image, source: string) {
+function screenshotImageOrdinal(node: Image, source: string) {
     const ordinal = screenshotReferenceOrdinal(node.url);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
@@ -25,7 +30,7 @@ export function screenshotImageReference(node: Image, source: string) {
 
     const original = source.slice(start, end);
     if (node.title == null && original.endsWith(`](${node.url})`))
-        return { ordinal, alt: node.alt ?? "", start, end };
+        return ordinal;
 
     const marker = "#screenshot-literal-check";
     const probe = original.replace(
@@ -41,29 +46,37 @@ export function screenshotImageReference(node: Image, source: string) {
         image.url === marker &&
         image.position?.start.offset === 0 &&
         image.position.end.offset === probe.length
-        ? { ordinal, alt: node.alt ?? "", start, end }
+        ? ordinal
         : null;
 }
 
-/** Visit inline images before Markdown reference definitions become image elements. */
-export function visitSummaryImages(tree: Root, visit: (image: Image) => void) {
-    function walk(node: Root | RootContent | Paragraph["children"][number]) {
-        if (node.type === "image") visit(node);
-        else if ("children" in node) node.children.forEach(walk);
+/** Visit summary images with an ordinal only when they can render as screenshots. */
+export function visitSummaryImages(
+    tree: Root,
+    source: string,
+    visit: (image: Image | ImageReference, ordinal: number | null) => void,
+) {
+    function walk(
+        node: Root | RootContent | Paragraph["children"][number],
+        excluded: boolean,
+    ) {
+        if (node.type === "image" || node.type === "imageReference") {
+            visit(
+                node,
+                !excluded && node.type === "image"
+                    ? screenshotImageOrdinal(node, source)
+                    : null,
+            );
+        } else if ("children" in node) {
+            const excludeChildren =
+                excluded ||
+                node.type === "footnoteDefinition" ||
+                node.type === "link" ||
+                node.type === "linkReference";
+            for (const child of node.children) walk(child, excludeChildren);
+        }
     }
-    walk(tree);
-}
-
-function referencesIn(source: string) {
-    const references: NonNullable<
-        ReturnType<typeof screenshotImageReference>
-    >[] = [];
-    if (!source.includes("#screenshot-")) return references;
-    visitSummaryImages(parser.parse(source), (node) => {
-        const reference = screenshotImageReference(node, source);
-        if (reference) references.push(reference);
-    });
-    return references;
+    walk(tree, false);
 }
 
 /** Distinct canonical screenshot ordinals mentioned in the displayed summary sections. */
@@ -73,25 +86,34 @@ export function summaryScreenshotOrdinals(
 ) {
     const ordinals = new Set<number>();
     for (const section of [summary ?? "", ...keyPoints]) {
-        if (typeof section !== "string") continue;
-        for (const { ordinal } of referencesIn(section)) ordinals.add(ordinal);
+        if (typeof section !== "string" || !section.includes("#screenshot-"))
+            continue;
+        visitSummaryImages(parser.parse(section), section, (_, ordinal) => {
+            if (ordinal !== null) ordinals.add(ordinal);
+        });
     }
     return ordinals;
 }
 
-/** Substitute canonical references at their parsed positions in a Markdown document. */
+/** Project screenshot labels and plain image descriptions in a Markdown document. */
 export function projectScreenshotReferences(
     source: string,
     label: (ordinal: number) => string | undefined,
 ) {
+    if (!source.includes("![")) return source;
     let output = "";
     let cursor = 0;
-    for (const { ordinal, alt, start, end } of referencesIn(source)) {
+    visitSummaryImages(parser.parse(source), source, (image, ordinal) => {
+        const start = image.position?.start.offset;
+        const end = image.position?.end.offset;
+        if (start === undefined || end === undefined) return;
         output += source.slice(cursor, start);
         output +=
-            label(ordinal) ??
-            alt.replace(/\s+/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&");
+            (ordinal === null ? undefined : label(ordinal)) ??
+            (image.alt ?? "")
+                .replace(/\s+/g, " ")
+                .replace(/[!-/:-@[-`{-~]/g, "\\$&");
         cursor = end;
-    }
+    });
     return output + source.slice(cursor);
 }

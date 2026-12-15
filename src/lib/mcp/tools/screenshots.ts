@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { sameRecordingScreenshot } from "@/db/queries/recording-screenshot-reads";
+import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { AppError } from "@/lib/errors";
+import type { McpCaller } from "@/lib/mcp/caller";
 import {
     findMcpScreenshot,
     formatMcpScreenshot,
@@ -56,15 +58,15 @@ export const getScreenshot = defineTool({
             throw notFound();
         const identity =
             ordinal === null ? { id: args.screenshot } : { ordinal };
-        const read = async () => {
-            if (!caller.roles.has("transcripts:read"))
-                return readMcpSummaryScreenshot(caller, recording, identity);
-            const image = await findMcpScreenshot(caller, recording, identity);
+        const read = async (viewer: McpCaller) => {
+            if (!viewer.roles.has("transcripts:read"))
+                return readMcpSummaryScreenshot(viewer, recording, identity);
+            const image = await findMcpScreenshot(viewer, recording, identity);
             return image
                 ? { image, summaryId: null, summaryRevision: null }
                 : null;
         };
-        const current = await read();
+        const current = await read(caller);
         if (!current || current.image.shot.ordinal === null) throw notFound();
         const { shot } = current.image;
         const timeout = AbortSignal.timeout(30_000);
@@ -79,7 +81,16 @@ export const getScreenshot = defineTool({
                 throw error;
             },
         );
-        const live = await read();
+        const live = await read(
+            caller.kind === "user" && caller.isCurator
+                ? {
+                      ...caller,
+                      isCurator: await userCuratesOrganizationNow(
+                          caller.userId,
+                      ),
+                  }
+                : caller,
+        );
         if (
             !live ||
             !sameRecordingScreenshot(current.image, live.image) ||
