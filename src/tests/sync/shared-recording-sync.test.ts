@@ -30,12 +30,16 @@ vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile: vi.fn(async () => resolvedAudioProfile()),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),
@@ -91,7 +95,7 @@ import {
     users,
 } from "@/db/schema";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 import {
     upsertEnhancement,
@@ -457,7 +461,7 @@ describe("sync of a shared recording", () => {
             sharing.shared = true;
             return Buffer.from("new audio");
         });
-        const storage = await createUserStorageProvider(USER_ID);
+        const storage = createMediaStorage();
         const lock = {
             from: () => lock,
             innerJoin: () => lock,

@@ -48,11 +48,15 @@ vi.mock("@/lib/profiles/resolve", () => ({
     }),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),

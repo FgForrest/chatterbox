@@ -34,7 +34,7 @@ vi.mock("@/lib/notifications/email", () => ({
 }));
 vi.mock("@/lib/env", () => ({ env: envMock }));
 vi.mock("@/lib/storage/factory", () => ({
-    createStorageProvider: () => storageMock,
+    createMediaStorage: () => storageMock,
     createBackupStorageProvider: () => storageMock,
 }));
 

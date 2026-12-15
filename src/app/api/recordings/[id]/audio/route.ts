@@ -17,7 +17,7 @@ import {
     StorageObjectMissingError,
     StorageRangeNotSatisfiableError,
 } from "@/lib/storage/errors";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { RequestedByteRange } from "@/lib/storage/types";
 import { getAudioMimeType } from "@/lib/utils";
 
@@ -78,7 +78,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
             );
         }
 
-        const storage = await createUserStorageProvider(ownerUserId);
+        const storage = createMediaStorage();
         const { storagePath } = recording;
         const wantsDownload = isAudioDownloadRequest(request);
 

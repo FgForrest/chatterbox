@@ -560,6 +560,7 @@ describe.skipIf(!url)("#253 task desk with accepted person shares", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "receiver" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive",
         });

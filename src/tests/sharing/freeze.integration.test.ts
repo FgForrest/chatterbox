@@ -108,11 +108,15 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn().mockResolvedValue(undefined),
     removeRecordingSidecar: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-bytes")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/transcription/elevenlabs-transcribe", () => ({
     // No Almanac names: these runs are about what a share freezes.
     elevenLabsTakesKeyterms: () => false,

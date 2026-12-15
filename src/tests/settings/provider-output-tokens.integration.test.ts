@@ -111,6 +111,7 @@ async function archiveProviders(
     await buildAndUploadExportArchive({
         scope,
         sourceStorage: storage,
+        mailStorage: storage,
         destinationStorage: storage,
         storageKey: "backup.zip",
     });

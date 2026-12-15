@@ -126,7 +126,8 @@ vi.mock("@/lib/auth-server", () => ({
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/storage/factory", async (importOriginal) => ({
     ...(await importOriginal<typeof storageFactory>()),
-    createUserStorageProvider: async () => ({ deleteFile: vi.fn() }),
+    createMediaStorage: () => ({ deleteFile: vi.fn() }),
+    createPlainStorage: () => ({ deleteFile: vi.fn() }),
 }));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerEvent: vi.fn(),

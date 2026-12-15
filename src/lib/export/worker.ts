@@ -22,7 +22,8 @@ import { sendExportReadyEmail } from "@/lib/notifications/email";
 import { captureServerException } from "@/lib/posthog-server";
 import {
     createBackupStorageProvider,
-    createStorageProvider,
+    createMediaStorage,
+    createPlainStorage,
 } from "@/lib/storage/factory";
 import { buildAndUploadExportArchive } from "./build-archive";
 
@@ -120,7 +121,8 @@ async function processJob(job: {
     // Recordings are read from the instance's normal storage; the
     // archive is written wherever backups go. The same object unless
     // BACKUP_STORAGE_PATH is set.
-    const sourceStorage = createStorageProvider();
+    const sourceStorage = createMediaStorage();
+    const mailStorage = createPlainStorage();
     const storage = createBackupStorageProvider();
     // Keyed per claim attempt (not just per job) -- a job that's
     // reclaimed as stale and re-claimed gets a fresh claimToken and
@@ -155,6 +157,7 @@ async function processJob(job: {
                 buildAndUploadExportArchive({
                     scope,
                     sourceStorage,
+                    mailStorage,
                     destinationStorage: storage,
                     storageKey,
                     signal,

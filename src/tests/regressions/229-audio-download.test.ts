@@ -50,21 +50,25 @@ vi.mock("@/lib/encryption/fields", () => ({
     ),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         openRead: vi.fn(() => ({
             body: new Response(audioBytes).body,
             totalSize: audioBytes.length,
             range: null,
         })),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 import { GET as getAudio } from "@/app/api/recordings/[id]/audio/route";
 import { db } from "@/db";
 import { requireApiSession } from "@/lib/auth-server";
 import { ErrorCode } from "@/lib/errors";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 
 const now = new Date("2026-05-06T12:00:00.000Z");
 const audioBytes = Buffer.from("audio-bytes");
@@ -120,7 +124,7 @@ describe("GET /api/recordings/[id]/audio?download=1", () => {
         (requireApiSession as unknown as Mock).mockResolvedValue({
             user: { id: "user-1" },
         });
-        (createUserStorageProvider as Mock).mockResolvedValue({
+        (createMediaStorage as Mock).mockReturnValue({
             openRead: vi.fn(() => ({
                 body: new Response(audioBytes).body,
                 totalSize: audioBytes.length,
@@ -231,6 +235,6 @@ describe("GET /api/recordings/[id]/audio?download=1", () => {
         await expect(response.json()).resolves.toMatchObject({
             code: ErrorCode.RECORDING_NOT_FOUND,
         });
-        expect(createUserStorageProvider).not.toHaveBeenCalled();
+        expect(createMediaStorage).not.toHaveBeenCalled();
     });
 });

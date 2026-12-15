@@ -72,12 +72,16 @@ vi.mock("@/lib/profiles/providers", () => ({
               },
     })),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
         downloadFile: async () => Buffer.from("audio"),
         getSignedUrl: async () => mocks.signedUrl,
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/encryption/fields", () => ({
     decryptText: (s: string) => s,
     decryptJsonField: (value: unknown) => value,

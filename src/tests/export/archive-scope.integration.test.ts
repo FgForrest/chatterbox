@@ -425,6 +425,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/archive.zip",
         });
@@ -495,6 +496,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "export.zip",
         });
@@ -691,8 +693,8 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         const restoredStorage = screenshotSource(objects);
         sessionUser.id = BRAVO;
         const provider = vi
-            .spyOn(storageFactory, "createUserStorageProvider")
-            .mockResolvedValue(restoredStorage);
+            .spyOn(storageFactory, "createPlainStorage")
+            .mockReturnValue(restoredStorage);
         try {
             for (const [i, row] of rows.entries()) {
                 if (!row.file) continue;
@@ -905,6 +907,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         const pending = buildAndUploadExportArchive({
             scope: { kind: "personal", userId: ALICE },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "export.zip",
             signal: request.signal,
@@ -921,6 +924,49 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         await failure;
         expect(sourceAborted).toHaveBeenCalledOnce();
         expect(storage.openRead).toHaveBeenCalledOnce();
+    });
+
+    it("reads screenshots from the byte-exact store, not the media store", async () => {
+        const image = jpegHeader();
+        const shot = await addShot(SHARED, ALICE, 1, image);
+        const media = new ArchiveStorage();
+        media.openRead.mockRejectedValue(new StorageObjectMissingError());
+        const bytes = screenshotSource(
+            new Map([
+                [
+                    shot.storageKey,
+                    encryptBuffer(image, screenshotStorageAad(ALICE, shot.id)),
+                ],
+            ]),
+        );
+        await buildAndUploadExportArchive({
+            scope: { kind: "personal", userId: ALICE },
+            sourceStorage: media,
+            mailStorage: bytes,
+            destinationStorage: media,
+            storageKey: "export.zip",
+        });
+        const zip = await unzipper.Open.buffer(media.uploaded);
+        const sidecar = zip.files.find(({ path }) =>
+            path.endsWith("/screenshots.json"),
+        );
+        if (!sidecar) throw new Error("Missing screenshot sidecar");
+        expect(JSON.parse((await sidecar.buffer()).toString())).toMatchObject([
+            { ordinal: 1, file: "screenshots/01-00m04s.jpg" },
+        ]);
+        const original = zip.files.find(
+            ({ path }) =>
+                path ===
+                sidecar.path.replace(
+                    "screenshots.json",
+                    "screenshots/01-00m04s.jpg",
+                ),
+        );
+        expect(await original?.buffer()).toEqual(image);
+        expect(media.openRead).not.toHaveBeenCalled();
+        expect(bytes.openRead.mock.calls.map(([path]) => path)).toEqual([
+            shot.storageKey,
+        ]);
     });
 
     it.each([
@@ -4454,6 +4500,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "organization", orgUserId, publishedOnly: true },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/archive.zip",
             onProgress: () => {
@@ -4492,6 +4539,7 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
         const result = await buildAndUploadExportArchive({
             scope: { kind: "organization", orgUserId, publishedOnly: true },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/archive.zip",
         });

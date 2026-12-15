@@ -11,7 +11,7 @@ import { parseMessage } from "@/lib/mail/parse";
 import { readRawMail } from "@/lib/mail/raw-storage";
 import { segmentMail } from "@/lib/mail/segment";
 import { mailSegmentationDiff } from "@/lib/mail/segmentation-diff";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
 
 /** Compares stored mail with current segmentation without writing; samples go only to stdout. */
 export async function runMailSegmentationDiff(args: string[]) {
@@ -65,7 +65,7 @@ export async function runMailSegmentationDiff(args: string[]) {
         if (owners.length === 0) break;
         for (const owner of owners) {
             let cursor: string | undefined;
-            const storage = await createUserStorageProvider(owner.id);
+            const storage = createPlainStorage();
             while (true) {
                 const rows = await db
                     .select({

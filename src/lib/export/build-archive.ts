@@ -285,6 +285,8 @@ export async function buildAndUploadExportArchive(input: {
     scope: ArchiveScope;
     /** Where the recordings' audio is read from. */
     sourceStorage: StorageProvider;
+    /** Where raw mail messages and screenshots are read from: a byte-exact store, not the media store. */
+    mailStorage: StorageProvider;
     /** Where the finished archive is written. */
     destinationStorage: StorageProvider;
     storageKey: string;
@@ -302,6 +304,7 @@ export async function buildAndUploadExportArchive(input: {
     const {
         scope,
         sourceStorage,
+        mailStorage,
         destinationStorage,
         storageKey,
         signal,
@@ -459,7 +462,7 @@ export async function buildAndUploadExportArchive(input: {
                     readStoredScreenshot(
                         { ...shot, userId },
                         writerAbort.signal,
-                        sourceStorage,
+                        mailStorage,
                     ),
                 );
             } catch (error) {
@@ -717,7 +720,7 @@ function archivedCalendarLink(
 async function collectArchiveEntries(
     {
         scope,
-        sourceStorage,
+        mailStorage,
         signal,
         onProgress,
     }: Parameters<typeof buildAndUploadExportArchive>[0],
@@ -1431,7 +1434,7 @@ async function collectArchiveEntries(
                 await writer.appendEntry(
                     `${directory}/message.eml`,
                     decryptBuffer(
-                        await sourceStorage.downloadFile(rawStoragePath),
+                        await mailStorage.downloadFile(rawStoragePath),
                     ),
                 );
                 raw = { included: true };

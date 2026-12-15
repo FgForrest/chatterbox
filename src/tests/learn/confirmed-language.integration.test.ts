@@ -947,6 +947,7 @@ suite("confirmed language with PostgreSQL", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: OWNER },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "invented.zip",
         });

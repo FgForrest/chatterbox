@@ -89,11 +89,15 @@ vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: async () => false }));
 vi.mock("@/lib/hosted/transcription/mynah", () => ({
     isMynahConfigured: () => state.mynahConfigured,
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({
         downloadFile: async () => Buffer.from("audio"),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/transcription/elevenlabs-transcribe", () => ({
     elevenLabsTakesKeyterms: () => false,
     elevenLabsTranscribe: transcribe,

@@ -151,8 +151,8 @@ vi.mock("@/lib/auth-server", () => ({
     }),
 }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => mocks.storage,
-    createStorageProvider: () => mocks.storage,
+    createMediaStorage: () => mocks.storage,
+    createPlainStorage: () => mocks.storage,
 }));
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: async () => mocks.plaudClient,

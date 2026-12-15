@@ -49,11 +49,15 @@ vi.mock("@/lib/hosted/billing/enforcement", () => ({
     commitMynahReservation: vi.fn(),
     releaseMynahReservation: vi.fn(),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
         getSignedUrl: async () => "https://example.com/audio",
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 const url = "https://provider.example.com/transcribe";
 const post = { method: "POST", body: "audio" };

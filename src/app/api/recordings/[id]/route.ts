@@ -71,7 +71,7 @@ import {
     sharingOrgUserId,
     writerRefusalError,
 } from "@/lib/sharing/writer";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
     deleteItemTaskDataInTx,
@@ -527,7 +527,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
 
     let storage: StorageProvider;
     try {
-        storage = await createUserStorageProvider(userId);
+        storage = createMediaStorage();
     } catch (storageError) {
         throw storageDeleteFailed(id, storageError);
     }

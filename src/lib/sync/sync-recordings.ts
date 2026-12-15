@@ -45,7 +45,8 @@ import {
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { importedDetectedLanguage } from "@/lib/recordings/language";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
+import type { StorageProvider } from "@/lib/storage/types";
 import {
     upsertEnhancement,
     upsertTranscription,
@@ -327,7 +328,7 @@ async function processRecording(
     listedRecording: PlaudRecording,
     context: SyncContext,
     plaudClient: Awaited<ReturnType<typeof createPlaudClient>>,
-    storage: Awaited<ReturnType<typeof createUserStorageProvider>>,
+    storage: StorageProvider,
     capState: CapState,
     seenRecordingIds: Set<string>,
 ): Promise<{
@@ -772,7 +773,7 @@ async function processBatch(
     batch: PlaudRecording[],
     context: SyncContext,
     plaudClient: Awaited<ReturnType<typeof createPlaudClient>>,
-    storage: Awaited<ReturnType<typeof createUserStorageProvider>>,
+    storage: StorageProvider,
     capState: CapState,
     seenRecordingIds: Set<string>,
 ): Promise<{
@@ -982,7 +983,7 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
                 refreshRejection = error;
             },
         });
-        const storage = await createUserStorageProvider(userId);
+        const storage = createMediaStorage();
         const allNewRecordingNames: string[] = [];
         const importCandidates: ImportCandidate[] = [];
         const capState: CapState = {

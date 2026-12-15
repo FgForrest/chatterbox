@@ -30,7 +30,7 @@ import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { PLAUD_SERVERS } from "@/lib/plaud/servers";
 import { mapPlaudV4Item } from "@/lib/plaud/v4";
 import { reapRecording } from "@/lib/retention/reap";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type * as SyncModule from "@/lib/sync/sync-recordings";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 import {
@@ -96,8 +96,8 @@ vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => mocks.storage,
-    createStorageProvider: () => mocks.storage,
+    createMediaStorage: () => mocks.storage,
+    createPlainStorage: () => mocks.storage,
 }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: vi.fn() }));
 
@@ -854,7 +854,7 @@ describeWithDatabase("#428 Plaud 4.0 sync and storage cap (PostgreSQL)", () => {
         const [row] = await database.db.select().from(recordings);
         expect(row.isTrash).toBe(false);
         const outcome = await reapRecording(
-            await createUserStorageProvider(USER),
+            createMediaStorage(),
             {
                 userId: USER,
                 remoteOriginalDays: 1,

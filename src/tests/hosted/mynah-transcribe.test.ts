@@ -19,9 +19,13 @@ vi.mock("@/lib/hosted/billing/enforcement", () => ({
     commitMynahReservation: commitMock,
 }));
 vi.mock("@/lib/env", () => ({ env: envMock }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue(storageMock),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue(storageMock);
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 import { AppError, ErrorCode } from "@/lib/errors";
 import {

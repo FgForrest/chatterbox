@@ -164,11 +164,15 @@ vi.mock("@/lib/knowledge/vocabulary", async (importOriginal) => {
     };
 });
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 // Runs once, right after a request was authorized: a change landing there.
 const { afterAuthorize } = vi.hoisted(() => ({
@@ -1736,6 +1740,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     await buildAndUploadExportArchive({
                         scope,
                         sourceStorage: storage,
+                        mailStorage: storage,
                         destinationStorage: storage,
                         storageKey: "exports/speaker.zip",
                     });
@@ -2123,6 +2128,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         ? { kind: "organization", orgUserId }
                         : { kind: "personal", userId: OWNER },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "exports/speaker.zip",
             });
@@ -2373,6 +2379,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         ? { kind: "organization", orgUserId }
                         : { kind: "personal", userId: OWNER },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "exports/speaker.zip",
             });
@@ -5044,6 +5051,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: OWNER },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "exports/owner.zip",
         });

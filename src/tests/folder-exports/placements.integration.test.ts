@@ -103,8 +103,8 @@ vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
         downloadStream: vi.fn(async (storagePath: string) => {
             downloads.count += 1;
             return Readable.from(
@@ -115,8 +115,12 @@ vi.mock("@/lib/storage/factory", () => ({
                 ),
             );
         }),
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 import { encryptText } from "@/lib/encryption/fields";
 import { createFolderExport } from "@/lib/folder-exports/configurations";

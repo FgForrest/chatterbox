@@ -55,7 +55,7 @@ import {
 } from "@/lib/sharing/writer";
 import { awaitStorageOperation } from "@/lib/storage/abortable";
 import { StorageObjectMissingError } from "@/lib/storage/errors";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
     deleteItemTaskDataInTx,
@@ -544,7 +544,7 @@ export async function eraseLocalArtifact(
     if (scope === "screenshots") return;
 
     try {
-        const storage = await createUserStorageProvider(userId);
+        const storage = createMediaStorage();
         await deleteRecordingStorageArtifacts(
             storage,
             recording.storagePath,
@@ -1014,7 +1014,7 @@ export async function restoreAudioFromPlaud(
     const client = await createPlaudClient(connection);
     const audio = await client.downloadRecording(recording.plaudFileId, false);
     const sniffed = sniffAudio(audio);
-    const storage = await createUserStorageProvider(userId);
+    const storage = createMediaStorage();
     const orgUserId = await sharingOrgUserId();
     // Written under the recording lock, once it is known to be still the
     // owner's to change: a share landing during the download must not have

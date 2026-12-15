@@ -76,7 +76,7 @@ import type { StoredTrimProposal } from "@/lib/recordings/trim-proposal";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import { recordingJobSubject } from "@/lib/sharing/view";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import { lockItemTaskGraphInTx } from "@/lib/tasks/mentions";
 import { preferredTranscript } from "@/lib/transcription/preferred-source";
@@ -737,7 +737,7 @@ export const recordingCutJobHandler: JobHandler<CutPayload> = {
     async run({ userId, jobId, payload, signal, reportProgress, attempt }) {
         try {
             signal.throwIfAborted();
-            const storage = await createUserStorageProvider(userId);
+            const storage = createMediaStorage();
             const [persisted] = await db
                 .select({
                     payload: asyncJobs.payload,

@@ -155,9 +155,13 @@ vi.mock("@/lib/tasks/route-helpers", () => ({
     invalid: (message: string) => new Error(message),
     readTaskBody: (request: Request) => request.json(),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({ deleteFile: vi.fn() }),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({ deleteFile: vi.fn() });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 const url = getTestDatabaseUrl();
 function viewer(userId: string): TaskViewer {
@@ -1652,6 +1656,7 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "author" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive",
         });

@@ -1361,6 +1361,7 @@ withDatabase("curator duplicate queue and compare-and-join", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "organization", orgUserId: "org" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive.zip",
         });
@@ -1393,6 +1394,7 @@ withDatabase("curator duplicate queue and compare-and-join", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "curator" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "personal.zip",
         });

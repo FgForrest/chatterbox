@@ -10,7 +10,8 @@ import {
 } from "@/db/queries/retention";
 import { getOrgUserId } from "@/lib/org/config";
 import { captureServerException } from "@/lib/posthog-server";
-import { createStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
+import type { StorageProvider } from "@/lib/storage/types";
 import { reapRecording } from "./reap";
 import { reapMail } from "./reap-mail";
 
@@ -32,7 +33,7 @@ let started = false;
 let running = false;
 
 async function sweepUser(
-    storage: ReturnType<typeof createStorageProvider>,
+    storage: StorageProvider,
     policy: RetentionPolicy,
     orgUserId: string | null,
 ): Promise<void> {
@@ -175,7 +176,7 @@ async function tick(): Promise<void> {
         const policies = await listArmedRetentionPolicies(MAX_USERS_PER_TICK);
         if (policies.length === 0) return;
 
-        const storage = createStorageProvider();
+        const storage = createMediaStorage();
         for (const policy of policies) {
             try {
                 await sweepUser(storage, policy, orgUserId);

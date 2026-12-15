@@ -86,7 +86,7 @@ vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({ deleteFile: deleteSidecar }),
+    createMediaStorage: () => ({ deleteFile: deleteSidecar }),
 }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),

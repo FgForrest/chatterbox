@@ -162,7 +162,8 @@ vi.mock("@/lib/storage/factory", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     backupStorageType: () => "s3",
     createBackupStorageProvider: () => storage,
-    createStorageProvider: () => storage,
+    createMediaStorage: () => storage,
+    createPlainStorage: () => storage,
 }));
 
 import {

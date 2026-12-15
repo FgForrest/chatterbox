@@ -1,5 +1,5 @@
 import { decryptBuffer, encryptBuffer } from "@/lib/encryption";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
 
 /**
  * Where a mail's raw message is kept: under `mail/`, by owner and item,
@@ -17,7 +17,7 @@ export async function storeRawMail(
     raw: Buffer,
 ): Promise<string> {
     const key = rawMailKey(ownerUserId, itemId);
-    const storage = await createUserStorageProvider(ownerUserId);
+    const storage = createPlainStorage();
     await storage.uploadFile(
         key,
         encryptBuffer(raw),
@@ -34,7 +34,7 @@ export async function readRawMail(
     if (!key.startsWith(`mail/${ownerUserId}/`)) {
         throw new Error("Not this owner's mail");
     }
-    const storage = await createUserStorageProvider(ownerUserId);
+    const storage = createPlainStorage();
     return decryptBuffer(await storage.downloadFile(key));
 }
 
@@ -44,7 +44,7 @@ export async function deleteRawMail(
     key: string,
 ): Promise<void> {
     if (!key.startsWith(`mail/${ownerUserId}/`)) return;
-    const storage = await createUserStorageProvider(ownerUserId);
+    const storage = createPlainStorage();
     try {
         await storage.deleteFile(key);
     } catch (error) {

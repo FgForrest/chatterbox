@@ -39,12 +39,16 @@ vi.mock("@/lib/audio/ingest-waveform", () => ({
     generateIngestWaveform: vi.fn().mockResolvedValue([0.25, 1]),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
     enqueueStorageReconciliationJob: vi.fn().mockResolvedValue(undefined),

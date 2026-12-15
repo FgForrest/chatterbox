@@ -141,11 +141,15 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: principal.userId } }),
 }));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({
         deleteFile: async () => undefined,
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: async () => undefined }));
 vi.mock("@/lib/events/personal", () => ({
     notifyPersonShareChanged: async () => undefined,

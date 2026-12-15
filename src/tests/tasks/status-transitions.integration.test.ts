@@ -499,6 +499,7 @@ describe.skipIf(!url)("task status history (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "test/archive.zip",
         });

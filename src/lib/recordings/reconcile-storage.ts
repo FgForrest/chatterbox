@@ -10,7 +10,7 @@ import {
     deleteOldRecordingFiles,
     sidecarKey,
 } from "@/lib/recordings/storage-files";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 
 const MAX_FILENAME_CANDIDATES = 1_000;
@@ -215,7 +215,7 @@ export async function reconcileRecordingStorage(
         .limit(1);
     if (cut) return deferred();
 
-    const storage = await createUserStorageProvider(state.userId);
+    const storage = createPlainStorage();
     const storageFilename =
         state.storageFilename &&
         storageFilenameMatchesTitle(

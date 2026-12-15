@@ -57,9 +57,13 @@ vi.mock("@/lib/env", () => ({
         APP_URL: "https://example.test",
     },
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => state.storage,
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => state.storage;
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/audio/server-waveform", () => ({
     generateFileWaveform: async () => null,
 }));

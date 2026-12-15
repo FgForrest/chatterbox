@@ -29,7 +29,7 @@ vi.mock("@/lib/env", () => ({ env: envMock }));
 vi.mock("@/db/queries/billing", () => queriesMock);
 vi.mock("@/lib/notifications/email", () => emailMock);
 vi.mock("@/lib/storage/factory", () => ({
-    createStorageProvider: () => storageMock,
+    createMediaStorage: () => storageMock,
 }));
 
 function stubEmailLookup(email: string | null, due = true) {

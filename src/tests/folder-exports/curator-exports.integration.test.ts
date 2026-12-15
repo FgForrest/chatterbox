@@ -132,13 +132,17 @@ vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
         downloadStream: vi.fn(async () =>
             Readable.from(Buffer.from("audio bytes!")),
         ),
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/integrations/google/drive-client", async (importOriginal) => ({
     ...(await importOriginal<typeof DriveClientModule>()),
     createDriveClient: (options: FetchDriveClientOptions) => {

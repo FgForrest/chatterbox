@@ -12,7 +12,7 @@ import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { deniedOnAdminHost } from "@/lib/hosted/hostname-gate";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { assertNotOrgAccount } from "@/lib/org/config";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
     AUDIO_UPLOAD_MAX_BYTES,
@@ -164,7 +164,7 @@ export const POST = apiHandler(async (request: Request) => {
 
     // readUploadMetadata rejected a request without a body.
     const body = request.body as ReadableStream<Uint8Array>;
-    const storage = await createUserStorageProvider(session.user.id);
+    const storage = createMediaStorage();
     const basename = path.basename(upload.filename, ext);
 
     if (isVideo) {

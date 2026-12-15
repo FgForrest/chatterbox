@@ -80,8 +80,7 @@ vi.mock("@/lib/uploads/save-uploaded-audio", () => ({
 }));
 vi.mock("@/lib/storage/factory", async () => {
     return {
-        createUserStorageProvider: async () =>
-            new LocalStorage(storageDir.path),
+        createMediaStorage: () => new LocalStorage(storageDir.path),
     };
 });
 

@@ -188,8 +188,8 @@ vi.mock("@/lib/v1/rate-limit", () => ({
     enforceV1IpRateLimit: async () => null,
 }));
 vi.mock("@/lib/storage/factory", () => ({
-    createStorageProvider: () => state.local,
-    createUserStorageProvider: async () => state.local,
+    createMediaStorage: () => state.local,
+    createPlainStorage: () => state.local,
 }));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerException: vi.fn(),

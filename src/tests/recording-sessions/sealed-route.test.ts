@@ -51,9 +51,13 @@ vi.mock("@/lib/folders/folders", () => ({
     assertCategorizableFolderInput: mocks.assertFolder,
 }));
 vi.mock("@/lib/pipeline/state", () => ({ readProcessing: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn();
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: mocks.gate,
 }));

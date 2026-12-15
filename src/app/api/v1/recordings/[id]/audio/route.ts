@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { recordings } from "@/db/schema";
 import { authenticateRequest, requireApiScope } from "@/lib/auth-request";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage, createPlainStorage } from "@/lib/storage/factory";
 import { getAudioMimeType } from "@/lib/utils";
 import {
     enforceV1AuthenticatedRateLimit,
@@ -62,17 +62,17 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
         );
     }
 
-    const storage = await createUserStorageProvider(authn.user.id);
-
     if (recording.storageType === "s3") {
-        const signedUrl = await storage.getSignedUrl(
+        const signedUrl = await createPlainStorage().getSignedUrl(
             recording.storagePath,
             300,
         );
         return NextResponse.redirect(signedUrl, 302);
     }
 
-    const audioBuffer = await storage.downloadFile(recording.storagePath);
+    const audioBuffer = await createMediaStorage().downloadFile(
+        recording.storagePath,
+    );
     const contentType = getAudioMimeType(recording.storagePath);
     const fileSize = audioBuffer.length;
     const rangeHeader = request.headers.get("range");

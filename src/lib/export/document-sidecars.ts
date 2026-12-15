@@ -36,7 +36,8 @@ import {
     recordingStorageNeedsReconciliation,
 } from "@/lib/recordings/reconcile-storage";
 import { sidecarKey } from "@/lib/recordings/storage-files";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createPlainStorage } from "@/lib/storage/factory";
+import type { StorageProvider } from "@/lib/storage/types";
 import { tasksForArchive } from "@/lib/tasks/archive";
 import {
     formatSpeakerLabel,
@@ -248,8 +249,7 @@ export async function exportRecordingSidecars(
     const title = decryptText(recording.title);
     const written: SidecarKind[] = [];
     let storagePath = recording.storagePath;
-    let storage: Awaited<ReturnType<typeof createUserStorageProvider>> | null =
-        null;
+    let storage: StorageProvider | null = null;
 
     const storageState = {
         id: recording.id,
@@ -284,7 +284,7 @@ export async function exportRecordingSidecars(
             );
             if (!document) continue;
 
-            storage ??= await createUserStorageProvider(userId);
+            storage ??= createPlainStorage();
             await storage.uploadFile(
                 sidecarKey(storagePath, kind, contentSource),
                 Buffer.from(document.content, "utf8"),
