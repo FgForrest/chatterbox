@@ -35,11 +35,13 @@ import {
 } from "@/lib/storage/errors";
 import { LocalStorage } from "@/lib/storage/local-storage";
 import { MediaStorage } from "@/lib/storage/media-storage";
+import { S3Storage } from "@/lib/storage/s3-storage";
 import type {
     RequestedByteRange,
     StorageProvider,
     StorageRead,
 } from "@/lib/storage/types";
+import { fakeS3, S3_TEST_CONFIG } from "./fake-s3";
 
 vi.mock("@/lib/env", () => ({ env: {} }));
 
@@ -309,16 +311,51 @@ describe("MediaStorage over LocalStorage", () => {
             await vi.waitFor(async () => expect(await openFiles(path)).toBe(0));
         });
 
-        it("closes the file after a cancelled range body", async () => {
-            await putEncrypted(patterned(8 * S));
+        it.each([
+            ["encrypted", "cancelled"],
+            ["encrypted", "aborted"],
+            ["encrypted", "drained"],
+            ["plaintext", "cancelled"],
+            ["plaintext", "aborted"],
+            ["plaintext", "drained"],
+        ] as const)("closes the file after a %s range body is %s", async (format, ending) => {
+            const plaintext = patterned(8 * S);
+            if (format === "encrypted") await putEncrypted(plaintext);
+            else await put(plaintext);
             const path = join(directory, key);
-            const read = await storage.openRead(key, {
-                start: BigInt(S + 3),
-                end: null,
-            });
+            const controller = new AbortController();
+            const read = await storage.openRead(
+                key,
+                { start: BigInt(S + 3), end: null },
+                controller.signal,
+            );
             const reader = read.body.getReader();
-            await reader.read();
-            await reader.cancel();
+            const first = await reader.read();
+            expect(first.value?.byteLength).toBeGreaterThan(0);
+            expect(await openFiles(path)).toBe(1);
+            if (ending === "cancelled") {
+                await reader.cancel();
+            } else {
+                const reason = new Error("client left");
+                if (ending === "aborted") controller.abort(reason);
+                const parts = [Buffer.from(first.value ?? [])];
+                const outcome = await (async () => {
+                    for (;;) {
+                        const next = await reader.read();
+                        if (next.done) return "ended";
+                        parts.push(Buffer.from(next.value));
+                    }
+                })().catch((error: unknown) => error);
+                if (ending === "aborted") {
+                    expect(outcome).toBe(reason);
+                } else {
+                    expect(outcome).toBe("ended");
+                    expectBytes(
+                        Buffer.concat(parts),
+                        plaintext.subarray(S + 3),
+                    );
+                }
+            }
             await vi.waitFor(async () => expect(await openFiles(path)).toBe(0));
         });
     });
@@ -1326,6 +1363,46 @@ describe("MediaStorage integrity", () => {
                     "audio/ogg",
                 ),
             ).rejects.toThrow("upload aborted");
+        });
+    });
+});
+
+describe("MediaStorage over S3", () => {
+    const H = SEGMENTED_HEADER_LENGTH;
+    const B = S + SEGMENT_TAG_LENGTH;
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each([
+        ["encrypted", `bytes=${H + B}-${H + 3 * B - 1}`],
+        ["plaintext", `bytes=${S + 1}-${2 * S}`],
+    ] as const)("gives up on a %s range after three attempts when every GET carries a new strong ETag", async (format, dataRange) => {
+        const s3 = fakeS3({ etag: (index) => `"etag-${index}"` });
+        const plaintext = patterned(5 * S, 31);
+        s3.put(
+            key,
+            format === "encrypted"
+                ? encryptSegmentedBuffer(plaintext, masterKey)
+                : plaintext,
+        );
+        await expect(
+            media(new S3Storage(S3_TEST_CONFIG)).openRead(key, {
+                start: BigInt(S + 1),
+                end: BigInt(2 * S),
+            }),
+        ).rejects.toBeInstanceOf(StorageObjectChangedError);
+        const probe = `bytes=0-${H + SEGMENT_TAG_LENGTH - 1}`;
+        expect(
+            s3.calls.map(({ command, input }) => [command, input.Range]),
+        ).toEqual(
+            Array.from({ length: 3 }, () => [
+                ["GetObject", probe],
+                ["GetObject", dataRange],
+            ]).flat(),
+        );
+        await vi.waitFor(() => {
+            expect(s3.bodies).toHaveLength(6);
+            for (const body of s3.bodies) expect(body.destroyed).toBe(true);
         });
     });
 });
