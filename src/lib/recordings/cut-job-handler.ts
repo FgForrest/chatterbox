@@ -12,6 +12,10 @@ import {
 } from "@/db/queries/agenda-suggestions";
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { lockPipelineTargetsInTx } from "@/db/queries/pipeline-jobs";
+import {
+    cutRecordingScreenshotsInTx,
+    lockScreenshotOwner,
+} from "@/db/queries/recording-screenshots";
 import { wakeTrimDownstreamInTx } from "@/db/queries/trim-downstream";
 import { trimSnapshotMatches } from "@/db/queries/trim-proposal";
 import {
@@ -256,6 +260,14 @@ export async function commitRecordingCut(
     );
     const now = new Date();
     const md5 = audio?.md5 ?? recording.fileMd5;
+    const durationMs = audio?.duration ?? payload.endMs - payload.startMs;
+    await cutRecordingScreenshotsInTx(tx, {
+        userId,
+        recordingId: recording.id,
+        startMs: payload.startMs,
+        endMs: payload.endMs,
+        durationMs,
+    });
     await tx
         .update(recordings)
         .set({
@@ -268,7 +280,7 @@ export async function commitRecordingCut(
                       waveformPeaks: audio.peaks,
                   }
                 : { waveformPeaks: null }),
-            duration: audio?.duration ?? payload.endMs - payload.startMs,
+            duration: durationMs,
             cutAt: now,
             trimProposal: null,
             updatedAt: now,
@@ -879,6 +891,13 @@ export const recordingCutJobHandler: JobHandler<CutPayload> = {
                 signal.throwIfAborted();
                 const orgUserId = await sharingOrgUserId();
                 const cleanup = await db.transaction(async (tx) => {
+                    if (!(await lockScreenshotOwner(tx, userId))) {
+                        throw new AppError(
+                            ErrorCode.RECORDING_NOT_FOUND,
+                            "Recording not found",
+                            404,
+                        );
+                    }
                     // Match intended sharing: Organization tree, people, then item/task graph.
                     if (orgUserId) {
                         await lockOrgTree(tx);

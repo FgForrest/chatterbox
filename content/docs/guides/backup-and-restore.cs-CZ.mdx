@@ -31,6 +31,14 @@ Nahrávka, u které nelze přečíst audio, nezpůsobí chybu celého archivu;
 je uvedena v manifestu a vynechána, takže všechny ostatní údaje
 zůstávají zachovány.
 
+**Snímky obrazovky ze schůzek** jsou součástí manifestu 2.6. Složka nahrávky
+obsahuje původní snímky JPEG nebo WebP v `screenshots/` a seznam `screenshots.json`.
+Seznam uvádí číslo každého snímku, jeho pozici v nahrávce, původní čas pořízení,
+rozměry a soubor. U nedostupných snímků uvádí důvod. Snímky lze zálohovat i po
+odstranění zvuku podle pravidel uchovávání. Stejně jako u zvuku archiv obsahuje
+soubory a jejich metadata pro obnovu mimo aplikaci. Import ze ZIPu není k
+dispozici a snímky jsou v archivu dešifrované.
+
 **Úkoly** jsou zahrnuty zvlášť pro každou nahrávku: `tasks.json` obsahuje akceptované
 úkoly a návrhy čekající na posouzení (včetně jejich stavu),
 zatímco `task-updates.json` mapuje následné akce u dané nahrávky
@@ -217,6 +225,7 @@ Tři typy lze zvolit nezávisle:
 |---|---|---|
 | Audio | Binární objekt v úložišti | Ne. Znovunačtení souboru jej vrátí pouze, pokud Plaud změní verzi nahrávky. |
 | Přepis | Řádky `transcriptions` | Pouze novým přepisem, což vyžaduje audio. |
+| Snímky obrazovky ze schůzek | Připojené snímky a jejich metadata. Platí lhůta uchování přepisů, i když přepis neexistuje. | Snímek a jeho metadata lze získat ze starší zálohy. |
 | Shrnutí | Řádek `ai_enhancements` | Pouze opětovným vygenerováním, potřeba je přepis. |
 
 Audio zabírá téměř veškeré místo na disku, takže „smazat audio, ponechat text“

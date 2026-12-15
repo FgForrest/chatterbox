@@ -115,6 +115,17 @@ docker compose pull && docker compose up -d
 Předchozí obraz nespouštějte nad databází po aktualizaci. Může v ní zobrazit
 vyřešené návrhy jako čekající a jejich přijetí může použít zastaralou změnu.
 
+### Snímky obrazovky ze schůzek
+
+Aktualizace správy a záloh snímků přidá při běžném startu dva sloupce pro
+měření využití úložiště. Nastavení se nemusí měnit a příjem nových snímků
+zůstává vypnutý. Před jeho zapnutím v pozdějším vydání aktualizujte všechny
+procesy aplikace i úloh na pozadí na verzi, která správu a zálohování snímků
+podporuje. Jakmile existuje nahraný snímek nebo záznam o jeho mazání, ponechte
+migrace snímků a vracejte se pouze k verzi s podporou jejich správy a záloh.
+Vlastní `RECORDER_NOTICE_TEXT` zůstává v platnosti. Před zapnutím příjmu
+snímků zkontrolujte jeho znění.
+
 <span id="backing-up-before-an-upgrade" />
 
 ## Zálohování před aktualizací

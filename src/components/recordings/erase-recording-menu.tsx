@@ -68,6 +68,7 @@ async function postOperation(
     scope:
         | "audio"
         | "transcript"
+        | "screenshots"
         | "summary"
         | "learn"
         | "plaud"
@@ -180,6 +181,42 @@ export function ItemEraseMenu({
     const [working, setWorking] = useState(false);
     const isMail = recording.kind === "mail";
     const isPlaudRecording = recording.deviceSn !== "local";
+    // Its own scope, so a transcript that arrives after this page loaded,
+    // or one still being made, is never erased with the screenshots.
+    const screenshotsOnly =
+        recording.hasScreenshots === true && recording.hasTranscript === false;
+    const transcriptCopy = () => {
+        if (screenshotsOnly) {
+            return {
+                title: i18n("Erase screenshots for this recording?"),
+                description: i18n(
+                    "This removes every screenshot attached to the recording.",
+                ),
+                action: i18n("Erase screenshots"),
+                success: i18n("Screenshots erased"),
+            };
+        }
+        if (!recording.hasScreenshots) {
+            return {
+                title: i18n("Erase transcripts for this recording?"),
+                description: i18n(
+                    "This removes the recording's Plaud and custom transcripts, speaker assignments, and exported transcript files.",
+                ),
+                action: i18n("Erase transcripts"),
+                success: i18n("Transcripts erased"),
+            };
+        }
+        return {
+            title: i18n(
+                "Erase transcripts and screenshots for this recording?",
+            ),
+            description: i18n(
+                "This removes the recording's Plaud and custom transcripts, screenshots, speaker assignments, and exported transcript files.",
+            ),
+            action: i18n("Erase transcripts and screenshots"),
+            success: i18n("Transcripts and screenshots erased"),
+        };
+    };
     const operationCopy: Record<
         Exclude<EraseOperation, "restore-audio">,
         { title: string; description: string; action: string; success: string }
@@ -193,14 +230,7 @@ export function ItemEraseMenu({
             action: i18n("Erase audio"),
             success: i18n("Local audio erased"),
         },
-        transcript: {
-            title: i18n("Erase all transcripts for this recording?"),
-            description: i18n(
-                "All Plaud and custom transcripts, speaker assignments, and exported transcript files for the selected recording will be removed. Its existing summaries and all other recordings remain unchanged.",
-            ),
-            action: i18n("Erase transcripts"),
-            success: i18n("Transcripts erased"),
-        },
+        transcript: transcriptCopy(),
         summary: {
             title: isMail
                 ? i18n("Erase this mail's summary?")
@@ -226,7 +256,7 @@ export function ItemEraseMenu({
         local: {
             title: i18n("Delete all local data for this recording?"),
             description: i18n(
-                "All data stored by {name} for the selected recording will be removed: audio, transcripts, summaries, metadata, speaker assignments, and exported files. All other recordings remain unchanged. The Plaud original stays in your account and will not be synced back automatically.",
+                "All data stored by {name} for the selected recording will be removed: audio, transcripts, screenshots, summaries, metadata, speaker assignments, and exported files. All other recordings remain unchanged. The Plaud original stays in your account and will not be synced back automatically.",
                 { name },
             ),
             action: i18n("Delete all local data"),
@@ -302,7 +332,9 @@ export function ItemEraseMenu({
             } else {
                 await postOperation(
                     recording.id,
-                    operation,
+                    operation === "transcript" && screenshotsOnly
+                        ? "screenshots"
+                        : operation,
                     shared && operation !== "plaud",
                 );
                 toast.success(operationCopy[operation].success);
@@ -418,11 +450,14 @@ export function ItemEraseMenu({
                                 </DropdownMenuItem>
                             )}
                             <DropdownMenuItem
-                                disabled={recording.hasTranscript === false}
+                                disabled={
+                                    recording.hasTranscript === false &&
+                                    !recording.hasScreenshots
+                                }
                                 onSelect={() => selectOperation("transcript")}
                             >
                                 <FileText className="size-4" />{" "}
-                                {i18n("Erase transcripts")}
+                                {operationCopy.transcript.action}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 disabled={recording.hasSummary === false}

@@ -5,6 +5,7 @@ import {
     learnSeenOrganizationScopeInTx,
     removeLearnSeenSourcesInTx,
 } from "@/db/queries/learn-seen-sources";
+import { recordingMediaBytes } from "@/db/queries/recording-media-bytes";
 import { queueAccountScreenshotDeletionsInTx } from "@/db/queries/storage-deletions";
 import {
     billingCustomers,
@@ -1017,10 +1018,10 @@ export async function refundMynahSeconds(input: {
         .where(eq(users.id, input.userId));
 }
 
-/** Sum of `recordings.filesize` for live (non-tombstoned) rows. Returns 0 when the user has no recordings. */
+/** Sum of live recording media, including attached screenshots. */
 export async function getUserStorageBytes(userId: string): Promise<number> {
     const rows = await db
-        .select({ total: sum(recordings.filesize) })
+        .select({ total: sum(recordingMediaBytes()) })
         .from(recordings)
         .where(
             and(

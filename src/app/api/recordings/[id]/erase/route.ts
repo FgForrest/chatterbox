@@ -18,6 +18,7 @@ const requestSchema = z.object({
     scope: z.enum([
         "audio",
         "transcript",
+        "screenshots",
         "summary",
         "learn",
         "plaud",

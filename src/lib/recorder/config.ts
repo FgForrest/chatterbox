@@ -11,7 +11,7 @@ import {
 
 export { DEFAULT_RECORDER_EXTENSION_ID };
 
-export const DEFAULT_RECORDER_NOTICE_TEXT = `Meetings I record with ${deploymentProductName(defaultLocale)} are transcribed and summarized. I will inform the other participants before recording.`;
+export const DEFAULT_RECORDER_NOTICE_TEXT = `Meetings I record with ${deploymentProductName(defaultLocale)} are transcribed and summarized and may include screenshots. I will inform the other participants before recording.`;
 
 export interface RecorderServerConfig {
     extensionId: string;

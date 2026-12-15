@@ -5565,6 +5565,14 @@ export const storageDailySnapshots = pgTable(
             .references(() => users.id, { onDelete: "cascade" }),
         day: date("day", { mode: "string" }).notNull(),
         audioBytes: bigint("audio_bytes", { mode: "number" }).notNull(),
+        screenshotBytes: bigint("screenshot_bytes", { mode: "number" })
+            .notNull()
+            .default(0),
+        sharedScreenshotBytes: bigint("shared_screenshot_bytes", {
+            mode: "number",
+        })
+            .notNull()
+            .default(0),
         mailBytes: bigint("mail_bytes", { mode: "number" }).notNull(),
         sharedAudioBytes: bigint("shared_audio_bytes", {
             mode: "number",

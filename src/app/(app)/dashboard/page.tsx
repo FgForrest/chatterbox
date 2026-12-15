@@ -82,7 +82,7 @@ async function loadLibrary(
     }
     const [audio, mail] = await Promise.all([
         timing.measure(`${scope}QueriesMs`, () =>
-            listDashboardRecordingRows(visibility, view, orgUserId),
+            listDashboardRecordingRows(visibility, view, orgUserId, viewerId),
         ),
         timing.measure("mailRowsMs", loadMail),
     ]);

@@ -26,6 +26,11 @@ vi.mock("@/lib/posthog-server", () => ({
 
 vi.mock("@/db", () => ({ db: dbMock }));
 
+vi.mock("@/db/queries/recording-screenshots", () => ({
+    lockScreenshotOwner: vi.fn().mockResolvedValue(true),
+    releaseRecordingScreenshotsInTx: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock("@/db/schema", async (importOriginal) => {
     // A recording's tombstone goes through `@/db/items`, which derives its
     // columns from the real recording and item tables.

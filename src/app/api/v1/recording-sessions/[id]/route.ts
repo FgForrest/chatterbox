@@ -10,11 +10,8 @@ import {
     getRecordingSessionForUser,
     listRecordingSessionChunks,
     markRecordingSessionAborted,
-    purgeRecordingSessionChunks,
-    retireRecordingCaptureKey,
     setRecordingSessionAgenda,
 } from "@/lib/recording-sessions/store";
-import { createUserStorageProvider } from "@/lib/storage/factory";
 
 type IdContext = { params: Promise<{ id: string }> };
 
@@ -103,14 +100,6 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             userId: authn.user.id,
             apiKeyId: authn.apiKeyId,
         });
-        if (discarded.purge) {
-            const storage = await createUserStorageProvider(authn.user.id);
-            await purgeRecordingSessionChunks(
-                storage,
-                discarded.sessionId,
-                authn.user.id,
-            );
-        }
         return NextResponse.json({
             success: true,
             capture_discarded: true,
@@ -135,6 +124,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
         authn.user.id,
         "user_discard",
         "Aborted by client",
+        authn.apiKeyId,
     );
     if (!aborted) {
         throw new AppError(
@@ -143,14 +133,6 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             409,
         );
     }
-
-    const storage = await createUserStorageProvider(authn.user.id);
-    await purgeRecordingSessionChunks(storage, session.id);
-    await retireRecordingCaptureKey({
-        userId: authn.user.id,
-        captureKeyId: session.captureKeyId,
-        sessionId: session.id,
-    });
 
     return NextResponse.json({ success: true });
 });

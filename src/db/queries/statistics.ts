@@ -8,6 +8,7 @@ import {
     knowledgeEntities,
     mailMessages,
     people,
+    recordingScreenshots,
     recordings,
     recordingTasks,
     storageDailySnapshots,
@@ -142,12 +143,14 @@ export async function loadStatistics(
     }
     const snapshotAudio =
         scope === "organization"
-            ? storageDailySnapshots.sharedAudioBytes
-            : storageDailySnapshots.audioBytes;
+            ? sql`${storageDailySnapshots.sharedAudioBytes} + ${storageDailySnapshots.sharedScreenshotBytes}`
+            : sql`${storageDailySnapshots.audioBytes} + ${storageDailySnapshots.screenshotBytes}`;
     const snapshotMail =
         scope === "organization"
             ? storageDailySnapshots.sharedMailBytes
             : storageDailySnapshots.mailBytes;
+    // Its column has a time zone; the others' UTC wall clock is what `day` expects.
+    const shotCreatedAt = sql`(${recordingScreenshots.createdAt} at time zone 'UTC')`;
 
     const statements = {
         recordingMinutes: sql`select ${day(chatterItems.occurredAt)} as day,
@@ -242,6 +245,11 @@ export async function loadStatistics(
                 'audioBytes', -sum(${recordings.filesize}), null::text
             from ${recordings} inner join ${chatterItems} on ${chatterItems.id} = ${recordings.id}
             where ${itemScope} and least(${recordings.deletedAt}, ${recordings.audioReapedAt}, ${chatterItems.deletedAt}) < ${endUtc} group by 1
+            union all
+            select ${clippedDay(shotCreatedAt)}, 'audioBytes', sum(${recordingScreenshots.byteSize}), null::text
+            from ${recordingScreenshots} inner join ${chatterItems} on ${chatterItems.id} = ${recordingScreenshots.recordingId}
+            where ${itemScope} and ${recordingScreenshots.state} = 'attached' and ${chatterItems.deletedAt} is null
+                and ${shotCreatedAt} < ${endUtc} group by 1
             union all
             select ${clippedDay(mailMessages.createdAt)}, 'mailBytes', sum(${mailMessages.sizeBytes}), null::text
             from ${mailMessages} inner join ${chatterItems} on ${chatterItems.id} = ${mailMessages.id}

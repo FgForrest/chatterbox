@@ -1,4 +1,5 @@
 import { Readable } from "node:stream";
+import { ZipArchive } from "archiver";
 import unzipper from "unzipper";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Schema from "@/db/schema";
@@ -65,6 +66,8 @@ vi.mock("@/db/schema", async (importOriginal) => ({
     // The recording reads select `audioItemColumns`, which is derived from
     // the real recording and item tables.
     recordings: (await importOriginal<typeof Schema>()).recordings,
+    recordingScreenshots: (await importOriginal<typeof Schema>())
+        .recordingScreenshots,
     chatterItems: (await importOriginal<typeof Schema>()).chatterItems,
     meetingAgendas: (await importOriginal<typeof Schema>()).meetingAgendas,
     users: { id: "users.id", role: "users.role", email: "users.email" },
@@ -2095,4 +2098,87 @@ describe("buildAndUploadExportArchive", () => {
 
         await expect(promise).rejects.toThrow(/abort/i);
     }, 5000);
+
+    it("stops a stuck audio source when the archive destination fails", async () => {
+        const path = "audio/stuck.mp3";
+        const started = Promise.withResolvers<void>();
+        const destination = Promise.withResolvers<string>();
+        const source = new StuckReadable();
+        vi.spyOn(source, "_read").mockImplementation(() => started.resolve());
+        vi.spyOn(storage, "downloadStream").mockResolvedValue(source);
+        vi.spyOn(storage, "uploadStream").mockReturnValue(destination.promise);
+        storage.stuckPaths.add(path);
+        mockSelectSequence([
+            [
+                {
+                    id: "rec-stuck",
+                    userId: "user-1",
+                    title: "enc-filename",
+                    occurredAt: new Date("2026-01-01T00:00:00Z"),
+                    endTime: new Date("2026-01-01T00:01:00Z"),
+                    duration: 1000,
+                    filesize: 100,
+                    deviceSn: "SN1",
+                    storagePath: path,
+                },
+            ],
+            [],
+            [],
+        ]);
+        const request = new AbortController();
+        const build = buildAndUploadExportArchive({
+            scope: { kind: "personal", userId: "user-1" },
+            sourceStorage: storage,
+            destinationStorage: storage,
+            storageKey: "archive.zip",
+            signal: request.signal,
+        });
+        const watchdog = setTimeout(() => request.abort(), 300);
+        try {
+            await Promise.race([started.promise, build]);
+            destination.reject(new Error("destination stalled"));
+            await expect(build).rejects.toThrow("destination stalled");
+            expect(source.destroyed).toBe(true);
+        } finally {
+            clearTimeout(watchdog);
+        }
+    });
+
+    it.each([
+        "destination failure",
+        "archiver failure",
+        "request abort",
+    ] as const)("rejects on %s even when ZIP finalization never settles", async (cause) => {
+        mockSelectSequence([[], [], []]);
+        const destination = Promise.withResolvers<string>();
+        const finalizing = Promise.withResolvers<ZipArchive>();
+        const request = new AbortController();
+        const failure = new Error(cause);
+        const finalize = vi
+            .spyOn(ZipArchive.prototype, "finalize")
+            .mockImplementationOnce(function (this: ZipArchive) {
+                finalizing.resolve(this);
+                return new Promise<void>(() => {});
+            });
+        vi.spyOn(storage, "uploadStream").mockReturnValue(destination.promise);
+        const build = buildAndUploadExportArchive({
+            scope: { kind: "personal", userId: "user-1" },
+            sourceStorage: storage,
+            destinationStorage: storage,
+            storageKey: "archive.zip",
+            signal: request.signal,
+        });
+        try {
+            const writer = await finalizing.promise;
+            if (cause === "destination failure") destination.reject(failure);
+            else if (cause === "archiver failure")
+                writer.emit("error", failure);
+            else request.abort();
+            await expect(build).rejects.toThrow(
+                cause === "request abort" ? "Export aborted" : cause,
+            );
+        } finally {
+            finalize.mockRestore();
+        }
+    }, 1000);
 });

@@ -336,6 +336,7 @@ import {
     chatterItems,
     learnSeenNames,
     meetingAgendas,
+    recordingScreenshots,
     recordings as recordingsTable,
     recordingTasks,
     taskMentions,
@@ -464,7 +465,21 @@ describe("DELETE /api/recordings/[id]", () => {
                             if (table === users) {
                                 return {
                                     where: vi.fn().mockReturnValue({
+                                        for: vi
+                                            .fn()
+                                            .mockResolvedValue([
+                                                { id: userId },
+                                            ]),
                                         limit: vi.fn().mockResolvedValue([]),
+                                    }),
+                                };
+                            }
+                            if (table === recordingScreenshots) {
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        orderBy: vi.fn().mockReturnValue({
+                                            for: vi.fn().mockResolvedValue([]),
+                                        }),
                                     }),
                                 };
                             }
