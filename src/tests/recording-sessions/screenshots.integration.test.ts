@@ -1640,7 +1640,9 @@ describe.skipIf(!databaseUrl)(
                     }),
                 );
             }
-            const now = new Date();
+            // The rows are due at PostgreSQL's microsecond now(), which a
+            // millisecond Date from the same instant can precede.
+            const now = new Date(Date.now() + 1000);
             const claims = await Promise.all([
                 claimStorageDeletions(now, 1, []),
                 claimStorageDeletions(now, 1, []),
