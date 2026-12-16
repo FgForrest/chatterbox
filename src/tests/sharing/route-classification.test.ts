@@ -96,7 +96,10 @@ const CLASSIFIED: Record<string, Record<string, Rule>> = {
     "recordings/[id]/agenda/detach/route.ts": { POST: "owner" },
     "recordings/[id]/next-meeting/route.ts": { GET: "access" },
     "recordings/[id]/audio/route.ts": { GET: "access" },
-    "recordings/[id]/screenshots/[screenshotId]/route.ts": { GET: "access" },
+    "recordings/[id]/screenshots/[screenshotId]/route.ts": {
+        GET: "access",
+        DELETE: "owner",
+    },
     "recordings/[id]/calendar-events/route.ts": { GET: "owner" },
     "recordings/[id]/categorize/route.ts": { GET: "owner", POST: "owner" },
     "recordings/[id]/categorize/preview/route.ts": { POST: "owner" },

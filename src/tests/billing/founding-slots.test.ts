@@ -20,6 +20,9 @@ const { dbMock, txMock } = vi.hoisted(() => {
 });
 
 vi.mock("@/db", () => ({ db: dbMock }));
+vi.mock("@/lib/env", () => ({
+    env: { IS_HOSTED: false, SELF_HOST_MODE: "local" },
+}));
 vi.mock("@/db/schema", () => ({
     foundingMemberReservations: {
         id: "id",

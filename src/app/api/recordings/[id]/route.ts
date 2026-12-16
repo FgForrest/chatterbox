@@ -589,6 +589,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
                 userId,
                 id,
                 "recording-deleted",
+                true,
             );
             await cancelRecordingCorrectionsInTx(
                 tx,

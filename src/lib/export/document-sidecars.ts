@@ -1,10 +1,11 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
     type AudioItemRow,
     audioItemColumns,
     recordingItemJoin,
 } from "@/db/items";
+import { listRecordingScreenshots } from "@/db/queries/recording-screenshot-reads";
 import {
     aiEnhancements,
     chatterItems,
@@ -35,10 +36,15 @@ import {
     reconcileRecordingStorage,
     recordingStorageNeedsReconciliation,
 } from "@/lib/recordings/reconcile-storage";
+import {
+    projectScreenshotReferences,
+    summaryScreenshotOrdinals,
+} from "@/lib/recordings/screenshot-references";
 import { sidecarKey } from "@/lib/recordings/storage-files";
 import { createPlainStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import { tasksForArchive } from "@/lib/tasks/archive";
+import { formatClock } from "@/lib/topics/timeline";
 import {
     formatSpeakerLabel,
     parseSpeakerTurns,
@@ -300,6 +306,7 @@ export async function exportRecordingSidecars(
 /** How a Markdown document is rendered for its reader. */
 export interface RecordingMarkdownOptions {
     source?: string;
+    screenshotScope?: SQL;
     /** Rendering for the Organization view: name Organization people only. */
     orgPeopleOnly?: boolean;
     /**
@@ -511,6 +518,7 @@ async function renderRecordingMarkdownDocument(
         orgPeopleOnly = false,
         sharedAs,
         ownerAuthoredOnly = false,
+        screenshotScope,
     }: RecordingMarkdownOptions = {},
 ): Promise<RecordingMarkdownDocument | null> {
     if (kind === "transcript") {
@@ -600,6 +608,39 @@ async function renderRecordingMarkdownDocument(
     const actionItemValues = stringArray(
         decryptJsonField<unknown>(enhancement.actionItems),
     );
+    const language =
+        enhancement.outputLanguage ??
+        recording.confirmedLanguage ??
+        projection.summaryLanguage;
+    const locale = normalizeLocale(language) ?? defaultLocale;
+    const references = summaryScreenshotOrdinals(summaryValue, keyPointValues);
+    const attached =
+        references.size > 0
+            ? await listRecordingScreenshots(
+                  db,
+                  and(
+                      eq(recordings.id, recording.id),
+                      eq(recordings.userId, userId),
+                      isNull(chatterItems.summaryReapedAt),
+                      screenshotScope,
+                  ),
+              )
+            : [];
+    const screenshots = new Map(attached.map((shot) => [shot.ordinal, shot]));
+    const projectScreenshots = (text: string) =>
+        projectScreenshotReferences(text, (ordinal) => {
+            const shot = screenshots.get(ordinal);
+            return shot
+                ? translatedSourceMessage(
+                      locale,
+                      "(screenshot {number}, {time})",
+                      {
+                          number: String(shot.ordinal),
+                          time: formatClock(shot.offsetMs),
+                      },
+                  )
+                : undefined;
+        });
     const speakerNumberOffset =
         storedSummarySpeakerNumberOffset(enhancement.inputs) ??
         inferSummarySpeakerNumberOffset(
@@ -610,14 +651,14 @@ async function renderRecordingMarkdownDocument(
         );
     const summary = summaryValue
         ? projectSummarySpeakerReferencesForExport(
-              summaryValue,
+              projectScreenshots(summaryValue),
               projection.resolve,
               speakerNumberOffset,
           )
         : null;
     const keyPoints = keyPointValues.map((item) =>
         projectSummarySpeakerReferencesForExport(
-            item,
+            projectScreenshots(item),
             projection.resolve,
             speakerNumberOffset,
         ),
@@ -665,10 +706,7 @@ async function renderRecordingMarkdownDocument(
             model: enhancement.model,
             source: enhancement.source,
             transcriptSource: projection.primary?.source ?? enhancement.source,
-            language:
-                enhancement.outputLanguage ??
-                recording.confirmedLanguage ??
-                projection.summaryLanguage,
+            language,
             confirmedLanguage: recording.confirmedLanguage,
             summary,
             keyPoints,

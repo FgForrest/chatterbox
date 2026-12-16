@@ -7,6 +7,7 @@ import {
 } from "@/lib/export/document-sidecars";
 import { contentDispositionAttachment } from "@/lib/recordings/filename";
 import {
+    recordingReadCondition,
     requestedRecordingView,
     requireRecordingView,
 } from "@/lib/sharing/access";
@@ -45,7 +46,17 @@ export const GET = apiHandler<MarkdownContext>(async (request, context) => {
         access.ownerUserId,
         id,
         kind,
-        { source, orgPeopleOnly, sharedAs: access.shared },
+        {
+            source,
+            orgPeopleOnly,
+            sharedAs: access.shared,
+            ...(kind === "summary" && {
+                screenshotScope: recordingReadCondition(
+                    session.user.id,
+                    access,
+                ),
+            }),
+        },
     );
     if (!document) {
         throw new AppError(

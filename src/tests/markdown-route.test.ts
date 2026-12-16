@@ -17,6 +17,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 }));
 
 vi.mock("@/lib/sharing/access", () => ({
+    recordingReadCondition: vi.fn(),
     requestedRecordingView: () => "private",
     requireRecordingView: vi.fn(async (userId: string) => ({
         ownerUserId: userId,

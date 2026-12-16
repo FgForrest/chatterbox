@@ -5,6 +5,9 @@ const { dbMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/db", () => ({ db: dbMock }));
+vi.mock("@/lib/env", () => ({
+    env: { IS_HOSTED: false, SELF_HOST_MODE: "local" },
+}));
 vi.mock("@/db/schema", () => ({
     recordings: {
         userId: "user_id",

@@ -1,17 +1,34 @@
 "use client";
 
+import type {
+    Text as MdastText,
+    PhrasingContent,
+    Root,
+    RootContent,
+} from "mdast";
 import Link from "next/link";
-import type { Components } from "react-markdown";
+import { useExtracted } from "next-intl";
+import { createContext, useContext, useState } from "react";
+import type { Components, ExtraProps } from "react-markdown";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import type { Plugin } from "unified";
 import {
-    canonicalizeSummarySpeakerReferences,
     offsetSpeakerLabel,
     resolveSpeakerAttribution,
     type SpeakerAttributions,
     speakerAnchorId,
     speakerLabelFromSummaryHref,
 } from "@/lib/knowledge/speaker-references";
+import {
+    type RecordingScreenshot,
+    recordingScreenshotUrl,
+} from "@/lib/recordings/screenshot-metadata";
+import {
+    summaryRemarkGfm,
+    visitSummaryImages,
+} from "@/lib/recordings/screenshot-references";
+import type { RecordingView } from "@/lib/sharing/view";
+import { formatClock } from "@/lib/topics/timeline";
 import { cn } from "@/lib/utils";
 
 const blockComponents: Components = {
@@ -114,6 +131,149 @@ const inlineComponents: Components = {
     li: ({ children }) => <>{children}</>,
 };
 
+/** Split one text node into text and `#speaker-N` links, or null when it names no speaker. */
+function speakerLinks(text: MdastText): PhrasingContent[] | null {
+    const parts: PhrasingContent[] = [];
+    let offset = 0;
+    for (const match of text.value.matchAll(/\bSpeaker ([0-9]+)\b/g)) {
+        if (match.index > offset) {
+            parts.push({
+                type: "text",
+                value: text.value.slice(offset, match.index),
+            });
+        }
+        parts.push({
+            type: "link",
+            url: `#speaker-${match[1]}`,
+            children: [{ type: "text", value: match[0] }],
+        });
+        offset = match.index + match[0].length;
+    }
+    if (offset === 0) return null;
+    if (offset < text.value.length) {
+        parts.push({ type: "text", value: text.value.slice(offset) });
+    }
+    return parts;
+}
+
+function linkSpeakers(node: Root | RootContent | PhrasingContent): void {
+    switch (node.type) {
+        case "paragraph":
+        case "heading":
+        case "emphasis":
+        case "strong":
+        case "delete":
+        case "tableCell":
+            node.children = node.children.flatMap((child) => {
+                if (child.type === "text") return speakerLinks(child) ?? child;
+                linkSpeakers(child);
+                return child;
+            });
+            break;
+        case "link":
+        case "linkReference":
+            break;
+        default:
+            if ("children" in node) node.children.forEach(linkSpeakers);
+    }
+}
+
+const remarkSummary: Plugin<[], Root> = () => (tree, file) => {
+    const source = file.toString();
+    if (source.includes("#screenshot-")) {
+        visitSummaryImages(tree, source, (image, ordinal) => {
+            if (ordinal !== null) {
+                image.data = {
+                    ...image.data,
+                    hProperties: { "data-summary-screenshot": ordinal },
+                };
+            }
+        });
+    }
+    if (source.includes("Speaker ")) {
+        linkSpeakers(tree);
+    }
+};
+
+interface MarkdownScreenshots {
+    recordingId: string;
+    view?: RecordingView;
+    attached: readonly RecordingScreenshot[];
+    onUnavailable?: (id: string) => void;
+}
+
+const ScreenshotContext = createContext<MarkdownScreenshots | undefined>(
+    undefined,
+);
+
+function SummaryScreenshotImage({
+    alt,
+    url,
+    shot,
+    onUnavailable,
+}: {
+    alt?: string;
+    url: string;
+    shot: RecordingScreenshot;
+    onUnavailable?: (id: string) => void;
+}) {
+    const i18n = useExtracted();
+    const [failed, setFailed] = useState(false);
+    if (failed) return <span className="text-muted-foreground">{alt}</span>;
+    return (
+        // biome-ignore lint/performance/noImgElement: authenticated originals use the recording route
+        <img
+            src={url}
+            alt={
+                alt ||
+                i18n("(screenshot {number}, {time})", {
+                    number: String(shot.ordinal),
+                    time: formatClock(shot.offsetMs),
+                })
+            }
+            width={shot.width}
+            height={shot.height}
+            loading="lazy"
+            className="my-2 aspect-video w-full max-w-80 rounded-md border bg-background object-contain"
+            onError={() => {
+                setFailed(true);
+                onUnavailable?.(shot.id);
+            }}
+        />
+    );
+}
+
+const MarkdownImage: NonNullable<Components["img"]> = ({ node, alt }) => {
+    const screenshots = useContext(ScreenshotContext);
+    const ordinal = node?.properties["data-summary-screenshot"];
+    const shot = screenshots?.attached.find((item) => item.ordinal === ordinal);
+    if (!screenshots || !shot)
+        return <span className="text-muted-foreground">{alt}</span>;
+    const url = recordingScreenshotUrl(
+        screenshots.recordingId,
+        shot.id,
+        screenshots.view,
+    );
+    return (
+        <SummaryScreenshotImage
+            key={url}
+            alt={alt}
+            url={url}
+            shot={shot}
+            onUnavailable={screenshots.onUnavailable}
+        />
+    );
+};
+
+function containsImage(node: NonNullable<ExtraProps["node"]>): boolean {
+    return (
+        node.tagName === "img" ||
+        node.children.some(
+            (child) => child.type === "element" && containsImage(child),
+        )
+    );
+}
+
 export interface MarkdownProps {
     children: string;
     /** Render without block wrappers, for text inside an existing row. */
@@ -123,6 +283,7 @@ export interface MarkdownProps {
     speakerAttributions?: SpeakerAttributions;
     /** Numeric correction for a summary that used one-based speaker labels. */
     speakerNumberOffset?: number;
+    screenshots?: MarkdownScreenshots;
 }
 
 /**
@@ -139,11 +300,13 @@ export function Markdown({
     className,
     speakerAttributions,
     speakerNumberOffset = 0,
+    screenshots,
 }: MarkdownProps) {
     const Wrapper = inline ? "span" : "div";
     const components: Components = {
         ...(inline ? inlineComponents : blockComponents),
-        a: ({ href, children: linkChildren }) => {
+        img: MarkdownImage,
+        a: ({ href, children: linkChildren, node }) => {
             const speaker = speakerLabelFromSummaryHref(href);
             const projectedSpeaker = speaker
                 ? offsetSpeakerLabel(speaker, speakerNumberOffset)
@@ -154,13 +317,14 @@ export function Markdown({
                       projectedSpeaker,
                   )
                 : undefined;
+            const imageDescription = node && containsImage(node);
             if (attribution) {
                 return (
                     <Link
                         href={`/almanac/${attribution.personId}`}
                         className="text-primary underline underline-offset-2 hover:no-underline"
                     >
-                        {attribution.name}
+                        {imageDescription ? linkChildren : attribution.name}
                     </Link>
                 );
             }
@@ -173,7 +337,7 @@ export function Markdown({
                         href={projectedAnchor ? `#${projectedAnchor}` : href}
                         className="text-primary underline underline-offset-2 hover:no-underline"
                     >
-                        {projectedAnchor
+                        {projectedAnchor && !imageDescription
                             ? `Speaker ${projectedAnchor.slice("speaker-".length)}`
                             : linkChildren}
                     </a>
@@ -193,13 +357,15 @@ export function Markdown({
     };
     return (
         <Wrapper className={cn(inline && "min-w-0", className)}>
-            <ReactMarkdown
-                skipHtml
-                remarkPlugins={[remarkGfm]}
-                components={components}
-            >
-                {canonicalizeSummarySpeakerReferences(children)}
-            </ReactMarkdown>
+            <ScreenshotContext value={screenshots}>
+                <ReactMarkdown
+                    skipHtml
+                    remarkPlugins={[summaryRemarkGfm, remarkSummary]}
+                    components={components}
+                >
+                    {children}
+                </ReactMarkdown>
+            </ScreenshotContext>
         </Wrapper>
     );
 }

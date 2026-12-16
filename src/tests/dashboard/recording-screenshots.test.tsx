@@ -1,0 +1,651 @@
+// @vitest-environment jsdom
+
+import {
+    act,
+    cleanup,
+    fireEvent,
+    render,
+    renderHook,
+    screen,
+    waitFor,
+} from "@testing-library/react";
+import { useRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useRecordingScreenshotGallery } from "@/components/dashboard/recording-screenshots";
+import { TranscriptView } from "@/components/dashboard/transcript-view";
+import { TranscriptionPanel } from "@/components/dashboard/transcription-panel";
+import { ItemDetailProvider } from "@/components/items/item-detail-store";
+import { useRecordingParts } from "@/components/items/use-recording-parts";
+import { Markdown } from "@/components/markdown";
+import type { ConnectionState } from "@/lib/events/client";
+import type { ClientEvent } from "@/lib/events/types";
+import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
+import type { RecordingView } from "@/lib/sharing/view";
+import { processingFixture } from "@/tests/pipeline/processing-fixture";
+import type { Recording } from "@/types/recording";
+
+const mocks = vi.hoisted(() => ({
+    subscribe: vi.fn(),
+    undo: undefined as (() => void) | undefined,
+    error: vi.fn(),
+    dismiss: vi.fn(),
+    success: vi.fn(),
+    event: undefined as ((event: ClientEvent) => void) | undefined,
+    state: undefined as ((state: ConnectionState) => void) | undefined,
+    initialState: "connecting" as ConnectionState,
+}));
+vi.mock("@/lib/events/client", () => ({ subscribeEvents: mocks.subscribe }));
+vi.mock("sonner", () => ({
+    toast: Object.assign(
+        vi.fn(
+            (
+                _message: string,
+                options: { action: { onClick: () => void } },
+            ) => {
+                mocks.undo = options.action.onClick;
+                return "screenshot-undo";
+            },
+        ),
+        { dismiss: mocks.dismiss, error: mocks.error, success: mocks.success },
+    ),
+}));
+
+const shots: RecordingScreenshot[] = [
+    { id: "image-3", ordinal: 3, offsetMs: 2000, width: 1200, height: 900 },
+    { id: "image-5", ordinal: 5, offsetMs: 3500, width: 1200, height: 900 },
+];
+const row: Recording = {
+    id: "rec",
+    filename: "Notes",
+    startTime: new Date(0).toISOString(),
+    duration: 5000,
+    filesize: 20,
+    deviceSn: "local",
+};
+
+function Gallery({
+    images = shots,
+    version = "one",
+    play,
+    owner = false,
+    onInvalidated,
+    summary = false,
+}: {
+    images?: RecordingScreenshot[];
+    version?: string;
+    play?: (ms: number) => void;
+    owner?: boolean;
+    onInvalidated?: () => void;
+    summary?: boolean;
+}) {
+    const pane = useRef<HTMLDivElement>(null);
+    const view = owner ? "private" : "received";
+    const gallery = useRecordingScreenshotGallery({
+        recordingId: row.id,
+        view,
+        screenshots: images,
+        version,
+        play,
+        canDelete: owner,
+        speakerAt: (ms) => (ms === 3500 ? "Robin Vale" : undefined),
+        onInvalidated,
+        focusFallback: pane,
+    });
+    return (
+        <div ref={pane} tabIndex={-1} data-testid="recording-pane">
+            {gallery.renderCount()}
+            {gallery.renderShots(gallery.shots)}
+            {gallery.lightbox}
+            {gallery.unavailable}
+            {summary && (
+                <Markdown
+                    screenshots={{
+                        recordingId: row.id,
+                        view,
+                        attached: gallery.shots,
+                        onUnavailable: gallery.imageError,
+                    }}
+                >
+                    {"![Diagram](#screenshot-3)"}
+                </Markdown>
+            )}
+        </div>
+    );
+}
+
+function content(images = shots, version = "one") {
+    return Response.json({
+        screenshots: images,
+        screenshotsVersion: version,
+        canDeleteScreenshots: true,
+        variants: [],
+        cutAt: null,
+        transcriptReapedAt: null,
+    });
+}
+
+const peaks = () =>
+    Response.json({ peaks: [], cutAt: null, audioReapedAt: null });
+
+beforeEach(() => {
+    mocks.undo = undefined;
+    mocks.event = undefined;
+    mocks.state = undefined;
+    mocks.initialState = "connecting";
+    mocks.error.mockClear();
+    mocks.dismiss.mockClear();
+    mocks.success.mockClear();
+    mocks.subscribe
+        .mockReset()
+        .mockImplementation(
+            (
+                event: (event: ClientEvent) => void,
+                status: (state: ConnectionState) => void,
+            ) => {
+                mocks.event = event;
+                mocks.state = status;
+                status(mocks.initialState);
+                return () => {
+                    mocks.event = undefined;
+                    mocks.state = undefined;
+                };
+            },
+        );
+});
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+
+describe("the recording screenshot gallery", () => {
+    it("opens from the count, browses with the keyboard, downloads the selected original and restores focus", async () => {
+        const play = vi.fn();
+        render(<Gallery play={play} />);
+        const header = screen.getByRole("button", { name: "2 screenshots" });
+        const thumbnail = screen.getByRole("button", {
+            name: "Open screenshot at 00:02",
+        });
+        expect(thumbnail.querySelector(".aspect-video")).not.toBeNull();
+        expect(thumbnail.querySelector("svg.lucide-camera")).not.toBeNull();
+        expect(thumbnail.textContent).toBe("00:02");
+        expect(thumbnail.querySelector("img")?.getAttribute("loading")).toBe(
+            "lazy",
+        );
+        header.focus();
+        fireEvent.click(header);
+        const dialog = screen.getByRole("dialog");
+        expect(screen.getByText("1 of 2 · 00:02")).toBeDefined();
+        fireEvent.keyDown(dialog, { key: "ArrowRight" });
+        expect(screen.getByText("2 of 2 · 00:03 · Robin Vale")).toBeDefined();
+        expect(
+            screen.getByRole("link", { name: "Download" }).getAttribute("href"),
+        ).toBe(
+            "/api/recordings/rec/screenshots/image-5?view=received&download=1",
+        );
+        expect(
+            screen.queryByRole("button", { name: "Delete screenshot" }),
+        ).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Play from here" }));
+        expect(play).toHaveBeenCalledWith(3500);
+        fireEvent.click(header);
+        fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => expect(document.activeElement).toBe(header));
+    });
+
+    it("unmounts the displayed bitmap when the authoritative set is cleared", async () => {
+        const { rerender } = render(<Gallery />);
+        const trigger = screen.getByRole("button", { name: "2 screenshots" });
+        fireEvent.click(trigger);
+        expect(
+            screen.queryByRole("button", { name: "Play from here" }),
+        ).toBeNull();
+        fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+        await waitFor(() => expect(document.activeElement).toBe(trigger));
+        fireEvent.click(trigger);
+        expect(
+            screen.getByRole("img", { name: "Screenshot at 00:02" }),
+        ).toBeDefined();
+        rerender(<Gallery images={[]} version="two" />);
+        expect(
+            screen.queryByRole("img", { name: "Screenshot at 00:02" }),
+        ).toBeNull();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => {
+            expect(document.activeElement).toBe(
+                screen.getByTestId("recording-pane"),
+            );
+        });
+    });
+
+    it("undoes without a DELETE, then sends one frozen target after the deadline and asks for a fresh read on failure", async () => {
+        vi.useFakeTimers();
+        const remove = vi
+            .fn()
+            .mockResolvedValue(new Response(null, { status: 500 }));
+        vi.stubGlobal("fetch", remove);
+        const refreshed = vi.fn();
+        const stop = onItemProcessingInvalidated(row.id, refreshed);
+        try {
+            const { unmount } = render(<Gallery owner summary />);
+            expect(screen.getByRole("img", { name: "Diagram" })).toBeDefined();
+            fireEvent.click(
+                screen.getByRole("button", { name: "2 screenshots" }),
+            );
+            fireEvent.click(
+                screen.getByRole("button", { name: "Delete screenshot" }),
+            );
+            expect(
+                screen.queryByRole("button", {
+                    name: "Open screenshot at 00:02",
+                }),
+            ).toBeNull();
+            expect(screen.queryByRole("img", { name: "Diagram" })).toBeNull();
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(4999);
+                mocks.undo?.();
+                await vi.advanceTimersByTimeAsync(1);
+            });
+            expect(remove).not.toHaveBeenCalled();
+            expect(screen.getByRole("img", { name: "Diagram" })).toBeDefined();
+            expect(refreshed).not.toHaveBeenCalled();
+            fireEvent.click(
+                screen.getByRole("button", { name: "2 screenshots" }),
+            );
+            fireEvent.click(
+                screen.getByRole("button", { name: "Delete screenshot" }),
+            );
+            unmount();
+            await act(async () => vi.advanceTimersByTimeAsync(4999));
+            expect(mocks.dismiss).not.toHaveBeenCalled();
+            expect(remove).not.toHaveBeenCalled();
+            await act(async () => vi.advanceTimersByTimeAsync(1));
+            expect(mocks.dismiss).toHaveBeenCalledExactlyOnceWith(
+                "screenshot-undo",
+            );
+            mocks.undo?.();
+            await act(async () => vi.advanceTimersByTimeAsync(5000));
+            expect(remove).toHaveBeenCalledTimes(1);
+            expect(remove).toHaveBeenCalledWith(
+                "/api/recordings/rec/screenshots/image-3?view=private",
+                expect.objectContaining({ method: "DELETE" }),
+            );
+            expect(refreshed).toHaveBeenCalledWith(
+                expect.any(Number),
+                "screenshots",
+            );
+            expect(mocks.error).toHaveBeenCalledWith(
+                "Could not delete the screenshot",
+            );
+            expect(mocks.success).not.toHaveBeenCalled();
+        } finally {
+            stop();
+        }
+    });
+
+    it("clears all displayed copies after a summary image fails and requests a fresh authorized set", () => {
+        const revalidate = vi.fn();
+        render(<Gallery onInvalidated={revalidate} summary />);
+        const summary = screen.getByRole("img", { name: "Diagram" });
+        fireEvent.click(screen.getByRole("button", { name: "2 screenshots" }));
+        fireEvent.error(summary);
+        expect(screen.queryByRole("img", { name: "Diagram" })).toBeNull();
+        expect(
+            screen.queryByRole("button", { name: "Open screenshot at 00:02" }),
+        ).toBeNull();
+        expect(
+            screen.getByRole("button", { name: "1 screenshot" }),
+        ).toBeDefined();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(screen.getByText("Screenshot unavailable")).toBeDefined();
+        expect(revalidate).toHaveBeenCalledTimes(1);
+    });
+
+    it("splits text around the shot in a timed transcript while audio is unavailable", () => {
+        const turns = [
+            {
+                speaker: "speaker_1",
+                startMs: 0,
+                endMs: 4000,
+                text: "First. Second.",
+                sentenceStartsMs: [0, 3000],
+            },
+            { speaker: "speaker_2", startMs: 4000, endMs: 5000, text: "End." },
+        ];
+        render(
+            <TranscriptView
+                text="First. Second. End."
+                storedTurns={turns}
+                screenshots={[shots[0]]}
+                renderScreenshots={(items) =>
+                    items.map(({ id }) => (
+                        <button key={id} type="button">
+                            Open image
+                        </button>
+                    ))
+                }
+            />,
+        );
+        const image = screen.getByRole("button", { name: "Open image" });
+        expect(
+            screen
+                .getByText("First.", { exact: false })
+                .compareDocumentPosition(image) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(
+            image.compareDocumentPosition(screen.getByText("Second.")) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(image.closest("p")).toBeNull();
+        expect(screen.getAllByText("Speaker 1")).toHaveLength(1);
+    });
+});
+
+describe("screenshot revalidation in recording parts", () => {
+    it.each([
+        ["private", { type: "screenshots", recordingId: row.id }],
+        ["org", { type: "tree" }],
+        ["received", { type: "share" }],
+    ] as const)("clears %s screenshots immediately and ignores a late response from an old grant", async (view, event) => {
+        const prewithdrawal = Promise.withResolvers<Response>();
+        const denied = Promise.withResolvers<Response>();
+        const current = { ...row, view };
+        let count = 0;
+        vi.stubGlobal(
+            "fetch",
+            vi.fn((path: string) => {
+                if (path.endsWith("peaks")) return Promise.resolve(peaks());
+                count++;
+                if (count === 1) return Promise.resolve(content());
+                return count === 2 ? prewithdrawal.promise : denied.promise;
+            }),
+        );
+        const { result } = renderHook(() =>
+            useRecordingParts(current, view === "org", true, null, false),
+        );
+        await waitFor(() => expect(result.current.screenshots).toHaveLength(2));
+        act(() => mocks.state?.("open"));
+        expect(count).toBe(1);
+        act(() => {
+            mocks.state?.("error");
+            mocks.state?.("open");
+        });
+        expect(count).toBe(2);
+        act(() => mocks.event?.(event));
+        expect(result.current.screenshots).toEqual([]);
+        await act(async () => {
+            denied.resolve(new Response(null, { status: 404 }));
+            prewithdrawal.resolve(content());
+        });
+        expect(result.current.screenshots).toEqual([]);
+        expect(result.current.contentStatus).toBe("unavailable");
+    });
+
+    it("never subscribes or polls for a recording without screenshots", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (path: string) =>
+                path.endsWith("peaks") ? peaks() : content([]),
+            ),
+        );
+        const { result } = renderHook(() =>
+            useRecordingParts(row, false, true, null, false),
+        );
+        await waitFor(() =>
+            expect(result.current.screenshotVersion).toBe("one"),
+        );
+        expect(mocks.subscribe).not.toHaveBeenCalled();
+    });
+
+    it("keeps polling on schedule through repeated failures and stops after the stream opens", async () => {
+        vi.useFakeTimers();
+        let reads = 0;
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (path: string) => {
+                if (path.endsWith("peaks")) return peaks();
+                reads++;
+                return reads <= 2 ? content() : content([shots[1]], "cut");
+            }),
+        );
+        const { result } = renderHook(() =>
+            useRecordingParts(
+                { ...row, view: "received" as RecordingView },
+                false,
+                true,
+                null,
+                false,
+            ),
+        );
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+        expect(result.current.screenshots).toHaveLength(2);
+        act(() => mocks.state?.("error"));
+        for (let attempt = 0; attempt < 6; attempt++) {
+            await act(async () => vi.advanceTimersByTimeAsync(5000));
+            act(() => mocks.state?.("error"));
+        }
+        expect(reads).toBe(2);
+        await act(async () => mocks.state?.("open"));
+        expect(result.current.screenshotVersion).toBe("cut");
+        await act(async () => vi.advanceTimersByTimeAsync(30_000));
+        expect(reads).toBe(3);
+    });
+
+    it("skips an already-open stream's initial status and supersedes a pending read on reconnect", async () => {
+        mocks.initialState = "open";
+        const stale = Promise.withResolvers<Response>();
+        const fresh = Promise.withResolvers<Response>();
+        const reads: AbortSignal[] = [];
+        vi.stubGlobal(
+            "fetch",
+            vi.fn((path: string, { signal }: { signal: AbortSignal }) => {
+                if (path.endsWith("peaks")) return Promise.resolve(peaks());
+                reads.push(signal);
+                if (reads.length === 1) return Promise.resolve(content());
+                return reads.length === 2 ? stale.promise : fresh.promise;
+            }),
+        );
+        const { result } = renderHook(() =>
+            useRecordingParts(row, false, true, null, false),
+        );
+        await waitFor(() => expect(result.current.screenshots).toHaveLength(2));
+        expect(reads).toHaveLength(1);
+        act(() => window.dispatchEvent(new Event("focus")));
+        expect(reads).toHaveLength(2);
+        act(() => {
+            mocks.state?.("error");
+            mocks.state?.("open");
+        });
+        expect(reads).toHaveLength(3);
+        expect(reads[1].aborted).toBe(true);
+        await act(async () => {
+            fresh.resolve(new Response(null, { status: 404 }));
+            stale.resolve(content());
+        });
+        expect(result.current.screenshots).toEqual([]);
+        expect(result.current.contentStatus).toBe("unavailable");
+    });
+});
+
+describe("the screenshots of an open recording", () => {
+    const turns = [
+        { speaker: "speaker_0", startMs: 0, endMs: 3000, text: "Opening." },
+        { speaker: "speaker_1", startMs: 3000, endMs: 5000, text: "Closing." },
+    ];
+    const at = "2026-12-01T09:00:00.000Z";
+    const processing = (transcribing: boolean) =>
+        processingFixture({
+            itemId: row.id,
+            kind: "audio",
+            legacy: false,
+            manualOnly: false,
+            phases: {
+                categorize: { state: "done", generation: 1, at },
+                transcribe: {
+                    state: transcribing ? "running" : "done",
+                    generation: 1,
+                    at,
+                },
+                ...(!transcribing && {
+                    learn: { state: "done", generation: 1, at },
+                    summary: { state: "pending", generation: 1, at },
+                }),
+            },
+            profile: null,
+            placements: [],
+            intents: [],
+            outputs: { transcript: true, learn: !transcribing, summary: false },
+            processAgain: false,
+            processAgainReason: null,
+            learnFindingsWaiting: 0,
+            latestLearnRun: null,
+            taskReviewWaiting: 0,
+            jobs: {
+                transcription: transcribing ? "running" : null,
+                summary: null,
+            },
+            failures: [],
+        });
+    let contentReads: number;
+
+    beforeEach(() => {
+        contentReads = 0;
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (path: string) => {
+                if (path.includes("/peaks")) return peaks();
+                if (!path.includes("?content=1"))
+                    return Response.json({ speakers: [], corrections: [] });
+                contentReads++;
+                return Response.json({
+                    screenshots: shots,
+                    screenshotsVersion: "one",
+                    canDeleteScreenshots: true,
+                    variants: [
+                        {
+                            source: "plaud",
+                            text: "Opening.\nClosing.",
+                            turns,
+                        },
+                    ],
+                    cutAt: null,
+                    transcriptReapedAt: null,
+                });
+            }),
+        );
+    });
+
+    afterEach(() => act(() => mocks.undo?.()));
+
+    const card = (transcribing = false) => (
+        <ItemDetailProvider
+            itemId={row.id}
+            kind="audio"
+            isOwn
+            enabled={false}
+            recording={row}
+        >
+            <TranscriptionPanel
+                recording={row}
+                isTranscribing={false}
+                onTranscribe={vi.fn()}
+                processing={processing(transcribing)}
+            />
+        </ItemDetailProvider>
+    );
+
+    it("brings a screenshot back on Undo without clearing the others or reading again", async () => {
+        render(card());
+        const other = await screen.findByRole("button", {
+            name: "Open screenshot at 00:03",
+            hidden: true,
+        });
+        expect(contentReads).toBe(1);
+        fireEvent.click(screen.getByRole("button", { name: "2 screenshots" }));
+        fireEvent.click(
+            screen.getByRole("button", { name: "Delete screenshot" }),
+        );
+        expect(
+            screen.queryByRole("button", {
+                name: "Open screenshot at 00:02",
+                hidden: true,
+            }),
+        ).toBeNull();
+        act(() => mocks.undo?.());
+        expect(
+            screen.getByRole("button", {
+                name: "Open screenshot at 00:02",
+                hidden: true,
+            }),
+        ).toBeDefined();
+        expect(other.isConnected).toBe(true);
+        await act(async () => {});
+        expect(contentReads).toBe(1);
+    });
+
+    it("keeps the count out of the title's way in the line and in the card", async () => {
+        render(card());
+        const line = await screen.findByRole("button", {
+            name: "2 screenshots",
+        });
+        expect(line.closest("[data-workflow-widget-line]")).not.toBeNull();
+        const [label, short] = line.querySelectorAll("span");
+        expect(label.textContent).toBe("2 screenshots");
+        expect(label.className).toBe(
+            "hidden @min-[560px]/transcription:inline",
+        );
+        expect(short.textContent).toBe("2");
+        expect(short.className).toBe("@min-[560px]/transcription:hidden");
+        fireEvent.click(
+            screen.getByRole("button", { name: "View transcript" }),
+        );
+        const count = screen.getByRole("button", { name: "2 screenshots" });
+        expect(count.textContent).toBe("2 screenshots");
+        const controls = screen.getByRole("button", {
+            name: "Re-transcribe",
+        }).parentElement;
+        expect(controls?.contains(count)).toBe(false);
+        expect(controls?.parentElement).toBe(count.parentElement);
+        expect(count.parentElement?.classList.contains("flex-col")).toBe(true);
+    });
+
+    it("focuses the visible count after deleting the opened thumbnail of an expanded transcript", async () => {
+        render(card());
+        fireEvent.click(
+            await screen.findByRole("button", { name: "View transcript" }),
+        );
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: "Open screenshot at 00:02",
+            }),
+        );
+        fireEvent.click(
+            screen.getByRole("button", { name: "Delete screenshot" }),
+        );
+        await waitFor(() =>
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: "1 screenshot" }),
+            ),
+        );
+    });
+
+    it("focuses the visible count when the transcript folds behind the open screenshot", async () => {
+        const { rerender } = render(card(true));
+        const thumbnail = await screen.findByRole("button", {
+            name: "Open screenshot at 00:02",
+        });
+        fireEvent.click(thumbnail);
+        rerender(card());
+        expect(thumbnail.closest("[hidden]")).not.toBeNull();
+        fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+        await waitFor(() =>
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: "2 screenshots" }),
+            ),
+        );
+    });
+});

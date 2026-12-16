@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { deploymentProductName } from "@/lib/deployment-brand";
 import { decryptText } from "@/lib/encryption/fields";
+import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { piecesByParagraph } from "@/lib/learn/render";
 import type { McpCaller } from "@/lib/mcp/caller";
 import {
@@ -18,7 +19,12 @@ import {
     resolveRecordingFilters,
 } from "@/lib/mcp/data/recordings";
 import {
+    formatMcpScreenshot,
+    mcpScreenshotSchema,
+} from "@/lib/mcp/data/screenshots";
+import {
     loadReadableTranscript,
+    loadTranscriptWithScreenshots,
     preferredSourceFor,
     type ReadableTranscript,
     type ReadableTurn,
@@ -36,11 +42,16 @@ import {
 import { boundedScan } from "@/lib/mcp/scan";
 import { recordingViewFor } from "@/lib/mcp/scope";
 import {
+    inTranscriptWindow,
+    screenshotsOnTranscriptPage,
+} from "@/lib/mcp/screenshot-pagination";
+import {
     matchText,
     type PreparedQuery,
     prepareQuery,
     snippets,
 } from "@/lib/mcp/text-search";
+import { MAX_SCREENSHOTS } from "@/lib/recording-sessions/screenshot-config";
 import {
     containingTurnIndex,
     paragraphsOf,
@@ -76,19 +87,6 @@ const turnItem = z.object({
 
 const millis = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
-function inWindow(
-    turn: ReadableTurn,
-    fromMs: number | undefined,
-    toMs: number | undefined,
-): boolean {
-    if (fromMs === undefined && toMs === undefined) return true;
-    if (turn.startMs === null || turn.endMs === null) return false;
-    return (
-        (fromMs === undefined || turn.endMs >= fromMs) &&
-        (toMs === undefined || turn.startMs <= toMs)
-    );
-}
-
 function cutAt(text: string, max: number): number {
     const space = text.slice(max - SPLIT_SEARCH_CHARS, max).search(/\s\S*$/);
     if (space >= 0) return max - SPLIT_SEARCH_CHARS + space + 1;
@@ -114,25 +112,26 @@ function pieces(turn: ReadableTurn): ReadableTurn[] {
 }
 
 function pageOf(
-    readableTurns: ReadableTurn[],
+    all: { turn: ReadableTurn; paragraphIndex: number; firstPiece: boolean }[],
     offset: number,
     fromMs: number | undefined,
     toMs: number | undefined,
-): { turns: ReadableTurn[]; next: number | null } {
-    const all = readableTurns.flatMap(pieces);
+) {
     const turns: ReadableTurn[] = [];
+    const emittedFirstPieces = new Set<number>();
     let chars = 0;
     for (let index = offset; index < all.length; index++) {
-        const turn = all[index];
-        if (!turn || !inWindow(turn, fromMs, toMs)) continue;
+        const { turn, paragraphIndex, firstPiece } = all[index];
+        if (!inTranscriptWindow(turn, { fromMs, toMs })) continue;
         const size = turn.text.length + turn.label.length;
         if (turns.length > 0 && chars + size > PAGE_CHARS) {
-            return { turns, next: index };
+            return { turns, emittedFirstPieces, next: index };
         }
         turns.push(turn);
+        if (firstPiece) emittedFirstPieces.add(paragraphIndex);
         chars += size;
     }
-    return { turns, next: null };
+    return { turns, emittedFirstPieces, next: null };
 }
 
 type TimedTranscript = Extract<ReadableTranscript, { timed: true }>;
@@ -218,6 +217,12 @@ const getTranscript = defineTool({
         chapters: z.array(chapterSchema).optional(),
         chapter: chapterSchema.optional(),
         turns: z.array(turnItem),
+        screenshots: z
+            .array(mcpScreenshotSchema)
+            .max(MAX_SCREENSHOTS)
+            .describe(
+                "Attached screenshot metadata owned by this page. Use get_screenshot to fetch an original.",
+            ),
         next_cursor: z.string().nullable(),
         resolved: resolvedSchema.optional(),
     },
@@ -251,7 +256,10 @@ const getTranscript = defineTool({
             },
             ...(echo ? { resolved: echo } : {}),
         };
-        const transcript = await loadReadableTranscript(caller, recording);
+        const { transcript, screenshots } = await loadTranscriptWithScreenshots(
+            caller,
+            recording,
+        );
         const topics = transcript?.timed ? transcript.readTopics() : [];
         const chapters = topics.map(chapterOf);
         const chapterIndex =
@@ -261,41 +269,54 @@ const getTranscript = defineTool({
         if (args.chapter !== undefined && !chapter) {
             throw missingChapter(args.chapter, chapters.length);
         }
-        if (!transcript) {
-            return {
-                ...head,
-                has_transcript: false,
-                language: null,
-                confirmed_language: null,
-                detected_language: null,
-                timed: false,
-                turns: [],
-                next_cursor: null,
-            };
-        }
-        let turns = transcript.turns;
-        if (transcript.timed) {
+        let turns = transcript?.turns ?? [];
+        let chapterStart = 0;
+        let chapterEnd = turns.length;
+        if (transcript?.timed) {
             const { paragraphs, topicParagraphs } = paragraphsOf(
                 transcript.storedTurns,
                 topics.map((topic) => topic.fromMs),
             );
             turns = readableParagraphs(transcript, paragraphs);
-            if (chapterIndex !== undefined) {
-                turns = turns.slice(
-                    topicParagraphs[chapterIndex],
-                    topicParagraphs[chapterIndex + 1],
-                );
-            }
+            chapterStart =
+                chapterIndex === undefined
+                    ? 0
+                    : (topicParagraphs[chapterIndex] ?? 0);
+            chapterEnd =
+                chapterIndex === undefined
+                    ? turns.length
+                    : (topicParagraphs[chapterIndex + 1] ?? turns.length);
         }
-        const page = pageOf(turns, offset, args.from_ms, args.to_ms);
-        const name = await speakerNamer(transcript);
+        const all = turns
+            .slice(chapterStart, chapterEnd)
+            .flatMap((turn, index) =>
+                pieces(turn).map((piece, pieceIndex) => ({
+                    turn: piece,
+                    paragraphIndex: chapterStart + index,
+                    firstPiece: pieceIndex === 0,
+                })),
+            );
+        const page = pageOf(all, offset, args.from_ms, args.to_ms);
+        const shotPage = screenshotsOnTranscriptPage(screenshots, turns, {
+            window: { fromMs: args.from_ms, toMs: args.to_ms },
+            chapterStart,
+            chapterEnd,
+            firstChapter: !chapterIndex,
+            firstPage: args.cursor === undefined,
+            emittedFirstPieces: page.emittedFirstPieces,
+            timed:
+                transcript?.timed === true &&
+                !isUntimed(transcript.storedTurns),
+        });
+        const name = transcript ? await speakerNamer(transcript) : () => null;
         return {
             ...head,
-            has_transcript: true,
-            language: transcript.language,
-            confirmed_language: transcript.confirmedLanguage ?? null,
-            detected_language: transcript.detectedLanguage ?? null,
-            timed: transcript.timed,
+            has_transcript: transcript !== null,
+            language: transcript?.language ?? null,
+            confirmed_language: transcript?.confirmedLanguage ?? null,
+            detected_language: transcript?.detectedLanguage ?? null,
+            timed: transcript?.timed ?? false,
+            screenshots: shotPage.map(formatMcpScreenshot),
             ...(chapter ? { chapter } : {}),
             ...(args.cursor === undefined &&
             args.chapter === undefined &&

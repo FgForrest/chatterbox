@@ -10,7 +10,12 @@ import { publishEvent } from "@/db/queries/events";
  */
 export type OrgEvent =
     | { type: "tree"; folderId?: string; structural?: true }
-    | { type: "recording"; recordingId: string; origin?: string };
+    | {
+          type: "recording";
+          recordingId: string;
+          origin?: string;
+          screenshots?: true;
+      };
 
 const CHANNEL = "riffado_org";
 
@@ -39,6 +44,9 @@ function parseEvent(payload: string): OrgEvent | null {
             return {
                 type: "recording",
                 recordingId: value.recordingId,
+                ...(value.screenshots === true
+                    ? { screenshots: true as const }
+                    : {}),
                 ...(typeof value.origin === "string"
                     ? { origin: value.origin }
                     : {}),

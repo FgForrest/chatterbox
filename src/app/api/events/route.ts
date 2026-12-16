@@ -43,7 +43,14 @@ export const GET = apiHandler(async (request: Request) => {
             const unsubscribePersonal = subscribePersonalEvents(
                 session.user.id,
                 (event) => {
-                    write(`data: ${JSON.stringify({ type: event.type })}\n\n`);
+                    const frame =
+                        event.type === "screenshots"
+                            ? {
+                                  type: event.type,
+                                  recordingId: event.recordingId,
+                              }
+                            : { type: event.type };
+                    write(`data: ${JSON.stringify(frame)}\n\n`);
                 },
             );
             const keepalive = setInterval(

@@ -4,10 +4,9 @@ import { publishEvent } from "@/db/queries/events";
 import { isMailEnabled } from "@/lib/mail/config";
 import { isOrgScopeVisible } from "@/lib/org/config";
 
-interface PersonalEvent {
-    type: "mail" | "share";
-    userId: string;
-}
+type PersonalEvent =
+    | { type: "mail" | "share"; userId: string }
+    | { type: "screenshots"; userId: string; recordingId: string };
 
 const CHANNEL = "riffado_personal";
 const emitter = new EventEmitter();
@@ -22,14 +21,26 @@ export function parsePersonalEvent(payload: string): PersonalEvent | null {
             value &&
             typeof value === "object" &&
             !Array.isArray(value) &&
-            Object.keys(value).length === 2 &&
             "type" in value &&
-            (value.type === "mail" || value.type === "share") &&
             "userId" in value &&
             typeof value.userId === "string" &&
             value.userId.length > 0
         ) {
-            return { type: value.type, userId: value.userId };
+            const keys = Object.keys(value).length;
+            if (keys === 2 && (value.type === "mail" || value.type === "share"))
+                return { type: value.type, userId: value.userId };
+            if (
+                keys === 3 &&
+                value.type === "screenshots" &&
+                "recordingId" in value &&
+                typeof value.recordingId === "string" &&
+                value.recordingId.length > 0
+            )
+                return {
+                    type: value.type,
+                    userId: value.userId,
+                    recordingId: value.recordingId,
+                };
         }
     } catch {}
     return null;
@@ -52,7 +63,10 @@ function ensureListening(): void {
             const event = parsePersonalEvent(payload);
             if (
                 event &&
-                (event.type === "mail" ? isMailEnabled() : isOrgScopeVisible())
+                (event.type === "screenshots" ||
+                    (event.type === "mail"
+                        ? isMailEnabled()
+                        : isOrgScopeVisible()))
             )
                 emitter.emit(`user:${event.userId}`, event);
         })
@@ -67,7 +81,6 @@ export function subscribePersonalEvents(
     userId: string,
     listener: (event: PersonalEvent) => void,
 ): () => void {
-    if (!isMailEnabled() && !isOrgScopeVisible()) return () => {};
     emitter.on(`user:${userId}`, listener);
     ensureListening();
     return () => {

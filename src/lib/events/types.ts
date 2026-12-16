@@ -1,8 +1,17 @@
 export type OrgClientEvent =
     | { type: "tree" }
-    | { type: "recording"; recordingId: string; origin?: string };
+    | {
+          type: "recording";
+          recordingId: string;
+          origin?: string;
+          screenshots?: true;
+      };
 
-export type ClientEvent = OrgClientEvent | { type: "mail" } | { type: "share" };
+export type ClientEvent =
+    | OrgClientEvent
+    | { type: "mail" }
+    | { type: "share" }
+    | { type: "screenshots"; recordingId: string };
 
 /** Parse only the public invalidation frame shapes. */
 export function parseClientEvent(data: string): ClientEvent | null {
@@ -21,21 +30,33 @@ export function parseClientEvent(data: string): ClientEvent | null {
                 return { type: value.type };
             }
             if (
-                (keys.length === 2 ||
-                    (keys.length === 3 &&
-                        "origin" in value &&
-                        typeof value.origin === "string")) &&
-                value.type === "recording" &&
                 "recordingId" in value &&
                 typeof value.recordingId === "string" &&
                 value.recordingId.length > 0
             ) {
+                if (keys.length === 2 && value.type === "screenshots")
+                    return { type: value.type, recordingId: value.recordingId };
+                const origin =
+                    "origin" in value && typeof value.origin === "string"
+                        ? value.origin
+                        : undefined;
+                const screenshots =
+                    "screenshots" in value && value.screenshots === true
+                        ? true
+                        : undefined;
+                if (
+                    value.type !== "recording" ||
+                    keys.length !==
+                        2 +
+                            Number(origin !== undefined) +
+                            Number(screenshots !== undefined)
+                )
+                    return null;
                 return {
                     type: "recording",
                     recordingId: value.recordingId,
-                    ...("origin" in value && typeof value.origin === "string"
-                        ? { origin: value.origin }
-                        : {}),
+                    ...(origin === undefined ? {} : { origin }),
+                    ...(screenshots === undefined ? {} : { screenshots }),
                 };
             }
         }

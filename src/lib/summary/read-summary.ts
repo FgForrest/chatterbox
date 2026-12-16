@@ -108,26 +108,40 @@ export async function readPlaudActionItems(
     return (await readPlaudTaskSource(userId, recordingId))?.actionItems ?? [];
 }
 
-export async function readStoredSummary(
+/** Select the summary revision used for a recording and source. */
+export async function selectStoredSummaryRow(
+    executor: Pick<typeof db, "select">,
     userId: string,
     recordingId: string,
     source?: EnhancementSource,
-    view: RecordingView = "private",
-): Promise<StoredSummary | null> {
+) {
     const conditions = [
         eq(aiEnhancements.itemId, recordingId),
         eq(aiEnhancements.userId, userId),
     ];
     if (source) conditions.push(eq(aiEnhancements.source, source));
 
-    const rows = await db
+    const rows = await executor
         .select()
         .from(aiEnhancements)
         .where(and(...conditions));
-    const enhancement = source
+    return source
         ? rows[0]
         : (rows.find((row) => row.source === "riffado") ?? rows[0]);
+}
 
+export async function readStoredSummary(
+    userId: string,
+    recordingId: string,
+    source?: EnhancementSource,
+    view: RecordingView = "private",
+): Promise<StoredSummary | null> {
+    const enhancement = await selectStoredSummaryRow(
+        db,
+        userId,
+        recordingId,
+        source,
+    );
     if (!enhancement) return null;
     const inputs = enhancement.inputs as { scopeFingerprint?: unknown } | null;
     const storedScope = inputs?.scopeFingerprint;

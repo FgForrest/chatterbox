@@ -2,7 +2,14 @@
 
 import { FileText, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+    type RefObject,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { toast } from "sonner";
 import { MarkdownActions } from "@/components/dashboard/markdown-actions";
 import { RecordingLanguage } from "@/components/dashboard/recording-language";
@@ -77,6 +84,7 @@ import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
 import type { OverlayCorrection } from "@/lib/learn/render";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
+import { screenshotTurn } from "@/lib/recordings/screenshot-placement";
 import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
 import type { TranscriptTopic } from "@/lib/topics/timeline";
 import { formatSpeakerLabel } from "@/lib/transcription/diarization";
@@ -85,7 +93,9 @@ import {
     preferredTranscript,
 } from "@/lib/transcription/preferred-source";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { cn } from "@/lib/utils";
 import type { Recording } from "@/types/recording";
+import { useRecordingScreenshotGallery } from "./recording-screenshots";
 
 /** A transcript variant for a single source (Plaud, the user's own, etc.). */
 export interface TranscriptOption {
@@ -130,6 +140,7 @@ interface TranscriptionPanelProps {
     readOnly?: boolean;
     shared?: boolean;
     processing?: ItemProcessingPresentation | null;
+    screenshotFocusFallback?: RefObject<HTMLElement | null>;
 }
 
 const EMPTY_TRANSCRIPTS: readonly TranscriptOption[] = [];
@@ -198,6 +209,7 @@ export function TranscriptionPanel({
     readOnly = false,
     shared = false,
     processing = null,
+    screenshotFocusFallback,
 }: TranscriptionPanelProps) {
     const playback = usePlayback();
     const cut = useRecordingCut();
@@ -791,8 +803,36 @@ export function TranscriptionPanel({
           }
         : undefined;
 
+    const storedTurns = activeTranscript?.turns ?? [];
+    const timedScreenshots =
+        Boolean(storedTurns.length) && !isUntimed(storedTurns);
+    const gallery = useRecordingScreenshotGallery({
+        recordingId: recording.id,
+        view: recording.view,
+        screenshots: parts?.screenshots,
+        version: parts?.screenshotVersion,
+        canDelete: parts?.canDeleteScreenshots,
+        onInvalidated: parts?.revalidateScreenshots,
+        focusFallback: screenshotFocusFallback,
+        play: playback?.play,
+        speakerAt: (ms) => {
+            if (!timedScreenshots) return undefined;
+            const { index, speaking } = screenshotTurn(storedTurns, ms);
+            return speaking
+                ? speakerAttributions[speakerKey(storedTurns[index].speaker)]
+                      ?.name
+                : undefined;
+        },
+    });
+    const hasScreenshots = gallery.shots.length > 0;
+    const inlineScreenshots =
+        timedScreenshots &&
+        Boolean(activeTranscript?.text) &&
+        (!transcriptionRunning || activeTranscript?.source === "plaud");
+
     return (
         <div className="@container/transcription min-w-0 flex flex-col gap-4">
+            {gallery.lightbox}
             {correcting && (
                 <p className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" />
@@ -801,7 +841,11 @@ export function TranscriptionPanel({
                     )}
                 </p>
             )}
-            {(!widgets || widgets.transcript.visible || contentError) && (
+            {(!widgets ||
+                widgets.transcript.visible ||
+                contentError ||
+                hasScreenshots ||
+                gallery.unavailable) && (
                 <div className="flex flex-col gap-3">
                     <RecordingCutPanel />
                     <WorkflowWidget
@@ -818,7 +862,8 @@ export function TranscriptionPanel({
                             else setTranscriptExpanded(next);
                         }}
                         inlineLine={
-                            transcriptLine ? (
+                            transcriptLine &&
+                            (!hasScreenshots || inlineScreenshots) ? (
                                 <WorkflowWidgetLine
                                     title={i18n("Transcription")}
                                     facts={
@@ -829,6 +874,7 @@ export function TranscriptionPanel({
                                     icon={<FileText className="size-4" />}
                                     tone={widgets?.transcript.tone ?? "quiet"}
                                     working={transcriptionRunning}
+                                    action={gallery.renderCount(true)}
                                     expanded={
                                         transcriptionRunning ? undefined : false
                                     }
@@ -876,155 +922,174 @@ export function TranscriptionPanel({
                         expandLabel={i18n("Expand transcript")}
                         footer={transcriptFooter}
                         headerAction={
-                            <div className="flex shrink-0 items-center justify-end gap-1">
-                                {activeTranscript?.text && !readOnly && (
-                                    <AlertDialog>
-                                        <ActionTooltip
-                                            label={i18n("Re-transcribe")}
-                                        >
-                                            <AlertDialogTrigger asChild>
-                                                <Button
-                                                    size="icon-sm"
-                                                    variant="ghost"
-                                                    aria-label={i18n(
-                                                        "Re-transcribe",
-                                                    )}
-                                                    disabled={
-                                                        transcriptionRunning ||
-                                                        cut?.cutting ||
-                                                        recording.audioReaped
-                                                    }
-                                                    title={
-                                                        recording.audioReaped
-                                                            ? i18n(
-                                                                  "Audio was removed by your retention policy",
-                                                              )
-                                                            : i18n(
-                                                                  "Re-transcribe",
-                                                              )
-                                                    }
-                                                >
-                                                    {transcriptionRunning ? (
-                                                        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-                                                    ) : (
-                                                        <RefreshCw className="size-4" />
-                                                    )}
-                                                </Button>
-                                            </AlertDialogTrigger>
-                                        </ActionTooltip>
-                                        <AlertDialogContent>
-                                            <AlertDialogHeader>
-                                                <AlertDialogTitle>
-                                                    {i18n(
-                                                        "Re-transcribe this recording?",
-                                                    )}
-                                                </AlertDialogTitle>
-                                                <AlertDialogDescription>
-                                                    {i18n(
-                                                        "This replaces the transcript, then regenerates the summary, title, and topics, and runs Learn again. It also makes a paid call to your transcription provider.",
-                                                    )}
-                                                </AlertDialogDescription>
-                                            </AlertDialogHeader>
-                                            <AlertDialogFooter>
-                                                <AlertDialogCancel>
-                                                    {i18n("Cancel")}
-                                                </AlertDialogCancel>
-                                                <AlertDialogAction
-                                                    onClick={() =>
-                                                        startTranscription(
-                                                            activeTranscript.source,
-                                                            true,
-                                                        )
-                                                    }
-                                                >
-                                                    {i18n("Re-transcribe")}
-                                                </AlertDialogAction>
-                                            </AlertDialogFooter>
-                                        </AlertDialogContent>
-                                    </AlertDialog>
+                            <div
+                                className={cn(
+                                    "flex shrink-0 flex-col items-end gap-1",
+                                    transcriptList.length > 1
+                                        ? "@min-[720px]/transcription:flex-row @min-[720px]/transcription:items-center"
+                                        : "@min-[560px]/transcription:flex-row @min-[560px]/transcription:items-center",
                                 )}
-                                <RecordingCutButton />
-                                {transcriptList.length > 1 &&
-                                    activeTranscript && (
-                                        <>
-                                            <div className="hidden @min-[560px]/transcription:block">
-                                                <SourceSwitcher
-                                                    ariaLabel={i18n(
-                                                        "Transcript source",
-                                                    )}
-                                                    sources={transcriptList.map(
-                                                        (candidate) =>
-                                                            candidate.source,
-                                                    )}
-                                                    value={
-                                                        activeTranscript.source
-                                                    }
-                                                    onSelect={selectSource}
-                                                />
-                                            </div>
-                                            <div className="@min-[560px]/transcription:hidden">
-                                                <DropdownMenu>
-                                                    <DropdownMenuTrigger
-                                                        asChild
+                            >
+                                {gallery.renderCount()}
+                                <div className="flex shrink-0 items-center justify-end gap-1">
+                                    {activeTranscript?.text && !readOnly && (
+                                        <AlertDialog>
+                                            <ActionTooltip
+                                                label={i18n("Re-transcribe")}
+                                            >
+                                                <AlertDialogTrigger asChild>
+                                                    <Button
+                                                        size="icon-sm"
+                                                        variant="ghost"
+                                                        aria-label={i18n(
+                                                            "Re-transcribe",
+                                                        )}
+                                                        disabled={
+                                                            transcriptionRunning ||
+                                                            cut?.cutting ||
+                                                            recording.audioReaped
+                                                        }
+                                                        title={
+                                                            recording.audioReaped
+                                                                ? i18n(
+                                                                      "Audio was removed by your retention policy",
+                                                                  )
+                                                                : i18n(
+                                                                      "Re-transcribe",
+                                                                  )
+                                                        }
                                                     >
-                                                        <Button
-                                                            size="icon-sm"
-                                                            variant="ghost"
-                                                            aria-label={i18n(
-                                                                "Transcript source",
-                                                            )}
-                                                            title={i18n(
-                                                                "Transcript source",
-                                                            )}
-                                                        >
-                                                            <FileText className="size-4" />
-                                                        </Button>
-                                                    </DropdownMenuTrigger>
-                                                    <DropdownMenuContent align="end">
-                                                        <DropdownMenuRadioGroup
-                                                            value={
-                                                                activeTranscript.source
-                                                            }
-                                                            onValueChange={
-                                                                selectSource
-                                                            }
-                                                        >
-                                                            {transcriptList.map(
-                                                                (candidate) => (
-                                                                    <DropdownMenuRadioItem
-                                                                        key={
-                                                                            candidate.source
-                                                                        }
-                                                                        value={
-                                                                            candidate.source
-                                                                        }
-                                                                    >
-                                                                        {candidate.source ===
-                                                                        "plaud"
-                                                                            ? "Plaud"
-                                                                            : i18n(
-                                                                                  "Custom",
-                                                                              )}
-                                                                    </DropdownMenuRadioItem>
-                                                                ),
-                                                            )}
-                                                        </DropdownMenuRadioGroup>
-                                                    </DropdownMenuContent>
-                                                </DropdownMenu>
-                                            </div>
-                                        </>
+                                                        {transcriptionRunning ? (
+                                                            <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+                                                        ) : (
+                                                            <RefreshCw className="size-4" />
+                                                        )}
+                                                    </Button>
+                                                </AlertDialogTrigger>
+                                            </ActionTooltip>
+                                            <AlertDialogContent>
+                                                <AlertDialogHeader>
+                                                    <AlertDialogTitle>
+                                                        {i18n(
+                                                            "Re-transcribe this recording?",
+                                                        )}
+                                                    </AlertDialogTitle>
+                                                    <AlertDialogDescription>
+                                                        {i18n(
+                                                            "This replaces the transcript, then regenerates the summary, title, and topics, and runs Learn again. It also makes a paid call to your transcription provider.",
+                                                        )}
+                                                    </AlertDialogDescription>
+                                                </AlertDialogHeader>
+                                                <AlertDialogFooter>
+                                                    <AlertDialogCancel>
+                                                        {i18n("Cancel")}
+                                                    </AlertDialogCancel>
+                                                    <AlertDialogAction
+                                                        onClick={() =>
+                                                            startTranscription(
+                                                                activeTranscript.source,
+                                                                true,
+                                                            )
+                                                        }
+                                                    >
+                                                        {i18n("Re-transcribe")}
+                                                    </AlertDialogAction>
+                                                </AlertDialogFooter>
+                                            </AlertDialogContent>
+                                        </AlertDialog>
                                     )}
-                                {activeTranscript?.text && (
-                                    <MarkdownActions
-                                        recordingId={recording.id}
-                                        kind="transcript"
-                                        source={activeTranscript.source}
-                                        view={view}
-                                    />
-                                )}
+                                    <RecordingCutButton />
+                                    {transcriptList.length > 1 &&
+                                        activeTranscript && (
+                                            <>
+                                                <div className="hidden @min-[560px]/transcription:block">
+                                                    <SourceSwitcher
+                                                        ariaLabel={i18n(
+                                                            "Transcript source",
+                                                        )}
+                                                        sources={transcriptList.map(
+                                                            (candidate) =>
+                                                                candidate.source,
+                                                        )}
+                                                        value={
+                                                            activeTranscript.source
+                                                        }
+                                                        onSelect={selectSource}
+                                                    />
+                                                </div>
+                                                <div className="@min-[560px]/transcription:hidden">
+                                                    <DropdownMenu>
+                                                        <DropdownMenuTrigger
+                                                            asChild
+                                                        >
+                                                            <Button
+                                                                size="icon-sm"
+                                                                variant="ghost"
+                                                                aria-label={i18n(
+                                                                    "Transcript source",
+                                                                )}
+                                                                title={i18n(
+                                                                    "Transcript source",
+                                                                )}
+                                                            >
+                                                                <FileText className="size-4" />
+                                                            </Button>
+                                                        </DropdownMenuTrigger>
+                                                        <DropdownMenuContent align="end">
+                                                            <DropdownMenuRadioGroup
+                                                                value={
+                                                                    activeTranscript.source
+                                                                }
+                                                                onValueChange={
+                                                                    selectSource
+                                                                }
+                                                            >
+                                                                {transcriptList.map(
+                                                                    (
+                                                                        candidate,
+                                                                    ) => (
+                                                                        <DropdownMenuRadioItem
+                                                                            key={
+                                                                                candidate.source
+                                                                            }
+                                                                            value={
+                                                                                candidate.source
+                                                                            }
+                                                                        >
+                                                                            {candidate.source ===
+                                                                            "plaud"
+                                                                                ? "Plaud"
+                                                                                : i18n(
+                                                                                      "Custom",
+                                                                                  )}
+                                                                        </DropdownMenuRadioItem>
+                                                                    ),
+                                                                )}
+                                                            </DropdownMenuRadioGroup>
+                                                        </DropdownMenuContent>
+                                                    </DropdownMenu>
+                                                </div>
+                                            </>
+                                        )}
+                                    {activeTranscript?.text && (
+                                        <MarkdownActions
+                                            recordingId={recording.id}
+                                            kind="transcript"
+                                            source={activeTranscript.source}
+                                            view={view}
+                                        />
+                                    )}
+                                </div>
                             </div>
                         }
                     >
+                        {!inlineScreenshots &&
+                            gallery.renderShots(gallery.shots)}
+                        {gallery.unavailable && (
+                            <output className="text-sm text-muted-foreground">
+                                {gallery.unavailable}
+                            </output>
+                        )}
                         {!activeTranscript?.text &&
                             !transcriptionRunning &&
                             contentLoading && (
@@ -1176,6 +1241,14 @@ export function TranscriptionPanel({
                                             scrollRef={transcriptSectionRef}
                                             topics={topics}
                                             jump={jump}
+                                            screenshots={
+                                                inlineScreenshots
+                                                    ? gallery.shots
+                                                    : undefined
+                                            }
+                                            renderScreenshots={
+                                                gallery.renderShots
+                                            }
                                             // A mix is not the transcript
                                             // Learn read.
                                             corrections={
@@ -1276,6 +1349,8 @@ export function TranscriptionPanel({
                         }
                         sourceLabel={name}
                         speakerAttributions={summarySpeakerAttributions}
+                        screenshots={gallery.shots}
+                        onScreenshotUnavailable={gallery.imageError}
                         speakerLabels={summarySpeakerTags.map(
                             (speaker) => speaker.speaker,
                         )}

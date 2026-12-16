@@ -179,6 +179,26 @@ describe("personal subscriptions", () => {
 });
 
 describe("GET /api/events", () => {
+    it("delivers screenshot invalidations solely to the authenticated owner with both optional surfaces off", async () => {
+        mocks.org = null;
+        mocks.enabled = false;
+        mocks.sharing = false;
+        const owner = await open("a");
+        const foreign = await open("b");
+        mocks.payload?.(
+            '{"type":"screenshots","userId":"a","recordingId":"r"}',
+        );
+        expect(await read(owner.reader)).toBe(
+            'data: {"type":"screenshots","recordingId":"r"}\n\n',
+        );
+        vi.advanceTimersByTime(25_000);
+        expect(await read(foreign.reader)).toBe(": keep-alive\n\n");
+        expect(
+            parseClientEvent(
+                '{"type":"screenshots","userId":"a","recordingId":"r"}',
+            ),
+        ).toBeNull();
+    });
     it("serves personal events without an Organization and sends no identifying data", async () => {
         mocks.org = null;
         const a = await open("a");

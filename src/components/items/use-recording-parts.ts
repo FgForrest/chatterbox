@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import {
     type RecordingContent,
     RecordingPartLoader,
@@ -8,14 +15,20 @@ import {
     recordingPartIdentity,
     recordingPartUrl,
 } from "@/components/items/recording-part-loader";
+import {
+    type ScreenshotRevalidation,
+    useScreenshotEvents,
+} from "@/components/items/use-screenshot-events";
 import { useItemPartFetch } from "@/hooks/use-item-part-fetch";
 import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { recordingCorrectionScope } from "@/lib/recordings/read-identity";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import type { TranscriptVariant } from "@/lib/recordings/transcript-variants";
 import type { Recording } from "@/types/recording";
 
 const EMPTY_VARIANTS: readonly TranscriptVariant[] = [];
+const EMPTY_SCREENSHOTS: readonly RecordingScreenshot[] = [];
 const RECORDING_READ_OPTIONS = {
     retainOnPause: true,
     reuseCached: true,
@@ -88,6 +101,7 @@ export function useRecordingParts(
     useLayoutEffect(() => {
         if (!itemId) return;
         return onItemProcessingInvalidated(itemId, (_, content) => {
+            if (content === "screenshots") return;
             if (!received && !content) return;
             if (content === "clear") loader.invalidate(itemId);
             else loader.invalidate(itemId, "content", received);
@@ -231,6 +245,63 @@ export function useRecordingParts(
         candidate !== null &&
         (candidate.cutAt ?? null) === cutAt &&
         (candidate.transcriptReapedAt ?? null) === transcriptReapedAt;
+    const [clearedScreenshots, setClearedScreenshots] = useState<{
+        key: string;
+        content: RecordingContent | null;
+    } | null>(null);
+    const {
+        getData: getCurrentContent,
+        reload: reloadContent,
+        reading: contentReading,
+    } = content;
+    const revalidateScreenshots = useCallback(
+        (reason: ScreenshotRevalidation = "hint") => {
+            if (!itemId) return;
+            if (reason === "hint")
+                setClearedScreenshots({
+                    key: contentIdentity,
+                    content: getCurrentContent() ?? null,
+                });
+            else if (reason === "background" && contentReading()) return;
+            loader.invalidate(itemId, "content");
+            void reloadContent();
+        },
+        [
+            contentIdentity,
+            contentReading,
+            getCurrentContent,
+            itemId,
+            loader,
+            reloadContent,
+        ],
+    );
+    const screenshotsCleared =
+        clearedScreenshots?.key === contentIdentity &&
+        clearedScreenshots.content === candidate;
+    const screenshotContent =
+        !denied && matchesMarkers && !screenshotsCleared ? candidate : null;
+    const screenshotVersion = screenshotContent?.screenshotsVersion;
+    const screenshots = screenshotVersion
+        ? (screenshotContent?.screenshots ?? EMPTY_SCREENSHOTS)
+        : EMPTY_SCREENSHOTS;
+    useScreenshotEvents(
+        itemId,
+        row?.view,
+        shouldRead && !denied && Boolean(candidate?.screenshots?.length),
+        revalidateScreenshots,
+    );
+    useLayoutEffect(() => {
+        if (!itemId) return;
+        return onItemProcessingInvalidated(itemId, (_, kind) => {
+            if (kind !== "screenshots") return;
+            revalidateScreenshots();
+            if (!shouldRead)
+                setInvalidation((current) => ({
+                    ...current,
+                    refresh: current.refresh + 1,
+                }));
+        });
+    }, [itemId, revalidateScreenshots, shouldRead]);
     const matches =
         matchesMarkers &&
         Array.isArray(candidate.variants) &&
@@ -423,6 +494,7 @@ export function useRecordingParts(
         if (
             variantsReady &&
             candidate &&
+            !screenshotsCleared &&
             cutAt === knownCut &&
             transcriptReapedAt === knownTranscriptReap
         )
@@ -446,6 +518,7 @@ export function useRecordingParts(
         itemId,
         variantsReady,
         candidate,
+        screenshotsCleared,
         cutAt,
         knownCut,
         transcriptReapedAt,
@@ -466,6 +539,11 @@ export function useRecordingParts(
                 variantsReady ? [] : variants.map(({ source }) => source),
             ),
             contentStatus,
+            screenshots,
+            screenshotVersion,
+            canDeleteScreenshots:
+                screenshotContent?.canDeleteScreenshots === true,
+            revalidateScreenshots,
             receivedCorrectionScope,
             cutAt,
             audioReaped,
@@ -477,6 +555,10 @@ export function useRecordingParts(
             variants,
             variantsReady,
             contentStatus,
+            screenshots,
+            screenshotVersion,
+            screenshotContent?.canDeleteScreenshots,
+            revalidateScreenshots,
             receivedCorrectionScope,
             cutAt,
             audioReaped,

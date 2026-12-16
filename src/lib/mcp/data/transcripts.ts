@@ -1,6 +1,7 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { recordings, transcriptions } from "@/db/schema";
+import { recordingItemJoin } from "@/db/items";
+import { chatterItems, recordings, transcriptions } from "@/db/schema";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError } from "@/lib/errors";
 import { buildNameResolver } from "@/lib/knowledge/attribution";
@@ -8,8 +9,13 @@ import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { correctionOverlay } from "@/lib/learn/llm-input";
 import { type RenderedSegment, renderTurnsForPeople } from "@/lib/learn/render";
 import type { McpCaller } from "@/lib/mcp/caller";
+import {
+    listMcpScreenshots,
+    mcpScreenshotScope,
+} from "@/lib/mcp/data/screenshots";
 import { notFound } from "@/lib/mcp/errors";
 import { mcpRecordingCondition } from "@/lib/mcp/scope";
+import { sharedRecordingCondition } from "@/lib/sharing/shared";
 import type { RecordingView } from "@/lib/sharing/view";
 import { readTranscriptTopics } from "@/lib/topics/stored-topics";
 import type { TranscriptTopic } from "@/lib/topics/timeline";
@@ -82,6 +88,59 @@ export function preferredSourceFor(caller: McpCaller): Promise<string> {
 }
 
 const transcriptOrder = [asc(transcriptions.createdAt), asc(transcriptions.id)];
+
+/** Read the selected transcript and attached screenshots in the same cut snapshot. */
+export async function loadTranscriptWithScreenshots(
+    caller: McpCaller,
+    recording: TranscriptRecording,
+) {
+    const preferredSource = await preferredSourceFor(caller);
+    return db.transaction(
+        async (executor) => {
+            const [live] = await executor
+                .select({
+                    reapedAt: chatterItems.contentReapedAt,
+                    confirmedLanguage: recordings.confirmedLanguage,
+                })
+                .from(recordings)
+                .innerJoin(
+                    chatterItems,
+                    and(
+                        recordingItemJoin,
+                        eq(chatterItems.userId, recordings.userId),
+                        eq(chatterItems.kind, "audio"),
+                        isNull(chatterItems.deletedAt),
+                    ),
+                )
+                .where(
+                    and(
+                        mcpScreenshotScope(caller, recording),
+                        recording.view === "org" && caller.orgUserId
+                            ? sharedRecordingCondition(caller.orgUserId)
+                            : undefined,
+                    ),
+                );
+            if (!live) throw notFound();
+            const screenshots = await listMcpScreenshots(
+                executor,
+                caller,
+                recording,
+            );
+            const transcript = live.reapedAt
+                ? null
+                : await loadReadableTranscript(
+                      caller,
+                      {
+                          ...recording,
+                          confirmedLanguage: live.confirmedLanguage,
+                      },
+                      { executor, preferredSource },
+                  );
+            return { transcript, screenshots };
+        },
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
+}
 
 function transcriptRowsFor(recording: TranscriptRecording) {
     return and(
@@ -184,11 +243,15 @@ function untimedTurns(text: string): ReadableTurn[] {
 export async function loadReadableTranscript(
     caller: McpCaller,
     recording: TranscriptRecording,
-    options: { preferredSource?: string } = {},
+    options: {
+        preferredSource?: string;
+        executor?: Pick<typeof db, "select">;
+    } = {},
 ): Promise<ReadableTranscript | null> {
+    const executor = options.executor ?? db;
     let confirmedLanguage = recording.confirmedLanguage;
     if (confirmedLanguage === undefined) {
-        const [metadata] = await db
+        const [metadata] = await executor
             .select({ confirmedLanguage: recordings.confirmedLanguage })
             .from(recordings)
             .where(
@@ -200,7 +263,7 @@ export async function loadReadableTranscript(
             .limit(1);
         confirmedLanguage = metadata?.confirmedLanguage ?? null;
     }
-    const rows = await db
+    const rows = await executor
         .select()
         .from(transcriptions)
         .where(transcriptRowsFor(recording))
@@ -239,7 +302,11 @@ export async function loadReadableTranscript(
             {
                 pending: false,
                 turns: stored,
-                sharedAs: recording.view === "org" ? true : undefined,
+                sharedAs:
+                    !options.executor && recording.view === "org"
+                        ? true
+                        : undefined,
+                executor,
             },
         );
     } catch (error) {

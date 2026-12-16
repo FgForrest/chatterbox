@@ -1,0 +1,73 @@
+"use client";
+
+import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
+import { recordingScreenshotUrl } from "@/lib/recordings/screenshot-metadata";
+
+const pending = new Map<string, ReturnType<typeof setTimeout>>();
+export const SCREENSHOT_UNDO_MS = 5000;
+const subscribers = new Set<() => void>();
+let revision = 0;
+
+function changed() {
+    revision++;
+    for (const listener of subscribers) listener();
+}
+
+export function subscribeScreenshotDeletions(listener: () => void) {
+    subscribers.add(listener);
+    return () => {
+        subscribers.delete(listener);
+    };
+}
+
+export function screenshotDeletionRevision() {
+    return revision;
+}
+
+export function screenshotIsPending(recordingId: string, screenshotId: string) {
+    return pending.has(recordingScreenshotUrl(recordingId, screenshotId));
+}
+
+/** Hide the selected target until its undo deadline, then submit it once. */
+export function queueScreenshotDelete(
+    recordingId: string,
+    screenshotId: string,
+    {
+        onDeadline,
+        onDeleted,
+        onFailure,
+    }: {
+        onDeadline: () => void;
+        onDeleted: () => void;
+        onFailure: () => void;
+    },
+) {
+    const url = recordingScreenshotUrl(recordingId, screenshotId);
+    if (pending.has(url)) return;
+    const deadline = Date.now() + SCREENSHOT_UNDO_MS;
+    const timer = setTimeout(async () => {
+        onDeadline();
+        try {
+            const response = await fetch(url, {
+                method: "DELETE",
+                signal: AbortSignal.timeout(30_000),
+            });
+            if (response.status === 204) onDeleted();
+            else onFailure();
+        } catch {
+            onFailure();
+        } finally {
+            invalidateItemProcessing(recordingId, "screenshots");
+            pending.delete(url);
+            changed();
+        }
+    }, SCREENSHOT_UNDO_MS);
+    pending.set(url, timer);
+    changed();
+    return () => {
+        if (pending.get(url) !== timer || Date.now() >= deadline) return;
+        clearTimeout(timer);
+        pending.delete(url);
+        changed();
+    };
+}

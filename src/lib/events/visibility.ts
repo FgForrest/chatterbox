@@ -1,11 +1,16 @@
 import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
+import { recordingItemJoin } from "@/db/items";
 import { receivedItemCondition } from "@/db/queries/item-shares";
 import { restrictedFolderVisibleCondition } from "@/db/queries/restricted-folders";
-import { chatterItems, recordingFolders } from "@/db/schema";
+import { chatterItems, recordingFolders, recordings } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { getOrgUserId } from "@/lib/org/config";
 import type { OrgEvent } from "@/lib/org/events";
+import {
+    recordingReadCondition,
+    resolveRecordingAccess,
+} from "@/lib/sharing/access";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 
 /** Recheck event ids against current visibility before they leave a session's stream. */
@@ -15,6 +20,26 @@ export async function mayReceiveOrganizationEvent(
 ) {
     if (event.type === "tree" && (!event.folderId || event.structural))
         return true;
+    if (event.type === "recording" && event.screenshots) {
+        const access = await resolveRecordingAccess(userId, event.recordingId, {
+            includeCuratorReceived: true,
+        });
+        if (!access || access.role === "owner") return false;
+        const [live] = await db
+            .select({ id: recordings.id })
+            .from(recordings)
+            .innerJoin(
+                chatterItems,
+                and(
+                    recordingItemJoin,
+                    eq(chatterItems.userId, recordings.userId),
+                    eq(chatterItems.kind, "audio"),
+                    isNull(chatterItems.deletedAt),
+                ),
+            )
+            .where(recordingReadCondition(userId, access));
+        return live !== undefined;
+    }
     const orgUserId = await getOrgUserId();
     const isCurator = await userCuratesOrganizationNow(userId);
     if (event.type === "tree") {

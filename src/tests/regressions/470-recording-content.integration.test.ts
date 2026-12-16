@@ -805,6 +805,9 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             preferredSource: "riffado",
             cutAt: null,
             transcriptReapedAt: timestamp.toISOString(),
+            screenshots: [],
+            screenshotsVersion: expect.any(String),
+            canDeleteScreenshots: true,
         });
         expect(loadOverlays).not.toHaveBeenCalled();
     });
@@ -819,6 +822,9 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             preferredSource: "riffado",
             cutAt: null,
             transcriptReapedAt: null,
+            screenshots: [],
+            screenshotsVersion: expect.any(String),
+            canDeleteScreenshots: true,
         });
     });
 

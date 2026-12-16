@@ -16,7 +16,12 @@ import {
     resolveRecordingFilters,
 } from "@/lib/mcp/data/recordings";
 import {
+    formatMcpScreenshot,
+    mcpScreenshotSchema,
+} from "@/lib/mcp/data/screenshots";
+import {
     hasSummaryCondition,
+    readMcpSummary,
     type SummaryForSearch,
     summariesForSearch,
 } from "@/lib/mcp/data/summaries";
@@ -38,8 +43,8 @@ import {
     prepareQuery,
     snippets,
 } from "@/lib/mcp/text-search";
+import { MAX_SCREENSHOTS } from "@/lib/recording-sessions/screenshot-config";
 import {
-    readStoredSummary,
     type StoredSummary,
     storedSummaryOf,
 } from "@/lib/summary/read-summary";
@@ -79,7 +84,7 @@ const getSummary = defineTool({
     name: "get_summary",
     anyOf: ["summaries:read"],
     title: "Read a recording's summary",
-    description: `The summary of one recording (by id or title words): the summary text and its key points, plus its action items when you may read tasks. Pass chapters: true for the recording's chapter outline (titles, starts and ends) when you want to pick which part of a long recording to read with get_transcript. A recording without a summary answers \`summary: null\`. ${SUMMARY_TEXT} ${CHAPTER_TITLES_AS_DATA}`,
+    description: `The summary of one recording (by id or title words): the summary text, key points, and referenced screenshots, plus action items when you may read tasks. Pass chapters: true for the recording's chapter outline (titles, starts and ends) when you want to pick which part of a long recording to read with get_transcript. A recording without a summary answers \`summary: null\`. ${SUMMARY_TEXT} ${CHAPTER_TITLES_AS_DATA}`,
     annotations: READ_ONLY,
     input: {
         recording: z
@@ -97,6 +102,7 @@ const getSummary = defineTool({
         recording: recordingRef,
         summary: z.string().nullable(),
         key_points: z.array(z.string()),
+        screenshots: z.array(mcpScreenshotSchema).max(MAX_SCREENSHOTS),
         action_items: z.array(z.string()).optional(),
         chapters: z.array(chapterSchema).optional(),
         source: z.enum(["riffado", "plaud"]).nullable(),
@@ -107,8 +113,8 @@ const getSummary = defineTool({
         const { caller } = context;
         const recording = await resolveRecording(caller, args.recording);
         context.touched.push(recording.id);
-        const [stored, topics] = await Promise.all([
-            readStoredSummary(recording.ownerUserId, recording.id),
+        const [{ stored, screenshots }, topics] = await Promise.all([
+            readMcpSummary(caller, recording),
             args.chapters ? loadTranscriptTopics(caller, recording) : undefined,
         ]);
         return {
@@ -120,6 +126,7 @@ const getSummary = defineTool({
             },
             summary: stored?.summary ?? null,
             key_points: strings(stored?.keyPoints ?? []),
+            screenshots: screenshots.map(formatMcpScreenshot),
             ...(withActionItems(caller)
                 ? { action_items: strings(stored?.actionItems ?? []) }
                 : {}),

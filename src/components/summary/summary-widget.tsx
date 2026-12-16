@@ -71,6 +71,7 @@ import {
     isWorkflowWidgetLineVisible,
     type WorkflowWidgetState,
 } from "@/lib/pipeline/workflow-widgets";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import type { RecordingView } from "@/lib/sharing/view";
 import { describeMultiPass } from "@/lib/summary/multi-pass";
 import { formatElapsed } from "@/lib/summary/progress-stream";
@@ -91,6 +92,8 @@ interface SummaryWidgetProps {
     sourceLabel?: string;
     speakerAttributions?: SpeakerAttributions;
     speakerLabels?: readonly string[];
+    screenshots?: readonly RecordingScreenshot[];
+    onScreenshotUnavailable?: (id: string) => void;
     widget?: WorkflowWidgetState;
     taskWidget?: WorkflowWidgetState;
     workflowVisible: boolean;
@@ -120,6 +123,8 @@ export function SummaryWidget({
     sourceLabel,
     speakerAttributions = {},
     speakerLabels = [],
+    screenshots,
+    onScreenshotUnavailable,
     widget,
     taskWidget,
     workflowVisible,
@@ -198,6 +203,27 @@ export function SummaryWidget({
     const working = isSummarizing || (pipelineWorking && !hasSummary);
     const showingProgress = working && !hasSummary;
     const summaryReadFailed = summaryReadStatus === "error";
+    const summaryScreenshots = useMemo(
+        () =>
+            kind === "audio" &&
+            summaryReadStatus === "ready" &&
+            screenshots?.length
+                ? {
+                      recordingId: itemId,
+                      view,
+                      attached: screenshots,
+                      onUnavailable: onScreenshotUnavailable,
+                  }
+                : undefined,
+        [
+            itemId,
+            kind,
+            onScreenshotUnavailable,
+            screenshots,
+            summaryReadStatus,
+            view,
+        ],
+    );
     const summaryOpen =
         summaryReadFailed ||
         (workflowVisible
@@ -617,6 +643,7 @@ export function SummaryWidget({
                         <Markdown
                             speakerAttributions={speakerAttributions}
                             speakerNumberOffset={summarySpeakerNumberOffset}
+                            screenshots={summaryScreenshots}
                         >
                             {summaryData.summary ?? ""}
                         </Markdown>
@@ -641,6 +668,7 @@ export function SummaryWidget({
                                             speakerNumberOffset={
                                                 summarySpeakerNumberOffset
                                             }
+                                            screenshots={summaryScreenshots}
                                         >
                                             {point}
                                         </Markdown>

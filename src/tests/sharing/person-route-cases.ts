@@ -28,6 +28,7 @@ import {
     DELETE as handler21DELETE,
     PATCH as handler21PATCH,
 } from "@/app/api/recordings/[id]/route";
+import { DELETE as deleteScreenshot } from "@/app/api/recordings/[id]/screenshots/[screenshotId]/route";
 import { PUT as handler22PUT } from "@/app/api/recordings/[id]/speakers/route";
 import {
     POST as addSummaryRemark,
@@ -174,6 +175,11 @@ export const personWriteRoutes = [
         path: "recordings/[id]/route.ts",
         method: "DELETE",
         handler: handler21DELETE,
+    },
+    {
+        path: "recordings/[id]/screenshots/[screenshotId]/route.ts",
+        method: "DELETE",
+        handler: deleteScreenshot,
     },
     {
         path: "recordings/[id]/speakers/route.ts",

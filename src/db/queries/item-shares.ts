@@ -1,4 +1,13 @@
-import { type AnyColumn, and, eq, isNull, sql } from "drizzle-orm";
+import {
+    type AnyColumn,
+    and,
+    eq,
+    isNotNull,
+    isNull,
+    or,
+    type SQL,
+    sql,
+} from "drizzle-orm";
 import { db } from "@/db";
 import { folderParticipantCondition } from "@/db/queries/folder-participants";
 import { ownerItemFolderAudienceRows } from "@/db/queries/item-folder-audience";
@@ -214,29 +223,63 @@ export async function notifyFolderReceiversInTx(
     itemId: string,
     folderId?: string,
 ): Promise<void> {
+    await notifyReceiversInTx(
+        tx,
+        ownerUserId,
+        sql`select ${itemId}::text as id`,
+        folderId,
+        false,
+    );
+}
+
+/** Invalidate received panes for one changed item or the selected items in an account cascade. */
+export async function notifyItemReceiversInTx(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    ownerUserId: string,
+    items: SQL,
+) {
+    await notifyReceiversInTx(tx, ownerUserId, items, undefined, true);
+}
+
+async function notifyReceiversInTx(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    ownerUserId: string,
+    items: SQL,
+    folderId: string | undefined,
+    includeDirect: boolean,
+) {
     if (!isOrgScopeVisible()) return;
     const restricted = await tx
-        .select({ folderId: recordingFolderAssignments.folderId })
+        .selectDistinct({ folderId: recordingFolderAssignments.folderId })
         .from(recordingFolderAssignments)
+        .innerJoin(
+            recordingFolders,
+            eq(recordingFolders.id, recordingFolderAssignments.folderId),
+        )
         .where(
             and(
-                eq(recordingFolderAssignments.itemId, itemId),
+                sql`${recordingFolderAssignments.itemId} in (${items})`,
                 eq(recordingFolderAssignments.userId, ownerUserId),
-                eq(recordingFolderAssignments.withheld, true),
+                or(
+                    eq(recordingFolderAssignments.withheld, true),
+                    isNotNull(recordingFolders.restrictedAt),
+                ),
                 folderId
                     ? eq(recordingFolderAssignments.folderId, folderId)
                     : undefined,
             ),
         );
-    for (const row of restricted)
-        await notifyRestrictedAudienceInTx(tx, row.folderId);
-    await tx.execute(sql`with eligible_folders as (
+    await notifyRestrictedAudienceInTx(
+        tx,
+        restricted.map(({ folderId }) => folderId),
+    );
+    await tx.execute(sql`with affected_items as (${items}), eligible_folders as (
         select ${recordingFolders.id}, ${recordingFolders.userId} from ${recordingFolderAssignments}
         inner join ${recordingFolders} on ${recordingFolders.id} = ${recordingFolderAssignments.folderId}
         inner join ${chatterItems} on ${chatterItems.id} = ${recordingFolderAssignments.itemId}
             and ${chatterItems.userId} = ${recordingFolderAssignments.userId}
         where ${recordingFolderAssignments.userId} = ${ownerUserId}
-          and ${recordingFolderAssignments.itemId} = ${itemId}
+          and ${recordingFolderAssignments.itemId} in (select id from affected_items)
           and ${folderParticipantCondition(recordingFolders.userId, recordingFolderAssignments.userId, recordingFolders.id)}
           and ${recordingFolders.kind} = 'custom'
           ${folderId ? sql`and ${recordingFolders.id} = ${folderId}` : sql``}
@@ -248,6 +291,16 @@ export async function notifyFolderReceiversInTx(
             and ${folderShares.userId} = eligible_folders.user_id
         inner join ${users} on ${users.id} = ${folderShares.receiverUserId}
         where ${folderShares.state} = 'accepted' and ${activeShareRecipientCondition()}
+        ${
+            includeDirect
+                ? sql`union
+        select ${itemShares.receiverUserId} as id from ${itemShares}
+        inner join ${users} on ${users.id} = ${itemShares.receiverUserId}
+        where ${itemShares.userId} = ${ownerUserId}
+          and ${itemShares.itemId} in (select id from affected_items)
+          and ${itemShares.state} = 'accepted' and ${activeShareRecipientCondition()}`
+                : sql``
+        }
     )
     select pg_notify(${"riffado_personal"}, json_build_object('type', 'share', 'userId', recipients.id)::text)
     from recipients where recipients.id <> ${ownerUserId}`);

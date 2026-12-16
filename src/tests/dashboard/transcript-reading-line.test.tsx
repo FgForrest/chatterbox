@@ -160,6 +160,19 @@ describe("transcript follow offsets", () => {
         expect(playback.seek).toHaveBeenCalledWith(10000);
     });
 
+    it("uses the preceding sentence while the reading line crosses an inline screenshot", () => {
+        const { box, sentences, playback } = harness();
+        const image = document.createElement("img");
+        image.getBoundingClientRect = () => geometry(220);
+        sentences[1].before(image);
+        sentences[1].getClientRects = () =>
+            [geometry(400)] as unknown as DOMRectList;
+        fireEvent.wheel(box);
+        fireEvent.scroll(box);
+        act(() => vi.advanceTimersByTime(180));
+        expect(playback.seek).toHaveBeenCalledWith(0);
+    });
+
     it("discards pending reader scrolls when a chapter jump starts", () => {
         const { box, playback, jumpToTopic } = harness();
         fireEvent.wheel(box);

@@ -73,6 +73,22 @@ Speaker suggestions show their source and, for a guess, the model's reason in th
 
 A lecture or a long monologue is split into paragraphs of about half a minute, at the end of a sentence, and wherever a new topic starts. Each paragraph shows when it begins.
 
+### Meeting screenshots
+
+When a recording contains screenshots, they appear at the matching points in
+the timed transcript. Recordings with untimed or missing text show a separate
+screenshot strip. Select a thumbnail or the screenshot count to open the
+gallery. Use the arrow keys to browse, **Download** to save an original, and
+**Play from here** to start playback at that time when audio is available.
+
+Readers can view and download screenshots in a recording they can access.
+Only the recording owner can delete a screenshot. After choosing **Delete
+screenshot**, you have five seconds to undo the deletion.
+
+In a recording’s summary, `![Diagram](#screenshot-3)` shows screenshot 3
+when it is still attached. A Markdown download shows the screenshot number
+and timestamp. The description stays readable if the screenshot is removed.
+
 ## Playing from the transcript
 
 ![A highlighted sentence with its play button](images/sentence-playback.png)

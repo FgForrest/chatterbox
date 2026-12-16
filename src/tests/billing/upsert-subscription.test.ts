@@ -36,6 +36,9 @@ vi.mock("@/db", () => ({
         select: vi.fn(),
     },
 }));
+vi.mock("@/lib/env", () => ({
+    env: { IS_HOSTED: false, SELF_HOST_MODE: "local" },
+}));
 
 import { db } from "@/db";
 import {
