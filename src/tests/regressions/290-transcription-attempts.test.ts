@@ -3,6 +3,7 @@ import { fetchWithoutIdleTimeout } from "@/lib/ai/provider-fetch";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
 import { reserveMynah } from "@/lib/hosted/billing/enforcement";
 import { resolveMeetingRoster } from "@/lib/integrations/google/meeting-roster";
+import { verifyAudioHandoffToken } from "@/lib/recordings/audio-handoff";
 import { transcribeRecording } from "@/lib/transcription/transcribe-recording";
 import { resolvedAudioProfile } from "@/tests/profiles/seeded-profile-fixture";
 
@@ -11,18 +12,19 @@ const mocks = vi.hoisted(() => ({
     managed: false,
     provider: "Speechmatics",
     model: "enhanced",
-    signedUrl: "https://example.com/audio",
+    owner: "actor",
     transport: vi.fn(),
-}));
-vi.mock("@/db", () => ({ db: { select: mocks.select }, sqlClient: null }));
-vi.mock("@/lib/env", () => ({
     env: {
         IS_HOSTED: true,
         MYNAH_BASE_URL: "https://example.com",
         MYNAH_SERVICE_TOKEN: "test",
         WHISPER_REQUEST_TIMEOUT_MS: 60_000,
+        APP_URL: "https://app.example.com" as string | undefined,
+        BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
     },
 }));
+vi.mock("@/db", () => ({ db: { select: mocks.select }, sqlClient: null }));
+vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/lib/ai/provider-fetch", () => ({
     providerFetch: mocks.transport,
     fetchWithoutIdleTimeout: mocks.transport,
@@ -40,10 +42,10 @@ vi.mock("@/lib/hosted/billing/enforcement", () => ({
 vi.mock("@/lib/sharing/run-context", () => ({
     resolveRunContext: vi.fn(async () => ({
         view: "private",
-        ownerUserId: "actor",
-        contentUserId: "actor",
+        ownerUserId: mocks.owner,
+        contentUserId: mocks.owner,
         actorUserId: "actor",
-        settingsUserId: "actor",
+        settingsUserId: mocks.owner,
     })),
 }));
 vi.mock("@/lib/sharing/writer", () => ({
@@ -75,7 +77,6 @@ vi.mock("@/lib/profiles/providers", () => ({
 vi.mock("@/lib/storage/factory", () => {
     const createStorage = vi.fn(() => ({
         downloadFile: async () => Buffer.from("audio"),
-        getSignedUrl: async () => mocks.signedUrl,
     }));
     return {
         createMediaStorage: createStorage,
@@ -121,7 +122,8 @@ beforeEach(() => {
     mocks.managed = false;
     mocks.provider = "Speechmatics";
     mocks.model = "enhanced";
-    mocks.signedUrl = "https://example.com/audio";
+    mocks.owner = "actor";
+    mocks.env.APP_URL = "https://app.example.com";
     mocks.transport.mockReset();
     mocks.select.mockReset();
     mocks.select
@@ -129,9 +131,13 @@ beforeEach(() => {
             rows([
                 {
                     id: "item",
-                    userId: "actor",
+                    get userId() {
+                        return mocks.owner;
+                    },
                     title: "Example",
                     storagePath: "audio.mp3",
+                    fileMd5: "0123456789abcdef0123456789abcdef",
+                    cutAt: null,
                     duration: 60_000,
                 },
             ]),
@@ -208,9 +214,30 @@ describe("transcription usage boundaries", () => {
             });
     });
 
+    it("links Mynah to the owner's audio and bills the actor", async () => {
+        mocks.managed = true;
+        mocks.owner = "owner";
+        mocks.transport.mockResolvedValueOnce(
+            Response.json({ text: "Transcript", language: "en" }),
+        );
+        const result = await transcribeRecording("actor", "item");
+        expect(result).toMatchObject({ success: true });
+        expect(reserveMynah).toHaveBeenCalledWith({
+            userId: "actor",
+            seconds: 60,
+        });
+        const [, init] = mocks.transport.mock.calls[0] as [string, RequestInit];
+        const { url } = JSON.parse(String(init.body)) as { url: string };
+        const token = new URL(url).pathname.split("/").at(-1) ?? "";
+        expect(verifyAudioHandoffToken(token, "mynah")).toMatchObject({
+            recordingId: "item",
+            ownerUserId: "owner",
+        });
+    });
+
     it.each([
         "budget",
-        "storage",
+        "audio link",
     ])("records no Mynah attempt for a %s refusal", async (reason) => {
         mocks.managed = true;
         if (reason === "budget")
@@ -219,7 +246,7 @@ describe("transcription usage boundaries", () => {
                 userId: "actor",
                 seconds: 60,
             });
-        else mocks.signedUrl = "/api/audio";
+        else mocks.env.APP_URL = undefined;
         expect((await transcribeRecording("actor", "item")).success).toBe(
             false,
         );

@@ -472,8 +472,21 @@ not been transcribed.
 
 #### GET `/v1/recordings/[id]/audio`
 
-Return a `302` redirect to a presigned S3 URL for S3 storage, or stream local
-audio with byte-range support for local storage.
+Stream the audio on every storage backend: `200` with the whole file, or `206`
+with `Content-Range` for a single `Range` request. A range starting at or past
+the end, or the empty suffix `bytes=-0`, returns `416` with
+`Content-Range: bytes */<size>`, `Cache-Control: private, no-store` and an
+`INVALID_INPUT` error body. A reversed range (`bytes=500-100`), a malformed
+header, several ranges or `If-Range` get `200` with the whole file. `HEAD`
+returns the headers with the full `Content-Length` and ignores `Range`. Audio
+missing from storage returns `404 RECORDING_NOT_FOUND`.
+`Cache-Control: private, max-age=300`.
+
+Earlier releases redirected (`302`) to a presigned S3 URL for S3 storage; the
+endpoint no longer redirects. This shipped without the deprecation cycle the
+public API promises. A client that followed the redirect still gets the audio,
+but without S3's `ETag`, `Last-Modified` and `304` answers to conditional
+requests.
 
 ---
 

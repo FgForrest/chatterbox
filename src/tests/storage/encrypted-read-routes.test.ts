@@ -213,32 +213,14 @@ describe("read paths serve plaintext for an encrypted object", () => {
             );
         }
 
-        it("serves plaintext from local storage, whole and by range", async () => {
-            selectRow({
-                storagePath,
-                storageType: "local",
-                audioReapedAt: null,
-            });
+        it("serves plaintext, whole and by range", async () => {
+            selectRow({ storagePath, audioReapedAt: null });
             const whole = await get();
             expect(whole.status).toBe(200);
             same(await bytes(whole), plaintext);
             const range = await get(`bytes=${S - 2}-${S + 2}`);
             expect(range.status).toBe(206);
             same(await bytes(range), plaintext.subarray(S - 2, S + 3));
-        });
-
-        it("still redirects to a presigned S3 URL from the byte-exact store", async () => {
-            selectRow({ storagePath, storageType: "s3", audioReapedAt: null });
-            const presign = vi
-                .fn()
-                .mockResolvedValue("https://s3.example.test/signed");
-            stores.plain = { getSignedUrl: presign };
-            const response = await get();
-            expect(response.status).toBe(302);
-            expect(response.headers.get("Location")).toBe(
-                "https://s3.example.test/signed",
-            );
-            expect(presign).toHaveBeenCalledWith(storagePath, 300);
         });
     });
 

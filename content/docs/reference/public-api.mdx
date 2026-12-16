@@ -241,32 +241,45 @@ GET /api/v1/recordings/{id}/audio
 ```
 
 ```bash
-curl -L -H "Authorization: Bearer op_..." \
+curl -H "Authorization: Bearer op_..." \
   -o recording.mp3 \
   https://your-host/api/v1/recordings/01J.../audio
 ```
 
-Supports HTTP `Range` requests (RFC 7233):
+Supports single HTTP `Range` requests (RFC 9110):
 
 ```bash
-curl -L -H "Authorization: Bearer op_..." \
+curl -H "Authorization: Bearer op_..." \
   -H "Range: bytes=0-65535" \
   -o head.mp3 \
   https://your-host/api/v1/recordings/01J.../audio
 ```
 
-- For recordings on **local storage**, the response is the audio bytes
-  with `Content-Type` derived from the file extension and
-  `Cache-Control: private, max-age=300`. Range requests return `206`
-  with `Content-Range`.
-- For recordings on **S3 storage**, the response is a `302` redirect
-  to a 5-minute pre-signed URL. Follow the redirect (`curl -L`); your
-  HTTP client will fetch the audio directly from S3 with no extra
-  egress through Chatterbox.
+The response is the audio itself on every storage backend, local or S3:
+`200` with the whole file, or `206` with `Content-Range` for a range.
+Chatterbox streams it from storage. `Content-Type` is derived from the
+file extension and `Cache-Control` is `private, max-age=300`. `HEAD` returns the same headers
+with the file's `Content-Length` and no body, and ignores `Range`.
 
-`416` with a `Content-Range: bytes */<size>` header is returned only
-for unsatisfiable starts (past EOF or `start > end`). Oversized `end`
-values are clamped to `fileSize - 1` per RFC 7233.
+Earlier releases answered with a `302` redirect to a pre-signed S3 URL
+for recordings on S3 storage. The endpoint no longer redirects: read the
+response body. This change shipped without the deprecation cycle that
+[Stability](#stability) promises. A client that followed the redirect
+(`curl -L`) still gets the audio, but no longer S3's own response: there
+is no `ETag` or `Last-Modified`, and a conditional request never gets
+`304 Not Modified`.
+
+- A suffix range (`bytes=-500`) returns the last 500 bytes of the file. An
+  `end` past the end of the file is clamped to its last byte.
+- A range that starts at or past the end of the file, or the empty suffix
+  `bytes=-0`, returns `416` with `Content-Range: bytes */<size>`,
+  `Cache-Control: private, no-store` and an `INVALID_INPUT` error body.
+- A range whose end comes before its start (`bytes=500-100`), a malformed
+  `Range` header, more than one range, or a request with `If-Range` gets
+  the whole file with `200`.
+- Audio missing from storage returns `404 RECORDING_NOT_FOUND`. Audio
+  deleted by the owner's retention policy returns
+  `410 RECORDING_DATA_REAPED`.
 
 ## Writes: recording sessions
 
@@ -460,7 +473,8 @@ The `/api/v1/*` surface is a versioned public contract. Once shipped:
 - Error `code` values are stable. New codes get added; old ones don't
   get renamed.
 - Removals or breaking changes go through a deprecation cycle with a
-  CHANGELOG note.
+  CHANGELOG note. One change was an exception: [Stream audio](#stream-audio)
+  stopped redirecting to S3 without one.
 
 If you need a new field, capability, or endpoint, file an issue. The
 shape gets discussed there before it ships.

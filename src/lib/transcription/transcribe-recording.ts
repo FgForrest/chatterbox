@@ -693,7 +693,12 @@ async function transcribeRecordingInner(
         const runManagedTranscription = async () => {
             const input = {
                 userId: ctx.actorUserId,
-                storagePath: recording.storagePath,
+                audio: {
+                    recordingId,
+                    ownerUserId: ctx.ownerUserId,
+                    fileMd5: recording.fileMd5,
+                    cutAt: recording.cutAt,
+                },
                 durationMs: recording.duration,
                 language: defaultLanguage,
                 filename: decryptText(recording.title),

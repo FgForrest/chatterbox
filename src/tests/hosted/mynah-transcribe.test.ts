@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { reserveMock, releaseMock, commitMock, storageMock, envMock } =
-    vi.hoisted(() => ({
-        reserveMock: vi.fn(),
-        releaseMock: vi.fn(),
-        commitMock: vi.fn(),
-        storageMock: { getSignedUrl: vi.fn() },
-        envMock: {
-            IS_HOSTED: true,
-            MYNAH_BASE_URL: "https://mynah.test",
-            MYNAH_SERVICE_TOKEN: "secret",
-        },
-    }));
+const { reserveMock, releaseMock, commitMock, envMock } = vi.hoisted(() => ({
+    reserveMock: vi.fn(),
+    releaseMock: vi.fn(),
+    commitMock: vi.fn(),
+    envMock: {
+        IS_HOSTED: true,
+        MYNAH_BASE_URL: "https://mynah.test",
+        MYNAH_SERVICE_TOKEN: "secret",
+        APP_URL: "https://app.test" as string | undefined,
+        BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
+    },
+}));
 
 vi.mock("@/lib/hosted/billing/enforcement", () => ({
     reserveMynah: reserveMock,
@@ -19,13 +19,6 @@ vi.mock("@/lib/hosted/billing/enforcement", () => ({
     commitMynahReservation: commitMock,
 }));
 vi.mock("@/lib/env", () => ({ env: envMock }));
-vi.mock("@/lib/storage/factory", () => {
-    const createStorage = vi.fn().mockReturnValue(storageMock);
-    return {
-        createMediaStorage: createStorage,
-        createPlainStorage: createStorage,
-    };
-});
 
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
@@ -33,10 +26,20 @@ import {
     MynahBudgetExhaustedError,
     transcribeViaMynah,
 } from "@/lib/hosted/transcription/mynah";
+import {
+    audioHandoffMatches,
+    verifyAudioHandoffToken,
+} from "@/lib/recordings/audio-handoff";
 
+const audio = {
+    recordingId: "rec-1",
+    ownerUserId: "owner-1",
+    fileMd5: "0123456789abcdef0123456789abcdef",
+    cutAt: new Date("2026-12-01T10:00:00.000Z"),
+};
 const input = {
     userId: "u1",
-    storagePath: "u1/rec.mp3",
+    audio,
     durationMs: 65_000,
     language: "en",
 };
@@ -44,11 +47,13 @@ const input = {
 beforeEach(() => {
     vi.clearAllMocks();
     envMock.MYNAH_BASE_URL = "https://mynah.test";
-    storageMock.getSignedUrl.mockResolvedValue("https://signed.test/rec");
+    envMock.APP_URL = "https://app.test";
 });
 
 afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
 });
 
 describe("isMynahConfigured", () => {
@@ -122,7 +127,9 @@ describe("transcribeViaMynah", () => {
         expect(result).toEqual({ text: "hello", detectedLanguage: "en" });
     });
 
-    it("sends a JSON url body when the signed URL is absolute (S3)", async () => {
+    it("hands Mynah an hour-long handoff link under APP_URL instead of a storage URL", async () => {
+        const issuedAt = new Date("2026-12-15T08:00:00.400Z");
+        vi.useFakeTimers({ toFake: ["Date"], now: issuedAt });
         reserveMock.mockResolvedValue({
             userId: "u1",
             seconds: 65,
@@ -139,17 +146,44 @@ describe("transcribeViaMynah", () => {
 
         const [, init] = fetchSpy.mock.calls[0];
         expect(init.headers["content-type"]).toBe("application/json");
-        expect(JSON.parse(init.body)).toMatchObject({
-            url: "https://signed.test/rec",
-            response_format: "verbose_json",
+        const body = JSON.parse(init.body);
+        expect(body).toMatchObject({ response_format: "verbose_json" });
+        const url = new URL(body.url);
+        expect(url.origin).toBe("https://app.test");
+        const prefix = "/api/audio/handoff/";
+        expect(url.pathname.startsWith(prefix)).toBe(true);
+
+        const token = url.pathname.slice(prefix.length);
+        const handoff = verifyAudioHandoffToken(token, "mynah");
+        const expiresAt = Math.floor(issuedAt.getTime() / 1000) + 3600;
+        expect(handoff).toMatchObject({
+            purpose: "mynah",
+            recordingId: "rec-1",
+            ownerUserId: "owner-1",
+            expiresAt,
         });
-        expect(storageMock.getSignedUrl).toHaveBeenCalled();
+        if (!handoff) throw new Error("the link did not verify");
+        expect(
+            audioHandoffMatches(handoff, {
+                fileMd5: audio.fileMd5,
+                cutAt: audio.cutAt,
+            }),
+        ).toBe(true);
+        expect(
+            verifyAudioHandoffToken(token, "mynah", expiresAt * 1000 - 1),
+        ).not.toBeNull();
+        expect(
+            verifyAudioHandoffToken(token, "mynah", expiresAt * 1000),
+        ).toBeNull();
     });
 
-    it("fails clearly and refunds when the signed URL is not fetchable (local)", async () => {
-        storageMock.getSignedUrl.mockResolvedValue(
-            "/api/recordings/audio/u1%2Frec.mp3",
-        );
+    it.each([
+        ["unset", undefined],
+        ["not HTTP", "ftp://app.test"],
+        ["carrying credentials", "https://user:secret@app.test"],
+        ["not a URL", "app.test"],
+    ])("fails and refunds without calling Mynah when APP_URL is %s", async (_case, appUrl) => {
+        envMock.APP_URL = appUrl;
         reserveMock.mockResolvedValue({
             userId: "u1",
             seconds: 65,
@@ -158,13 +192,69 @@ describe("transcribeViaMynah", () => {
         const fetchSpy = vi.fn();
         vi.stubGlobal("fetch", fetchSpy);
 
-        await expect(transcribeViaMynah(input)).rejects.toThrow(
-            /object storage/i,
-        );
-        // Never hits Mynah, and the reservation is refunded.
+        await expect(transcribeViaMynah(input)).rejects.toThrow(/APP_URL/);
         expect(fetchSpy).not.toHaveBeenCalled();
         expect(releaseMock).toHaveBeenCalledOnce();
         expect(commitMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [
+            "a JSON error that echoes the link",
+            Response.json(
+                {
+                    error: {
+                        message:
+                            "Could not download https://app.test/api/audio/handoff/ah1.secret",
+                        type: "invalid_request_error",
+                        code: "audio_unreachable",
+                    },
+                },
+                { status: 422 },
+            ),
+            " (type=invalid_request_error, code=audio_unreachable)",
+        ],
+        [
+            "a JSON error whose code holds a URL",
+            Response.json(
+                {
+                    error: {
+                        type: "https://app.test/api/audio/handoff/ah1.secret",
+                    },
+                },
+                { status: 422 },
+            ),
+            "",
+        ],
+        [
+            "a text body that echoes the link",
+            new Response(
+                "GET https://app.test/api/audio/handoff/ah1.secret failed",
+                { status: 422 },
+            ),
+            "",
+        ],
+    ])("logs only the status and safe error fields for %s", async (_case, response, fields) => {
+        reserveMock.mockResolvedValue({
+            userId: "u1",
+            seconds: 65,
+            reserved: true,
+        });
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+        const logged = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => undefined);
+
+        await expect(transcribeViaMynah(input)).rejects.toThrow(
+            "Mynah transcription failed (422)",
+        );
+
+        expect(logged).toHaveBeenCalledOnce();
+        expect(logged.mock.calls[0]).toEqual([
+            `[mynah] transcription request failed (422) for user u1${fields}`,
+        ]);
+        expect(JSON.stringify(logged.mock.calls)).not.toContain("handoff");
+        expect(releaseMock).toHaveBeenCalledOnce();
     });
 
     it("throws budget error and never calls fetch when reservation fails", async () => {

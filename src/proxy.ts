@@ -85,8 +85,12 @@ export const config = {
     // gigabytes, /api/mcp bounds its body only after the caller's token
     // passed, and a raw mail may be 36 MB. Each route applies the admin-host
     // gate itself.
+    //
+    // Audio handoff links are matched on their own: their token can hold
+    // ".png." or end in ".css", which the generic pattern below skips.
     matcher: [
         "/admin/:path*",
+        "/api/audio/handoff/:path*",
         "/((?!api/recordings/upload$|api/mcp$|api/internal/mail/precheck$|api/internal/mail/ingest$|api/v1/recording-sessions/[^/]+/(?:complete|screenshots/[^/]+)/?$|_next/static|_next/image|favicon\\.ico|robots\\.txt|sitemap\\.xml|.*\\.(?:png|jpg|jpeg|gif|svg|webp|ico|css|woff|woff2|ttf|otf|map)).*)",
     ],
 };

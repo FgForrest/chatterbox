@@ -7,7 +7,10 @@ import {
 } from "@/lib/hosted/billing/enforcement";
 import { requireHttpUrl } from "@/lib/net/http-url";
 import { captureServerException } from "@/lib/posthog-server";
-import { createPlainStorage } from "@/lib/storage/factory";
+import {
+    type AudioHandoffSubject,
+    audioHandoffUrl,
+} from "@/lib/recordings/audio-handoff";
 
 /** Thrown when the user's Mynah second budget is exhausted for the cycle. */
 export class MynahBudgetExhaustedError extends Error {
@@ -28,7 +31,8 @@ export function isMynahConfigured(): boolean {
 
 export interface MynahTranscribeInput {
     userId: string;
-    storagePath: string;
+    /** The recording whose audio Mynah fetches through a handoff link. */
+    audio: AudioHandoffSubject;
     /** Recording duration in milliseconds; drives the reserved second count. */
     durationMs: number;
     language?: string;
@@ -41,28 +45,33 @@ export interface MynahTranscribeInput {
 // when a short retry would likely succeed.
 const MAX_RETRIES = 2;
 const INITIAL_RETRY_DELAY_MS = 1000;
+const AUDIO_LINK_TTL_SECONDS = 3600;
+const LOGGABLE_ERROR_FIELD = /^[A-Za-z0-9_-]{1,64}$/;
 
 function isTransientStatus(status: number): boolean {
     return status === 502 || status === 503 || status === 504 || status === 524;
 }
 
-function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+async function loggableErrorFields(res: Response): Promise<string> {
+    const body: unknown = await res.json().catch(() => null);
+    const error =
+        typeof body === "object" && body !== null && "error" in body
+            ? body.error
+            : null;
+    if (typeof error !== "object" || error === null) return "";
+    const fields = Object.entries(error).filter(
+        ([name, value]) =>
+            (name === "type" || name === "code") &&
+            typeof value === "string" &&
+            LOGGABLE_ERROR_FIELD.test(value),
+    );
+    return fields.length
+        ? ` (${fields.map(([name, value]) => `${name}=${value}`).join(", ")})`
+        : "";
 }
 
-/**
- * True when `value` is an absolute http(s) URL Mynah can fetch on its own.
- * S3-style storage yields absolute presigned URLs; local storage yields a
- * relative, app-internal path (`/api/...`) that an external service can't
- * resolve -- Node's `fetch()` rejects it as "URL is invalid".
- */
-function isFetchableUrl(value: string): boolean {
-    try {
-        const { protocol } = new URL(value);
-        return protocol === "http:" || protocol === "https:";
-    } catch {
-        return false;
-    }
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 interface PostTranscriptionRequestInput {
@@ -78,9 +87,9 @@ interface PostTranscriptionRequestInput {
  * POST the transcription request to Mynah, retrying transient gateway
  * failures (502/503/504/524) with exponential backoff before giving up.
  * Non-transient failures (4xx, or 5xx after retries are exhausted) throw
- * a status-only `Error` -- the upstream body can contain internal Mynah
- * diagnostics, so the detail is logged server-side only, not propagated
- * to the client.
+ * a status-only `Error`, and the log gets only the status and the body's
+ * OpenAI-style error `type` and `code`: the rest of the body can carry
+ * internal Mynah diagnostics or echo the audio link.
  *
  * A 502/503/504/524 is ambiguous: the gateway timing out doesn't tell us
  * whether Mynah ever started (or finished) the work, so a naive retry can
@@ -134,14 +143,11 @@ async function postTranscriptionRequest(
             continue;
         }
 
-        // The upstream body can contain internal Mynah diagnostics; this
-        // error's message propagates all the way to the client via
-        // transcribeRecording's catch block (result.error -> AppError
-        // message -> JSON response), so log the detail server-side only
-        // and throw a status-only message.
-        const detail = await res.text().catch(() => "");
+        // The upstream body can echo the audio link, whose path is a bearer
+        // token, so only its error type and code are logged.
+        const fields = await loggableErrorFields(res);
         console.error(
-            `[mynah] transcription request failed (${res.status}) for user ${userId}: ${detail.slice(0, 2000)}`,
+            `[mynah] transcription request failed (${res.status}) for user ${userId}${fields}`,
         );
         const upstreamError = new Error(
             `Mynah transcription failed (${res.status})`,
@@ -157,8 +163,9 @@ async function postTranscriptionRequest(
 
 /**
  * Transcribe a recording through the Mynah proxy. Reserves the recording's
- * duration against the user's Mynah counter, hands Mynah a short-lived
- * signed URL to the stored audio, and parses the OpenAI-shaped response.
+ * duration against the user's Mynah counter, hands Mynah an hour-long
+ * handoff link to the recording's audio under `APP_URL`, and parses the
+ * OpenAI-shaped response.
  *
  * Reservation is committed on success and refunded on any failure, so a
  * crashed or rejected call never silently burns the user's budget.
@@ -184,29 +191,11 @@ export async function transcribeViaMynah(
     }
 
     try {
-        const storage = createPlainStorage();
-        const url = await storage.getSignedUrl(input.storagePath, 3600);
-
-        // Mynah fetches this URL itself, so it must be absolute and publicly
-        // reachable. S3-style storage yields presigned URLs that satisfy this;
-        // local storage yields a relative app path Mynah can't resolve. Fail
-        // with a clear message here rather than leaking Node's opaque
-        // "fetch() URL is invalid" from the Mynah 500. Self-host / local-storage
-        // access to Mynah (direct upload) is planned separately.
-        if (!isFetchableUrl(url)) {
-            console.error(
-                `[mynah] storage signed URL is not publicly fetchable for user ${input.userId}; Mynah requires object storage (S3)`,
-            );
-            const configError = new Error(
-                "Mynah transcription requires object storage with publicly fetchable signed URLs (S3)",
-            );
-            captureServerException(configError, {
-                source: "mynah",
-                distinctId: input.userId,
-                reason: "storage_not_fetchable",
-            });
-            throw configError;
-        }
+        const url = audioHandoffUrl(
+            "mynah",
+            input.audio,
+            AUDIO_LINK_TTL_SECONDS,
+        );
 
         const body = await postTranscriptionRequest({
             mynahBaseUrl,

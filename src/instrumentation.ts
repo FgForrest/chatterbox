@@ -4,6 +4,7 @@ import type {
     captureServerException,
     captureServerExceptionImmediate,
 } from "./lib/posthog-server";
+import { redactAudioHandoffPaths } from "./lib/recordings/audio-handoff-path";
 
 type WebhookWorkerModule = {
     startWebhookWorker: () => void;
@@ -252,6 +253,28 @@ export async function register() {
     });
 }
 
+type RequestErrorRequest = Readonly<{ path: string; method: string }>;
+type RequestErrorContext = Readonly<{ routerKind: string; routeType: string }>;
+
+/**
+ * What `onRequestError` reports a failed request with. The path is Next's
+ * request URL with any audio handoff token redacted: a handoff stream that
+ * fails after its response started reaches the hook with the bearer token
+ * in that URL.
+ */
+export function requestErrorReport(
+    request: RequestErrorRequest,
+    context: RequestErrorContext,
+) {
+    return {
+        source: "onRequestError",
+        route: redactAudioHandoffPaths(request.path),
+        method: request.method,
+        routerKind: context.routerKind,
+        routeType: context.routeType,
+    };
+}
+
 /**
  * Next.js request-error hook (App Router, Node runtime). Fires for any
  * error that escapes a Server Component, Route Handler, or Server Action
@@ -262,17 +285,11 @@ export async function register() {
  */
 export async function onRequestError(
     error: unknown,
-    request: Readonly<{ path: string; method: string }>,
-    context: Readonly<{ routerKind: string; routeType: string }>,
+    request: RequestErrorRequest,
+    context: RequestErrorContext,
 ): Promise<void> {
     if (process.env.NEXT_RUNTIME !== "nodejs") return;
     const { captureServerException } =
         require("./lib/posthog-server") as PosthogServerModule;
-    captureServerException(error, {
-        source: "onRequestError",
-        route: request.path,
-        method: request.method,
-        routerKind: context.routerKind,
-        routeType: context.routeType,
-    });
+    captureServerException(error, requestErrorReport(request, context));
 }

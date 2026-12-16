@@ -258,32 +258,43 @@ GET /api/v1/recordings/{id}/audio
 ```
 
 ```bash
-curl -L -H "Authorization: Bearer op_..." \
+curl -H "Authorization: Bearer op_..." \
   -o recording.mp3 \
   https://your-host/api/v1/recordings/01J.../audio
 ```
 
-Podporuje HTTP požadavky `Range` (RFC 7233):
+Podporuje HTTP požadavky `Range` s jedním rozsahem (RFC 9110):
 
 ```bash
-curl -L -H "Authorization: Bearer op_..." \
+curl -H "Authorization: Bearer op_..." \
   -H "Range: bytes=0-65535" \
   -o head.mp3 \
   https://your-host/api/v1/recordings/01J.../audio
 ```
 
-- Pro nahrávky v **lokálním úložišti** je odpověď přímý bitevý
-  výstup audia s typem `Content-Type` odvozeným podle přípony souboru a
-  `Cache-Control: private, max-age=300`. Range požadavky vrací `206`
-  s `Content-Range`.
-- Pro nahrávky v **S3 úložišti** je odpovědí přesměrování `302`
-  na předem podepsané URL platné 5 minut. Řiďte se přesměrováním (`curl -L`);
-  Váš HTTP klient následně stáhne audio přímo ze S3 – bez dalšího
-  přenášení přes Klepnu.
+Odpovědí je přímo audio, ať nahrávky leží v lokálním úložišti, nebo v S3:
+`200` s celým souborem, nebo `206` s hlavičkou `Content-Range` pro rozsah.
+Klepna audio streamuje přímo z úložiště. `Content-Type` se odvozuje podle
+přípony souboru a `Cache-Control` je `private, max-age=300`. `HEAD` vrátí stejné hlavičky
+s velikostí souboru v `Content-Length` a bez těla a hlavičku `Range` nebere v úvahu.
 
-`416` s hlavičkou `Content-Range: bytes */<size>` je vrácen pouze
-pro nesplnitelné začátky (za koncem souboru nebo `start > end`). Nadměrné hodnoty
-`end` jsou zkráceny na `fileSize - 1` dle RFC 7233.
+Starší verze Klepny u nahrávek v S3 úložišti odpovídaly přesměrováním `302`
+na předem podepsané URL do S3. Koncový bod už nepřesměrovává: čtěte tělo
+odpovědi. Tato změna vyšla bez deprekačního cyklu, který slibuje oddíl
+[Stabilita](#stability). Klient, který přesměrování následoval (`curl -L`),
+audio dostane i nadále, ale už ne vlastní odpověď S3: chybí `ETag`
+a `Last-Modified` a podmíněný požadavek nikdy nedostane `304 Not Modified`.
+
+- Rozsah od konce (`bytes=-500`) vrátí posledních 500 bajtů souboru. Konec
+  rozsahu za koncem souboru se zkrátí na poslední bajt.
+- Rozsah, který začíná na konci souboru nebo za ním, i prázdný rozsah od
+  konce `bytes=-0` vrátí `416` s hlavičkami `Content-Range: bytes */<size>`
+  a `Cache-Control: private, no-store` a chybou `INVALID_INPUT`.
+- Na rozsah, jehož konec leží před začátkem (`bytes=500-100`), chybně
+  zapsanou hlavičku `Range`, více rozsahů najednou nebo požadavek
+  s `If-Range` přijde celý soubor s `200`.
+- Audio, které v úložišti chybí, vrátí `404 RECORDING_NOT_FOUND`. Audio
+  odstraněné retenční politikou vlastníka vrátí `410 RECORDING_DATA_REAPED`.
 
 <span id="recording-sessions" />
 <span id="what-about-writes" />
@@ -493,7 +504,8 @@ Povrch `/api/v1/*` je verzovanou veřejnou smlouvou. Po vydání platí:
 - Hodnoty `code` v chybách jsou stabilní. Přidávají se nové kódy; staré nejsou
   přejmenovávány.
 - Odstranění či nekompatibilní změny prochází deprekačním cyklem a jsou uvedeny v
-  CHANGELOGu.
+  CHANGELOGu. Výjimkou byla jedna změna: [Streamování audia](#stream-audio)
+  přestalo přesměrovávat do S3 bez deprekačního cyklu.
 
 Pokud potřebujete nové pole, schopnost nebo koncový bod, nahlaste požadavek. Tvar se
 nejprve diskutuje v daném vlákně před nasazením.
