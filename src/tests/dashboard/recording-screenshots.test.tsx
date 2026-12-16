@@ -13,6 +13,8 @@ import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRecordingScreenshotGallery } from "@/components/dashboard/recording-screenshots";
 import { TranscriptView } from "@/components/dashboard/transcript-view";
+import { TranscriptionPanel } from "@/components/dashboard/transcription-panel";
+import { ItemDetailProvider } from "@/components/items/item-detail-store";
 import { useRecordingParts } from "@/components/items/use-recording-parts";
 import { Markdown } from "@/components/markdown";
 import type { ConnectionState } from "@/lib/events/client";
@@ -20,6 +22,7 @@ import type { ClientEvent } from "@/lib/events/types";
 import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
 import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import type { RecordingView } from "@/lib/sharing/view";
+import { processingFixture } from "@/tests/pipeline/processing-fixture";
 import type { Recording } from "@/types/recording";
 
 const mocks = vi.hoisted(() => ({
@@ -248,7 +251,7 @@ describe("the recording screenshot gallery", () => {
             });
             expect(remove).not.toHaveBeenCalled();
             expect(screen.getByRole("img", { name: "Diagram" })).toBeDefined();
-            refreshed.mockClear();
+            expect(refreshed).not.toHaveBeenCalled();
             fireEvent.click(
                 screen.getByRole("button", { name: "2 screenshots" }),
             );
@@ -465,5 +468,158 @@ describe("screenshot revalidation in recording parts", () => {
         });
         expect(result.current.screenshots).toEqual([]);
         expect(result.current.contentStatus).toBe("unavailable");
+    });
+});
+
+describe("the screenshots of an open recording", () => {
+    const turns = [
+        { speaker: "speaker_0", startMs: 0, endMs: 3000, text: "Opening." },
+        { speaker: "speaker_1", startMs: 3000, endMs: 5000, text: "Closing." },
+    ];
+    const at = "2026-12-01T09:00:00.000Z";
+    const processing = (transcribing: boolean) =>
+        processingFixture({
+            itemId: row.id,
+            kind: "audio",
+            legacy: false,
+            manualOnly: false,
+            phases: {
+                categorize: { state: "done", generation: 1, at },
+                transcribe: {
+                    state: transcribing ? "running" : "done",
+                    generation: 1,
+                    at,
+                },
+                ...(!transcribing && {
+                    learn: { state: "done", generation: 1, at },
+                    summary: { state: "pending", generation: 1, at },
+                }),
+            },
+            profile: null,
+            placements: [],
+            intents: [],
+            outputs: { transcript: true, learn: !transcribing, summary: false },
+            processAgain: false,
+            processAgainReason: null,
+            learnFindingsWaiting: 0,
+            latestLearnRun: null,
+            taskReviewWaiting: 0,
+            jobs: {
+                transcription: transcribing ? "running" : null,
+                summary: null,
+            },
+            failures: [],
+        });
+    let contentReads: number;
+
+    beforeEach(() => {
+        contentReads = 0;
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (path: string) => {
+                if (path.includes("/peaks")) return peaks();
+                if (!path.includes("?content=1"))
+                    return Response.json({ speakers: [], corrections: [] });
+                contentReads++;
+                return Response.json({
+                    screenshots: shots,
+                    screenshotsVersion: "one",
+                    canDeleteScreenshots: true,
+                    variants: [
+                        {
+                            source: "plaud",
+                            text: "Opening.\nClosing.",
+                            turns,
+                        },
+                    ],
+                    cutAt: null,
+                    transcriptReapedAt: null,
+                });
+            }),
+        );
+    });
+
+    afterEach(() => act(() => mocks.undo?.()));
+
+    const card = (transcribing = false) => (
+        <ItemDetailProvider
+            itemId={row.id}
+            kind="audio"
+            isOwn
+            enabled={false}
+            recording={row}
+        >
+            <TranscriptionPanel
+                recording={row}
+                isTranscribing={false}
+                onTranscribe={vi.fn()}
+                processing={processing(transcribing)}
+            />
+        </ItemDetailProvider>
+    );
+
+    it("brings a screenshot back on Undo without clearing the others or reading again", async () => {
+        render(card());
+        const other = await screen.findByRole("button", {
+            name: "Open screenshot at 00:03",
+            hidden: true,
+        });
+        expect(contentReads).toBe(1);
+        fireEvent.click(screen.getByRole("button", { name: "2 screenshots" }));
+        fireEvent.click(
+            screen.getByRole("button", { name: "Delete screenshot" }),
+        );
+        expect(
+            screen.queryByRole("button", {
+                name: "Open screenshot at 00:02",
+                hidden: true,
+            }),
+        ).toBeNull();
+        act(() => mocks.undo?.());
+        expect(
+            screen.getByRole("button", {
+                name: "Open screenshot at 00:02",
+                hidden: true,
+            }),
+        ).toBeDefined();
+        expect(other.isConnected).toBe(true);
+        await act(async () => {});
+        expect(contentReads).toBe(1);
+    });
+
+    it("focuses the visible count after deleting the opened thumbnail of an expanded transcript", async () => {
+        render(card());
+        fireEvent.click(
+            await screen.findByRole("button", { name: "View transcript" }),
+        );
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: "Open screenshot at 00:02",
+            }),
+        );
+        fireEvent.click(
+            screen.getByRole("button", { name: "Delete screenshot" }),
+        );
+        await waitFor(() =>
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: "1 screenshot" }),
+            ),
+        );
+    });
+
+    it("focuses the visible count when the transcript folds behind the open screenshot", async () => {
+        const { rerender } = render(card(true));
+        const thumbnail = await screen.findByRole("button", {
+            name: "Open screenshot at 00:02",
+        });
+        fireEvent.click(thumbnail);
+        rerender(card());
+        expect(thumbnail.closest("[hidden]")).not.toBeNull();
+        fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+        await waitFor(() =>
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: "2 screenshots" }),
+            ),
+        );
     });
 });

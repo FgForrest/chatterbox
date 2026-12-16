@@ -67,7 +67,6 @@ export function queueScreenshotDelete(
     return () => {
         if (pending.get(url) !== timer || Date.now() >= deadline) return;
         clearTimeout(timer);
-        invalidateItemProcessing(recordingId, "screenshots");
         pending.delete(url);
         changed();
     };

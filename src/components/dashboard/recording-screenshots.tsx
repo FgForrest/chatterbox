@@ -98,7 +98,14 @@ export function useRecordingScreenshotGallery({
     const selected = shots[index];
     if (selection && !selected) setSelection(undefined);
     const origin = useRef<HTMLButtonElement>(null);
-    const headerButton = useRef<HTMLButtonElement>(null);
+    // The card and its compact line can both hold the count at once.
+    const headerButtons = useRef(new Set<HTMLButtonElement>());
+    const trackHeaderButton = useCallback((button: HTMLButtonElement) => {
+        headerButtons.current.add(button);
+        return () => {
+            headerButtons.current.delete(button);
+        };
+    }, []);
     const open = (id: string, button: HTMLButtonElement) => {
         origin.current = button;
         setSelection({ display, id });
@@ -183,7 +190,7 @@ export function useRecordingScreenshotGallery({
         );
     const header = shots.length > 0 && (
         <Button
-            ref={headerButton}
+            ref={trackHeaderButton}
             variant="ghost"
             size="sm"
             onClick={(event) => open(shots[0].id, event.currentTarget)}
@@ -206,9 +213,13 @@ export function useRecordingScreenshotGallery({
                 onCloseAutoFocus={(event) => {
                     const target = [
                         origin.current,
-                        headerButton.current,
+                        ...headerButtons.current,
                         focusFallback?.current,
-                    ].find((element) => element?.isConnected);
+                    ].find(
+                        (element) =>
+                            element?.isConnected &&
+                            !element.closest("[hidden]"),
+                    );
                     if (!target) return;
                     event.preventDefault();
                     target.focus();
