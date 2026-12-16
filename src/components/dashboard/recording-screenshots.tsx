@@ -99,11 +99,11 @@ export function useRecordingScreenshotGallery({
     if (selection && !selected) setSelection(undefined);
     const origin = useRef<HTMLButtonElement>(null);
     // The card and its compact line can both hold the count at once.
-    const headerButtons = useRef(new Set<HTMLButtonElement>());
-    const trackHeaderButton = useCallback((button: HTMLButtonElement) => {
-        headerButtons.current.add(button);
+    const countButtons = useRef(new Set<HTMLButtonElement>());
+    const trackCountButton = useCallback((button: HTMLButtonElement) => {
+        countButtons.current.add(button);
         return () => {
-            headerButtons.current.delete(button);
+            countButtons.current.delete(button);
         };
     }, []);
     const open = (id: string, button: HTMLButtonElement) => {
@@ -188,19 +188,34 @@ export function useRecordingScreenshotGallery({
                 ))}
             </div>
         );
-    const header = shots.length > 0 && (
-        <Button
-            ref={trackHeaderButton}
-            variant="ghost"
-            size="sm"
-            onClick={(event) => open(shots[0].id, event.currentTarget)}
-        >
-            <Images aria-hidden="true" />
-            {i18n("{count, plural, one {# screenshot} other {# screenshots}}", {
-                count: shots.length,
-            })}
-        </Button>
+    const countLabel = i18n(
+        "{count, plural, one {# screenshot} other {# screenshots}}",
+        { count: shots.length },
     );
+    const renderCount = (compact = false) =>
+        shots.length > 0 && (
+            <Button
+                ref={trackCountButton}
+                variant="ghost"
+                size="sm"
+                aria-label={countLabel}
+                onClick={(event) => open(shots[0].id, event.currentTarget)}
+            >
+                <Images aria-hidden="true" />
+                {compact ? (
+                    <>
+                        <span className="hidden @min-[560px]/transcription:inline">
+                            {countLabel}
+                        </span>
+                        <span className="@min-[560px]/transcription:hidden">
+                            {shots.length}
+                        </span>
+                    </>
+                ) : (
+                    countLabel
+                )}
+            </Button>
+        );
     const lightbox = (
         <Dialog
             open={Boolean(selected)}
@@ -213,7 +228,7 @@ export function useRecordingScreenshotGallery({
                 onCloseAutoFocus={(event) => {
                     const target = [
                         origin.current,
-                        ...headerButtons.current,
+                        ...countButtons.current,
                         focusFallback?.current,
                     ].find(
                         (element) =>
@@ -330,7 +345,7 @@ export function useRecordingScreenshotGallery({
     );
     return {
         shots,
-        header,
+        renderCount,
         renderShots,
         lightbox,
         imageError,

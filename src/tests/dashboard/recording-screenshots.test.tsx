@@ -94,7 +94,7 @@ function Gallery({
     });
     return (
         <div ref={pane} tabIndex={-1} data-testid="recording-pane">
-            {gallery.header}
+            {gallery.renderCount()}
             {gallery.renderShots(gallery.shots)}
             {gallery.lightbox}
             {gallery.unavailable}
@@ -585,6 +585,32 @@ describe("the screenshots of an open recording", () => {
         expect(other.isConnected).toBe(true);
         await act(async () => {});
         expect(contentReads).toBe(1);
+    });
+
+    it("keeps the count out of the title's way in the line and in the card", async () => {
+        render(card());
+        const line = await screen.findByRole("button", {
+            name: "2 screenshots",
+        });
+        expect(line.closest("[data-workflow-widget-line]")).not.toBeNull();
+        const [label, short] = line.querySelectorAll("span");
+        expect(label.textContent).toBe("2 screenshots");
+        expect(label.className).toBe(
+            "hidden @min-[560px]/transcription:inline",
+        );
+        expect(short.textContent).toBe("2");
+        expect(short.className).toBe("@min-[560px]/transcription:hidden");
+        fireEvent.click(
+            screen.getByRole("button", { name: "View transcript" }),
+        );
+        const count = screen.getByRole("button", { name: "2 screenshots" });
+        expect(count.textContent).toBe("2 screenshots");
+        const controls = screen.getByRole("button", {
+            name: "Re-transcribe",
+        }).parentElement;
+        expect(controls?.contains(count)).toBe(false);
+        expect(controls?.parentElement).toBe(count.parentElement);
+        expect(count.parentElement?.classList.contains("flex-col")).toBe(true);
     });
 
     it("focuses the visible count after deleting the opened thumbnail of an expanded transcript", async () => {
