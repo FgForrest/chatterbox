@@ -30,20 +30,18 @@ export interface WorkflowWidgets {
 /** Decide whether a summary uses its compact line instead of its full card. */
 export function isWorkflowWidgetLineVisible({
     workflowVisible,
-    collapsed,
-    expanded,
+    open,
     working,
     frame,
 }: {
     workflowVisible: boolean;
-    collapsed: boolean;
-    expanded: boolean;
+    open: boolean;
     working: boolean;
     frame: WorkflowWidgetFrame;
 }): boolean {
-    const collapsedDuringWorkflow = workflowVisible && collapsed && !expanded;
+    const foldedDuringWorkflow = workflowVisible && !open;
     const dialogRunWorking = working && frame === "dialog";
-    return collapsedDuringWorkflow || dialogRunWorking;
+    return foldedDuringWorkflow || dialogRunWorking;
 }
 
 function toneFor(step: WorkflowStep | undefined): WorkflowWidgetTone {

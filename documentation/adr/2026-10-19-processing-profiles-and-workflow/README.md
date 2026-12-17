@@ -1,14 +1,14 @@
 ---
 title: Items are filed before anything is processed, and a processing profile is a recipe with one automatic switch per step
 date: 2026-10-19
-updated: 2026-12-06 19:10
+updated: 2026-12-17 07:06
 status: superseded
 kind: feature
 issues: []
 prs: [134, 135, 138, 139, 140, 141, 145, 156, 159]
 areas: [src/lib/pipeline, src/lib/profiles, src/components/pipeline, src/lib/tasks, src/lib/recordings/title-after-summary.ts, src/lib/folders/permissions.ts, src/db/schema.ts]
 supersedes: [2026-10-07-tasks-from-summaries, 2026-09-23-shared-organization-scope, 2026-10-18-inbound-mail]
-superseded-by: [2026-10-19-provider-defaults-and-no-fallback, 2026-10-21-tasks-accepted-automatically, 2026-10-22-owner-reviews-tasks-sharing-ungated, 2026-10-22-pipeline-steps-settle-their-jobs, 2026-11-08-ai-trim-proposal-before-learn, 2026-11-18-owner-review-before-share, 2026-11-20-one-store-per-open-item, 2026-11-21-speakerless-plaud-transcript-queues-own]
+superseded-by: [2026-10-19-provider-defaults-and-no-fallback, 2026-10-21-tasks-accepted-automatically, 2026-10-22-owner-reviews-tasks-sharing-ungated, 2026-10-22-pipeline-steps-settle-their-jobs, 2026-11-08-ai-trim-proposal-before-learn, 2026-11-18-owner-review-before-share, 2026-11-20-one-store-per-open-item, 2026-11-21-speakerless-plaud-transcript-queues-own, 2026-12-17-sections-fold-only-on-entering]
 relates: [2026-09-13-durable-job-queue, 2026-10-02-almanac-guided-transcript-correction, 2026-10-14-identity-provider-authorization, 2026-10-22-summary-reads-the-preferred-transcript, 2026-12-06-tasks-assigned-without-a-recording]
 ---
 
@@ -46,6 +46,10 @@ rest of the campaign still holds.
 fields could change in the first differing reply. The item store now retries against the item
 version, which covers part changes and advance generations. The rest of the campaign still holds
 as amended above. [Use one client store per open item](../2026-11-20-one-store-per-open-item.md)
+
+**Superseded in part** by [sections fold only on entering](../2026-12-17-sections-fold-only-on-entering.md).
+Finished sections fold when a person enters an item. On an item that is already open, a step that
+starts or finishes no longer folds or unfolds them. The strip and the order of the widgets stay.
 
 ## Why
 

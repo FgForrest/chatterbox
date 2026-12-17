@@ -104,7 +104,6 @@ vi.mock("@/hooks/use-transcription-summary", () => ({
     useTranscriptionSummary: () => ({
         summaryData: null,
         isSummarizing: false,
-        summaryExpanded: false,
         summaryProfileOptions: [],
         summaryProfilesLoading: false,
     }),

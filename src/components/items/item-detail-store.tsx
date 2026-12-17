@@ -38,6 +38,7 @@ interface ProjectionState {
     itemId: string;
     sharedOnOpen: boolean;
     projection: Projection | null;
+    confirmed: boolean;
     status: ItemDetailStatus;
     failures: number;
 }
@@ -69,6 +70,10 @@ interface ItemDetailProviderProps {
 interface ItemDetail {
     itemId: string;
     projection: Projection | null;
+    /** The projection was answered since the detail opened, not remembered from an earlier one. */
+    confirmed: boolean;
+    /** The detail is on screen. A phone keeps it mounted behind the list. */
+    visible: boolean;
     data: Projection | null;
     status: ItemDetailStatus;
     access: Projection["access"];
@@ -166,6 +171,7 @@ export function ItemDetailProvider({
         itemId,
         sharedOnOpen: initialShared,
         projection: cached,
+        confirmed: false,
         status: cached ? "ready" : "loading",
         failures: 0,
     };
@@ -211,6 +217,7 @@ export function ItemDetailProvider({
                     ? {
                           ...current,
                           projection: next,
+                          confirmed: true,
                           status: "ready",
                           failures: 0,
                       }
@@ -456,7 +463,8 @@ export function ItemDetailProvider({
             Promise.resolve(),
         [],
     );
-    const { projection, status, failures, sharedOnOpen } = currentState;
+    const { projection, confirmed, status, failures, sharedOnOpen } =
+        currentState;
     const workflowOnItem = useMemo(
         () => (projection ? deriveWorkflowStatus(projection, kind) : null),
         [projection, kind],
@@ -588,6 +596,8 @@ export function ItemDetailProvider({
         return {
             itemId,
             projection,
+            confirmed,
+            visible: detailVisible,
             data,
             status,
             access: projection?.access,
@@ -630,6 +640,8 @@ export function ItemDetailProvider({
                 ),
         };
     }, [
+        confirmed,
+        detailVisible,
         failures,
         itemId,
         kind,

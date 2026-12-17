@@ -3,11 +3,11 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SummaryWidget } from "@/components/summary/summary-widget";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
+import { SummaryWidgetWithSection } from "@/tests/summary/summary-widget-with-section";
 
 const mocks = vi.hoisted(() => ({ useSummary: vi.fn() }));
 vi.mock("next-intl", () => ({
@@ -94,14 +94,12 @@ function renderSummary(
         isSummarizing: false,
         summaryProgress: null,
         summaryElapsedMs: 0,
-        summaryExpanded: true,
-        setSummaryExpanded: vi.fn(),
         handleSummarize: vi.fn(),
         recheckSummary: vi.fn(),
     });
     const widgets = deriveWorkflowWidgets(processingFixture(data));
     render(
-        <SummaryWidget
+        <SummaryWidgetWithSection
             itemId="item"
             kind={data.kind}
             canChange={false}

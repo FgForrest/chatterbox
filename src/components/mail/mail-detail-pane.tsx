@@ -42,6 +42,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import { useWorkflowSection } from "@/hooks/use-workflow-section";
 import { formatBytes } from "@/lib/format-bytes";
 import type { MailDetail, MailParticipantView } from "@/lib/mail/detail";
 import { mailHtmlDocument } from "@/lib/mail/mail-html-document";
@@ -66,6 +67,7 @@ interface Props {
     onBackToList: () => void;
     backLabel?: string;
     hiddenOnMobile: boolean;
+    detailVisible?: boolean;
     /** The mail was deleted or shared: reload the pile. */
     onChanged: () => void;
     onFolderCreated?: (folder: CreatedFolder) => void;
@@ -141,6 +143,7 @@ export function MailDetailPane(props: Props) {
             isOwn={isOwn}
             enabled={isOwn || mail.view === "org"}
             initialShared={props.shared}
+            detailVisible={props.detailVisible ?? !props.hiddenOnMobile}
         >
             <MailDetailContent {...props} />
         </ItemDetailProvider>
@@ -283,6 +286,7 @@ function MailDetailContent({
         ]),
     );
     const widgets = processing ? deriveWorkflowWidgets(processing) : null;
+    const summarySection = useWorkflowSection(mail.id, widgets?.summary);
     const canChange = canChangeItem({
         view: mail.view ?? "private",
         isOwn,
@@ -807,6 +811,7 @@ function MailDetailContent({
                                 processing={processing}
                                 canChange={canChange}
                                 widget={widgets?.summary}
+                                section={summarySection}
                                 taskWidget={widgets?.taskReview}
                                 workflowVisible={
                                     widgets?.workflowVisible ?? false

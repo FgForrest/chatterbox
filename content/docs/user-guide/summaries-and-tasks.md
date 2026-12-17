@@ -5,7 +5,7 @@ description: Summaries, processing profiles, and tasks followed across recording
 
 ## Summaries
 
-Once a recording has a transcript and the workflow reaches **Summarize**, the **Summary** widget appears below it. Mail has the same widget. During the workflow it is inline; finished earlier widgets fold to one line. When the workflow is done, the transcript and summary remain available; completed Learn results are in the header's **Knowledge** panel.
+Once a recording has a transcript and the workflow reaches **Summarize**, the **Summary** widget appears below it. Mail has the same widget. When you open an item whose workflow still runs, a finished summary shows as one line; click its chevron to open it. While you stay on the item, the summary keeps the state you see. Completed Learn results are in the header's **Knowledge** panel.
 
 ![A summary card with its processing profile in the footer](images/summary.png)
 

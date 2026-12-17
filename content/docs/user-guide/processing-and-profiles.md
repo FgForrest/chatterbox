@@ -89,7 +89,7 @@ Each step says **Done**, **Next**, **Review needed**, **Running**, **Queued**, *
 
 One sentence below the steps begins **Your turn.**, **Working.**, **Queued.**, **Problem.**, or **Waiting for someone else.** It explains what happens next and shows the one action expected from you, such as **Review Learn**, **Review tasks**, or **Share now**.
 
-Widgets appear in order as the workflow reaches them: transcription, the Learn review, the summary, and Task review. Completed Learn results move to **Knowledge**, the book icon in the item header; other finished widgets fold while work continues. Running, waiting, failed and stopped Learn states remain in the detail. A manually started step shows progress in place. **Review** and the strip's review actions open the existing review only when you click. The chevron left of the title collapses transcription and summary cards.
+Widgets appear in order as the workflow reaches them: transcription, the Learn review, the summary, and Task review. Completed Learn results move to **Knowledge**, the book icon in the item header; finished transcription and summary cards are folded when you open an item whose workflow still runs, and then stay as they are until you fold or open them. Running, waiting, failed and stopped Learn states remain in the detail. A manually started step shows progress in place. **Review** and the strip's review actions open the existing review only when you click. The chevron left of the title collapses transcription and summary cards.
 
 For a **Nothing automatic** item, the workflow ends after **Categorize** and the strip disappears. The exception is an intended Organization placement, which keeps the strip visible until you use **Share now** or cancel it.
 
