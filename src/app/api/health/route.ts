@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { APP_VERSION } from "@/lib/version";
 
+// Answered without a sign-in, so it must not say which version runs.
 export async function GET() {
-    return NextResponse.json({ status: "ok", version: APP_VERSION });
+    return NextResponse.json({ status: "ok" });
 }
