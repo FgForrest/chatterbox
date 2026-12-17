@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowUpRight, Mail } from "lucide-react";
-import Link from "next/link";
 import { useExtracted } from "next-intl";
 import type { ReactNode } from "react";
+import { IntentLink } from "@/components/intent-link";
 import { PlayAtButton } from "@/components/playback/play-at-button";
 import { formatClock } from "@/lib/topics/timeline";
 
@@ -117,7 +117,7 @@ export function TaskEvidenceLink({
             text = time;
         }
         action = (
-            <Link
+            <IntentLink
                 href={`/dashboard?${query.toString()}`}
                 className={className}
                 title={quote ?? undefined}
@@ -126,7 +126,7 @@ export function TaskEvidenceLink({
             >
                 {icon}
                 {text}
-            </Link>
+            </IntentLink>
         );
     }
 

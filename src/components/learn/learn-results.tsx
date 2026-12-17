@@ -1,9 +1,9 @@
 "use client";
 
 import { Check, Minus, X } from "lucide-react";
-import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { type ReactNode, useState } from "react";
+import { IntentLink } from "@/components/intent-link";
 import { LearnOutcomeLine } from "@/components/learn/review-parts";
 import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
@@ -243,12 +243,12 @@ export function LearnResults({
                                           },
                                       )}
                             </p>
-                            <Link
+                            <IntentLink
                                 href="/almanac/things"
                                 className="font-medium text-primary hover:underline"
                             >
                                 {i18n("Add people and things")}
-                            </Link>
+                            </IntentLink>
                         </div>
                     )}
 

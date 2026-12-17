@@ -16,6 +16,10 @@ import { LearnWidget } from "@/components/learn/learn-widget";
 import { PlaybackProvider } from "@/components/playback/playback-context";
 import { createTestPlayback } from "@/tests/helpers/playback";
 
+vi.mock("next/navigation", () => ({
+    useRouter: () => ({ prefetch: vi.fn() }),
+}));
+
 vi.mock("sonner", () => ({
     toast: {
         error: vi.fn(),

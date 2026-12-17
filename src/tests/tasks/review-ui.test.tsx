@@ -29,6 +29,10 @@ import type {
     TaskView,
 } from "@/lib/tasks/tasks";
 
+vi.mock("next/navigation", () => ({
+    useRouter: () => ({ prefetch: vi.fn() }),
+}));
+
 const { locale } = vi.hoisted(() => ({
     locale: { current: "en" as AppLocale },
 }));

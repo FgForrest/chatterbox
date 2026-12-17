@@ -3,6 +3,7 @@ import { useExtracted, useFormatter, useLocale, useNow } from "next-intl";
 import { Suspense } from "react";
 import { Github } from "@/components/icons/icons";
 import { WaveformLogo } from "@/components/icons/waveform-logo";
+import { IntentLink } from "@/components/intent-link";
 import { ReportBugButton } from "@/components/report-bug-dialog";
 import { UpdateBadge } from "@/components/update-badge";
 import { deploymentProductName } from "@/lib/deployment-brand";
@@ -76,25 +77,25 @@ export function Footer() {
                             the GitHub release notes, so adding it
                             there would just duplicate the entry point. */}
                         {env.IS_HOSTED ? (
-                            <Link
+                            <IntentLink
                                 href="/changelog"
                                 className="hover:text-foreground transition-colors"
                             >
                                 {i18n("What's new")}
-                            </Link>
+                            </IntentLink>
                         ) : null}
-                        <Link
+                        <IntentLink
                             href="/statistics"
                             className="hover:text-foreground transition-colors"
                         >
                             {i18n("Statistics")}
-                        </Link>
-                        <Link
+                        </IntentLink>
+                        <IntentLink
                             href="/docs"
                             className="hover:text-foreground transition-colors"
                         >
                             {i18n("Docs")}
-                        </Link>
+                        </IntentLink>
                         {/* Single bug-report entry point for both modes.
                             Self-host → GitHub-only dialog. Hosted →
                             GitHub + mailto. Replaces the old

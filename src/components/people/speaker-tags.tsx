@@ -1,10 +1,10 @@
 "use client";
 
 import { Check, Loader2, X } from "lucide-react";
-import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { IntentLink } from "@/components/intent-link";
 import { useItemPartVersion } from "@/components/items/item-detail-store";
 import { useSpeakerSource } from "@/components/learn/speaker-source";
 import { personNameIssueFromApi } from "@/components/people/person-name-notice";
@@ -449,12 +449,12 @@ export function SpeakerTags({
                             view !== "received"
                         ) {
                             return (
-                                <Link
+                                <IntentLink
                                     href={`/almanac/${attribution.personId}`}
                                     className={`${segmentClass} min-w-0 break-words pr-3 text-left`}
                                 >
                                     {label}
-                                </Link>
+                                </IntentLink>
                             );
                         }
                         if (readOnly) {
