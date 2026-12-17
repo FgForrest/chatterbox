@@ -721,7 +721,8 @@ const turns = [0, 1].map((n) => ({
         expect(
             (await db().select().from(chatterItems))[0].summaryDueAt,
         ).toBeNull();
-        expect(notifyItemChanged).not.toHaveBeenCalled();
+        // What the run applied by itself; who hears of it is up to notifyItemChanged.
+        expect(notifyItemChanged).toHaveBeenCalledExactlyOnceWith(ITEM);
         expect(emitEvent).not.toHaveBeenCalled();
     });
 });

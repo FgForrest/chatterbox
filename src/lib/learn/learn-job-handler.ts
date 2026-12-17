@@ -777,8 +777,9 @@ async function settled(runId: string): Promise<void> {
         .where(eq(learnRuns.id, runId));
     if (!run || run.status === "queued" || run.status === "running") return;
     await releaseAutoLearnHold(run.recordingId);
-    // Lists show that the item waits for its review.
-    if (run.status === "ready") await notifyItemChanged(run.recordingId);
+    // Lists show that the item waits for its review. A run that finished by itself applied what it knew.
+    if (run.status === "ready" || run.status === "finished")
+        await notifyItemChanged(run.recordingId);
 }
 
 export const learnJobHandler: JobHandler<LearnJobPayload> = {

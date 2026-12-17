@@ -505,11 +505,12 @@ export async function confirmIntendedPlacements(
     return confirmed;
 }
 
-/** Withdraw an owner's intended placement without sharing the item. */
+/** Withdraw an owner's intended placement without sharing the item. `origin` is the tab that asked for it. */
 export async function cancelIntendedPlacement(
     ownerUserId: string,
     itemId: string,
     folderId: string,
+    origin?: string,
 ): Promise<boolean> {
     const removed = await db.transaction(async (tx) => {
         await lockOrgTree(tx);
@@ -567,6 +568,6 @@ export async function cancelIntendedPlacement(
         return true;
     });
     nudge();
-    if (removed) await notifyLibraryChanged(ownerUserId);
+    if (removed) await notifyLibraryChanged(ownerUserId, origin);
     return removed;
 }

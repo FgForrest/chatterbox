@@ -1707,8 +1707,8 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
         const itemId = "cancelled-audio-intent";
         await insertAudio(itemId);
         await recordIntent(itemId);
-        await cancelIntendedPlacement(ALICE, itemId, orgFolderId);
-        expect(notifyLibraryChanged).toHaveBeenLastCalledWith(ALICE);
+        await cancelIntendedPlacement(ALICE, itemId, orgFolderId, "tab-a");
+        expect(notifyLibraryChanged).toHaveBeenLastCalledWith(ALICE, "tab-a");
         await insertTranscript(itemId);
 
         expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);
