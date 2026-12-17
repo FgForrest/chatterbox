@@ -33,9 +33,9 @@ ENV NODE_ENV=production
 ARG DOCS_REPOSITORY=riffado/riffado
 ENV DOCS_REPOSITORY=$DOCS_REPOSITORY
 
-# The version shown in the footer and /api/health (`YYYY.N` for a release,
-# `dev-<sha>` for a dev build) and the repository its release notes, update
-# check and bug reports point at. Inlined by `next build`.
+# The version shown in the footer (`YYYY.N` for a release, `dev-<sha>` for a
+# dev build) and the repository its release notes, update check and bug
+# reports point at. Inlined by `next build`.
 ARG APP_VERSION=dev
 ENV NEXT_PUBLIC_APP_VERSION=$APP_VERSION
 ENV NEXT_PUBLIC_APP_REPOSITORY=$DOCS_REPOSITORY
