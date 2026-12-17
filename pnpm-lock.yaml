@@ -19,7 +19,7 @@ overrides:
   postcss: 8.5.23
   rollup: 4.59.0
   smtp-server>nodemailer: 10.1.4
-  vite: 7.3.7
+  vite: ^7.3.8
 
 importers:
 
@@ -84,7 +84,7 @@ importers:
         version: 8.0.0
       better-auth:
         specifier: ^1.7.7
-        version: 1.7.7(drizzle-kit@0.31.7)(drizzle-orm@0.45.2(@neondatabase/serverless@1.0.2)(@types/pg@8.15.6)(kysely@0.29.4)(pg@8.16.3)(postgres@3.4.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(pg@8.16.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)))
+        version: 1.7.7(drizzle-kit@0.31.7)(drizzle-orm@0.45.2(@neondatabase/serverless@1.0.2)(@types/pg@8.15.6)(kysely@0.29.4)(pg@8.16.3)(postgres@3.4.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(pg@8.16.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)))
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -108,7 +108,7 @@ importers:
         version: 16.8.10(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.6)(lucide-react@0.554.0(react@19.2.0))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(zod@4.6.7)
       fumadocs-mdx:
         specifier: ^15.0.4
-        version: 15.0.4(@types/mdast@4.0.4)(@types/mdx@2.0.13)(@types/react@19.2.6)(fumadocs-core@16.8.10(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.6)(lucide-react@0.554.0(react@19.2.0))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(zod@4.6.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react@19.2.0)(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
+        version: 15.0.4(@types/mdast@4.0.4)(@types/mdx@2.0.13)(@types/react@19.2.6)(fumadocs-core@16.8.10(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.6)(lucide-react@0.554.0(react@19.2.0))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(zod@4.6.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react@19.2.0)(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
       fumadocs-ui:
         specifier: ^16.8.10
         version: 16.8.10(@tailwindcss/oxide@4.1.17)(@types/mdx@2.0.13)(@types/react-dom@19.2.3(@types/react@19.2.6))(@types/react@19.2.6)(fumadocs-core@16.8.10(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.6)(lucide-react@0.554.0(react@19.2.0))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(zod@4.6.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(tailwindcss@4.1.17)
@@ -262,7 +262,7 @@ importers:
         version: 0.12.5
       vitest:
         specifier: ^4.1.12
-        version: 4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
+        version: 4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
 
 packages:
 
@@ -2401,7 +2401,7 @@ packages:
     resolution: {integrity: sha512-fKShNpKZzupWZuY0z7egydvL0sqW4INEZBEExMBMAa6izlENEVHwoXgdaTCaBZ5fwlr4xf2o1wXC83n9RpO+NA==}
     peerDependencies:
       msw: ^2.4.9
-      vite: 7.3.7
+      vite: ^7.3.8
     peerDependenciesMeta:
       msw:
         optional: true
@@ -3208,7 +3208,7 @@ packages:
       next: ^15.3.0 || ^16.0.0
       react: ^19.2.0
       rolldown: '*'
-      vite: 7.3.7
+      vite: ^7.3.8
     peerDependenciesMeta:
       '@types/mdast':
         optional: true
@@ -4660,8 +4660,8 @@ packages:
   vfile@6.0.3:
     resolution: {integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==}
 
-  vite@7.3.7:
-    resolution: {integrity: sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==}
+  vite@7.3.8:
+    resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -4716,7 +4716,7 @@ packages:
       '@vitest/ui': 4.1.12
       happy-dom: '*'
       jsdom: '*'
-      vite: 7.3.7
+      vite: ^7.3.8
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -6702,13 +6702,13 @@ snapshots:
       chai: 6.2.2
       tinyrainbow: 3.1.1
 
-  '@vitest/mocker@4.1.12(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))':
+  '@vitest/mocker@4.1.12(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))':
     dependencies:
       '@vitest/spy': 4.1.12
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)
+      vite: 7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)
 
   '@vitest/pretty-format@4.1.12':
     dependencies:
@@ -6823,7 +6823,7 @@ snapshots:
 
   baseline-browser-mapping@2.11.27: {}
 
-  better-auth@1.7.7(drizzle-kit@0.31.7)(drizzle-orm@0.45.2(@neondatabase/serverless@1.0.2)(@types/pg@8.15.6)(kysely@0.29.4)(pg@8.16.3)(postgres@3.4.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(pg@8.16.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))):
+  better-auth@1.7.7(drizzle-kit@0.31.7)(drizzle-orm@0.45.2(@neondatabase/serverless@1.0.2)(@types/pg@8.15.6)(kysely@0.29.4)(pg@8.16.3)(postgres@3.4.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(pg@8.16.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(vitest@4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))):
     dependencies:
       '@better-auth/core': 1.7.7(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.2)(better-call@1.4.0(zod@4.6.7))(jose@6.2.3)(kysely@0.29.4)(nanostores@1.4.0)
       '@better-auth/drizzle-adapter': 1.7.7(@better-auth/core@1.7.7(@better-auth/utils@0.4.2)(@better-fetch/fetch@1.3.2)(better-call@1.4.0(zod@4.6.7))(jose@6.2.3)(kysely@0.29.4)(nanostores@1.4.0))(@better-auth/utils@0.4.2)(drizzle-orm@0.45.2(@neondatabase/serverless@1.0.2)(@types/pg@8.15.6)(kysely@0.29.4)(pg@8.16.3)(postgres@3.4.7))
@@ -6849,7 +6849,7 @@ snapshots:
       pg: 8.16.3
       react: 19.2.0
       react-dom: 19.2.0(react@19.2.0)
-      vitest: 4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
+      vitest: 4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
     transitivePeerDependencies:
       - '@opentelemetry/api'
 
@@ -7421,7 +7421,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fumadocs-mdx@15.0.4(@types/mdast@4.0.4)(@types/mdx@2.0.13)(@types/react@19.2.6)(fumadocs-core@16.8.10(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.6)(lucide-react@0.554.0(react@19.2.0))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(zod@4.6.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react@19.2.0)(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)):
+  fumadocs-mdx@15.0.4(@types/mdast@4.0.4)(@types/mdx@2.0.13)(@types/react@19.2.6)(fumadocs-core@16.8.10(@mdx-js/mdx@3.1.1)(@types/estree-jsx@1.0.5)(@types/hast@3.0.4)(@types/mdast@4.0.4)(@types/react@19.2.6)(lucide-react@0.554.0(react@19.2.0))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(zod@4.6.7))(next@16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0))(react@19.2.0)(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)):
     dependencies:
       '@mdx-js/mdx': 3.1.1
       '@standard-schema/spec': 1.1.0
@@ -7446,7 +7446,7 @@ snapshots:
       '@types/react': 19.2.6
       next: 16.4.5(@types/node@20.19.25)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       react: 19.2.0
-      vite: 7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)
+      vite: 7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)
     transitivePeerDependencies:
       - supports-color
 
@@ -9412,7 +9412,7 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.3
 
-  vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2):
+  vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -9426,10 +9426,10 @@ snapshots:
       jiti: 2.6.1
       lightningcss: 1.30.2
 
-  vitest@4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)):
+  vitest@4.1.12(@types/node@20.19.25)(jsdom@29.1.1(@noble/hashes@2.0.1))(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)):
     dependencies:
       '@vitest/expect': 4.1.12
-      '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
+      '@vitest/mocker': 4.1.12(vite@7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2))
       '@vitest/pretty-format': 4.1.12
       '@vitest/runner': 4.1.12
       '@vitest/snapshot': 4.1.12
@@ -9446,7 +9446,7 @@ snapshots:
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
       tinyrainbow: 3.1.1
-      vite: 7.3.7(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)
+      vite: 7.3.8(@types/node@20.19.25)(jiti@2.6.1)(lightningcss@1.30.2)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 20.19.25

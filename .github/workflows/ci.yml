@@ -147,7 +147,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        # Docker Hub limits pulls from shared runners; this is Google's mirror of it.
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
