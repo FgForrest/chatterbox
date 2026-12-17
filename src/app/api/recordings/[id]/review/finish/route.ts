@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
-import { readEventOrigin } from "@/lib/events/origin";
 import { readBoundedJson } from "@/lib/http/bounded-json";
 import { finishReview, requestedReviewSource } from "@/lib/learn/review";
 import { refreshSummaryAfterCorrections } from "@/lib/learn/summary-refresh";
@@ -48,9 +47,9 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         runId: typeof body?.runId === "string" ? body.runId : undefined,
         source: requestedReviewSource(request),
     });
-    // Lists show what still waits for a review, whatever this one applied.
-    if (finished.status === "finished")
-        await notifyItemChanged(id, readEventOrigin(request.headers));
+    // Lists show what still waits for a review, whatever this one applied. No origin: the tab that
+    // finished it does not refresh its own list.
+    if (finished.status === "finished") await notifyItemChanged(id);
     // What it applied, and what it left out that a waiting review had
     // ticked, may change what a summary read; a correction pass queued
     // refreshes it when it ends instead.

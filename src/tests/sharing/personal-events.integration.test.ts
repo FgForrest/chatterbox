@@ -563,7 +563,7 @@ describe.skipIf(!url)("events of items outside the Organization", () => {
             "test-user": "owner",
             [EVENT_ORIGIN_HEADER]: "tab-a",
         };
-        const event = { type: "item", recordingId: "item", origin: "tab-a" };
+        const event = { type: "item", recordingId: "item" };
         const finished = await finishReview(
             new Request("http://app/api/recordings/item/review/finish", {
                 method: "POST",
@@ -587,9 +587,11 @@ describe.skipIf(!url)("events of items outside the Organization", () => {
             },
         );
         expect(undone.status).toBe(200);
+        // Only the tab that undid the correction shows the result by itself.
+        const events = [event, { ...event, origin: "tab-a" }];
         expect(await settle()).toEqual({
-            owner: [event, event],
-            receiver: [event, event],
+            owner: events,
+            receiver: events,
             outsider: [],
         });
     });

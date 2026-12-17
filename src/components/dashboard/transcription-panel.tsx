@@ -226,8 +226,14 @@ export function TranscriptionPanel({
         linkedWidget === "tasks" && (processing?.taskReviewWaiting ?? 0) > 0;
     const serverTranscriptionJob = processing?.jobs.transcription ?? null;
     const serverHasTranscript = processing?.outputs.transcript === true;
+    // The new text is read after its job ended. Until then the replaced one stays hidden.
+    const [wasRunning, setWasRunning] = useState(false);
     const transcriptionRunning =
-        isTranscribing || serverTranscriptionJob !== null;
+        isTranscribing ||
+        serverTranscriptionJob !== null ||
+        (wasRunning && contentLoading);
+    if (wasRunning !== transcriptionRunning)
+        setWasRunning(transcriptionRunning);
     const knownTranscriptExists =
         parts?.contentStatus === "ready"
             ? transcriptList.length > 0

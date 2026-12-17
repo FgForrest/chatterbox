@@ -336,10 +336,12 @@ describe("generateTopicsForTranscript", () => {
             topics: stored.encrypted,
             topicsInputFingerprint: "input-fingerprint",
         });
+        vi.mocked(notifyItemChanged).mockClear();
         const automatic = await runAutomatic();
 
         expect(automatic.topics).toEqual(manual.topics);
         expect(createMock).toHaveBeenCalledOnce();
+        expect(notifyItemChanged).not.toHaveBeenCalled();
         expect(markSummaryStepDoneInTx).toHaveBeenCalledWith(
             expect.anything(),
             expect.objectContaining({
