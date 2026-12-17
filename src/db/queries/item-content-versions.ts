@@ -198,16 +198,17 @@ export async function loadTranscriptOverlayVersions(
             .select({
                 id: transcriptSpeakers.transcriptionId,
                 count: count(),
+                // A renamed person changes what the speakers show without touching their rows.
                 updatedAt: sql<
                     string | null
-                >`max(${transcriptSpeakers.updatedAt})::text`,
+                >`greatest(max(${transcriptSpeakers.updatedAt}), max(${people.updatedAt}))::text`,
             })
             .from(transcriptSpeakers)
             .leftJoin(
                 people,
                 and(
                     eq(people.id, transcriptSpeakers.personId),
-                    orgOwnedCondition(people.userId),
+                    shared ? orgOwnedCondition(people.userId) : undefined,
                 ),
             )
             .where(

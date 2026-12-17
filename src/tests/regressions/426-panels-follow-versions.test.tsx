@@ -29,6 +29,10 @@ import { processingFixture } from "@/tests/pipeline/processing-fixture";
 import type { RecordingFolder } from "@/types/folder";
 import type { Recording } from "@/types/recording";
 
+vi.mock("next/navigation", () => ({
+    useRouter: () => ({ prefetch: vi.fn() }),
+}));
+
 const mounts = vi.hoisted(() => ({ transcript: vi.fn(), player: vi.fn() }));
 
 vi.mock("@/components/dashboard/transcript-view", () => ({
@@ -333,6 +337,36 @@ it("reads each recording part once on a cold open and once when its version chan
         },
     });
     expect(requests().map((calls) => calls.length)).toEqual(parts.map(() => 2));
+});
+
+it.each([
+    ["the content is read again unchanged", "screenshots", "content=1"],
+    ["a change may not concern the item", "check", "processing=1"],
+] as const)("reads nothing else when %s", async (_, change, read) => {
+    const base = projection();
+    const remote = server(undefined, {
+        ...base,
+        outputs: { ...base.outputs, summary: true },
+        versions: {
+            ...base.versions,
+            summaries: { riffado: "summary-1" },
+            corrections: { riffado: "corrections-1" },
+        },
+    });
+    render(<WorkstationDetailPane {...props} />);
+    await screen.findByText("riffado transcript 1");
+    await act(async () => {});
+    const reads = () => {
+        const counts: Record<string, number> = {};
+        for (const [url] of remote.fetch.mock.calls)
+            counts[url] = (counts[url] ?? 0) + 1;
+        return counts;
+    };
+    const before = reads();
+    const url = `/api/recordings/${item.id}?${read}`;
+    await act(async () => invalidateItemProcessing(item.id, change));
+    await act(async () => {});
+    expect(reads()).toEqual({ ...before, [url]: before[url] + 1 });
 });
 
 it("defaults to Custom during a workflow with Plaud first in the response", async () => {

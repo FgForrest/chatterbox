@@ -428,7 +428,13 @@ export function ItemDetailProvider({
         const unsubscribe = onItemProcessingInvalidated(
             itemId,
             (at, content) => {
-                if (content !== "screenshots") invalidate(at);
+                if (content === "screenshots") return;
+                // Filing in another tab announces only its new folder, so an unfiled item keeps asking.
+                const filed =
+                    projection?.legacy ||
+                    projection?.phases.categorize?.state === "done";
+                if (content === "check" && filed) void refresh(true);
+                else invalidate(at);
             },
         );
         const unsubscribeTasks = onTasksChanged(() => void refresh(true));

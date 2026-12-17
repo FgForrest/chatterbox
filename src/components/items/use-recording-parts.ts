@@ -102,7 +102,7 @@ export function useRecordingParts(
         if (!itemId) return;
         return onItemProcessingInvalidated(itemId, (_, content) => {
             if (content === "screenshots") return;
-            if (!received && !content) return;
+            if (!received && (!content || content === "check")) return;
             if (content === "clear") loader.invalidate(itemId);
             else loader.invalidate(itemId, "content", received);
             setInvalidation((current) => ({
@@ -420,7 +420,14 @@ export function useRecordingParts(
         !denied && !transcriptReapedAt && accepted?.identity === displayIdentity
             ? accepted.content.variants
             : EMPTY_VARIANTS;
-    const variantsReady = !denied && content.status === "ready" && matches;
+    // While the content is read again, the projection's versions still vouch for what is shown.
+    // Without them (a received item) the parts that depend on it wait and then read again.
+    const revalidating =
+        versions !== undefined &&
+        content.status === "loading" &&
+        content.lastOk;
+    const variantsReady =
+        !denied && matches && (content.status === "ready" || revalidating);
     const receivedCorrectionScope =
         !denied && accepted?.identity === displayIdentity
             ? accepted.content.receivedCorrectionScope

@@ -21,6 +21,8 @@ export function useTaskFolderTree(enabled = true): RecordingFolder[] {
         window.addEventListener("focus", load);
         return () => window.removeEventListener("focus", load);
     }, [load]);
-    useOrgEvents(enabled, load);
+    useOrgEvents(enabled, (event) => {
+        if (event.type === "tree") load();
+    });
     return folders;
 }
