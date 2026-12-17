@@ -19,7 +19,10 @@ import { useRecordingParts } from "@/components/items/use-recording-parts";
 import { Markdown } from "@/components/markdown";
 import type { ConnectionState } from "@/lib/events/client";
 import type { ClientEvent } from "@/lib/events/types";
-import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
+import {
+    invalidateItemProcessing,
+    onItemProcessingInvalidated,
+} from "@/lib/pipeline/item-processing-events";
 import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import type { RecordingView } from "@/lib/sharing/view";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
@@ -349,7 +352,8 @@ describe("screenshot revalidation in recording parts", () => {
     it.each([
         ["private", { type: "screenshots", recordingId: row.id }],
         ["org", { type: "tree" }],
-        ["received", { type: "share" }],
+        // The dashboard reloads a received item as a whole when its share changes.
+        ["received", null],
     ] as const)("keeps %s screenshots through a hint until access is denied and ignores a late response from an old grant", async (view, event) => {
         const prewithdrawal = Promise.withResolvers<Response>();
         const denied = Promise.withResolvers<Response>();
@@ -376,7 +380,11 @@ describe("screenshot revalidation in recording parts", () => {
         });
         expect(count).toBe(2);
         const shown = result.current.screenshots;
-        act(() => mocks.event?.(event));
+        act(() => {
+            if (event) return mocks.event?.(event);
+            mocks.event?.({ type: "share" });
+            invalidateItemProcessing(row.id, "reload");
+        });
         expect(count).toBe(3);
         expect(result.current.screenshots).toBe(shown);
         await act(async () => {
@@ -640,12 +648,19 @@ describe("the screenshots of an open recording", () => {
         );
         await act(async () => vi.advanceTimersByTimeAsync(5000));
         expect(mocks.success).toHaveBeenCalledOnce();
-        expect(
+        const deleted = () =>
             screen.queryByRole("button", {
                 name: "Open screenshot at 00:02",
                 hidden: true,
-            }),
-        ).toBeNull();
+            });
+        expect(deleted()).toBeNull();
+        expect(contentReads).toBe(1);
+        // The server announces the new set to this tab too, so one read is enough.
+        await act(async () =>
+            mocks.event?.({ type: "screenshots", recordingId: row.id }),
+        );
+        expect(contentReads).toBe(2);
+        expect(deleted()).toBeNull();
         expect(other.isConnected).toBe(true);
     });
 

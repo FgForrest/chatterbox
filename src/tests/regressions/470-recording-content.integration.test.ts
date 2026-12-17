@@ -40,6 +40,7 @@ import {
     restrictedFolderMembers,
     transcriptCorrections,
     transcriptions,
+    transcriptSpeakers,
     userSettings,
     users,
 } from "@/db/schema";
@@ -1054,6 +1055,47 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
                 content.preferredSource,
             );
         }
+    });
+
+    it.each([
+        "private",
+        "org",
+    ] as const)("moves the %s speaker version when one of the speakers is renamed", async (view) => {
+        if (view === "org") await fileInOrganization();
+        const db = database.db;
+        const userId = view === "org" ? "org" : "owner";
+        await db.insert(people).values(
+            ["speaker", "somebody-else"].map((personId) => ({
+                id: personId,
+                userId,
+                displayName: encryptText(personId),
+                updatedAt: timestamp,
+            })),
+        );
+        await db.insert(transcriptSpeakers).values({
+            userId: "owner",
+            transcriptionId: "riffado",
+            label: "S1",
+            personId: "speaker",
+            source: "user",
+            status: "confirmed",
+            updatedAt: timestamp,
+        });
+        const version = async () =>
+            (await readProjection(view)).versions.speakers.riffado;
+        const rename = (personId: string) =>
+            db
+                .update(people)
+                .set({
+                    displayName: encryptText("New name"),
+                    updatedAt: new Date(timestamp.getTime() + 60_000),
+                })
+                .where(eq(people.id, personId));
+        const before = await version();
+        await rename("somebody-else");
+        expect(await version()).toBe(before);
+        await rename("speaker");
+        expect(await version()).not.toBe(before);
     });
 
     it("agrees with each dashboard row when alternate is the only stored transcript", async () => {

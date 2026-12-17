@@ -6,12 +6,12 @@ import type {
     Root,
     RootContent,
 } from "mdast";
-import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { createContext, useContext, useState } from "react";
 import type { Components, ExtraProps } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import type { Plugin } from "unified";
+import { IntentLink } from "@/components/intent-link";
 import {
     offsetSpeakerLabel,
     resolveSpeakerAttribution,
@@ -320,12 +320,12 @@ export function Markdown({
             const imageDescription = node && containsImage(node);
             if (attribution) {
                 return (
-                    <Link
+                    <IntentLink
                         href={`/almanac/${attribution.personId}`}
                         className="text-primary underline underline-offset-2 hover:no-underline"
                     >
                         {imageDescription ? linkChildren : attribution.name}
-                    </Link>
+                    </IntentLink>
                 );
             }
             if (href?.startsWith("#")) {

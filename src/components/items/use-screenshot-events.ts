@@ -8,7 +8,10 @@ const FALLBACK_MS = 30_000;
 
 export type ScreenshotRevalidation = "hint" | "background" | "reconnect";
 
-/** Revalidate the visible screenshot set on live hints or while its stream is down. */
+/**
+ * Revalidate the visible screenshot set on live hints or while its stream is down. A received item is
+ * reloaded as a whole when its share or the folder tree changes, so those are not hints here.
+ */
 export function useScreenshotEvents(
     recordingId: string | undefined,
     view: RecordingView | undefined,
@@ -41,9 +44,7 @@ export function useScreenshotEvents(
                         event.type === "recording" &&
                         event.screenshots &&
                         event.recordingId === recordingId) ||
-                    (event.type === "tree" &&
-                        (view === "org" || view === "received")) ||
-                    (event.type === "share" && view === "received")
+                    (event.type === "tree" && view === "org")
                 )
                     revalidate();
             },

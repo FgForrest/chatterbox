@@ -11,7 +11,6 @@ import {
     X,
 } from "lucide-react";
 import { nanoid } from "nanoid";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted, useFormatter } from "next-intl";
 import {
@@ -24,6 +23,7 @@ import {
     useState,
 } from "react";
 import { HelpLink } from "@/components/help/help-button";
+import { IntentLink } from "@/components/intent-link";
 import { ItemHeader } from "@/components/items/item-header";
 import { ProvenanceLine } from "@/components/pipeline/provenance-line";
 import {
@@ -1403,7 +1403,7 @@ export function AgendaBody({
                                             <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
                                                 {suggestion.sources?.itemIds?.map(
                                                     (itemId) => (
-                                                        <Link
+                                                        <IntentLink
                                                             className="underline"
                                                             key={itemId}
                                                             href={`/dashboard?recording=${encodeURIComponent(itemId)}`}
@@ -1416,7 +1416,7 @@ export function AgendaBody({
                                                                 i18n(
                                                                     "Source item",
                                                                 )}
-                                                        </Link>
+                                                        </IntentLink>
                                                     ),
                                                 )}
                                                 {suggestion.sources?.taskIds?.map(
@@ -1433,7 +1433,7 @@ export function AgendaBody({
                                                                     taskId,
                                                             )?.text;
                                                         return (
-                                                            <Link
+                                                            <IntentLink
                                                                 className="text-tasks underline"
                                                                 key={taskId}
                                                                 href="/tasks"
@@ -1447,7 +1447,7 @@ export function AgendaBody({
                                                                     : i18n(
                                                                           "Source task",
                                                                       )}
-                                                            </Link>
+                                                            </IntentLink>
                                                         );
                                                     },
                                                 )}

@@ -156,6 +156,121 @@ describe("useUploadQueue completion", () => {
     });
 });
 
+describe("useUploadQueue through page refreshes", () => {
+    it("keeps following a recovered conversion and reports to the latest callbacks", async () => {
+        const job = Promise.withResolvers<unknown>();
+        const signals: AbortSignal[] = [];
+        mocks.followJob.mockImplementation(
+            (_: string, { signal }: { signal: AbortSignal }) => {
+                signals.push(signal);
+                return job.promise;
+            },
+        );
+        vi.mocked(fetch).mockImplementation(async () =>
+            Response.json({
+                uploads: [
+                    { jobId: "job-1", filename: "meeting.mp4", filesize: 10 },
+                ],
+                limits: {},
+            }),
+        );
+        const first = vi.fn();
+        const latest = vi.fn();
+        const { result, rerender } = renderHook(
+            ({ onUploadComplete }) =>
+                useUploadQueue({
+                    onUploadStarted: () => {},
+                    onUploadComplete,
+                }),
+            { initialProps: { onUploadComplete: first } },
+        );
+        await waitFor(() => expect(signals).toHaveLength(1));
+
+        rerender({ onUploadComplete: latest });
+        await act(async () => {});
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(signals).toHaveLength(1);
+        expect(signals[0].aborted).toBe(false);
+
+        await act(async () =>
+            job.resolve({
+                status: "completed",
+                result: { recordingId: "recording-1" },
+            }),
+        );
+        expect(first).not.toHaveBeenCalled();
+        expect(latest).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                recordingId: "recording-1",
+                resumed: true,
+            }),
+        );
+        expect(result.current.pendingUploads).toEqual([]);
+    });
+});
+
+describe("useUploadQueue and conversions it does not know yet", () => {
+    const active = (jobId: string) =>
+        Response.json({
+            uploads: [{ jobId, filename: "meeting.mp4", filesize: 10 }],
+            limits: {},
+        });
+    const show = () =>
+        act(async () => {
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+    beforeEach(() => {
+        mocks.followJob.mockReturnValue(new Promise(() => {}));
+    });
+
+    it("asks again on return after a failed first request, and only then", async () => {
+        vi.mocked(fetch)
+            .mockImplementationOnce(
+                async () => new Response(null, { status: 503 }),
+            )
+            .mockImplementation(async () => active("job-1"));
+        const { result } = renderHook(() =>
+            useUploadQueue({ onUploadComplete: () => undefined }),
+        );
+        await act(async () => {});
+        expect(result.current.pendingUploads).toEqual([]);
+        await show();
+        await waitFor(() =>
+            expect(result.current.pendingUploads).toHaveLength(1),
+        );
+        await show();
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("learns of one from another tab when the file picker opens and follows it once", async () => {
+        const { result } = renderHook(() =>
+            useUploadQueue({ onUploadComplete: () => undefined }),
+        );
+        await act(async () => {});
+        vi.mocked(fetch).mockImplementation(async () => active("job-2"));
+        for (let opened = 0; opened < 2; opened++)
+            await act(async () => result.current.triggerUpload());
+        expect(result.current.pendingUploads).toHaveLength(1);
+        expect(mocks.followJob).toHaveBeenCalledOnce();
+
+        act(() =>
+            result.current.handleUpload({
+                target: {
+                    files: [
+                        new File(["video"], "second.mp4", {
+                            type: "video/mp4",
+                        }),
+                    ],
+                    value: "second.mp4",
+                },
+            } as unknown as React.ChangeEvent<HTMLInputElement>),
+        );
+        expect(mocks.toastError).toHaveBeenCalledWith(
+            expect.stringContaining("already being converted"),
+        );
+    });
+});
+
 describe("useUploadQueue failure reporting", () => {
     it("reports a direct upload failure", async () => {
         mocks.response = {

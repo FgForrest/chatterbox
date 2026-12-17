@@ -2,7 +2,10 @@
 
 import { act, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
+import {
+    invalidateItemProcessing,
+    recentItemProcessingInvalidation,
+} from "@/lib/pipeline/item-processing-events";
 import { renderItemDetail } from "@/tests/pipeline/item-detail-test-harness";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
 
@@ -480,6 +483,40 @@ it("uses the initial response as the baseline and retries through the full windo
     expect(times).toHaveLength(7);
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(times.at(-1)).toBe(90_000);
+});
+
+it.each([
+    ["a filed item once", "done", [0]],
+    ["an unfiled item until it moves", "waiting", [0, 1_000, 3_000]],
+] as const)("checks %s after a change that may not concern it", async (_, state, expected) => {
+    const initial = {
+        ...versioned(processing(600_000, `item-check-${state}`), "unchanged"),
+        phases: {
+            categorize: {
+                state,
+                generation: 1,
+                at: "2026-10-19T10:00:00.000Z",
+            },
+        },
+    };
+    const times: number[] = [];
+    const started = Date.now();
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+            times.push(Date.now() - started);
+            return Response.json({ processing: initial });
+        }),
+    );
+    renderItemDetail({
+        itemId: initial.itemId,
+        kind: "audio",
+        initialData: initial,
+    });
+    await act(async () => invalidateItemProcessing(initial.itemId, "check"));
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(times).toEqual(expected);
+    expect(recentItemProcessingInvalidation(initial.itemId)).toBeNull();
 });
 
 it.each([

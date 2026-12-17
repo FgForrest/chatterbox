@@ -55,12 +55,13 @@ export function queueScreenshotDelete(
             });
             deleted = response.status === 204;
         } catch {}
-        invalidateItemProcessing(recordingId, "screenshots");
         if (deleted) {
-            // The entry stays, so the set still on screen cannot bring the deleted one back.
+            // The entry stays, so the set still on screen cannot bring the deleted one back. The
+            // server announces the new set to every tab, this one included.
             onDeleted();
             return;
         }
+        invalidateItemProcessing(recordingId, "screenshots");
         onFailure();
         pending.delete(url);
         changed();

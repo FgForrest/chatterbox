@@ -1,11 +1,11 @@
 "use client";
 
 import { BookOpenText, ListChecks, MessagesSquare } from "lucide-react";
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
 import { useCallback, useEffect, useRef } from "react";
 import { WaveformLogo } from "@/components/icons/waveform-logo";
+import { IntentLink } from "@/components/intent-link";
 import { usePendingReviews } from "@/components/learn/review-events";
 import { useProductName } from "@/components/product-name-provider";
 import { usePendingTasks } from "@/components/tasks/use-pending-tasks";
@@ -54,13 +54,13 @@ export function AppNav({ className }: { className?: string }) {
                 className,
             )}
         >
-            <Link
+            <IntentLink
                 href="/dashboard"
                 aria-label={`${name} ${locale === "cs-CZ" ? "domů" : "home"}`}
                 className="hidden shrink-0 text-primary transition-opacity hover:opacity-80 md:block"
             >
                 <WaveformLogo className="h-10 w-9" />
-            </Link>
+            </IntentLink>
             <nav
                 aria-label={i18n("Sections")}
                 className="flex h-11 min-w-0 items-stretch overflow-hidden rounded-xl border border-border/90 bg-card/30 shadow-sm sm:h-[54px]"
@@ -70,7 +70,7 @@ export function AppNav({ className }: { className?: string }) {
                     const Icon = section.icon;
                     const addsTask = section.href === "/tasks";
                     return (
-                        <Link
+                        <IntentLink
                             key={section.href}
                             href={section.href}
                             title={
@@ -207,7 +207,7 @@ export function AppNav({ className }: { className?: string }) {
                                     {pendingTasks}
                                 </span>
                             )}
-                        </Link>
+                        </IntentLink>
                     );
                 })}
             </nav>

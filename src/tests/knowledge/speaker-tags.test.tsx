@@ -24,6 +24,10 @@ import { PlaybackProvider } from "@/components/playback/playback-context";
 import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
 import { createTestPlayback } from "@/tests/helpers/playback";
 
+vi.mock("next/navigation", () => ({
+    useRouter: () => ({ prefetch: vi.fn() }),
+}));
+
 interface FetchScenario {
     initialSpeakers?: unknown[];
     savedSpeakers?: unknown[];

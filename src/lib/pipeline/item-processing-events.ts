@@ -9,14 +9,18 @@ function pruneInvalidations(now: number): void {
     }
 }
 
-type ContentInvalidation = "reload" | "clear" | "screenshots";
+/**
+ * What changed besides the processing state. `check` marks a change that may not concern the item at
+ * all: its projection is read once instead of until it moves.
+ */
+export type ItemInvalidation = "reload" | "clear" | "screenshots" | "check";
 
 /** Ask every mounted projection of an item to refetch until its state moves. */
 export function invalidateItemProcessing(
     itemId: string,
-    content?: ContentInvalidation,
+    content?: ItemInvalidation,
 ): void {
-    if (content !== "screenshots") {
+    if (content !== "screenshots" && content !== "check") {
         const now = Date.now();
         pruneInvalidations(now);
         invalidatedAt.set(itemId, now);
@@ -41,7 +45,7 @@ export function recentItemProcessingInvalidation(
 /** Listen for processing invalidations for one item. */
 export function onItemProcessingInvalidated(
     itemId: string,
-    listener: (at: number, content?: ContentInvalidation) => void,
+    listener: (at: number, content?: ItemInvalidation) => void,
 ): () => void {
     return onAnyItemProcessingInvalidated((id, content) => {
         if (id === itemId) listener(Date.now(), content);
@@ -50,13 +54,13 @@ export function onItemProcessingInvalidated(
 
 /** Listen for invalidations of open or prewarmed items. */
 export function onAnyItemProcessingInvalidated(
-    listener: (itemId: string, content?: ContentInvalidation) => void,
+    listener: (itemId: string, content?: ItemInvalidation) => void,
 ): () => void {
     const handle = (event: Event) => {
         const detail = (
             event as CustomEvent<{
                 itemId?: unknown;
-                content?: ContentInvalidation;
+                content?: ItemInvalidation;
             }>
         ).detail;
         if (typeof detail?.itemId === "string")
