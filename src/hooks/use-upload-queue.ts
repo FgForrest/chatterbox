@@ -48,11 +48,11 @@ interface Options {
  * resets `e.target.value` after pickup so picking the same file twice
  * in a row still fires a `change` event.
  */
-export function useUploadQueue({
-    onUploadStarted,
-    onUploadFailed,
-    onUploadComplete,
-}: Options) {
+export function useUploadQueue(options: Options) {
+    // The caller's callbacks change with every page refresh. Reading the latest ones here keeps a
+    // refresh from stopping the conversions this page follows.
+    const callbacks = useRef(options);
+    callbacks.current = options;
     const [isUploading, setIsUploading] = useState(false);
     const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -61,6 +61,7 @@ export function useUploadQueue({
     // Known once the active-uploads request answers; until then the server
     // is the only judge of size.
     const limits = useRef<UploadLimits | null>(null);
+    const page = useRef<AbortSignal>(undefined);
 
     const updatePending = useCallback(
         (id: string, update: Partial<PendingUpload>) => {
@@ -76,25 +77,22 @@ export function useUploadQueue({
     const completeUpload = useCallback(
         (upload: UploadCompletion, message: string) => {
             invalidateItemProcessing(upload.recordingId);
-            const action = onUploadComplete(upload);
+            const action = callbacks.current.onUploadComplete(upload);
             toast.success(
                 message,
                 action === undefined ? undefined : { action },
             );
         },
-        [onUploadComplete],
+        [],
     );
 
-    const failUpload = useCallback(
-        (uploadId: string, message: string) => {
-            toast.error(message);
-            onUploadFailed?.(uploadId);
-            setPendingUploads((previous) =>
-                previous.filter((upload) => upload.id !== uploadId),
-            );
-        },
-        [onUploadFailed],
-    );
+    const failUpload = useCallback((uploadId: string, message: string) => {
+        toast.error(message);
+        callbacks.current.onUploadFailed?.(uploadId);
+        setPendingUploads((previous) =>
+            previous.filter((upload) => upload.id !== uploadId),
+        );
+    }, []);
 
     const watchConversion = useCallback(
         (
@@ -157,25 +155,31 @@ export function useUploadQueue({
         [completeUpload, failUpload, updatePending],
     );
 
-    useEffect(() => {
-        const controller = new AbortController();
-        void fetch("/api/recordings/upload", { signal: controller.signal })
+    /**
+     * Reads the size limits and follows conversions this page does not know yet. Returns whether the
+     * server answered.
+     */
+    const loadActiveUploads = useCallback(() => {
+        const signal = page.current;
+        return fetch("/api/recordings/upload", { signal })
             .then(async (response) => {
-                if (!response.ok) return;
+                if (!response.ok) return false;
                 const body = (await response.json()) as ActiveUploadsResponse;
+                if (signal?.aborted) return false;
                 if (
                     typeof body.limits?.audioMaxBytes === "number" &&
                     typeof body.limits.videoMaxBytes === "number"
                 ) {
                     limits.current = body.limits;
                 }
-                if (!Array.isArray(body.uploads)) return;
+                if (!Array.isArray(body.uploads)) return true;
 
                 for (const upload of body.uploads) {
                     if (
                         typeof upload.jobId !== "string" ||
                         typeof upload.filename !== "string" ||
-                        typeof upload.filesize !== "number"
+                        typeof upload.filesize !== "number" ||
+                        followers.current.has(upload.jobId)
                     ) {
                         continue;
                     }
@@ -194,7 +198,7 @@ export function useUploadQueue({
                                   },
                               ],
                     );
-                    onUploadStarted?.({
+                    callbacks.current.onUploadStarted?.({
                         uploadId: placeholderId,
                         filename: uploadBasename(upload.filename),
                     });
@@ -206,17 +210,31 @@ export function useUploadQueue({
                         true,
                     );
                 }
+                return true;
             })
-            .catch(() => {});
+            .catch(() => false);
+    }, [watchConversion]);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        page.current = controller.signal;
+        let answered = loadActiveUploads();
+        const retryFailed = async () => {
+            if (document.visibilityState === "hidden" || (await answered))
+                return;
+            answered = loadActiveUploads();
+        };
+        document.addEventListener("visibilitychange", retryFailed);
 
         return () => {
+            document.removeEventListener("visibilitychange", retryFailed);
             controller.abort();
             for (const follower of followers.current.values()) {
                 follower.abort();
             }
             followers.current.clear();
         };
-    }, [onUploadStarted, watchConversion]);
+    }, [loadActiveUploads]);
 
     const handleUpload = useCallback(
         (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -270,7 +288,7 @@ export function useUploadQueue({
                     progress: 0,
                 },
             ]);
-            onUploadStarted?.({
+            callbacks.current.onUploadStarted?.({
                 uploadId: placeholderId,
                 filename: uploadBasename(file.name),
             });
@@ -331,7 +349,6 @@ export function useUploadQueue({
             }
         },
         [
-            onUploadStarted,
             selectedFile,
             completeUpload,
             failUpload,
@@ -343,8 +360,10 @@ export function useUploadQueue({
     const cancelUpload = useCallback(() => setSelectedFile(null), []);
 
     const triggerUpload = useCallback(() => {
+        // A conversion may have started in another tab: know it before a second video is sent.
+        void loadActiveUploads();
         uploadInputRef.current?.click();
-    }, []);
+    }, [loadActiveUploads]);
 
     return {
         isUploading,
