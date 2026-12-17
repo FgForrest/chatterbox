@@ -6,7 +6,7 @@ import type { RecordingView } from "@/lib/sharing/view";
 
 const FALLBACK_MS = 30_000;
 
-export type ScreenshotRevalidation = "hint" | "background" | "reconnect";
+export type ScreenshotRevalidation = "hint" | "background";
 
 /**
  * Revalidate the visible screenshot set on live hints or while its stream is down. A received item is
@@ -21,7 +21,6 @@ export function useScreenshotEvents(
     useEffect(() => {
         if (!active || !recordingId) return;
         let state: ConnectionState = "connecting";
-        let missedEvents = false;
         let timer: ReturnType<typeof setInterval> | undefined;
         const ifVisible = () => {
             if (document.visibilityState !== "hidden") revalidate("background");
@@ -37,6 +36,7 @@ export function useScreenshotEvents(
         const unsubscribe = subscribeEvents(
             (event) => {
                 if (
+                    (event.type === "resync" && view !== "received") ||
                     (event.type === "screenshots" &&
                         event.recordingId === recordingId) ||
                     (view !== undefined &&
@@ -51,12 +51,6 @@ export function useScreenshotEvents(
             (next) => {
                 state = next;
                 updateTimer();
-                if (next === "error" || next === "unavailable")
-                    missedEvents = true;
-                if (next === "open" && missedEvents) {
-                    missedEvents = false;
-                    revalidate("reconnect");
-                }
             },
         );
         const visibilityChanged = () => {

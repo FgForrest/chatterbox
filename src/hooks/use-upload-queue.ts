@@ -13,6 +13,7 @@ import {
     isSupportedUpload,
     shouldExtractVideo,
 } from "@/lib/uploads/media-types";
+import { useWorkInProgress } from "@/lib/work-in-progress";
 
 interface UploadStarted {
     uploadId: string;
@@ -62,6 +63,7 @@ export function useUploadQueue(options: Options) {
     // is the only judge of size.
     const limits = useRef<UploadLimits | null>(null);
     const page = useRef<AbortSignal>(undefined);
+    useWorkInProgress(isUploading);
 
     const updatePending = useCallback(
         (id: string, update: Partial<PendingUpload>) => {

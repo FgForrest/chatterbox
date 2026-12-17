@@ -41,6 +41,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
 | 2026-12-17 | [An open page checks once after a change that may not concern it, and loads linked pages only on intent](2026-12-17-open-page-asks-only-what-changed.md) | optimization | accepted |  |
+| 2026-12-17 | [An open page catches up after a lost connection and reloads itself for a new build, never over unsaved work](2026-12-17-pages-catch-up-and-reload-for-a-new-build.md) | feature | accepted |  |
 | 2026-12-17 | [Finished sections fold when a person enters an item, and nothing on an open item folds or disappears by itself](2026-12-17-sections-fold-only-on-entering.md) | fix | accepted |  |
 | 2026-12-14 | [While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing](2026-12-14-recorder-confirms-stop-while-meeting-runs.md) | feature | accepted | [PR #546](https://github.com/FgForrest/chatterbox/pull/546) |
 | 2026-12-12 | [Live meetings lock agenda structure and allow top-level points to be appended](2026-12-12-live-meeting-locks-agenda-structure.md) | feature | accepted | [#528](https://github.com/FgForrest/chatterbox/issues/528), [PR #533](https://github.com/FgForrest/chatterbox/pull/533) |

@@ -27,6 +27,7 @@ vi.mock("@/lib/jobs/client", () => ({
 
 import { useUploadQueue } from "@/hooks/use-upload-queue";
 import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
+import { unsavedWork } from "@/lib/work-in-progress";
 
 class UploadRequest {
     upload = new EventTarget();
@@ -44,10 +45,14 @@ class UploadRequest {
         this.events.addEventListener(type, listener);
     }
 
+    finish() {
+        this.events.dispatchEvent(new Event("load"));
+    }
+
     send() {
         this.status = mocks.response.status;
         this.responseText = JSON.stringify(mocks.response.body);
-        queueMicrotask(() => this.events.dispatchEvent(new Event("load")));
+        queueMicrotask(() => this.finish());
     }
 }
 
@@ -154,6 +159,39 @@ describe("useUploadQueue completion", () => {
         expect(invalidated).toHaveBeenCalledOnce();
         stop();
     });
+});
+
+it("counts a running transfer as work that a page reload would lose", async () => {
+    const { result } = renderHook(() =>
+        useUploadQueue({ onUploadComplete: () => undefined }),
+    );
+    act(() =>
+        result.current.handleUpload({
+            target: {
+                files: [new File(["a"], "a.m4a", { type: "audio/mp4" })],
+                value: "a.m4a",
+            },
+        } as unknown as React.ChangeEvent<HTMLInputElement>),
+    );
+    expect(unsavedWork()).toBe(false);
+    let finish = () => {};
+    vi.spyOn(UploadRequest.prototype, "send").mockImplementationOnce(function (
+        this: UploadRequest,
+    ) {
+        this.status = 201;
+        this.responseText = JSON.stringify(mocks.response.body);
+        finish = () => this.finish();
+    });
+    let uploaded: Promise<void> | undefined;
+    await act(async () => {
+        uploaded = result.current.confirmUpload(null);
+    });
+    expect(unsavedWork()).toBe(true);
+    await act(async () => {
+        finish();
+        await uploaded;
+    });
+    expect(unsavedWork()).toBe(false);
 });
 
 describe("useUploadQueue through page refreshes", () => {

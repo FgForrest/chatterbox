@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { outlineMove } from "@/components/meetings/outline";
 import { OutlineEditor } from "@/components/meetings/outline-editor";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
+import { unsavedWork } from "@/lib/work-in-progress";
 import { detail, point } from "./ui-fixtures";
 
 vi.mock("next-intl", () => ({
@@ -448,10 +449,12 @@ it("keeps a failed queued point without overwriting text typed during the reques
     await act(async () => finish(false));
     expect(input).toHaveProperty("value", "Still typing");
     expect(screen.getByText("Failed point")).toBeTruthy();
+    expect(unsavedWork()).toBe(true);
     await act(async () =>
         fireEvent.click(screen.getByRole("button", { name: "Try again" })),
     );
     expect(onAdd).toHaveBeenLastCalledWith("Failed point", null, 0);
+    expect(unsavedWork()).toBe(false);
 });
 
 it("saves text and indentation in one versioned patch when Tab leaves an edited point", async () => {

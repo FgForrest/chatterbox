@@ -8,6 +8,7 @@ import {
     bindAgendaTextInput,
     isLiveRefusal,
 } from "@/lib/meetings/text-sync";
+import { fieldSavesItself, startWork } from "@/lib/work-in-progress";
 import { meetingRequest, meetingUrl } from "./api";
 
 export function useAgendaText(
@@ -32,6 +33,9 @@ export function useAgendaText(
             window.dispatchEvent(
                 new CustomEvent("agenda-text-saved", { detail: agendaId }),
             );
+        // The field stays filled after saving, so only text the server lacks counts as work.
+        fieldSavesItself(input.current);
+        let endWork: (() => void) | undefined;
         const current = bindAgendaTextInput(
             input.current,
             field,
@@ -53,6 +57,10 @@ export function useAgendaText(
             {
                 onValue: (value) => callbacks.current.onValue(value),
                 onSaved: refresh,
+                onPending: (pending) => {
+                    endWork?.();
+                    endWork = pending ? startWork() : undefined;
+                },
                 onError: (error) => {
                     if (isLiveRefusal(error)) {
                         toast.error(callbacks.current.liveError, {

@@ -1,15 +1,26 @@
 import { requireApiSession } from "@/lib/auth-server";
 import { apiHandler } from "@/lib/errors";
-import { subscribePersonalEvents } from "@/lib/events/personal";
+import { buildFingerprint } from "@/lib/events/build-fingerprint";
+import {
+    personalEventChannel,
+    subscribePersonalEvents,
+} from "@/lib/events/personal";
 import { mayReceiveOrganizationEvent } from "@/lib/events/visibility";
 import { getOrgUserId } from "@/lib/org/config";
-import { type OrgEvent, subscribeOrgEvents } from "@/lib/org/events";
+import {
+    type OrgEvent,
+    orgEventChannel,
+    subscribeOrgEvents,
+} from "@/lib/org/events";
 
 export const dynamic = "force-dynamic";
 
 const KEEPALIVE_MS = 25_000;
 
-/** Stream the viewer's personal and configured Organization invalidations. */
+/**
+ * Stream the viewer's personal and configured Organization invalidations. `hello` opens it once
+ * nothing can be missed any more, and names the build. `resync` says that events were lost.
+ */
 export const GET = apiHandler(async (request: Request) => {
     const session = await requireApiSession(request);
     const hasOrg = Boolean(await getOrgUserId());
@@ -53,6 +64,14 @@ export const GET = apiHandler(async (request: Request) => {
                     write(`data: ${JSON.stringify(frame)}\n\n`);
                 },
             );
+            const channels = hasOrg
+                ? [personalEventChannel, orgEventChannel]
+                : [personalEventChannel];
+            const stopRestored = channels.map((channel) =>
+                channel.onRestored(() =>
+                    write(`data: ${JSON.stringify({ type: "resync" })}\n\n`),
+                ),
+            );
             const keepalive = setInterval(
                 () => write(": keep-alive\n\n"),
                 KEEPALIVE_MS,
@@ -62,6 +81,7 @@ export const GET = apiHandler(async (request: Request) => {
                 clearInterval(keepalive);
                 unsubscribeOrg();
                 unsubscribePersonal();
+                for (const stop of stopRestored) stop();
                 request.signal.removeEventListener("abort", cleanup);
                 try {
                     controller.close();
@@ -72,6 +92,13 @@ export const GET = apiHandler(async (request: Request) => {
             request.signal.addEventListener("abort", cleanup, { once: true });
             if (request.signal.aborted) cleanup();
             write(": connected\n\n");
+            void Promise.all(channels.map((channel) => channel.ready())).then(
+                () => {
+                    const build = buildFingerprint();
+                    const hello = { type: "hello", ...(build && { build }) };
+                    write(`data: ${JSON.stringify(hello)}\n\n`);
+                },
+            );
         },
         cancel() {
             cleanup();

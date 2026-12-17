@@ -42,6 +42,7 @@ import {
 } from "@/lib/recordings/cut-range";
 import { formatClock } from "@/lib/topics/timeline";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { useWorkInProgress } from "@/lib/work-in-progress";
 import type { Recording } from "@/types/recording";
 
 interface CutState {
@@ -100,6 +101,7 @@ export function RecordingCutProvider({
     const i18n = useExtracted();
     const playback = usePlayback();
     const [open, setOpen] = useState(false);
+    useWorkInProgress(open);
     const [error, setError] = useState<string | null>(null);
     const [cutting, setCutting] = useState(false);
     const browserTranscribing = useBrowserTranscribing(recording.id);

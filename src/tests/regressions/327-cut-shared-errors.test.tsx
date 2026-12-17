@@ -15,6 +15,7 @@ import {
     RecordingCutPanel,
     RecordingCutProvider,
 } from "@/components/recordings/recording-cut";
+import { unsavedWork } from "@/lib/work-in-progress";
 import type { Recording } from "@/types/recording";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
@@ -82,6 +83,7 @@ function submit() {
 function expectRange(message: string) {
     const bar = within(screen.getByRole("region", { name: "Cut recording" }));
     expect(bar.getByRole("alert").textContent).toBe(message);
+    expect(unsavedWork()).toBe(true);
     expect(
         (bar.getByRole("textbox", { name: "From" }) as HTMLInputElement).value,
     ).toBe("00:02");
@@ -306,6 +308,7 @@ describe("#327 refused and failed cuts remain visible", () => {
         expect(
             screen.queryByRole("region", { name: "Cut recording" }),
         ).toBeNull();
+        expect(unsavedWork()).toBe(false);
         expect(changed).not.toHaveBeenCalled();
     });
     it.each([

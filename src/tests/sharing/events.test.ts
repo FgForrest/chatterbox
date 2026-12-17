@@ -8,7 +8,11 @@ const mocks = vi.hoisted(() => ({
     org: "org" as string | null,
     sharing: true,
     orgListeners: new Set<(event: OrgEvent) => void>(),
+    orgReady: vi.fn(),
+    orgRestored: new Set<() => void>(),
+    build: null as string | null,
     payload: null as ((payload: string) => void) | null,
+    listening: null as (() => void) | null,
     session: vi.fn(),
     canReadEvent: vi.fn(),
 }));
@@ -29,6 +33,16 @@ vi.mock("@/lib/org/events", () => ({
         mocks.orgListeners.add(listener);
         return () => mocks.orgListeners.delete(listener);
     },
+    orgEventChannel: {
+        ready: mocks.orgReady,
+        onRestored: (listener: () => void) => {
+            mocks.orgRestored.add(listener);
+            return () => mocks.orgRestored.delete(listener);
+        },
+    },
+}));
+vi.mock("@/lib/events/build-fingerprint", () => ({
+    buildFingerprint: () => mocks.build,
 }));
 
 import { GET } from "@/app/api/events/route";
@@ -51,9 +65,17 @@ beforeEach(() => {
     mocks.sharing = true;
     mocks.org = "org";
     mocks.publish.mockReset().mockResolvedValue(undefined);
+    mocks.orgReady.mockReset().mockResolvedValue(undefined);
+    mocks.build = null;
     mocks.listen.mockImplementation(
-        async (_channel: string, listener: (payload: string) => void) => {
+        async (
+            _channel: string,
+            listener: (payload: string) => void,
+            onListen: () => void,
+        ) => {
             mocks.payload = listener;
+            mocks.listening = onListen;
+            onListen();
         },
     );
     mocks.session.mockImplementation(async (request: Request) => ({
@@ -64,13 +86,14 @@ afterEach(() => {
     for (const abort of aborts.splice(0)) abort.abort();
     for (const unsubscribe of unsubscribes.splice(0)) unsubscribe();
     expect(mocks.orgListeners.size).toBe(0);
+    expect(mocks.orgRestored.size).toBe(0);
     vi.useRealTimers();
 });
 
 function push(userId: string) {
     mocks.payload?.(JSON.stringify({ type: "mail", userId }));
 }
-async function open(userId: string) {
+async function open(userId: string, hello = 'data: {"type":"hello"}\n\n') {
     const abort = new AbortController();
     aborts.push(abort);
     const response = await GET(
@@ -84,6 +107,7 @@ async function open(userId: string) {
     expect(new TextDecoder().decode((await reader.read()).value)).toBe(
         ": connected\n\n",
     );
+    expect(await read(reader)).toBe(hello);
     return { response, reader, abort };
 }
 async function read(reader: ReadableStreamDefaultReader<Uint8Array>) {
@@ -286,6 +310,24 @@ describe("GET /api/events", () => {
         );
         expect(await response.text()).toBe("");
         expect(vi.getTimerCount()).toBe(0);
+    });
+    it("names the build once every channel listens, and says when events were lost", async () => {
+        mocks.build = "mark";
+        const organization = Promise.withResolvers<void>();
+        mocks.orgReady.mockReturnValueOnce(organization.promise);
+        const opening = open("a", 'data: {"type":"hello","build":"mark"}\n\n');
+        let greeted = false;
+        void opening.then(() => {
+            greeted = true;
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(greeted).toBe(false);
+        organization.resolve();
+        const a = await opening;
+        for (const listener of mocks.orgRestored) listener();
+        expect(await read(a.reader)).toBe('data: {"type":"resync"}\n\n');
+        mocks.listening?.();
+        expect(await read(a.reader)).toBe('data: {"type":"resync"}\n\n');
     });
     it("requires a signed-in session", async () => {
         mocks.session.mockRejectedValueOnce(

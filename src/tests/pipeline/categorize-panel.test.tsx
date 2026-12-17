@@ -14,6 +14,7 @@ import {
     type CategorizePanelData,
     type CategorizeSubmission,
 } from "@/components/pipeline/categorize-panel";
+import { unsavedWork } from "@/lib/work-in-progress";
 
 vi.mock("next-intl", () => ({
     useLocale: () => "en",
@@ -298,8 +299,10 @@ describe("CategorizePanel", () => {
 
     it("offers Nothing automatic last and updates the automation panel", () => {
         renderPanel();
+        expect(unsavedWork()).toBe(false);
         fireEvent.click(screen.getByRole("combobox", { name: "Profile" }));
         fireEvent.click(screen.getByText("Nothing automatic"));
+        expect(unsavedWork()).toBe(true);
         expect(
             screen.getByText(
                 "Nothing runs automatically. You start each step yourself.",

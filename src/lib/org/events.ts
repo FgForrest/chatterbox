@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
-import { sqlClient } from "@/db";
 import { publishEvent } from "@/db/queries/events";
+import { createEventChannel } from "@/lib/events/listen";
 
 /**
  * Invalidation events for the Organization scope.
@@ -21,8 +21,6 @@ const CHANNEL = "riffado_org";
 
 const emitter = new EventEmitter();
 emitter.setMaxListeners(0);
-
-let listening: Promise<unknown> | null = null;
 
 function parseEvent(payload: string): OrgEvent | null {
     try {
@@ -73,24 +71,17 @@ export async function notifyOrgChange(event: OrgEvent): Promise<void> {
     }
 }
 
-function ensureListening(): void {
-    if (listening || !sqlClient) return;
-    listening = sqlClient
-        .listen(CHANNEL, (payload) => {
-            const event = parseEvent(payload);
-            if (event) emitter.emit("event", event);
-        })
-        .catch((error: unknown) => {
-            console.error("[org-events] listen failed:", error);
-            listening = null;
-        });
-}
+/** The connection behind the Organization events. */
+export const orgEventChannel = createEventChannel(CHANNEL, (payload) => {
+    const event = parseEvent(payload);
+    if (event) emitter.emit("event", event);
+});
 
 /** Receive Organization events from every process. Returns an unsubscribe. */
 export function subscribeOrgEvents(
     listener: (event: OrgEvent) => void,
 ): () => void {
-    ensureListening();
+    void orgEventChannel.ready();
     emitter.on("event", listener);
     return () => {
         emitter.off("event", listener);

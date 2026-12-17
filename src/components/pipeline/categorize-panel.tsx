@@ -36,6 +36,7 @@ import type {
     ProcessingResolution,
 } from "@/lib/pipeline/categorization-presentation";
 import { accountDefaultUnavailableApplies } from "@/lib/profiles/default-availability";
+import { useWorkInProgress } from "@/lib/work-in-progress";
 
 export type CategorizePanelData = CategorizationPanelPresentation;
 
@@ -221,6 +222,11 @@ export function CategorizePanel({
     }, [folders, mode, data.selectedFolderIds]);
     const [profileChoice, setProfileChoice] = useState(
         initialProfileChoice(data),
+    );
+    useWorkInProgress(
+        folderId !== (data.selectedFolderIds[0] ?? "") ||
+            profileChoice !== initialProfileChoice(data) ||
+            audience.length > 0,
     );
     const [details, setDetails] = useState(profileDetails ?? {});
     const [previewing, setPreviewing] = useState(false);

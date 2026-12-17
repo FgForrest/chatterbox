@@ -1424,7 +1424,7 @@ export function Workstation({
     libraryIdsRef.current = new Set(
         [...recordings, ...orgRecordings].map((recording) => recording.id),
     );
-    useOrgEvents(organizationLibrary !== null, (event) => {
+    useOrgEvents(true, (event) => {
         const openItem = currentRecordingRef.current;
         const treeChanged = event.type === "tree";
         if (treeChanged) {

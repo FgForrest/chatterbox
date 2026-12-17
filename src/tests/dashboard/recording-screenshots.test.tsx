@@ -377,6 +377,9 @@ describe("screenshot revalidation in recording parts", () => {
         act(() => {
             mocks.state?.("error");
             mocks.state?.("open");
+            mocks.event?.({ type: "resync" });
+            // The dashboard reloads a received item as a whole.
+            if (view === "received") invalidateItemProcessing(row.id, "reload");
         });
         expect(count).toBe(2);
         const shown = result.current.screenshots;
@@ -453,8 +456,8 @@ describe("screenshot revalidation in recording parts", () => {
         );
         const { result } = renderHook(() =>
             useRecordingParts(
-                { ...row, view: "received" as RecordingView },
-                false,
+                { ...row, view: "org" as RecordingView },
+                true,
                 true,
                 null,
                 false,
@@ -468,13 +471,16 @@ describe("screenshot revalidation in recording parts", () => {
             act(() => mocks.state?.("error"));
         }
         expect(reads).toBe(2);
-        await act(async () => mocks.state?.("open"));
+        await act(async () => {
+            mocks.state?.("open");
+            mocks.event?.({ type: "resync" });
+        });
         expect(result.current.screenshotVersion).toBe("cut");
         await act(async () => vi.advanceTimersByTimeAsync(30_000));
         expect(reads).toBe(3);
     });
 
-    it("skips an already-open stream's initial status and supersedes a pending read on reconnect", async () => {
+    it("skips an already-open stream's initial status and supersedes a pending read when events were lost", async () => {
         mocks.initialState = "open";
         const stale = Promise.withResolvers<Response>();
         const fresh = Promise.withResolvers<Response>();
@@ -498,6 +504,7 @@ describe("screenshot revalidation in recording parts", () => {
         act(() => {
             mocks.state?.("error");
             mocks.state?.("open");
+            mocks.event?.({ type: "resync" });
         });
         expect(reads).toHaveLength(3);
         expect(reads[1].aborted).toBe(true);

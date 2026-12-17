@@ -140,7 +140,12 @@ function useItemReaders(
         };
         load();
         const unsubscribe = subscribeEvents((event) => {
-            if (event.type === "tree" || event.type === "share") load();
+            if (
+                event.type === "tree" ||
+                event.type === "share" ||
+                event.type === "resync"
+            )
+                load();
         });
         return () => {
             ++generation;

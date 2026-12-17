@@ -21,6 +21,11 @@ healthy via `/api/health` once ready. There is no separate "migration
 container" — failure to migrate is failure to start, which is the
 behaviour you want.
 
+Pages that are open during the upgrade notice the new version and reload
+by themselves once nobody uses them. A page with unsaved text, a running
+upload, an open dialog or playback waits until that is done and shows a
+notice with a **Reload** button meanwhile.
+
 ## Processing pipeline release
 
 No configuration change is required. Pull the new image and restart it as

@@ -1,7 +1,7 @@
 ---
 title: An open page checks once after a change that may not concern it, and loads linked pages only on intent
 date: 2026-12-17
-updated: 2026-12-17 13:02
+updated: 2026-12-17 15:12
 status: accepted
 kind: optimization
 issues: []
@@ -9,7 +9,7 @@ prs: []
 areas: [src/db/queries/item-content-versions.ts, src/lib/pipeline/item-processing-events.ts, src/components/items/item-detail-store.tsx, src/components/items/use-recording-parts.ts, src/components/intent-link.tsx, src/hooks/use-event-refresh.ts, src/components/dashboard/workstation.tsx]
 supersedes: [2026-11-20-one-store-per-open-item]
 superseded-by: []
-relates: []
+relates: [2026-12-17-pages-catch-up-and-reload-for-a-new-build]
 ---
 
 # An open page checks once after a change that may not concern it, and loads linked pages only on intent
@@ -120,6 +120,8 @@ because a phone has no hover.
 
 - [Use one client store per open item](2026-11-20-one-store-per-open-item.md): its rule that
   Organization events start the retry series no longer covers folder changes.
+- [Pages catch up and reload for a new build](2026-12-17-pages-catch-up-and-reload-for-a-new-build.md):
+  what a page does when it may have missed an event.
 
 ## Timeline
 

@@ -2,6 +2,7 @@
 
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import { recordingScreenshotUrl } from "@/lib/recordings/screenshot-metadata";
+import { startWork } from "@/lib/work-in-progress";
 
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 export const SCREENSHOT_UNDO_MS = 5000;
@@ -45,6 +46,7 @@ export function queueScreenshotDelete(
     const url = recordingScreenshotUrl(recordingId, screenshotId);
     if (pending.has(url)) return;
     const deadline = Date.now() + SCREENSHOT_UNDO_MS;
+    const endWork = startWork();
     const timer = setTimeout(async () => {
         onDeadline();
         let deleted = false;
@@ -55,6 +57,7 @@ export function queueScreenshotDelete(
             });
             deleted = response.status === 204;
         } catch {}
+        endWork();
         if (deleted) {
             // The entry stays, so the set still on screen cannot bring the deleted one back. The
             // server announces the new set to every tab, this one included.
@@ -71,6 +74,7 @@ export function queueScreenshotDelete(
     return () => {
         if (pending.get(url) !== timer || Date.now() >= deadline) return;
         clearTimeout(timer);
+        endWork();
         pending.delete(url);
         changed();
     };

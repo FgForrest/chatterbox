@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toastApiError } from "@/lib/api-errors";
 import { observeSessionExpiry } from "@/lib/auth/session-expiry";
+import { unsavedWork } from "@/lib/work-in-progress";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 const originalFetch = window.fetch;
@@ -23,6 +24,39 @@ function observe(response: Response) {
     stop = observeSessionExpiry(expired);
     return { expired, fetch };
 }
+
+describe("writes on their way", () => {
+    it.each([
+        ["a POST", "/api/x", { method: "POST" }, true],
+        ["a lower-case patch", "/api/x", { method: "patch" }, true],
+        ["a read", "/api/x", undefined, false],
+        ["a HEAD", "/api/x", { method: "HEAD" }, false],
+    ])("%s counts as work until it is answered: %s %s %s", async (_, url, init, counts) => {
+        for (const settle of ["resolve", "reject"] as const) {
+            const answer = Promise.withResolvers<Response>();
+            window.fetch = vi.fn(() => answer.promise);
+            stop = observeSessionExpiry(() => {});
+            const request = window.fetch(url, init).catch(() => null);
+            expect(unsavedWork()).toBe(counts);
+            answer[settle](new Response());
+            await request;
+            expect(unsavedWork()).toBe(false);
+            stop();
+        }
+    });
+
+    it("recognizes the method of a Request object", async () => {
+        const answer = Promise.withResolvers<Response>();
+        window.fetch = vi.fn(() => answer.promise);
+        stop = observeSessionExpiry(() => {});
+        const url = new URL("/api/x", window.location.href);
+        const request = window.fetch(new Request(url, { method: "DELETE" }));
+        expect(unsavedWork()).toBe(true);
+        answer.resolve(new Response());
+        await request;
+        expect(unsavedWork()).toBe(false);
+    });
+});
 
 describe("session expiry fetch observer", () => {
     it.each([
