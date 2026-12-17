@@ -73,6 +73,7 @@ import { useLearnFollowUps } from "@/hooks/use-learn-follow-ups";
 import type { TranscriptJump } from "@/hooks/use-transcript-follow";
 import { useTranscriptTopics } from "@/hooks/use-transcript-topics";
 import type { SummarySource } from "@/hooks/use-transcription-summary";
+import { useWorkflowSection } from "@/hooks/use-workflow-section";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { speakerPositions } from "@/lib/knowledge/speaker-groups";
@@ -252,9 +253,11 @@ export function TranscriptionPanel({
     const [openingReviewSource, setOpeningReviewSource] = useState<
         string | null
     >(null);
-    const [transcriptExpanded, setTranscriptExpanded] = useState(true);
-    const [workflowTranscriptExpanded, setWorkflowTranscriptExpanded] =
-        useState(false);
+    const { open: sectionOpen, setOpen: setSectionOpen } = useWorkflowSection(
+        recording.id,
+        widgets?.transcript,
+    );
+    const summarySection = useWorkflowSection(recording.id, widgets?.summary);
     const learnTranscript = preferredLearnTranscript(
         transcriptList,
         processing?.phases.learn?.inputs?.contentSourceId,
@@ -266,15 +269,14 @@ export function TranscriptionPanel({
     activeTranscript ??= transcriptList[0];
     const hasSavedSummary = processing?.outputs.summary ?? recording.hasSummary;
     const [shownSummaryItem, setShownSummaryItem] = useState<string>();
-    const showSummary =
-        (hasSavedSummary &&
-            (!contentLoading || shownSummaryItem === recording.id)) ||
-        (Boolean(activeTranscript?.text) &&
-            (!widgets ||
-                widgets.summary.visible ||
-                linkedWidget === "summary"));
-    if (showSummary && shownSummaryItem !== recording.id)
-        setShownSummaryItem(recording.id);
+    const summaryShown = shownSummaryItem === recording.id;
+    const hasText = Boolean(activeTranscript?.text);
+    const summaryReached =
+        !widgets || widgets.summary.visible || linkedWidget === "summary";
+    const showSummary = summaryShown
+        ? hasSavedSummary || contentLoading || hasText
+        : (hasSavedSummary && !contentLoading) || (hasText && summaryReached);
+    if (showSummary && !summaryShown) setShownSummaryItem(recording.id);
     useEffect(() => {
         cut?.setActiveTurns(activeTranscript?.turns ?? null);
     }, [cut?.setActiveTurns, activeTranscript?.turns]);
@@ -301,19 +303,9 @@ export function TranscriptionPanel({
         )
             setOpeningReviewSource(null);
     }, [activeTranscript?.source, openingReviewSource]);
-    const transcriptOpen =
-        contentError ||
-        (widgets?.workflowVisible
-            ? !widgets.transcript.collapsed || workflowTranscriptExpanded
-            : transcriptExpanded);
-    const transcriptQuiet = Boolean(
-        !contentError &&
-            widgets?.workflowVisible &&
-            widgets.transcript.collapsed &&
-            !workflowTranscriptExpanded,
-    );
+    const transcriptOpen = contentError || sectionOpen;
     const transcriptLine =
-        transcriptQuiet ||
+        Boolean(widgets?.workflowVisible && !transcriptOpen) ||
         Boolean(transcriptionRunning && widgets?.transcript.frame === "dialog");
     const transcriptWidgetId = `recording-transcription-${recording.id}`;
     const transcriptSourceLabel =
@@ -321,6 +313,7 @@ export function TranscriptionPanel({
     const folderName =
         processing?.placements[0]?.name ?? processing?.intents[0]?.name;
     const startTranscription = (source?: string, retranscribe = false) => {
+        setSectionOpen(true);
         onTranscribe(source, retranscribe);
     };
     const previousServerTranscriptionJob = useRef(serverTranscriptionJob);
@@ -492,11 +485,11 @@ export function TranscriptionPanel({
         const topic = topics?.[index];
         if (!topic) return;
         playback?.seek(topic.fromMs);
-        setTranscriptExpanded(true);
+        setSectionOpen(true);
         setJump({ kind: "topic", index });
     };
     useEffect(() => {
-        if (!jump || !transcriptExpanded) return;
+        if (!jump || !sectionOpen) return;
         scrollToTranscriptElement(
             transcriptSectionRef.current,
             jump.kind === "topic"
@@ -505,7 +498,7 @@ export function TranscriptionPanel({
         );
         const timer = setTimeout(() => setJump(null), 2000);
         return () => clearTimeout(timer);
-    }, [jump, transcriptExpanded]);
+    }, [jump, sectionOpen]);
     const attributionKey = activeTranscript
         ? `${expectedScope}:${reviewKey}`
         : "";
@@ -553,7 +546,7 @@ export function TranscriptionPanel({
         const index = matching[nextPosition];
         speakerCursorRef.current = { transcript, speaker, index };
         const { startMs, endMs } = turns[index];
-        if (!once) setTranscriptExpanded(true);
+        if (!once) setSectionOpen(true);
         if (!once || transcriptOpen) setJump({ kind: "speaker", index });
         return {
             ms: startMs,
@@ -700,8 +693,7 @@ export function TranscriptionPanel({
         (source) => {
             if (source && transcriptList.some((t) => t.source === source))
                 selectSource(source);
-            setWorkflowTranscriptExpanded(true);
-            setTranscriptExpanded(true);
+            setSectionOpen(true);
         },
     );
     const [resummarizeAction, setResummarizeAction] = useState<{
@@ -856,11 +848,7 @@ export function TranscriptionPanel({
                             !transcriptOpen &&
                             !transcriptionRunning
                         }
-                        onOpenChange={(next) => {
-                            if (widgets?.workflowVisible)
-                                setWorkflowTranscriptExpanded(next);
-                            else setTranscriptExpanded(next);
-                        }}
+                        onOpenChange={setSectionOpen}
                         inlineLine={
                             transcriptLine &&
                             (!hasScreenshots || inlineScreenshots) ? (
@@ -875,25 +863,10 @@ export function TranscriptionPanel({
                                     tone={widgets?.transcript.tone ?? "quiet"}
                                     working={transcriptionRunning}
                                     action={gallery.renderCount(true)}
-                                    expanded={
-                                        transcriptionRunning ? undefined : false
-                                    }
-                                    onExpand={
-                                        transcriptionRunning
-                                            ? undefined
-                                            : () =>
-                                                  setWorkflowTranscriptExpanded(
-                                                      true,
-                                                  )
-                                    }
-                                    expandLabel={
-                                        transcriptionRunning
-                                            ? undefined
-                                            : i18n("View transcript")
-                                    }
-                                    onOpen={() => {
-                                        setWorkflowTranscriptExpanded(true);
-                                    }}
+                                    expanded={false}
+                                    onExpand={() => setSectionOpen(true)}
+                                    expandLabel={i18n("View transcript")}
+                                    onOpen={() => setSectionOpen(true)}
                                 />
                             ) : undefined
                         }
@@ -908,14 +881,7 @@ export function TranscriptionPanel({
                         }
                         onCollapse={
                             activeTranscript?.text
-                                ? () => {
-                                      if (widgets?.workflowVisible)
-                                          setWorkflowTranscriptExpanded(false);
-                                      else
-                                          setTranscriptExpanded(
-                                              !transcriptExpanded,
-                                          );
-                                  }
+                                ? () => setSectionOpen(!sectionOpen)
                                 : undefined
                         }
                         collapseLabel={i18n("Collapse transcript")}
@@ -1324,6 +1290,8 @@ export function TranscriptionPanel({
             {(showSummary || linkedTaskReview) && (
                 <div className="contents">
                     <SummaryWidget
+                        // A cut drops the old summary at once, but not its place.
+                        key={parts?.cutAt}
                         itemId={recording.id}
                         onResummarizeReady={
                             showSummary ? setResummarizeAction : undefined
@@ -1355,6 +1323,7 @@ export function TranscriptionPanel({
                             (speaker) => speaker.speaker,
                         )}
                         widget={widgets?.summary}
+                        section={summarySection}
                         showSummary={showSummary}
                         taskWidget={
                             linkedTaskReview && widgets

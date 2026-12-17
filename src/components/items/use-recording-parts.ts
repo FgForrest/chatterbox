@@ -245,41 +245,17 @@ export function useRecordingParts(
         candidate !== null &&
         (candidate.cutAt ?? null) === cutAt &&
         (candidate.transcriptReapedAt ?? null) === transcriptReapedAt;
-    const [clearedScreenshots, setClearedScreenshots] = useState<{
-        key: string;
-        content: RecordingContent | null;
-    } | null>(null);
-    const {
-        getData: getCurrentContent,
-        reload: reloadContent,
-        reading: contentReading,
-    } = content;
+    const { reload: reloadContent, reading: contentReading } = content;
     const revalidateScreenshots = useCallback(
         (reason: ScreenshotRevalidation = "hint") => {
-            if (!itemId) return;
-            if (reason === "hint")
-                setClearedScreenshots({
-                    key: contentIdentity,
-                    content: getCurrentContent() ?? null,
-                });
-            else if (reason === "background" && contentReading()) return;
+            if (!itemId || (reason === "background" && contentReading()))
+                return;
             loader.invalidate(itemId, "content");
             void reloadContent();
         },
-        [
-            contentIdentity,
-            contentReading,
-            getCurrentContent,
-            itemId,
-            loader,
-            reloadContent,
-        ],
+        [contentReading, itemId, loader, reloadContent],
     );
-    const screenshotsCleared =
-        clearedScreenshots?.key === contentIdentity &&
-        clearedScreenshots.content === candidate;
-    const screenshotContent =
-        !denied && matchesMarkers && !screenshotsCleared ? candidate : null;
+    const screenshotContent = !denied && matchesMarkers ? candidate : null;
     const screenshotVersion = screenshotContent?.screenshotsVersion;
     const screenshots = screenshotVersion
         ? (screenshotContent?.screenshots ?? EMPTY_SCREENSHOTS)
@@ -494,7 +470,6 @@ export function useRecordingParts(
         if (
             variantsReady &&
             candidate &&
-            !screenshotsCleared &&
             cutAt === knownCut &&
             transcriptReapedAt === knownTranscriptReap
         )
@@ -518,7 +493,6 @@ export function useRecordingParts(
         itemId,
         variantsReady,
         candidate,
-        screenshotsCleared,
         cutAt,
         knownCut,
         transcriptReapedAt,

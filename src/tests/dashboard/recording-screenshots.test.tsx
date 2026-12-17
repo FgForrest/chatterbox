@@ -350,7 +350,7 @@ describe("screenshot revalidation in recording parts", () => {
         ["private", { type: "screenshots", recordingId: row.id }],
         ["org", { type: "tree" }],
         ["received", { type: "share" }],
-    ] as const)("clears %s screenshots immediately and ignores a late response from an old grant", async (view, event) => {
+    ] as const)("keeps %s screenshots through a hint until access is denied and ignores a late response from an old grant", async (view, event) => {
         const prewithdrawal = Promise.withResolvers<Response>();
         const denied = Promise.withResolvers<Response>();
         const current = { ...row, view };
@@ -375,14 +375,45 @@ describe("screenshot revalidation in recording parts", () => {
             mocks.state?.("open");
         });
         expect(count).toBe(2);
+        const shown = result.current.screenshots;
         act(() => mocks.event?.(event));
-        expect(result.current.screenshots).toEqual([]);
+        expect(count).toBe(3);
+        expect(result.current.screenshots).toBe(shown);
         await act(async () => {
             denied.resolve(new Response(null, { status: 404 }));
             prewithdrawal.resolve(content());
         });
         expect(result.current.screenshots).toEqual([]);
         expect(result.current.contentStatus).toBe("unavailable");
+    });
+
+    it("swaps the set once when a hint brings a change and keeps it when the read fails", async () => {
+        const answers = [
+            () => content(),
+            () => content([shots[1]], "two"),
+            () => new Response(null, { status: 503 }),
+        ];
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (path: string) =>
+                path.endsWith("peaks") ? peaks() : answers.shift()?.(),
+            ),
+        );
+        const sets: number[] = [];
+        const { result } = renderHook(() => {
+            const parts = useRecordingParts(row, false, true, null, false);
+            if (sets.at(-1) !== parts.screenshots.length)
+                sets.push(parts.screenshots.length);
+            return parts;
+        });
+        await waitFor(() => expect(result.current.screenshots).toHaveLength(2));
+        const hint = { type: "screenshots", recordingId: row.id } as const;
+        act(() => mocks.event?.(hint));
+        await waitFor(() => expect(result.current.screenshots).toHaveLength(1));
+        act(() => mocks.event?.(hint));
+        await waitFor(() => expect(answers).toHaveLength(0));
+        await act(async () => {});
+        expect(sets).toEqual([0, 2, 1]);
     });
 
     it("never subscribes or polls for a recording without screenshots", async () => {
@@ -477,11 +508,11 @@ describe("the screenshots of an open recording", () => {
         { speaker: "speaker_1", startMs: 3000, endMs: 5000, text: "Closing." },
     ];
     const at = "2026-12-01T09:00:00.000Z";
-    const processing = (transcribing: boolean) =>
+    const processing = (transcribing: boolean, legacy = false) =>
         processingFixture({
             itemId: row.id,
             kind: "audio",
-            legacy: false,
+            legacy,
             manualOnly: false,
             phases: {
                 categorize: { state: "done", generation: 1, at },
@@ -541,7 +572,7 @@ describe("the screenshots of an open recording", () => {
 
     afterEach(() => act(() => mocks.undo?.()));
 
-    const card = (transcribing = false) => (
+    const card = (transcribing = false, legacy = false) => (
         <ItemDetailProvider
             itemId={row.id}
             kind="audio"
@@ -553,7 +584,7 @@ describe("the screenshots of an open recording", () => {
                 recording={row}
                 isTranscribing={false}
                 onTranscribe={vi.fn()}
-                processing={processing(transcribing)}
+                processing={processing(transcribing, legacy)}
             />
         </ItemDetailProvider>
     );
@@ -585,6 +616,37 @@ describe("the screenshots of an open recording", () => {
         expect(other.isConnected).toBe(true);
         await act(async () => {});
         expect(contentReads).toBe(1);
+    });
+
+    it("does not bring a deleted screenshot back while the recording is read again", async () => {
+        const answer = vi.mocked(fetch).getMockImplementation();
+        vi.mocked(fetch).mockImplementation(async (path, init) => {
+            if (init?.method === "DELETE")
+                return new Response(null, { status: 204 });
+            if (!String(path).includes("?content=1"))
+                return answer?.(path, init) as Promise<Response>;
+            if (contentReads++) return new Promise<Response>(() => {});
+            return content([{ ...shots[0], id: "image-gone" }, shots[1]]);
+        });
+        render(card());
+        const other = await screen.findByRole("button", {
+            name: "Open screenshot at 00:03",
+            hidden: true,
+        });
+        vi.useFakeTimers();
+        fireEvent.click(screen.getByRole("button", { name: "2 screenshots" }));
+        fireEvent.click(
+            screen.getByRole("button", { name: "Delete screenshot" }),
+        );
+        await act(async () => vi.advanceTimersByTimeAsync(5000));
+        expect(mocks.success).toHaveBeenCalledOnce();
+        expect(
+            screen.queryByRole("button", {
+                name: "Open screenshot at 00:02",
+                hidden: true,
+            }),
+        ).toBeNull();
+        expect(other.isConnected).toBe(true);
     });
 
     it("keeps the count out of the title's way in the line and in the card", async () => {
@@ -633,14 +695,28 @@ describe("the screenshots of an open recording", () => {
         );
     });
 
-    it("focuses the visible count when the transcript folds behind the open screenshot", async () => {
+    it("keeps the transcript and the opened thumbnail when the step finishes behind the screenshot", async () => {
         const { rerender } = render(card(true));
         const thumbnail = await screen.findByRole("button", {
             name: "Open screenshot at 00:02",
         });
         fireEvent.click(thumbnail);
         rerender(card());
-        expect(thumbnail.closest("[hidden]")).not.toBeNull();
+        expect(thumbnail.closest("[hidden]")).toBeNull();
+        fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+        await waitFor(() => expect(document.activeElement).toBe(thumbnail));
+    });
+
+    it("focuses the card's count when the workflow ends behind a screenshot opened from the line", async () => {
+        const { rerender } = render(card());
+        const count = await screen.findByRole("button", {
+            name: "2 screenshots",
+        });
+        fireEvent.click(count);
+        rerender(card(false, true));
+        expect(count.isConnected && count.closest("[hidden]") === null).toBe(
+            false,
+        );
         fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
         await waitFor(() =>
             expect(document.activeElement).toBe(

@@ -91,7 +91,7 @@ U každého kroku je stav **Hotovo**, **Další**, **Ke kontrole**, **Běží**,
 
 Věta pod kroky začíná **Na vás.**, **Pracuje se.**, **Ve frontě.**, **Problém.** nebo **Čeká na ostatní.** Vysvětluje, co bude následovat, a nabízí jedinou očekávanou akci, například **Zkontrolovat poznatky**, **Zkontrolovat úkoly** nebo **Sdílet nyní**.
 
-S postupem práce se v tomto pořadí otevírají prvky **Přepis**, kontroly Učení, **Shrnutí** a **Kontrola úkolů**. Dokončené výsledky Učení se přesunou do panelu **Znalosti** pod ikonou knihy v záhlaví položky; ostatní hotové prvky se během další práce skládají. Průběh, čekající kontrola, chyba nebo zastavení Učení zůstávají v detailu. Ručně spuštěný krok ukazuje svůj průběh na místě. **Kontrola** nebo kontrolní akce v pruhu otevřou stávající kontrolu až na Vaše kliknutí. Přepis a shrnutí sbalíte šipkou vlevo od nadpisu.
+S postupem práce se v tomto pořadí otevírají prvky **Přepis**, kontroly Učení, **Shrnutí** a **Kontrola úkolů**. Dokončené výsledky Učení se přesunou do panelu **Znalosti** pod ikonou knihy v záhlaví položky; hotový přepis a shrnutí jsou sbalené, když otevřete položku, jejíž zpracování ještě běží, a pak zůstanou tak, dokud je sami nesbalíte nebo nerozbalíte. Průběh, čekající kontrola, chyba nebo zastavení Učení zůstávají v detailu. Ručně spuštěný krok ukazuje svůj průběh na místě. **Kontrola** nebo kontrolní akce v pruhu otevřou stávající kontrolu až na Vaše kliknutí. Přepis a shrnutí sbalíte šipkou vlevo od nadpisu.
 
 U položky s volbou **Bez automatického zpracování** končí pracovní postup po kroku **Zařazení** a pruh zmizí. Výjimkou je zamýšlené umístění v Organizaci: pruh zůstane, dokud nepoužijete **Sdílet nyní** nebo umístění nezrušíte.
 

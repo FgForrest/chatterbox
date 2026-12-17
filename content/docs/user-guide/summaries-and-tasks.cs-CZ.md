@@ -5,7 +5,7 @@ description: Shrnutí, profily zpracování a úkoly sledované napříč nahrá
 
 ## Shrnutí
 
-Jakmile má nahrávka přepis a pracovní postup dospěje ke kroku **Shrnout**, objeví se pod přepisem prvek **Shrnutí**. Stejný prvek má i pošta. Během pracovního postupu je vložený v položce a hotové předchozí prvky se skládají do jednoho řádku. Po dokončení zůstávají přepis a shrnutí dostupné; dokončené výsledky Učení najdete v panelu **Znalosti** otevřeném ze záhlaví.
+Jakmile má nahrávka přepis a pracovní postup dospěje ke kroku **Shrnout**, objeví se pod přepisem prvek **Shrnutí**. Stejný prvek má i pošta. Když otevřete položku, jejíž pracovní postup ještě běží, ukáže se hotové shrnutí jako jeden řádek; rozbalíte ho šipkou. Dokud na položce zůstanete, shrnutí se samo nesbalí ani nerozbalí. Dokončené výsledky Učení najdete v panelu **Znalosti** otevřeném ze záhlaví.
 
 ![Karta shrnutí s profilem zpracování v zápatí](images/cs-CZ/summary.png)
 

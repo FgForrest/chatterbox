@@ -47,20 +47,23 @@ export function queueScreenshotDelete(
     const deadline = Date.now() + SCREENSHOT_UNDO_MS;
     const timer = setTimeout(async () => {
         onDeadline();
+        let deleted = false;
         try {
             const response = await fetch(url, {
                 method: "DELETE",
                 signal: AbortSignal.timeout(30_000),
             });
-            if (response.status === 204) onDeleted();
-            else onFailure();
-        } catch {
-            onFailure();
-        } finally {
-            invalidateItemProcessing(recordingId, "screenshots");
-            pending.delete(url);
-            changed();
+            deleted = response.status === 204;
+        } catch {}
+        invalidateItemProcessing(recordingId, "screenshots");
+        if (deleted) {
+            // The entry stays, so the set still on screen cannot bring the deleted one back.
+            onDeleted();
+            return;
         }
+        onFailure();
+        pending.delete(url);
+        changed();
     }, SCREENSHOT_UNDO_MS);
     pending.set(url, timer);
     changed();

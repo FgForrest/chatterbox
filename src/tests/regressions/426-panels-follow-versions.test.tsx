@@ -170,6 +170,7 @@ function projection() {
 
 type Projection = Omit<ReturnType<typeof projection>, "versions"> & {
     versions: NonNullable<ReturnType<typeof processingFixture>["versions"]>;
+    recordingMarkers?: ReturnType<typeof processingFixture>["recordingMarkers"];
 };
 type Reply = (
     url: string,
@@ -629,6 +630,315 @@ it("keeps an available summary readable while a newer transcript read fails", as
     await act(async () => pending.resolve(new Response(null, { status: 500 })));
     expect(screen.getByRole("alert").textContent).toContain("Unavailable");
     expect(screen.getByText(summary)).toBeTruthy();
+});
+
+it("folds finished sections by the answer read on entering and by nothing after it", async () => {
+    const running = projection();
+    const finished = {
+        ...running,
+        ...processingFixture({
+            ...running,
+            phases: { categorize: categorized, learn: categorized },
+            outputs: { transcript: true, summary: false, learn: true },
+            learnFindingsWaiting: 0,
+        }),
+        access: running.access,
+        versions: { ...running.versions, item: "item-2" },
+    };
+    const queue = new ItemOperationQueue(item.id);
+    queue.acceptRead(running, []);
+    const answer = Promise.withResolvers<Response>();
+    let entering: Promise<Response> | undefined = answer.promise;
+    const remote = server(
+        (url) => (url.includes("processing=1") ? entering : undefined),
+        finished,
+    );
+    render(<WorkstationDetailPane {...props} operationQueue={queue} />);
+    const text = await screen.findByText("riffado transcript 1");
+    expect(text.closest("[hidden]")).not.toBeNull();
+    entering = undefined;
+    await act(async () =>
+        answer.resolve(Response.json({ processing: finished })),
+    );
+    expect(text.closest("[hidden]")).toBeNull();
+
+    await remote.update({
+        ...running,
+        versions: { ...running.versions, item: "item-3" },
+    });
+    expect(screen.getByLabelText("Workflow")).toBeTruthy();
+    expect(text.isConnected).toBe(true);
+    expect(text.closest("[hidden]")).toBeNull();
+});
+
+it.each([
+    ["a folder change", { folders: "folders-2" }],
+    ["a return to the tab", undefined],
+    [
+        "a summary made elsewhere",
+        { item: "item-2", summaries: { riffado: "summary-2" } },
+    ],
+])("keeps unsaved text, the scroll position, the player and an open dialog through %s", async (_, versions) => {
+    const base = projection();
+    const summarized = {
+        ...base,
+        outputs: { ...base.outputs, summary: true },
+        versions: { ...base.versions, summaries: { riffado: "summary-1" } },
+    };
+    const remote = server((url) => {
+        if (url.includes("/summary?source=riffado"))
+            return Response.json({
+                summaryId: "summary",
+                revision: 1,
+                summary: "The schedule is confirmed.",
+                keyPoints: [],
+                actionItems: [],
+                source: "riffado",
+                canEditSummary: true,
+            });
+    }, summarized);
+    render(
+        <WorkstationDetailPane
+            {...props}
+            itemLinkQuery={`recording=${item.id}&widget=summary`}
+        />,
+    );
+    await screen.findByText("The schedule is confirmed.");
+    fireEvent.click(screen.getByRole("button", { name: "Edit summary" }));
+    const draft = screen.getByLabelText<HTMLTextAreaElement>(/Summary text/);
+    fireEvent.change(draft, { target: { value: "My unsaved wording" } });
+    const transcriptSection = screen.getByRole("region", {
+        name: "Transcript content",
+        hidden: true,
+    });
+    transcriptSection.scrollTop = 120;
+    fireEvent.click(
+        screen.getByRole("button", { name: "Re-transcribe", hidden: true }),
+    );
+    const dialog = screen.getByRole("alertdialog");
+
+    const readsBefore = remote.fetch.mock.calls.length;
+    if (versions)
+        await remote.update({
+            ...summarized,
+            versions: { ...summarized.versions, ...versions },
+        });
+    else
+        await act(async () => {
+            document.dispatchEvent(new Event("visibilitychange"));
+            window.dispatchEvent(new Event("focus"));
+        });
+    await waitFor(() =>
+        expect(remote.fetch.mock.calls.length).toBeGreaterThan(readsBefore),
+    );
+    await act(async () => {});
+
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("My unsaved wording");
+    expect(transcriptSection.isConnected).toBe(true);
+    expect(transcriptSection.scrollTop).toBe(120);
+    expect(dialog.isConnected).toBe(true);
+    expect(mounts.player).toHaveBeenCalledOnce();
+    expect(mounts.transcript).toHaveBeenCalledOnce();
+});
+
+const opened = (name: "transcript" | "summary") =>
+    screen.queryByRole("button", { name: `Collapse ${name}` }) !== null;
+
+function summaryDone(waiting = true) {
+    const base = projection();
+    return {
+        ...base,
+        ...processingFixture({
+            ...base,
+            phases: {
+                categorize: categorized,
+                transcribe: categorized,
+                learn: categorized,
+                summary: categorized,
+                taskReview: waiting
+                    ? { ...categorized, state: "waiting" as const }
+                    : categorized,
+            },
+            outputs: { transcript: true, summary: true, learn: true },
+            learnFindingsWaiting: 0,
+            taskReviewWaiting: waiting ? 1 : 0,
+        }),
+        access: base.access,
+        versions: { ...base.versions, summaries: { riffado: "summary-1" } },
+    };
+}
+
+const savedSummary = (url: string) =>
+    url.includes("/summary?source=")
+        ? Response.json({
+              summary: "The schedule is confirmed.",
+              source: new URL(url, "http://localhost").searchParams.get(
+                  "source",
+              ),
+          })
+        : undefined;
+
+it("decides on a phone when the item is opened from the list, every time", async () => {
+    const unfinished = {
+        ...projection(),
+        ...processingFixture({
+            ...projection(),
+            phases: {
+                categorize: categorized,
+                transcribe: { ...categorized, state: "running" },
+            },
+            jobs: { transcription: "running", summary: null },
+            learnFindingsWaiting: 0,
+        }),
+        access: projection().access,
+        versions: projection().versions,
+    };
+    const remote = server(savedSummary, unfinished);
+    const pane = (detailVisible: boolean) => (
+        <WorkstationDetailPane
+            {...props}
+            hiddenOnMobile={!detailVisible}
+            detailVisible={detailVisible}
+        />
+    );
+    const view = render(pane(false));
+    await waitFor(() =>
+        expect(remote.fetch.mock.calls.length).toBeGreaterThan(0),
+    );
+    await remote.update({
+        ...summaryDone(),
+        versions: { ...summaryDone().versions, item: "item-2" },
+    });
+
+    view.rerender(pane(true));
+    await screen.findByRole("button", { name: "View transcript" });
+    await screen.findByRole("button", { name: "View summary" });
+    fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
+    expect(opened("transcript")).toBe(true);
+
+    view.rerender(pane(false));
+    view.rerender(pane(true));
+    expect(opened("transcript")).toBe(false);
+    expect(opened("summary")).toBe(false);
+});
+
+it("opens a summary that first appears finished during the visit", async () => {
+    const remote = server(savedSummary);
+    render(<WorkstationDetailPane {...props} />);
+    await screen.findByLabelText("Workflow");
+    expect(screen.queryByRole("heading", { name: /^Summary/ })).toBeNull();
+    await remote.update({
+        ...summaryDone(),
+        versions: { ...summaryDone().versions, item: "item-2" },
+    });
+    expect(screen.getByLabelText("Workflow")).toBeTruthy();
+    expect(await screen.findByText("The schedule is confirmed.")).toBeTruthy();
+    expect(opened("summary")).toBe(true);
+});
+
+it("keeps the person's choice through a cut and shows no run line for the lost summary", async () => {
+    const cutAt = "2026-12-01T09:00:00.000Z";
+    const projectionRead = Promise.withResolvers<Response>();
+    let cut = false;
+    const remote = server((url) => {
+        if (!cut) return savedSummary(url);
+        if (url.includes("processing=1"))
+            return projectionRead.promise.then((answer) => answer.clone());
+        if (url.includes("content=1"))
+            return Response.json({
+                variants: [transcript("plaud"), transcript("riffado")],
+                cutAt,
+                transcriptReapedAt: null,
+                correctionVersions: {},
+            });
+        if (url.includes("/summary?source="))
+            return Response.json({ summary: null });
+    }, summaryDone(false));
+    render(<WorkstationDetailPane {...props} />);
+    await screen.findByText("The schedule is confirmed.");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse summary" }));
+
+    cut = true;
+    await act(async () => invalidateItemProcessing(item.id, "clear"));
+    await act(async () =>
+        projectionRead.resolve(
+            Response.json({
+                processing: {
+                    ...projection(),
+                    recordingMarkers: {
+                        cutAt,
+                        audioReapedAt: null,
+                        transcriptReapedAt: null,
+                    },
+                    versions: { ...projection().versions, item: "item-2" },
+                },
+            }),
+        ),
+    );
+    const heading = await screen.findByRole("heading", { name: /^Summary/ });
+    expect(heading.closest("[data-workflow-widget-line]")).toBeNull();
+
+    cut = false;
+    await remote.update({
+        ...summaryDone(false),
+        versions: { ...summaryDone(false).versions, item: "item-3" },
+    });
+    expect(
+        await screen.findByRole("button", { name: "Expand summary" }),
+    ).toBeTruthy();
+});
+
+it("keeps the summary's place through a cut without the old text", async () => {
+    const base = projection();
+    const summarized = {
+        ...base,
+        outputs: { ...base.outputs, summary: true },
+        versions: { ...base.versions, summaries: { riffado: "summary-1" } },
+    };
+    const pending = Promise.withResolvers<Response>();
+    let cut = false;
+    const remote = server((url) => {
+        if (url.includes("content=1") && cut)
+            return pending.promise.then((response) => response.clone());
+        if (url.includes("/summary?source=riffado"))
+            return cut
+                ? new Promise<Response>(() => {})
+                : Response.json({
+                      summary: "The schedule is confirmed.",
+                      source: "riffado",
+                  });
+    }, summarized);
+    render(<WorkstationDetailPane {...props} />);
+    const old = await screen.findByText("The schedule is confirmed.");
+    const place = () => screen.getByRole("heading", { name: /^Summary/ });
+    expect(place()).toBeTruthy();
+
+    cut = true;
+    remote.set({
+        ...base,
+        recordingMarkers: {
+            cutAt: "2026-12-01T09:00:00.000Z",
+            audioReapedAt: null,
+            transcriptReapedAt: null,
+        },
+        versions: { ...base.versions, item: "item-2" },
+    });
+    await act(async () => invalidateItemProcessing(item.id, "clear"));
+    expect(old.isConnected).toBe(false);
+    expect(place()).toBeTruthy();
+    await act(async () =>
+        pending.resolve(
+            Response.json({
+                variants: [transcript("plaud"), transcript("riffado")],
+                cutAt: "2026-12-01T09:00:00.000Z",
+                transcriptReapedAt: null,
+                correctionVersions: {},
+            }),
+        ),
+    );
+    expect(await screen.findByText("riffado transcript 1")).toBeTruthy();
+    expect(place()).toBeTruthy();
 });
 
 it("refreshes once for a newer title and renders the title from RSC props", async () => {

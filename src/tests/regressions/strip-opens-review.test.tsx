@@ -7,7 +7,6 @@ import {
     screen,
     waitFor,
 } from "@testing-library/react";
-import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LearnReview } from "@/components/learn/learn-review";
 import { MailLearnCard } from "@/components/mail/mail-learn-card";
@@ -15,7 +14,6 @@ import {
     openWidget,
     useLinkedRecordingWidget,
 } from "@/components/pipeline/workflow-widget";
-import { SummaryWidget } from "@/components/summary/summary-widget";
 import { TaskReviewLink } from "@/components/tasks/task-review-dialog";
 import type { RecordingTasksState } from "@/components/tasks/use-recording-tasks";
 import { shareReviewHref } from "@/hooks/use-share-problem-message";
@@ -28,28 +26,24 @@ import {
 } from "@/lib/pipeline/workflow-widgets";
 import { ItemWorkflowWithDetail as ItemWorkflow } from "@/tests/pipeline/item-detail-test-harness";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
+import { SummaryWidgetWithSection } from "@/tests/summary/summary-widget-with-section";
 import type { Recording } from "@/types/recording";
 
 const summaryRun = vi.fn();
 let summaryAvailable = true;
 
 vi.mock("@/hooks/use-transcription-summary", () => ({
-    useTranscriptionSummary: () => {
-        const [summaryExpanded, setSummaryExpanded] = useState(false);
-        return {
-            summaryData: summaryAvailable
-                ? { summary: "The project is ready for review." }
-                : null,
-            summaryLoaded: true,
-            isSummarizing: false,
-            summaryProgress: null,
-            summaryElapsedMs: 0,
-            summaryExpanded,
-            setSummaryExpanded,
-            handleSummarize: summaryRun,
-            recheckSummary: vi.fn(),
-        };
-    },
+    useTranscriptionSummary: () => ({
+        summaryData: summaryAvailable
+            ? { summary: "The project is ready for review." }
+            : null,
+        summaryLoaded: true,
+        isSummarizing: false,
+        summaryProgress: null,
+        summaryElapsedMs: 0,
+        handleSummarize: summaryRun,
+        recheckSummary: vi.fn(),
+    }),
 }));
 
 vi.mock("@/components/dashboard/markdown-actions", () => ({
@@ -341,7 +335,7 @@ it("links a summary-only share wait to the Summary widget without starting a sum
     render(
         <>
             <FollowWidgetLink href={href} />
-            <SummaryWidget
+            <SummaryWidgetWithSection
                 itemId={data.itemId}
                 kind="audio"
                 canChange
@@ -509,7 +503,7 @@ describe.each(["audio", "mail"] as const)("%s summary strip action", (kind) => {
         render(
             <>
                 <Strip data={data} />
-                <SummaryWidget
+                <SummaryWidgetWithSection
                     itemId={data.itemId}
                     kind={kind}
                     canChange
@@ -536,6 +530,10 @@ describe.each(["audio", "mail"] as const)("%s summary strip action", (kind) => {
                 />
             </>,
         );
+        if (mode === "body")
+            fireEvent.click(
+                screen.getByRole("button", { name: "Collapse summary" }),
+            );
         if (mode !== "expanded") {
             expect(
                 screen.queryByRole("region", { name: "Summary content" }),

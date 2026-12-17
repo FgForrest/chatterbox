@@ -1,6 +1,7 @@
 "use client";
 
 import { SummaryWidget } from "@/components/summary/summary-widget";
+import type { WorkflowSection } from "@/hooks/use-workflow-section";
 import type { MailDetail } from "@/lib/mail/detail";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import type { WorkflowWidgetState } from "@/lib/pipeline/workflow-widgets";
@@ -35,6 +36,7 @@ export function MailSummaryCard({
     processing,
     canChange,
     widget,
+    section,
     taskWidget,
     workflowVisible,
     profileName,
@@ -46,6 +48,7 @@ export function MailSummaryCard({
     processing: ItemProcessingPresentation | null;
     canChange: boolean;
     widget?: WorkflowWidgetState;
+    section: WorkflowSection;
     taskWidget?: WorkflowWidgetState;
     workflowVisible: boolean;
     profileName?: string;
@@ -65,6 +68,7 @@ export function MailSummaryCard({
             view={mail.view}
             sourceLabel={profileName}
             widget={widget}
+            section={section}
             taskWidget={taskWidget}
             workflowVisible={workflowVisible}
             profileName={profileName}

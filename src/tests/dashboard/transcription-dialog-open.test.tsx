@@ -41,8 +41,6 @@ vi.mock("@/hooks/use-transcription-summary", () => ({
         isSummarizing: mocks.isSummarizing,
         summaryProgress: null,
         summaryElapsedMs: 0,
-        summaryExpanded: true,
-        setSummaryExpanded: vi.fn(),
         summaryProfileId: "profile-1",
         setSummaryProfileId: vi.fn(),
         summaryProfileOptions: [{ id: "profile-1", name: "Meeting notes" }],
@@ -156,6 +154,12 @@ const workflowProcessing: ItemProcessingPresentation = processingFixture({
             confirmed: false,
         },
     ],
+});
+
+const finishedProcessing: ItemProcessingPresentation = processingFixture({
+    ...workflowProcessing,
+    phases: { ...workflowProcessing.phases, share: undefined },
+    intents: [],
 });
 
 function panel(
@@ -571,5 +575,166 @@ describe("transcription dialog", () => {
         expect(firstHeaderButton("Summary")).toBe(
             screen.getByRole("button", { name: "Collapse summary" }),
         );
+    });
+
+    describe("sections of an item the person is on", () => {
+        const transcript = () =>
+            screen.getByRole("region", {
+                name: "Transcript content",
+                hidden: true,
+            });
+        const summary = () =>
+            screen.getByRole("region", {
+                name: "Summary content",
+                hidden: true,
+            });
+        const folded = (section: HTMLElement) =>
+            section.closest("[hidden]") !== null;
+
+        beforeEach(() => {
+            mocks.summaryData = {
+                summary: "Summary text",
+                keyPoints: [],
+                actionItems: [],
+                provider: "openai",
+                model: "gpt-4o-mini",
+                multiPass: null,
+                stale: false,
+                scopeChanged: false,
+            };
+        });
+
+        it("stay open when a step starts and when it finishes", () => {
+            const { rerender } = render(panel(false, finishedProcessing));
+            const shown = [transcript(), summary()];
+            expect(shown.map(folded)).toEqual([false, false]);
+
+            rerender(panel(false, workflowProcessing));
+            expect([transcript(), summary()]).toEqual(shown);
+            expect(shown.map(folded)).toEqual([false, false]);
+
+            rerender(panel(false, finishedProcessing));
+            expect(shown.map(folded)).toEqual([false, false]);
+        });
+
+        it("are folded on entering and stay folded when the workflow ends", () => {
+            const { rerender } = render(panel(false, workflowProcessing));
+            expect([transcript(), summary()].map(folded)).toEqual([true, true]);
+
+            rerender(panel(false, finishedProcessing));
+            expect([transcript(), summary()].map(folded)).toEqual([true, true]);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Expand transcript" }),
+            );
+            expect([transcript(), summary()].map(folded)).toEqual([
+                false,
+                true,
+            ]);
+        });
+
+        it("open a folded one when its own step runs again", () => {
+            const { rerender } = render(panel(false, workflowProcessing));
+            expect(folded(transcript())).toBe(true);
+            rerender(
+                panel(
+                    false,
+                    processingFixture({
+                        ...workflowProcessing,
+                        phases: {
+                            ...workflowProcessing.phases,
+                            transcribe: {
+                                state: "running",
+                                generation: 2,
+                                at: "2026-10-16T00:05:00.000Z",
+                            },
+                        },
+                        jobs: { transcription: "running", summary: null },
+                    }),
+                ),
+            );
+            expect(
+                screen.getByRole("button", { name: "Collapse transcript" }),
+            ).toBeTruthy();
+            rerender(panel(false, workflowProcessing));
+            expect(folded(transcript())).toBe(false);
+        });
+
+        it("open when the person transcribes again and stay open through the run", () => {
+            const { rerender } = render(panel(false, finishedProcessing));
+            fireEvent.click(
+                screen.getByRole("button", { name: "Collapse transcript" }),
+            );
+            fireEvent.click(
+                screen.getByRole("button", { name: "Re-transcribe" }),
+            );
+            fireEvent.click(
+                within(screen.getByRole("alertdialog")).getByRole("button", {
+                    name: "Re-transcribe",
+                }),
+            );
+            rerender(
+                panel(
+                    true,
+                    processingFixture({
+                        ...workflowProcessing,
+                        jobs: { transcription: "running", summary: null },
+                    }),
+                ),
+            );
+            expect(
+                screen.getByText("Transcribing audio…").closest("[hidden]"),
+            ).toBeNull();
+            expect(
+                screen.getByRole("button", { name: "Collapse transcript" }),
+            ).toBeTruthy();
+            rerender(panel(false, workflowProcessing));
+            expect(folded(transcript())).toBe(false);
+        });
+
+        it("can be folded and opened while the step runs", () => {
+            const running = processingFixture({
+                ...workflowProcessing,
+                jobs: { transcription: "running", summary: null },
+            });
+            render(
+                panel(true, running, {
+                    transcripts: [{ source: "plaud", text: "Hello." }],
+                }),
+            );
+            expect(folded(transcript())).toBe(false);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Collapse transcript" }),
+            );
+            expect(folded(transcript())).toBe(true);
+            fireEvent.click(
+                screen.getByRole("button", { name: "View transcript" }),
+            );
+            expect(folded(transcript())).toBe(false);
+        });
+
+        it("keep the person's own choice while steps run", () => {
+            const { rerender } = render(panel(false, finishedProcessing));
+            fireEvent.click(
+                screen.getByRole("button", { name: "Collapse transcript" }),
+            );
+            rerender(panel(false, workflowProcessing));
+            expect(folded(transcript())).toBe(true);
+            fireEvent.click(
+                screen.getByRole("button", { name: "View transcript" }),
+            );
+            rerender(panel(false, finishedProcessing));
+            expect(folded(transcript())).toBe(false);
+        });
+
+        it("are folded again after another item was entered", () => {
+            const { rerender } = render(
+                <div key="first">{panel(false, finishedProcessing)}</div>,
+            );
+            expect(folded(transcript())).toBe(false);
+            rerender(
+                <div key="second">{panel(false, workflowProcessing)}</div>,
+            );
+            expect([transcript(), summary()].map(folded)).toEqual([true, true]);
+        });
     });
 });

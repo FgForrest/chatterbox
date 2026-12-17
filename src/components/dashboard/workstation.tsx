@@ -2460,6 +2460,7 @@ export function Workstation({
                     }
                     onBackToList={backToRecordingList}
                     hiddenOnMobile={mobileView === "list"}
+                    detailVisible={showingItem}
                     onChanged={refresh}
                     onFolderCreated={handleFolderCreated}
                     folders={folderOrganization.folders}

@@ -13,9 +13,9 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TranscriptionPanel } from "@/components/dashboard/transcription-panel";
 import { ItemDetailProvider } from "@/components/items/item-detail-store";
-import { SummaryWidget } from "@/components/summary/summary-widget";
 import type { SummaryData } from "@/hooks/use-transcription-summary";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
+import { SummaryWidgetWithSection } from "@/tests/summary/summary-widget-with-section";
 
 vi.mock("next-intl", () => ({
     useLocale: () => "en",
@@ -143,7 +143,7 @@ afterEach(() => {
 });
 
 const widget = (kind: "audio" | "mail", refreshKey: number) => (
-    <SummaryWidget
+    <SummaryWidgetWithSection
         itemId="item"
         kind={kind}
         canChange

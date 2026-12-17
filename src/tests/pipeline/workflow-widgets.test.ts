@@ -520,33 +520,30 @@ describe.each([
 describe("shared workflow widget line rule", () => {
     it.each([
         {
-            name: "collapses a finished step while the workflow is visible",
+            name: "shows a folded step as a line while the workflow is visible",
             input: {
                 workflowVisible: true,
-                collapsed: true,
-                expanded: false,
+                open: false,
                 working: false,
                 frame: "inline" as const,
             },
             expected: true,
         },
         {
-            name: "restores the full card after the workflow finishes",
+            name: "returns to the card after the workflow finishes",
             input: {
                 workflowVisible: false,
-                collapsed: true,
-                expanded: false,
+                open: false,
                 working: false,
                 frame: "inline" as const,
             },
             expected: false,
         },
         {
-            name: "keeps a person-expanded workflow step open",
+            name: "keeps an open step in its card",
             input: {
                 workflowVisible: true,
-                collapsed: true,
-                expanded: true,
+                open: true,
                 working: false,
                 frame: "inline" as const,
             },
@@ -556,8 +553,7 @@ describe("shared workflow widget line rule", () => {
             name: "leaves a dialog-started run represented by a line",
             input: {
                 workflowVisible: false,
-                collapsed: false,
-                expanded: false,
+                open: true,
                 working: true,
                 frame: "dialog" as const,
             },
@@ -567,8 +563,7 @@ describe("shared workflow widget line rule", () => {
             name: "keeps a pipeline-started run in its full inline card",
             input: {
                 workflowVisible: true,
-                collapsed: false,
-                expanded: false,
+                open: true,
                 working: true,
                 frame: "inline" as const,
             },

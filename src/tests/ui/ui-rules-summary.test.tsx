@@ -8,7 +8,7 @@ import {
     screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SummaryWidget } from "@/components/summary/summary-widget";
+import { SummaryWidgetWithSection } from "@/tests/summary/summary-widget-with-section";
 
 const mocks = vi.hoisted(() => ({ save: vi.fn(), summarize: vi.fn() }));
 const translate = (text: string) => text;
@@ -30,8 +30,6 @@ vi.mock("@/hooks/use-transcription-summary", () => ({
         },
         summaryLoaded: true,
         isSummarizing: false,
-        summaryExpanded: true,
-        setSummaryExpanded: vi.fn(),
         summaryProfileId: "profile",
         summaryProfileOptions: [],
         summaryProfilesLoading: false,
@@ -67,7 +65,7 @@ describe.each([
 ] as const)("%s summary editor trigger", (kind) => {
     it("keeps fallback action-item marks neutral", () => {
         render(
-            <SummaryWidget
+            <SummaryWidgetWithSection
                 itemId="item"
                 kind={kind}
                 canChange
@@ -89,7 +87,7 @@ describe.each([
         "Cancel",
     ])("preserves the draft on repeated activation and returns focus after %s", async (action) => {
         render(
-            <SummaryWidget
+            <SummaryWidgetWithSection
                 itemId="item"
                 kind={kind}
                 canChange
