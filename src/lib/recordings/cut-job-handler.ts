@@ -73,6 +73,7 @@ import {
 import { buildRecordingStorageFilename } from "@/lib/recordings/filename";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
 import type { StoredTrimProposal } from "@/lib/recordings/trim-proposal";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import { recordingJobSubject } from "@/lib/sharing/view";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
@@ -711,6 +712,8 @@ async function afterCutCommit(
             type: "recording",
             recordingId: payload.recordingId,
         });
+    } else {
+        await notifyItemChanged(payload.recordingId);
     }
     await enqueueStorageReconciliationJob({
         userId,

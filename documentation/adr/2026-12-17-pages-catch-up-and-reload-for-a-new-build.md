@@ -1,7 +1,7 @@
 ---
 title: An open page catches up after a lost connection and reloads itself for a new build, never over unsaved work
 date: 2026-12-17
-updated: 2026-12-17 15:12
+updated: 2026-12-17 21:53
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: []
 areas: [src/app/api/events/route.ts, src/lib/events, src/lib/org/events.ts, src/lib/work-in-progress.ts, src/components/build-watcher.tsx, src/hooks/use-dashboard-refresh.ts]
 supersedes: []
 superseded-by: []
-relates: [2026-12-17-open-page-asks-only-what-changed]
+relates: [2026-12-17-open-page-asks-only-what-changed, 2026-12-17-live-updates-outside-the-organization]
 ---
 
 # An open page catches up after a lost connection and reloads itself for a new build, never over unsaved work
@@ -107,6 +107,8 @@ when they are done.
 
 ## Related work
 
+- [Live updates outside the Organization](2026-12-17-live-updates-outside-the-organization.md): which changes
+  the stream carries, and the access check before each one is sent.
 - [An open page asks only what changed](2026-12-17-open-page-asks-only-what-changed.md): the catch-up
   uses its cheap reactions.
 

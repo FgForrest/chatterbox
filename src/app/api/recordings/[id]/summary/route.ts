@@ -19,6 +19,7 @@ import { ALL_ITEM_KINDS } from "@/lib/content/item-kinds";
 import { DEMO_SUMMARIES, isDemoRecordingId } from "@/lib/demo/fixtures";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { removeRecordingSidecar } from "@/lib/export/document-sidecars";
 import { appErrorFromJobFailure } from "@/lib/jobs/retryable";
 import { watchJob } from "@/lib/jobs/watch";
@@ -33,7 +34,7 @@ import {
     requireRecordingView,
 } from "@/lib/sharing/access";
 import { getJobVisibleTo } from "@/lib/sharing/jobs";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     assertMayChange,
     contentWriterRefusal,
@@ -734,6 +735,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         actorUserId: session.user.id,
         itemId: id,
         ...parsed.data,
+        origin: readEventOrigin(request.headers),
     });
     return NextResponse.json({
         success: true,
@@ -823,7 +825,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
     });
 
     await removeRecordingSidecar(ownerUserId, id, "summary", source);
-    await notifyIfShared(id);
+    await notifyItemChanged(id, readEventOrigin(request.headers));
 
     return NextResponse.json({ success: true });
 });

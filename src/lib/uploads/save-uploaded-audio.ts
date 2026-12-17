@@ -6,6 +6,7 @@ import { generateIngestWaveform } from "@/lib/audio/ingest-waveform";
 import { encryptText } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import { assertCategorizableFolder } from "@/lib/folders/folders";
 import {
     requestArrivalInTx,
@@ -37,6 +38,8 @@ export interface SaveUploadedAudioInput {
      */
     recordedAt?: Date;
     deferredFolderFallback?: DeferredFolderFallback;
+    /** The tab that uploaded it. */
+    origin?: string;
 }
 
 export interface DeferredFolderFallback {
@@ -192,6 +195,7 @@ export async function saveUploadedAudio(
         throw dbError;
     }
 
+    await notifyLibraryChanged(input.userId, input.origin);
     await captureServerEvent({
         distinctId: input.userId,
         event: "recording_uploaded",

@@ -72,6 +72,7 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: vi.fn(),
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => {},
 }));
 vi.mock("@/lib/notifications/person-share", () => ({

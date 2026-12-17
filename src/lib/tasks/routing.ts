@@ -39,7 +39,7 @@ import {
     recordingSharedCondition,
 } from "@/lib/knowledge/org-people";
 import { hasAudio } from "@/lib/recordings/audio-availability";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     ANY_TASK_ITEM,
     type TaskViewer,
@@ -1113,7 +1113,7 @@ async function changed(
     itemId: string | null,
 ): Promise<void> {
     if (!itemId) return;
-    await notifyIfShared(itemId);
+    await notifyItemChanged(itemId);
     await refreshExistingRecordingSidecars(ownerUserId, itemId);
     await exportRecordingSidecarsIfEnabled(ownerUserId, itemId, "summary");
 }

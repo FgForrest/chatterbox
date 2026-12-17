@@ -17,6 +17,7 @@ import {
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import {
     assertCategorizableFolder,
     lockItemForFolderMutation,
@@ -566,5 +567,6 @@ export async function cancelIntendedPlacement(
         return true;
     });
     nudge();
+    if (removed) await notifyLibraryChanged(ownerUserId);
     return removed;
 }

@@ -1,14 +1,14 @@
 ---
 title: An open page checks once after a change that may not concern it, and loads linked pages only on intent
 date: 2026-12-17
-updated: 2026-12-17 15:12
-status: accepted
+updated: 2026-12-17 21:53
+status: superseded
 kind: optimization
 issues: []
 prs: []
 areas: [src/db/queries/item-content-versions.ts, src/lib/pipeline/item-processing-events.ts, src/components/items/item-detail-store.tsx, src/components/items/use-recording-parts.ts, src/components/intent-link.tsx, src/hooks/use-event-refresh.ts, src/components/dashboard/workstation.tsx]
 supersedes: [2026-11-20-one-store-per-open-item]
-superseded-by: []
+superseded-by: [2026-12-17-live-updates-outside-the-organization]
 relates: [2026-12-17-pages-catch-up-and-reload-for-a-new-build]
 ---
 
@@ -18,6 +18,10 @@ Every change in the Organization made each open page send 9 to 19 requests, even
 folder the page does not show. Each reaction now asks only for what the change can have touched:
 one projection read after a folder change, no reload of parts whose content is the same, one page
 refresh for a burst of events, and no repeated loading of the pages behind the menu.
+
+**Superseded in part.** [Live updates outside the Organization](2026-12-17-live-updates-outside-the-organization.md)
+announce every filing, so an unfiled item no longer keeps the 30-second series after a folder change. The
+rest still holds.
 
 ## Why
 
@@ -118,6 +122,8 @@ because a phone has no hover.
 
 ## Related work
 
+- [Live updates outside the Organization](2026-12-17-live-updates-outside-the-organization.md): removes the
+  exception for unfiled items, and limits how often a page refreshes while events keep coming.
 - [Use one client store per open item](2026-11-20-one-store-per-open-item.md): its rule that
   Organization events start the retry series no longer covers folder changes.
 - [Pages catch up and reload for a new build](2026-12-17-pages-catch-up-and-reload-for-a-new-build.md):

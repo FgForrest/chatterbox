@@ -6,13 +6,14 @@ import { requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { applyGeneratedTitle } from "@/lib/recordings/apply-generated-title";
 import { readTitleInput } from "@/lib/recordings/title-input";
 import {
     requestedRecordingView,
     requireRecordingView,
 } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     assertMayChange,
     contentWriterRefusalNow,
@@ -123,6 +124,6 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         )
         .limit(1);
     await emitEvent("recording.updated", ownerUserId, id);
-    await notifyIfShared(id);
+    await notifyItemChanged(id, readEventOrigin(request.headers));
     return NextResponse.json({ filename: decryptText(updated?.title) });
 });

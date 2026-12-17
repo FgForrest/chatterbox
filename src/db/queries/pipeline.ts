@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { publishProcessingInTx } from "@/db/queries/events";
 import { itemProcessing } from "@/db/schema";
 import { effectiveManualOnlySql } from "@/lib/pipeline/effective-profile";
 import type {
@@ -143,7 +144,10 @@ export async function updateProcessingPhaseInTx(
     return rows.length > 0;
 }
 
-/** Lock one owner-scoped row and finish the generation only if it stayed current. */
+/**
+ * Lock one owner-scoped row and finish the generation only if it stayed current. Every settled step
+ * passes here, so this is also where the owner's open pages learn that the processing moved.
+ */
 export async function completeProcessingGenerationInTx(
     tx: Tx,
     itemId: string,
@@ -172,6 +176,7 @@ export async function completeProcessingGenerationInTx(
           and user_id = ${userId}
           and requested_generation = ${generation}
     `);
+    await publishProcessingInTx(tx, userId, itemId);
     return "stable";
 }
 

@@ -2,6 +2,7 @@
 
 import { act, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ClientEvent } from "@/lib/events/types";
 import {
     invalidateItemProcessing,
     recentItemProcessingInvalidation,
@@ -9,9 +10,22 @@ import {
 import { renderItemDetail } from "@/tests/pipeline/item-detail-test-harness";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
 
+const { listeners } = vi.hoisted(() => ({
+    listeners: new Set<(event: ClientEvent) => void>(),
+}));
 vi.mock("@/components/tasks/task-api", () => ({
     onTasksChanged: () => () => {},
 }));
+vi.mock("@/lib/events/client", () => ({
+    subscribeEvents: (listener: (event: ClientEvent) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+    },
+}));
+const emit = (event: ClientEvent) =>
+    act(() => {
+        for (const listener of listeners) listener(event);
+    });
 
 function processing(delay = 60_000, itemId = "item-veln") {
     return {
@@ -487,7 +501,7 @@ it("uses the initial response as the baseline and retries through the full windo
 
 it.each([
     ["a filed item once", "done", [0]],
-    ["an unfiled item until it moves", "waiting", [0, 1_000, 3_000]],
+    ["an unfiled item once", "waiting", [0]],
 ] as const)("checks %s after a change that may not concern it", async (_, state, expected) => {
     const initial = {
         ...versioned(processing(600_000, `item-check-${state}`), "unchanged"),
@@ -517,6 +531,51 @@ it.each([
     await act(async () => vi.advanceTimersByTimeAsync(5_000));
     expect(times).toEqual(expected);
     expect(recentItemProcessingInvalidation(initial.itemId)).toBeNull();
+});
+
+describe("progress of the processing", () => {
+    function open() {
+        const initial = versioned(
+            processing(600_000, "item-progress"),
+            "unchanged",
+        );
+        const fetchMock = vi.fn(async () =>
+            Response.json({ processing: initial }),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        const rendered = renderItemDetail({
+            itemId: initial.itemId,
+            kind: "audio",
+            initialData: initial,
+        });
+        return { ...rendered, fetchMock, itemId: initial.itemId };
+    }
+
+    it("reads the open item once for a burst of steps, and again for a later one", async () => {
+        const { fetchMock, itemId } = open();
+        for (let step = 0; step < 3; step++) {
+            emit({ type: "processing", recordingId: itemId });
+            await act(async () => vi.advanceTimersByTimeAsync(100));
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        await act(async () => vi.advanceTimersByTimeAsync(5_000));
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        emit({ type: "processing", recordingId: itemId });
+        await act(async () => vi.advanceTimersByTimeAsync(300));
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks nothing for another item, another kind of event, or a closed page", async () => {
+        const { fetchMock, itemId, unmount } = open();
+        emit({ type: "processing", recordingId: "another" });
+        emit({ type: "library" });
+        await act(async () => vi.advanceTimersByTimeAsync(5_000));
+        emit({ type: "processing", recordingId: itemId });
+        unmount();
+        await act(async () => vi.advanceTimersByTimeAsync(5_000));
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(listeners.size).toBe(0);
+    });
 });
 
 it.each([

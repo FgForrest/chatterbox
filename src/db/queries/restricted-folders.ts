@@ -9,6 +9,7 @@ import {
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { personalNotification } from "@/db/queries/events";
 import { activeShareRecipientExistsCondition } from "@/db/queries/share-recipients";
 import {
     chatterItems,
@@ -103,10 +104,11 @@ export async function isRestrictedItemReceived(
 export async function notifyRestrictedAudienceInTx(
     tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
     folderId: string | readonly string[],
+    event: object = { type: "share" },
 ) {
     const ids = typeof folderId === "string" ? [folderId] : [...folderId];
     if (!ids.length) return;
-    await tx.execute(sql`select pg_notify(${"riffado_personal"}, json_build_object('type', 'share', 'userId', ${restrictedFolderMembers.userId})::text)
+    await tx.execute(sql`select ${personalNotification(event, restrictedFolderMembers.userId)}
         from ${restrictedFolderMembers} where ${inArray(restrictedFolderMembers.folderId, ids)} and ${activeShareRecipientExistsCondition(restrictedFolderMembers.userId)}`);
 }
 

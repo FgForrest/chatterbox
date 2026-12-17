@@ -8,6 +8,7 @@ import {
 } from "@/db/queries/mail-retention";
 import type { RetentionGovernor } from "@/db/queries/retention";
 import { deleteRawMail } from "@/lib/mail/raw-storage";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 
 export interface MailReapOutcome {
     reaped: MailRetentionKind[];
@@ -81,5 +82,6 @@ export async function reapMail(
                 )) > 0,
         );
     }
+    if (reaped.length > 0) await notifyItemChanged(mail.id);
     return { reaped, failed };
 }

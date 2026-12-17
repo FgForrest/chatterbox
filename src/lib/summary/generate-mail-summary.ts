@@ -42,7 +42,7 @@ import {
     type MailProfileSettings,
 } from "@/lib/profiles/settings";
 import type { TitleInputFence } from "@/lib/recordings/title-input";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { ContentRunContext } from "@/lib/sharing/run-context";
 import {
     contentWriterRefusalNow,
@@ -457,7 +457,7 @@ export async function generateMailSummary(
         "summary",
         "riffado",
     );
-    await notifyIfShared(itemId);
+    await notifyItemChanged(itemId);
     await captureServerEvent({
         distinctId: ctx.actorUserId,
         event: "summary_generated",

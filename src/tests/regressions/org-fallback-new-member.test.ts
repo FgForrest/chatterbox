@@ -110,7 +110,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     removeRecordingSidecar: async () => {},
 }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: async () => {} }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: async () => {} }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: async () => {} }));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerEvent: async () => {},
     captureServerException: () => {},

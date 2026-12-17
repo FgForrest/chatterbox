@@ -12,7 +12,7 @@ import {
     releaseRemoteOriginalReapClaim,
 } from "@/db/queries/retention";
 import { movePlaudRecordingToTrash } from "@/lib/recordings/erase";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
 export type { RetentionKind } from "@/db/queries/retention";
@@ -63,12 +63,30 @@ export async function reapRecording(
     now = new Date(),
     orgUserId: string | null = null,
 ): Promise<ReapOutcome> {
+    const outcome: ReapOutcome = { reaped: [], skipped: {}, failed: {} };
+    try {
+        await reapDueKinds(outcome, storage, policy, recording, now, orgUserId);
+    } finally {
+        // Once for all kinds, also for those removed before a later one failed.
+        if (outcome.reaped.some((kind) => kind !== "remoteOriginal"))
+            await notifyItemChanged(recording.id);
+    }
+    // Each kind's marker was stamped with its deletion, whichever policy
+    // reaped it: the markers describe the recording.
+    return outcome;
+}
+
+async function reapDueKinds(
+    { reaped, skipped, failed }: ReapOutcome,
+    storage: StorageProvider,
+    policy: RetentionPolicy,
+    recording: ReapCandidate,
+    now: Date,
+    orgUserId: string | null,
+): Promise<void> {
     const governor: RetentionGovernor = policy.isOrg
         ? { isOrg: true, orgUserId: policy.userId }
         : { isOrg: false, orgUserId };
-    const reaped: RetentionKind[] = [];
-    const skipped: Partial<Record<RetentionKind, string>> = {};
-    const failed: Partial<Record<RetentionKind, unknown>> = {};
     let audioPresent: boolean | undefined;
 
     const hasLocalAudio = async () => {
@@ -88,7 +106,6 @@ export async function reapRecording(
             );
             if (count) {
                 reaped.push("screenshots");
-                await notifyIfShared(recording.id);
             }
         } catch (error) {
             failed.screenshots = error;
@@ -187,10 +204,6 @@ export async function reapRecording(
             skipped.summary = "no summary to remove";
         }
     }
-
-    // Each kind's marker was stamped with its deletion, whichever policy
-    // reaped it: the markers describe the recording.
-    return { reaped, skipped, failed };
 }
 
 /**

@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { enqueueJobInTx } from "@/db/queries/async-jobs";
+import { publishProcessingInTx } from "@/db/queries/events";
 import { trimSnapshotMatches } from "@/db/queries/trim-proposal";
 import {
     asyncJobs,
@@ -256,6 +257,7 @@ export async function requestRecordingCut(
                 "Cutting is already running for this recording",
                 409,
             );
+        await publishProcessingInTx(tx, userId, recordingId);
         const [queued] = await tx
             .select({ id: asyncJobs.id })
             .from(asyncJobs)

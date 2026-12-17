@@ -1,3 +1,5 @@
+import { EVENT_ORIGIN_HEADER } from "@/lib/events/origin";
+import { tabEventOrigin } from "@/lib/events/tab-origin";
 import { startWork } from "@/lib/work-in-progress";
 
 const MAX_INSPECTION_BYTES = 16_384;
@@ -14,6 +16,24 @@ function isAppApiUrl(value: string, base: string): boolean {
         url.pathname !== "/api/auth" &&
         !url.pathname.startsWith("/api/auth/")
     );
+}
+
+function requestedUrl(input: RequestInfo | URL): string {
+    if (typeof input === "string") return input;
+    return input instanceof URL ? input.href : input.url;
+}
+
+/** Name this tab on a write to the app, so that it can tell the event of its own change. */
+function withEventOrigin(
+    input: RequestInfo | URL,
+    init: RequestInit | undefined,
+): RequestInit | undefined {
+    if (!isAppApiUrl(requestedUrl(input), window.location.href)) return init;
+    const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
+    headers.set(EVENT_ORIGIN_HEADER, tabEventOrigin());
+    return { ...init, headers };
 }
 
 async function inspectResponse(
@@ -71,27 +91,24 @@ export function observeSessionExpiry(onExpired: () => void): () => void {
             const method =
                 init?.method ??
                 (input instanceof Request ? input.method : "GET");
+            const writes = !/^(GET|HEAD)$/i.test(method);
             // A reload must wait for the answer of a write.
-            const endWrite = /^(GET|HEAD)$/i.test(method)
-                ? undefined
-                : startWork();
+            const endWrite = writes ? startWork() : undefined;
             let response: Response;
             try {
-                response = await originalFetch.call(window, input, init);
+                response = await originalFetch.call(
+                    window,
+                    input,
+                    writes ? withEventOrigin(input, init) : init,
+                );
             } finally {
                 endWrite?.();
             }
             if (listeners.size === 0 || response.status !== 401)
                 return response;
             try {
-                const requestedUrl =
-                    typeof input === "string"
-                        ? input
-                        : input instanceof URL
-                          ? input.href
-                          : input.url;
                 if (
-                    isAppApiUrl(requestedUrl, window.location.href) &&
+                    isAppApiUrl(requestedUrl(input), window.location.href) &&
                     (!response.url ||
                         isAppApiUrl(response.url, window.location.href))
                 ) {

@@ -15,12 +15,17 @@ const mocks = vi.hoisted(() => ({
     listening: null as (() => void) | null,
     session: vi.fn(),
     canReadEvent: vi.fn(),
+    canReadPersonal: vi.fn(),
 }));
 vi.mock("@/db", () => ({ sqlClient: { listen: mocks.listen } }));
-vi.mock("@/db/queries/events", () => ({ publishEvent: mocks.publish }));
+vi.mock("@/db/queries/events", () => ({
+    PERSONAL_CHANNEL: "riffado_personal",
+    publishEvent: mocks.publish,
+}));
 vi.mock("@/lib/mail/config", () => ({ isMailEnabled: () => mocks.enabled }));
 vi.mock("@/lib/events/visibility", () => ({
     mayReceiveOrganizationEvent: mocks.canReadEvent,
+    mayReceivePersonalEvent: mocks.canReadPersonal,
 }));
 vi.mock("@/lib/auth-server", () => ({ requireApiSession: mocks.session }));
 vi.mock("@/lib/org/config", () => ({
@@ -48,6 +53,7 @@ vi.mock("@/lib/events/build-fingerprint", () => ({
 import { GET } from "@/app/api/events/route";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
+    notifyLibraryChanged,
     notifyMailAccepted,
     notifyPersonShareChanged,
     parsePersonalEvent,
@@ -62,6 +68,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     mocks.enabled = true;
     mocks.canReadEvent.mockReset().mockResolvedValue(true);
+    mocks.canReadPersonal.mockReset().mockResolvedValue(true);
     mocks.sharing = true;
     mocks.org = "org";
     mocks.publish.mockReset().mockResolvedValue(undefined);
@@ -126,6 +133,15 @@ describe("event parsing", () => {
         '{"type":"mail","userId":1}',
         '{"type":"mail","userId":""}',
         '{"type":"mail","userId":"a","content":"secret"}',
+        '{"type":"mail","userId":"a","origin":"tab-a"}',
+        '{"type":"library","userId":"a","recordingId":"r"}',
+        '{"type":"library","userId":"a","origin":1}',
+        '{"type":"item","userId":"a"}',
+        '{"type":"item","userId":"a","recordingId":""}',
+        '{"type":"processing","userId":"a","recordingId":"r","origin":"tab-a"}',
+        '{"type":"tree","userId":"a"}',
+        '{"type":"resync","userId":"a"}',
+        '{"type":"recording","userId":"a","recordingId":"r"}',
     ])("rejects foreign database payload %s", (payload) => {
         expect(parsePersonalEvent(payload)).toBeNull();
     });
@@ -139,6 +155,18 @@ describe("event parsing", () => {
         expect(
             parseClientEvent('{"type":"recording","recordingId":"r"}'),
         ).toEqual({ type: "recording", recordingId: "r" });
+    });
+    it.each([
+        { type: "library" },
+        { type: "library", origin: "tab-a" },
+        { type: "item", recordingId: "r" },
+        { type: "item", recordingId: "r", origin: "tab-a" },
+        { type: "processing", recordingId: "r" },
+    ])("carries %j for one person", (event) => {
+        const stored = JSON.stringify({ ...event, userId: "a" });
+        expect(parsePersonalEvent(stored)).toEqual({ ...event, userId: "a" });
+        expect(parseClientEvent(stored)).toBeNull();
+        expect(parseClientEvent(JSON.stringify(event))).toEqual(event);
     });
     it("preserves an optional recording origin and still rejects extra content", () => {
         const event = { type: "recording", recordingId: "r", origin: "tab-a" };
@@ -198,6 +226,9 @@ describe("personal subscriptions", () => {
         mocks.publish.mockRejectedValueOnce(new Error("offline"));
         await expect(notifyMailAccepted("a")).resolves.toBeUndefined();
         expect(error).toHaveBeenCalledTimes(1);
+        mocks.publish.mockRejectedValueOnce(new Error("offline"));
+        await expect(notifyLibraryChanged("a")).resolves.toBeUndefined();
+        expect(error).toHaveBeenCalledTimes(2);
         error.mockRestore();
     });
 });
@@ -222,6 +253,38 @@ describe("GET /api/events", () => {
                 '{"type":"screenshots","userId":"a","recordingId":"r"}',
             ),
         ).toBeNull();
+    });
+    it.each([
+        { type: "item", recordingId: "r", origin: "tab-a" },
+        { type: "processing", recordingId: "r" },
+        { type: "library" },
+    ])("sends $type to its person only, with both optional surfaces off", async (frame) => {
+        mocks.org = null;
+        mocks.enabled = false;
+        mocks.sharing = false;
+        const person = await open("a");
+        const foreign = await open("b");
+        mocks.payload?.(JSON.stringify({ ...frame, userId: "a" }));
+        expect(await read(person.reader)).toBe(
+            `data: ${JSON.stringify(frame)}\n\n`,
+        );
+        vi.advanceTimersByTime(25_000);
+        expect(await read(foreign.reader)).toBe(": keep-alive\n\n");
+    });
+    it.each([
+        ["refused", () => Promise.resolve(false)],
+        ["failed", () => Promise.reject(new Error("offline"))],
+    ])("drops a personal event whose access check %s", async (_, check) => {
+        mocks.canReadPersonal.mockImplementationOnce(check);
+        const a = await open("a");
+        mocks.payload?.('{"type":"item","userId":"a","recordingId":"r"}');
+        expect(mocks.canReadPersonal).toHaveBeenCalledWith({
+            type: "item",
+            userId: "a",
+            recordingId: "r",
+        });
+        push("a");
+        expect(await read(a.reader)).toBe('data: {"type":"mail"}\n\n');
     });
     it("serves personal events without an Organization and sends no identifying data", async () => {
         mocks.org = null;

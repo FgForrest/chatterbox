@@ -132,6 +132,7 @@ vi.mock("@/hooks/use-org-events", () => ({
 }));
 
 afterEach(() => {
+    vi.restoreAllMocks();
     cleanup();
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -221,8 +222,10 @@ describe.each([
                 origin: "other-tab",
             }),
         );
-        expect(fetchMock).toHaveBeenCalledWith(
-            expect.stringContaining("state=open"),
+        await waitFor(() =>
+            expect(fetchMock).toHaveBeenCalledWith(
+                expect.stringContaining("state=open"),
+            ),
         );
         expect(
             screen.getByText(task.text).classList.contains("line-through"),
@@ -246,8 +249,11 @@ describe.each([
                 ),
             );
         } else {
+            // Past the gap between two event refreshes.
+            vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
             act(() => orgEvent.current?.({ type: "tree" }));
         }
+        await waitFor(() => expect(fetchMock).toHaveBeenCalled());
         expect(fetchMock).toHaveBeenCalledWith(
             expect.stringContaining("state=open"),
         );

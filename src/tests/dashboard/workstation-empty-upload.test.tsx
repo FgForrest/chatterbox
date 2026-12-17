@@ -2329,11 +2329,12 @@ describe("Workstation folder locations", () => {
 
 describe("Workstation reactions to Organization changes", () => {
     it.each([
-        ["private", "check"],
-        ["org", "check"],
-        ["received", "reload"],
-    ] as const)("asks an open %s item to %s after a folder change and keeps what it has loaded", (view, expected) => {
-        const item = { ...recording("open-item", "Open item"), view };
+        ["private", true, "check", "check"],
+        ["org", true, "check", "check"],
+        ["org", false, "check", undefined],
+        ["received", false, "reload", "reload"],
+    ] as const)("asks an open %s item (own: %s) to %s after a folder change, and %s after its own", (view, isOwn, expected, changed) => {
+        const item = { ...recording("open-item", "Open item"), view, isOwn };
         const suffix = view === "private" ? "" : `&view=${view}`;
         window.history.replaceState(
             {},
@@ -2364,10 +2365,7 @@ describe("Workstation reactions to Organization changes", () => {
         act(() =>
             mocks.orgEvent?.({ type: "recording", recordingId: item.id }),
         );
-        expect(changes).toEqual([
-            expected,
-            view === "received" ? "reload" : undefined,
-        ]);
+        expect(changes).toEqual([expected, changed]);
         stop();
         forget.mockRestore();
     });
@@ -2452,8 +2450,9 @@ describe("Workstation task event origins", () => {
                         ...(origin ? { origin } : {}),
                     }),
                 );
+                // The second one waits for the gap between two event refreshes.
                 await act(async () => {
-                    vi.advanceTimersByTime(300);
+                    vi.advanceTimersByTime(5_000);
                 });
                 expect(mocks.refresh).toHaveBeenCalled();
                 expect(

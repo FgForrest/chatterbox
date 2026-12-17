@@ -12,6 +12,7 @@ import {
     recordingAgendaCandidateCount,
     recordingHasAgenda,
 } from "@/db/queries/agenda-presence";
+import { notifyItemReceiversInTx } from "@/db/queries/item-shares";
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import {
@@ -36,6 +37,8 @@ import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { isDemoRecordingId } from "@/lib/demo/fixtures";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import { lockOrgTree } from "@/lib/folders/folders";
 import { localeFromAcceptLanguage } from "@/lib/i18n/config";
@@ -63,7 +66,7 @@ import {
     requestedRecordingView,
     requireRecordingView,
 } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { recordingJobSubject } from "@/lib/sharing/view";
 import {
     assertMayChange,
@@ -324,7 +327,7 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
             throw new AppError(ErrorCode.NOT_FOUND, "Mail not found", 404);
         }
         await emitEvent("recording.updated", userId, id);
-        await notifyIfShared(id);
+        await notifyItemChanged(id, readEventOrigin(request.headers));
         return NextResponse.json({ filename });
     }
 
@@ -450,7 +453,7 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
     await refreshExistingRecordingSidecars(userId, id);
 
     await emitEvent("recording.updated", userId, updated.id);
-    await notifyIfShared(updated.id);
+    await notifyItemChanged(updated.id, readEventOrigin(request.headers));
 
     return NextResponse.json({
         filename: decryptText(updated.filename),
@@ -584,6 +587,8 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             } catch (storageError) {
                 throw storageDeleteFailed(id, storageError);
             }
+            // While the rows that say who receives it still exist.
+            await notifyItemReceiversInTx(tx, userId, id);
             await releaseRecordingScreenshotsInTx(
                 tx,
                 userId,
@@ -727,9 +732,12 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
 
     if (didTombstone) {
         await emitEvent("recording.deleted", userId, id);
-    }
-    if (wasShared) {
-        await notifyOrgChange({ type: "tree" });
+        if (wasShared) await notifyOrgChange({ type: "tree" });
+        else
+            await notifyLibraryChanged(
+                userId,
+                readEventOrigin(request.headers),
+            );
     }
 
     return NextResponse.json({ success: true });

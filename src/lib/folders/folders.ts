@@ -38,7 +38,10 @@ import { isSerializationFailure, retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { notifyPersonShareChanged } from "@/lib/events/personal";
+import {
+    notifyLibraryChanged,
+    notifyPersonShareChanged,
+} from "@/lib/events/personal";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
 import {
     assertNoPendingExportRevocations,
@@ -195,6 +198,15 @@ export async function orgTreeChanged(
     });
     const orgUserId = await getOrgUserId();
     if (orgUserId) await scheduleFolderExportProjection(orgUserId);
+}
+
+/** After a private folder or placement changed: its exports, and the person's other open pages. */
+async function personalTreeChanged(
+    userId: string,
+    origin?: string,
+): Promise<void> {
+    await scheduleFolderExportProjection(userId);
+    await notifyLibraryChanged(userId, origin);
 }
 
 function normalizeName(value: string): string {
@@ -1085,6 +1097,8 @@ export async function createFolder(input: {
     restricted?: boolean;
     audienceUserIds?: string[];
     canCurate?: boolean;
+    /** The tab that asked for it. */
+    origin?: string;
 }): Promise<RecordingFolder> {
     const name = normalizeName(input.name);
     const orgUserId = await getOrgUserId();
@@ -1173,6 +1187,7 @@ export async function createFolder(input: {
         await orgTreeChanged(input.restricted ? created.id : undefined, {
             structural: true,
         });
+    else await notifyLibraryChanged(input.userId, input.origin);
     try {
         await ensureFolderAddress(created.id, input.userId);
     } catch (error) {
@@ -1192,6 +1207,8 @@ export async function renameFolder(input: {
     canCurate?: boolean;
     /** The version the caller last saw; a mismatch is a 409. */
     version?: number;
+    /** The tab that asked for it. */
+    origin?: string;
 }): Promise<RecordingFolder> {
     const name = normalizeName(input.name);
     const orgUserId = await getOrgUserId();
@@ -1235,7 +1252,7 @@ export async function renameFolder(input: {
             { structural: true },
         );
     } else {
-        await scheduleFolderExportProjection(input.userId);
+        await personalTreeChanged(input.userId, input.origin);
         await notifyFolderSharesChanged(input.userId);
     }
     return serializeFolder(updated, target.scope);
@@ -1250,6 +1267,8 @@ export async function moveFolder(input: {
     canCurate?: boolean;
     /** The version the caller last saw; a mismatch is a 409. */
     version?: number;
+    /** The tab that asked for it. */
+    origin?: string;
 }): Promise<RecordingFolder> {
     const orgUserId = await getOrgUserId();
     const canReadRestricted =
@@ -1463,7 +1482,7 @@ export async function moveFolder(input: {
             { structural: true },
         );
     } else {
-        await scheduleFolderExportProjection(input.userId);
+        await personalTreeChanged(input.userId, input.origin);
     }
     return moved.folder;
 }
@@ -1479,7 +1498,10 @@ export async function moveFolder(input: {
 export async function deleteFolder(
     userId: string,
     folderId: string,
-    { canCurate = false }: { canCurate?: boolean } = {},
+    {
+        canCurate = false,
+        origin,
+    }: { canCurate?: boolean; origin?: string } = {},
 ): Promise<void> {
     const orgUserId = await getOrgUserId();
     const canReadRestricted =
@@ -1730,7 +1752,7 @@ export async function deleteFolder(
     if (deleted.scope === "org") {
         await orgTreeChanged(deleted.restrictedFolderId, { structural: true });
     } else {
-        await scheduleFolderExportProjection(userId);
+        await personalTreeChanged(userId, origin);
     }
 }
 
@@ -2237,6 +2259,8 @@ export async function addRecordingToFolder(input: {
     userId: string;
     recordingId: string;
     folderId: string;
+    /** The tab that asked for it. */
+    origin?: string;
 }) {
     const target = await resolveFilingFolder(input.userId, input.folderId);
     if (!target) {
@@ -2334,7 +2358,7 @@ export async function addRecordingToFolder(input: {
     if (target.scope === "org") {
         await orgTreeChanged(target.folder.id);
     } else {
-        await scheduleFolderExportProjection(input.userId);
+        await personalTreeChanged(input.userId, input.origin);
     }
     await taskTargetsChanged(taskTargets);
     return result.placement;
@@ -2356,6 +2380,8 @@ export async function removeRecordingFromFolder(input: {
      * last Organization folder withdraws it.
      */
     withdraw?: boolean;
+    /** The tab that asked for it. */
+    origin?: string;
 }): Promise<"removed" | "unshared" | "unchanged"> {
     const orgUserId = await getOrgUserId();
     const target = await resolvePlacementSource(
@@ -2438,8 +2464,9 @@ export async function removeRecordingFromFolder(input: {
         if (unfiledOwner && unfiledOwner !== input.userId)
             await notifyPersonShareChanged(unfiledOwner);
         nudge();
-        await scheduleFolderExportProjection(input.userId);
-        return unfiledOwner ? "removed" : "unchanged";
+        if (!unfiledOwner) return "unchanged";
+        await personalTreeChanged(input.userId, input.origin);
+        return "removed";
     }
 
     const canCurate = await userCuratesOrganizationNow(input.userId);
@@ -2886,8 +2913,9 @@ export async function moveRecordingBetweenFolders(input: {
     fromFolderId: string;
     toFolderId: string;
     withdraw?: boolean;
+    /** The tab that asked for it. */
+    origin?: string;
 }) {
-    const orgUserId = await getOrgUserId();
     const canCurate = await userCuratesOrganizationNow(input.userId);
     const targets = await Promise.all([
         resolvePlacementSource(
@@ -3126,8 +3154,13 @@ export async function moveRecordingBetweenFolders(input: {
         });
     });
     nudge();
-    if (orgUserId) await orgTreeChanged();
-    await scheduleFolderExportProjection(input.userId);
+    // An Organization event reaches the owner's pages too.
+    if (targets.some((target) => target.scope === "org")) {
+        await orgTreeChanged();
+        await scheduleFolderExportProjection(input.userId);
+    } else {
+        await personalTreeChanged(input.userId, input.origin);
+    }
     await taskTargetsChanged(taskTargets);
     return result;
 }

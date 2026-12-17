@@ -207,7 +207,10 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
     }),
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/events/personal", () => ({ notifyPersonShareChanged: events }));
+vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn(),
+    notifyPersonShareChanged: events,
+}));
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
 }));

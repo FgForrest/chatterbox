@@ -26,6 +26,8 @@ vi.mock("@/db", () => ({
     },
 }));
 
+vi.mock("@/lib/events/personal", () => ({ notifyLibraryChanged: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: vi.fn(),
 }));

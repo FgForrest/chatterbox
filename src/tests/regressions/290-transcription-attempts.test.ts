@@ -97,7 +97,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
     removeRecordingSidecar: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: vi.fn() }));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerEvent: vi.fn(),

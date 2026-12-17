@@ -19,6 +19,7 @@ import {
 import type { RecordingPartLoader } from "@/components/items/recording-part-loader";
 import { useRecordingParts } from "@/components/items/use-recording-parts";
 import { onTasksChanged } from "@/components/tasks/task-api";
+import { subscribeEvents } from "@/lib/events/client";
 import {
     ITEM_PROCESSING_REVALIDATION_MS,
     invalidateItemProcessing,
@@ -30,6 +31,8 @@ import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import type { RecordingView } from "@/lib/sharing/view";
 import { preferredTranscript } from "@/lib/transcription/preferred-source";
 import type { Recording } from "@/types/recording";
+
+const PROGRESS_READ_MS = 300;
 
 type Projection = ItemProcessingPresentation;
 type ItemDetailStatus = "loading" | "ready" | "unavailable" | "error";
@@ -429,14 +432,19 @@ export function ItemDetailProvider({
             itemId,
             (at, content) => {
                 if (content === "screenshots") return;
-                // Filing in another tab announces only its new folder, so an unfiled item keeps asking.
-                const filed =
-                    projection?.legacy ||
-                    projection?.phases.categorize?.state === "done";
-                if (content === "check" && filed) void refresh(true);
+                if (content === "check") void refresh(true);
                 else invalidate(at);
             },
         );
+        let progressTimer: number | undefined;
+        const unsubscribeProgress = subscribeEvents((event) => {
+            if (event.type !== "processing" || event.recordingId !== itemId)
+                return;
+            progressTimer ??= window.setTimeout(() => {
+                progressTimer = undefined;
+                void refresh(true);
+            }, PROGRESS_READ_MS);
+        });
         const unsubscribeTasks = onTasksChanged(() => void refresh(true));
 
         return () => {
@@ -447,6 +455,8 @@ export function ItemDetailProvider({
             window.removeEventListener("focus", onFocus);
             document.removeEventListener("visibilitychange", onVisibility);
             unsubscribe();
+            unsubscribeProgress();
+            window.clearTimeout(progressTimer);
             unsubscribeTasks();
             disconnect();
         };

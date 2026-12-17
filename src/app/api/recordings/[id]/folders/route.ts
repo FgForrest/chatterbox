@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { recordingFolderAssignments, recordingFolders } from "@/db/schema";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import {
     addRecordingToFolder,
     moveRecordingBetweenFolders,
@@ -85,6 +86,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         userId: session.user.id,
         recordingId: id,
         folderId,
+        origin: readEventOrigin(request.headers),
     });
     if (access.kind === "meeting" && access.ownerUserId === session.user.id)
         await refreshMeetingFolderContext(access.ownerUserId, id);
@@ -128,6 +130,7 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
             body !== null &&
             "withdraw" in body &&
             body.withdraw === true,
+        origin: readEventOrigin(request.headers),
     });
     if (access.kind === "meeting" && access.ownerUserId === session.user.id)
         await refreshMeetingFolderContext(access.ownerUserId, id);
@@ -230,6 +233,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
         recordingId: id,
         folderId: readString(body, "folderId"),
         withdraw: (body as { withdraw?: unknown }).withdraw === true,
+        origin: readEventOrigin(request.headers),
     });
     if (access.kind === "meeting" && access.ownerUserId === session.user.id)
         await refreshMeetingFolderContext(access.ownerUserId, id);

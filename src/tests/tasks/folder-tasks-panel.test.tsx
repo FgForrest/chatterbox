@@ -597,8 +597,10 @@ describe("folder tasks panel", () => {
         );
         fetchMock.mockClear();
         await act(async () => orgEvent.current?.({ type: "tree" }));
-        expect(fetchMock).toHaveBeenCalledWith(
-            "/api/tasks?tab=all&state=open&sort=created&folder=projects",
+        await waitFor(() =>
+            expect(fetchMock).toHaveBeenCalledWith(
+                "/api/tasks?tab=all&state=open&sort=created&folder=projects",
+            ),
         );
     });
     it("shows loading, an empty add affordance, and a retryable failure", async () => {
@@ -624,7 +626,7 @@ describe("folder tasks panel", () => {
                 : Response.json({ assignees: [] }),
         );
         await act(async () => orgEvent.current?.({ type: "tree" }));
-        expect(screen.getByRole("alert").textContent).toContain(
+        expect((await screen.findByRole("alert")).textContent).toContain(
             "Could not load your tasks",
         );
         fetchMock.mockImplementation(async () =>

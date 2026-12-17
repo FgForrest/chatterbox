@@ -187,6 +187,7 @@ vi.mock("@/lib/ai/enhancement-provider", () => ({
     enhancementChatModel: vi.fn(),
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => {},
 }));
 vi.mock("@/lib/notifications/person-share", () => ({

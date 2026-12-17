@@ -10,6 +10,7 @@ import { DEFAULT_BUCKETS } from "@/lib/audio/waveform";
 import { encryptText } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-context";
@@ -177,6 +178,7 @@ export async function saveUploadedAudioFile(input: {
             );
         throw error;
     }
+    await notifyLibraryChanged(input.userId);
     await captureServerEvent({
         distinctId: input.userId,
         event: "recording_uploaded",

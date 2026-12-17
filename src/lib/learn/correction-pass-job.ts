@@ -80,6 +80,7 @@ import {
     resolveItemProfile,
 } from "@/lib/profiles/resolve";
 import { readConfirmedLanguage } from "@/lib/recordings/read-language";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
 import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
@@ -722,6 +723,7 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
  * summary its fixes made stale.
  */
 async function afterPass(pass: PassRow, written: number): Promise<void> {
+    if (written > 0) await notifyItemChanged(pass.recordingId);
     try {
         const released = await releaseAutoLearnHold(pass.recordingId, {
             reviewed: {

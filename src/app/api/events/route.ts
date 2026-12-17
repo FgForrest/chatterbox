@@ -5,7 +5,11 @@ import {
     personalEventChannel,
     subscribePersonalEvents,
 } from "@/lib/events/personal";
-import { mayReceiveOrganizationEvent } from "@/lib/events/visibility";
+import type { ClientEvent } from "@/lib/events/types";
+import {
+    mayReceiveOrganizationEvent,
+    mayReceivePersonalEvent,
+} from "@/lib/events/visibility";
 import { getOrgUserId } from "@/lib/org/config";
 import {
     type OrgEvent,
@@ -39,38 +43,38 @@ export const GET = apiHandler(async (request: Request) => {
                     cleanup();
                 }
             };
+            const send = (frame: ClientEvent) =>
+                write(`data: ${JSON.stringify(frame)}\n\n`);
+            const sendAllowed = (
+                allowed: Promise<boolean>,
+                frame: ClientEvent,
+            ) => {
+                void allowed
+                    .then((yes) => {
+                        if (yes) send(frame);
+                    })
+                    .catch(() => {});
+            };
             const unsubscribeOrg = hasOrg
-                ? subscribeOrgEvents((event: OrgEvent) => {
-                      void mayReceiveOrganizationEvent(session.user.id, event)
-                          .then((allowed) => {
-                              if (allowed)
-                                  write(
-                                      `data: ${JSON.stringify(event.type === "tree" ? { type: "tree" } : event)}\n\n`,
-                                  );
-                          })
-                          .catch(() => {});
-                  })
+                ? subscribeOrgEvents((event: OrgEvent) =>
+                      sendAllowed(
+                          mayReceiveOrganizationEvent(session.user.id, event),
+                          event.type === "tree" ? { type: "tree" } : event,
+                      ),
+                  )
                 : () => {};
             const unsubscribePersonal = subscribePersonalEvents(
                 session.user.id,
                 (event) => {
-                    const frame =
-                        event.type === "screenshots"
-                            ? {
-                                  type: event.type,
-                                  recordingId: event.recordingId,
-                              }
-                            : { type: event.type };
-                    write(`data: ${JSON.stringify(frame)}\n\n`);
+                    const { userId: _, ...frame } = event;
+                    sendAllowed(mayReceivePersonalEvent(event), frame);
                 },
             );
             const channels = hasOrg
                 ? [personalEventChannel, orgEventChannel]
                 : [personalEventChannel];
             const stopRestored = channels.map((channel) =>
-                channel.onRestored(() =>
-                    write(`data: ${JSON.stringify({ type: "resync" })}\n\n`),
-                ),
+                channel.onRestored(() => send({ type: "resync" })),
             );
             const keepalive = setInterval(
                 () => write(": keep-alive\n\n"),

@@ -11,6 +11,7 @@ import { and, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { readActiveCutJob } from "@/db/queries/active-cut-job";
 import { isActive } from "@/db/queries/async-job-status";
+import { publishProcessingInTx } from "@/db/queries/events";
 import {
     bindAvailableCorrectionInTx,
     bindPipelineJobInTx,
@@ -297,6 +298,9 @@ export async function enqueueJob(
             input.pipeline,
             input.payload?.trigger !== "manual",
         );
+        // A manual run has no generation whose end would announce it.
+        if (target && result.created)
+            await publishProcessingInTx(executor, target.userId, target.itemId);
         return result;
     };
     const values = {

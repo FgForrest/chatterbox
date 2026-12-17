@@ -47,6 +47,7 @@ vi.mock("@/lib/events/build-fingerprint", () => ({
 }));
 vi.mock("@/lib/events/visibility", () => ({
     mayReceiveOrganizationEvent: async () => true,
+    mayReceivePersonalEvent: async () => true,
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({

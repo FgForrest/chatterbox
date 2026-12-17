@@ -64,7 +64,7 @@ import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import type { AudioProfileSettings } from "@/lib/profiles/settings";
 import type { RecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { resolveRunContext } from "@/lib/sharing/run-context";
 import {
     contentWriterRefusal,
@@ -132,6 +132,8 @@ export interface StoreBrowserTranscriptionInput {
     text: string;
     detectedLanguage: string | null;
     model: string;
+    /** The tab that made it. */
+    origin?: string;
 }
 
 /**
@@ -412,6 +414,7 @@ export async function storeBrowserTranscription(
     );
 
     await emitEvent("transcription.completed", userId, recordingId);
+    await notifyItemChanged(recordingId, input.origin);
     await captureServerEvent({
         distinctId: userId,
         event: "recording_transcribed",
@@ -1157,7 +1160,7 @@ async function transcribeRecordingInner(
         }
 
         await emitEvent("transcription.completed", userId, recordingId);
-        await notifyIfShared(recordingId);
+        await notifyItemChanged(recordingId);
         await captureServerEvent({
             distinctId: ctx.actorUserId,
             event: "recording_transcribed",

@@ -65,7 +65,10 @@ vi.mock("@/db", () => ({
     ),
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/events/personal", () => ({ notifyPersonShareChanged: vi.fn() }));
+vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn(),
+    notifyPersonShareChanged: vi.fn(),
+}));
 vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: vi.fn().mockResolvedValue(undefined),
 }));
