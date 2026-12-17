@@ -14,6 +14,8 @@ import {
     type CategorizePanelData,
     type CategorizeSubmission,
 } from "@/components/pipeline/categorize-panel";
+import { RestrictedFolderProvider } from "@/components/sharing/restricted-folder-context";
+import { unsavedWork } from "@/lib/work-in-progress";
 
 vi.mock("next-intl", () => ({
     useLocale: () => "en",
@@ -298,8 +300,10 @@ describe("CategorizePanel", () => {
 
     it("offers Nothing automatic last and updates the automation panel", () => {
         renderPanel();
+        expect(unsavedWork()).toBe(false);
         fireEvent.click(screen.getByRole("combobox", { name: "Profile" }));
         fireEvent.click(screen.getByText("Nothing automatic"));
+        expect(unsavedWork()).toBe(true);
         expect(
             screen.getByText(
                 "Nothing runs automatically. You start each step yourself.",
@@ -392,6 +396,56 @@ describe("CategorizePanel", () => {
         expect(
             screen.getByRole("textbox", { name: "Folder name" }),
         ).toHaveProperty("value", "Velnora");
+    });
+
+    it("counts people chosen for a new folder as work only while its form is open", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () =>
+                Response.json({
+                    people: [
+                        {
+                            id: "colleague",
+                            name: "Robin Fields",
+                            email: "robin@example.com",
+                        },
+                    ],
+                }),
+            ),
+        );
+        render(
+            <RestrictedFolderProvider writable userId="owner">
+                <CategorizePanel
+                    data={{
+                        ...base,
+                        folders: base.folders.filter(
+                            ({ scope }) => scope === "org",
+                        ),
+                        selectedFolderIds: [],
+                    }}
+                    kind="audio"
+                    mode="folder"
+                    profileDetails={details}
+                    onCategorized={vi.fn()}
+                />
+            </RestrictedFolderProvider>,
+        );
+        fireEvent.click(screen.getByRole("combobox", { name: "Folder" }));
+        fireEvent.click(screen.getByRole("option", { name: "New folder…" }));
+        fireEvent.click(
+            screen.getByRole("switch", { name: "Restricted folder" }),
+        );
+        expect(unsavedWork()).toBe(false);
+        fireEvent.change(
+            screen.getByRole("combobox", { name: "Colleague's name or email" }),
+            { target: { value: "Robin" } },
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Robin Fields/ }),
+        );
+        expect(unsavedWork()).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(unsavedWork()).toBe(false);
     });
 
     it("creates a first-level folder without a parent picker", async () => {

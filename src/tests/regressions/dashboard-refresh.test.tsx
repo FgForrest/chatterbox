@@ -6,12 +6,70 @@ import {
     noteDashboardUrlChange,
     useDashboardRefresh,
 } from "@/hooks/use-dashboard-refresh";
+import { startWork } from "@/lib/work-in-progress";
 
 const router = vi.hoisted(() => ({ refresh: vi.fn(), replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
+const risk = vi.hoisted(() => ({ reload: false }));
+vi.mock("@/lib/events/server-build", () => ({
+    refreshMayReload: () => risk.reload,
+}));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+    vi.clearAllMocks();
+    risk.reload = false;
+});
 afterEach(cleanup);
+
+describe("dashboard refresh that may load the whole page", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        window.history.replaceState({}, "", "/dashboard?recording=first");
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+        [true, false],
+        [false, true],
+    ])("refreshes at once with the risk %s and work in progress %s", (reload, working) => {
+        risk.reload = reload;
+        const endWork = working ? startWork() : () => {};
+        renderHook(useDashboardRefresh).result.current();
+        expect(router.refresh).toHaveBeenCalledOnce();
+        endWork();
+    });
+
+    it.each([
+        "the work ends",
+        "the server turns out to be the same",
+    ])("waits while both hold and refreshes once when %s", (end) => {
+        risk.reload = true;
+        const endWork = startWork();
+        const { result } = renderHook(useDashboardRefresh);
+        result.current();
+        result.current();
+        vi.advanceTimersByTime(30_000);
+        expect(router.refresh).not.toHaveBeenCalled();
+        if (end === "the work ends") endWork();
+        else risk.reload = false;
+        vi.advanceTimersByTime(2_000);
+        expect(router.refresh).toHaveBeenCalledOnce();
+        vi.advanceTimersByTime(30_000);
+        expect(router.refresh).toHaveBeenCalledOnce();
+        endWork();
+    });
+
+    it("forgets a waiting refresh with its page", () => {
+        risk.reload = true;
+        const endWork = startWork();
+        const { result, unmount } = renderHook(useDashboardRefresh);
+        result.current();
+        unmount();
+        endWork();
+        vi.advanceTimersByTime(30_000);
+        expect(router.refresh).not.toHaveBeenCalled();
+    });
+});
 
 describe("dashboard refresh after native selection", () => {
     it.each([

@@ -23,6 +23,19 @@ ohlásí stav healthy pomocí `/api/health`. Neexistuje žádný samostatný „
 kontejner“ — pokud migrace selže, selže i start kontejneru, což je
 žádané chování.
 
+Stránky otevřené během aktualizace poznají novou verzi a samy se načtou znovu,
+jakmile s nimi nikdo nepracuje. Stránka s neuloženým textem, probíhajícím
+nahráváním souboru, otevřeným dialogem nebo přehráváním počká, až bude hotovo,
+a zatím ukáže upozornění s tlačítkem **Načíst znovu**.
+
+Platí dvě omezení:
+
+- Aktualizace, která tuto funkci přinese poprvé, ještě chráněná není. Dříve
+  otevřené stránky běží se starým kódem, proto kolegy předem požádejte, ať si
+  práci uloží.
+- Stránka se sama načte znovu nejvýše dvakrát za 30 minut, například když se
+  postupně vyměňuje více serverů. Potom už jen ukazuje upozornění.
+
 <span id="processing-pipeline-release" />
 
 ## Vydání se zpracovatelským postupem

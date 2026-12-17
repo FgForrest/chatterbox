@@ -235,7 +235,7 @@ export function PersonShareDialog({
         };
         reload();
         return subscribeEvents((event) => {
-            if (event.type === "share") reload();
+            if (event.type === "share" || event.type === "resync") reload();
         });
     }, [open, load]);
     const reportSearchError = useCallback(
@@ -1244,6 +1244,7 @@ export function PersonInvitations({
         const unsubscribe = subscribeEvents(
             (event) => {
                 if (event.type === "share") void check(true);
+                else if (event.type === "resync") void check(false);
             },
             (state) => {
                 const interval =

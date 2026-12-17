@@ -54,17 +54,39 @@ function setup(field = "point:p:text") {
     input.value = "Planning";
     document.body.append(input);
     const onError = vi.fn();
+    const onPending = vi.fn();
     const binding = bindAgendaTextInput(
         input,
         field,
         { get, send },
-        { onError, debounceMs: 10000 },
+        { onError, onPending, debounceMs: 10000 },
     );
     disposals.push(() => binding.destroy());
-    return { server, state, get, send, input, binding, onError };
+    return { server, state, get, send, input, binding, onError, onPending };
 }
 
 describe("framework-free agenda text input binding", () => {
+    it("reports unsaved text until the server has it, through a failed save", async () => {
+        const { input, binding, send, onPending } = setup();
+        input.focus();
+        await vi.waitFor(() => expect(input.readOnly).toBe(false));
+        expect(onPending).not.toHaveBeenCalled();
+        send.mockRejectedValueOnce(new Error("offline"));
+        for (const value of ["Plan A", "Plan AB"]) {
+            input.value = value;
+            input.dispatchEvent(new Event("input"));
+        }
+        expect(onPending.mock.calls).toEqual([[true]]);
+        expect(await binding.flush()).toBe(false);
+        expect(onPending.mock.calls).toEqual([[true]]);
+        expect(await binding.flush()).toBe(true);
+        expect(onPending.mock.calls).toEqual([[true], [false]]);
+        expect(input.value).toBe("Plan AB");
+        input.value = "Plan ABC";
+        input.dispatchEvent(new Event("input"));
+        await binding.destroy();
+        expect(onPending.mock.calls.at(-1)).toEqual([false]);
+    });
     it.each([
         "",
         " \t ",

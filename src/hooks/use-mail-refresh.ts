@@ -70,6 +70,7 @@ export function useMailRefresh(enabled: boolean): void {
         };
         const unsubscribe = subscribeEvents((event) => {
             if (event.type === "mail") scheduleRefresh();
+            else if (event.type === "resync") void check();
         }, onState);
         void check();
         const onVisibility = () => {

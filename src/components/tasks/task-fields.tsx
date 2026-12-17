@@ -12,6 +12,7 @@ import { dateInTimeZone } from "@/lib/format-date";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import { splitTextLinks } from "@/lib/text/links";
 import { cn } from "@/lib/utils";
+import { fieldSavesItself, useWorkInProgress } from "@/lib/work-in-progress";
 
 /**
  * A task's text, edited in place: saved on blur or Enter, put back on
@@ -34,8 +35,10 @@ export function TaskTextInput({
     const [draft, setDraft] = useState(text);
     const input = useRef<HTMLTextAreaElement>(null);
     useEffect(() => setDraft(text), [text]);
+    useWorkInProgress(draft !== text);
     useLayoutEffect(() => {
         if (!input.current) return;
+        fieldSavesItself(input.current);
         input.current.rows = draft.split("\n").length;
         input.current.style.height = "auto";
         input.current.style.height = `${input.current.scrollHeight}px`;

@@ -565,6 +565,7 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
             const read = async () =>
                 new TextDecoder().decode((await reader.read()).value);
             expect(await read()).toBe(": connected\n\n");
+            expect(await read()).toMatch(/^data: \{"type":"hello"/);
             expect((await request(DELETE, id, shot.id, owner)).status).toBe(
                 204,
             );

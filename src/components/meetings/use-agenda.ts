@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useFolderRefusal } from "@/hooks/use-folder-refusal";
 import { useShareRefusal } from "@/hooks/use-share-refusal";
 import { subscribeEvents } from "@/lib/events/client";
+import { startWork } from "@/lib/work-in-progress";
 import { hasColleagueAgendaChange } from "./agenda-changes";
 import { meetingRequest, meetingUrl, takePrewarmedAgenda } from "./api";
 import type { MeetingDetail } from "./types";
@@ -127,7 +128,7 @@ export function useAgenda(
         };
         const unsubscribe = active
             ? subscribeEvents((event) => {
-                  if (event.type === "share")
+                  if (event.type === "share" || event.type === "resync")
                       void reload(controller.signal).catch(() => {});
               })
             : undefined;
@@ -183,6 +184,7 @@ export function useAgenda(
             onSaved?: (result: unknown) => void,
         ) => {
             const token = {};
+            const endWork = startWork();
             revision.current++;
             outstanding.current++;
             overlays.current.push({ token, path, apply: optimistic });
@@ -312,6 +314,7 @@ export function useAgenda(
                 () => {},
                 () => {},
             );
+            void queue.current.then(endWork);
             return operation;
         },
         [id, i18n, folderRefusal, shareRefusal],

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useViewerTimeZone } from "@/hooks/use-date-time-formatter";
 import type { BlockDraftLine } from "@/lib/meetings/block-draft";
+import { useWorkInProgress } from "@/lib/work-in-progress";
 import { AgendaBlockGroup } from "./agenda-block-group";
 import {
     applyAgendaDraft,
@@ -54,6 +55,9 @@ export function AgendaDraftPreview({
         ReadonlyMap<string, ReadonlySet<string>>
     >(() => new Map());
     const blocks = live ? [] : openDraftBlocks(detail);
+    useWorkInProgress(
+        blocks.some(({ id }) => (unchecked.get(id)?.size ?? 0) > 0),
+    );
     if (!blocks.length && !suggesting && !finishing && !failed && !emptyMessage)
         return null;
     const disabled = busy || suggesting;

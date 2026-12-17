@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
-import { sqlClient } from "@/db";
 import { publishEvent } from "@/db/queries/events";
+import { createEventChannel } from "@/lib/events/listen";
 import { isMailEnabled } from "@/lib/mail/config";
 import { isOrgScopeVisible } from "@/lib/org/config";
 
@@ -11,7 +11,6 @@ type PersonalEvent =
 const CHANNEL = "riffado_personal";
 const emitter = new EventEmitter();
 emitter.setMaxListeners(0);
-let listening: Promise<unknown> | null = null;
 
 /** Parse database notifications, rejecting foreign or malformed payloads. */
 export function parsePersonalEvent(payload: string): PersonalEvent | null {
@@ -56,25 +55,16 @@ export async function notifyMailAccepted(userId: string): Promise<void> {
     }
 }
 
-function ensureListening(): void {
-    if (listening || !sqlClient) return;
-    listening = sqlClient
-        .listen(CHANNEL, (payload) => {
-            const event = parsePersonalEvent(payload);
-            if (
-                event &&
-                (event.type === "screenshots" ||
-                    (event.type === "mail"
-                        ? isMailEnabled()
-                        : isOrgScopeVisible()))
-            )
-                emitter.emit(`user:${event.userId}`, event);
-        })
-        .catch((error: unknown) => {
-            console.error("[personal-events] listen failed:", error);
-            listening = null;
-        });
-}
+/** The connection behind the personal events. */
+export const personalEventChannel = createEventChannel(CHANNEL, (payload) => {
+    const event = parsePersonalEvent(payload);
+    if (
+        event &&
+        (event.type === "screenshots" ||
+            (event.type === "mail" ? isMailEnabled() : isOrgScopeVisible()))
+    )
+        emitter.emit(`user:${event.userId}`, event);
+});
 
 /** Subscribe only to this session user's personal invalidations. */
 export function subscribePersonalEvents(
@@ -82,7 +72,7 @@ export function subscribePersonalEvents(
     listener: (event: PersonalEvent) => void,
 ): () => void {
     emitter.on(`user:${userId}`, listener);
-    ensureListening();
+    void personalEventChannel.ready();
     return () => {
         emitter.off(`user:${userId}`, listener);
     };

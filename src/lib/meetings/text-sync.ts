@@ -33,6 +33,8 @@ export function bindAgendaTextInput(
         onValue?: (value: string) => void;
         onSaved?: () => void;
         onError?: (error: unknown) => void;
+        /** Whether the field holds text the server does not have yet. Called on every change of that. */
+        onPending?: (pending: boolean) => void;
         debounceMs?: number;
     } = {},
 ) {
@@ -54,8 +56,15 @@ export function bindAgendaTextInput(
     let retryDelay = 2000;
     let deferred: AgendaTextState | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let pendingReported = false;
     const originalReadOnly = input.readOnly;
     const required = /^point:[^:]+:text$/u.test(field);
+
+    function reportPending(pending = edits !== acknowledged || composing) {
+        if (pending === pendingReported) return;
+        pendingReported = pending;
+        options.onPending?.(pending);
+    }
 
     function errorStatus(error: unknown) {
         return error &&
@@ -184,6 +193,7 @@ export function bindAgendaTextInput(
             .then((state) => {
                 if (!disposed) renderRemote(state);
                 acknowledged = sentEdits;
+                reportPending();
                 retryDelay = 2000;
                 options.onSaved?.();
                 return true;
@@ -226,6 +236,7 @@ export function bindAgendaTextInput(
         actions++;
         editAgendaText(text, value);
         edits++;
+        reportPending();
         schedule();
     }
     function connectAndFlush() {
@@ -248,10 +259,12 @@ export function bindAgendaTextInput(
     }
     function compositionStart() {
         composing = true;
+        reportPending();
     }
     function compositionEnd() {
         composing = false;
         localInput();
+        reportPending();
         if (deferred) {
             const state = deferred;
             deferred = null;
@@ -298,7 +311,10 @@ export function bindAgendaTextInput(
             return pending
                 .catch(() => false)
                 .then(() => edits === acknowledged && !composing)
-                .finally(() => doc.destroy());
+                .finally(() => {
+                    reportPending(false);
+                    doc.destroy();
+                });
         },
     };
 }

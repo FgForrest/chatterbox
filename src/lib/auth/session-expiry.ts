@@ -1,3 +1,5 @@
+import { startWork } from "@/lib/work-in-progress";
+
 const MAX_INSPECTION_BYTES = 16_384;
 const INSPECTION_TIMEOUT = 1_000;
 
@@ -66,7 +68,19 @@ export function observeSessionExpiry(onExpired: () => void): () => void {
         const listeners = new Set<Listener>();
         const cancellations = new Set<() => void>();
         const observedFetch: typeof fetch = async (input, init) => {
-            const response = await originalFetch.call(window, input, init);
+            const method =
+                init?.method ??
+                (input instanceof Request ? input.method : "GET");
+            // A reload must wait for the answer of a write.
+            const endWrite = /^(GET|HEAD)$/i.test(method)
+                ? undefined
+                : startWork();
+            let response: Response;
+            try {
+                response = await originalFetch.call(window, input, init);
+            } finally {
+                endWrite?.();
+            }
             if (listeners.size === 0 || response.status !== 401)
                 return response;
             try {

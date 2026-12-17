@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MeetingDetail } from "@/components/meetings/types";
 import { useAgenda } from "@/components/meetings/use-agenda";
+import { unsavedWork } from "@/lib/work-in-progress";
 import { detail, point, task } from "./ui-fixtures";
 
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
@@ -104,6 +105,22 @@ it("polls every 15 seconds with the version cursor, applies remote changes and h
     await act(async () => vi.advanceTimersByTimeAsync(15000));
     expect(screen.getByTestId("content").textContent).toBe("Remote change v2");
     expect(screen.getByText("Changed")).toBeTruthy();
+});
+it("counts agenda changes as work until the queue has read the result", async () => {
+    render(<Harness />);
+    await act(async () => {});
+    const written = Promise.withResolvers<Response>();
+    const read = Promise.withResolvers<Response>();
+    fetchMock
+        .mockImplementationOnce(() => written.promise)
+        .mockImplementationOnce(() => read.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(unsavedWork()).toBe(true);
+    await act(async () => written.resolve(new Response(null, { status: 204 })));
+    expect(unsavedWork()).toBe(true);
+    await act(async () => read.resolve(Response.json(server)));
+    await act(async () => {});
+    expect(unsavedWork()).toBe(false);
 });
 it("does not poll a hidden document or inactive pane", async () => {
     const { rerender } = render(<Harness />);

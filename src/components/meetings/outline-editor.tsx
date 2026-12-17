@@ -33,6 +33,7 @@ import {
 } from "@/lib/meetings/point-order";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import { cn } from "@/lib/utils";
+import { useWorkInProgress } from "@/lib/work-in-progress";
 import { AgendaBlockGroup } from "./agenda-block-group";
 import {
     outlineDrop,
@@ -693,6 +694,7 @@ export function OutlineEditor({
         afterId: aliases.get(entry.afterId ?? "") ?? entry.afterId,
         parentId: aliases.get(entry.parentId ?? "") ?? entry.parentId,
     });
+    useWorkInProgress(queued.length > 0 || failedAdds.length > 0);
     for (const [index, entry] of queued.entries()) {
         const resolved = resolveInsertion(entry);
         const pending =
