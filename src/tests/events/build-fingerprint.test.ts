@@ -4,12 +4,14 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const secret = "a-secret-of-this-deployment-only";
-vi.mock("@/lib/env", () => ({ env: { BETTER_AUTH_SECRET: secret } }));
+const env = vi.hoisted(() => ({ BETTER_AUTH_SECRET: "" }));
+vi.mock("@/lib/env", () => ({ env }));
 
 describe("the mark of a build", () => {
     let directory: string;
     beforeEach(() => {
         vi.resetModules();
+        env.BETTER_AUTH_SECRET = secret;
         directory = mkdtempSync(path.join(tmpdir(), "build-"));
         vi.spyOn(process, "cwd").mockReturnValue(directory);
     });
@@ -39,6 +41,16 @@ describe("the mark of a build", () => {
         built("build-1");
         const { buildFingerprint, fingerprintOf } = await load();
         expect(buildFingerprint()).toBe(fingerprintOf("build-1", secret));
+    });
+
+    it.each([
+        ["an empty build id", "", secret],
+        ["no secret", "build-1", ""],
+    ])("is missing with %s", async (_, id, key) => {
+        vi.stubEnv("NODE_ENV", "production");
+        env.BETTER_AUTH_SECRET = key;
+        built(id);
+        expect((await load()).buildFingerprint()).toBeNull();
     });
 
     it("is missing in development, and without a build id it says so once", async () => {

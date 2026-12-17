@@ -223,17 +223,17 @@ export function CategorizePanel({
     const [profileChoice, setProfileChoice] = useState(
         initialProfileChoice(data),
     );
-    useWorkInProgress(
-        folderId !== (data.selectedFolderIds[0] ?? "") ||
-            profileChoice !== initialProfileChoice(data) ||
-            audience.length > 0,
-    );
     const [details, setDetails] = useState(profileDetails ?? {});
     const [previewing, setPreviewing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [creating, setCreating] = useState(false);
     const [newFolderOpen, setNewFolderOpen] = useState(false);
     const [newFolderName, setNewFolderName] = useState("");
+    useWorkInProgress(
+        folderId !== (data.selectedFolderIds[0] ?? "") ||
+            profileChoice !== initialProfileChoice(data) ||
+            (newFolderOpen && audience.length > 0),
+    );
     const defaultProfileUnavailable = unresolvedAccountDefault(data);
     const roots = folders.filter(
         (folder) =>

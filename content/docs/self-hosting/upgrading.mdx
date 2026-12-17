@@ -26,6 +26,14 @@ by themselves once nobody uses them. A page with unsaved text, a running
 upload, an open dialog or playback waits until that is done and shows a
 notice with a **Reload** button meanwhile.
 
+Two limits apply:
+
+- The upgrade that first brings this feature is not covered. Pages opened
+  before it still run the old code, so ask people to save their work first.
+- A page reloads itself at most twice in 30 minutes, for example while
+  several servers are replaced one by one. After that it only shows the
+  notice.
+
 ## Processing pipeline release
 
 No configuration change is required. Pull the new image and restart it as

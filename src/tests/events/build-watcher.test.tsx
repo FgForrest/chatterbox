@@ -123,6 +123,56 @@ describe("a page and the build of its server", () => {
         expect(mocks.reload).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+        "is blocked",
+        "holds something else",
+    ])("only asks when the tab's storage %s, because it cannot count its reloads", (problem) => {
+        if (problem === "is blocked")
+            vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+                throw new Error("blocked");
+            });
+        else sessionStorage.setItem("chatterbox:build-reloads", "{not json");
+        render(<BuildWatcher build="one" />);
+        greet("two");
+        wait(60_000);
+        expect(mocks.reload).not.toHaveBeenCalled();
+        expect(notice()).toBe("A new version is available.");
+        vi.restoreAllMocks();
+    });
+
+    it("does not promise to reload by itself when the limit is reached during work", () => {
+        sessionStorage.setItem(
+            "chatterbox:build-reloads",
+            JSON.stringify([Date.now(), Date.now()]),
+        );
+        render(<BuildWatcher build="one" />);
+        const endWork = startWork();
+        greet("two");
+        wait(5_000);
+        expect(notice()).toBe("A new version is available.");
+        endWork();
+        wait(60_000);
+        expect(mocks.reload).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [-1, 0],
+        [0, 1],
+    ])("forgets a reload after exactly 30 minutes (%s ms: %s reloads)", (offset, times) => {
+        vi.spyOn(Math, "random").mockReturnValue(0);
+        const then = Date.now();
+        sessionStorage.setItem(
+            "chatterbox:build-reloads",
+            JSON.stringify([then, then]),
+        );
+        wait(30 * 60_000 + offset);
+        render(<BuildWatcher build="one" />);
+        greet("two");
+        wait(0);
+        expect(mocks.reload).toHaveBeenCalledTimes(times);
+        vi.restoreAllMocks();
+    });
+
     it("gives its connection up while the page is hidden", () => {
         const visibility = vi.spyOn(document, "visibilityState", "get");
         const turn = (state: "visible" | "hidden") => {

@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { queueScreenshotDelete } from "@/components/dashboard/screenshot-deletions";
+import {
+    queueScreenshotDelete,
+    SCREENSHOT_UNDO_MS,
+} from "@/components/dashboard/screenshot-deletions";
 import { ItemOperationQueue } from "@/components/items/item-operation-queue";
 import { startBrowserTranscription } from "@/components/recordings/browser-transcriptions";
 import {
@@ -118,6 +121,22 @@ describe("work in progress", () => {
         expect(unsavedWork()).toBe(true);
         undo?.();
         expect(unsavedWork()).toBe(false);
+    });
+
+    it("counts a deletion past its undo time until the server answered", async () => {
+        const answer = Promise.withResolvers<Response>();
+        vi.stubGlobal("fetch", () => answer.promise);
+        queueScreenshotDelete("recording", "answered", {
+            onDeadline: () => {},
+            onDeleted: () => {},
+            onFailure: () => {},
+        });
+        await vi.advanceTimersByTimeAsync(SCREENSHOT_UNDO_MS);
+        expect(unsavedWork()).toBe(true);
+        answer.resolve(new Response(null, { status: 204 }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(unsavedWork()).toBe(false);
+        vi.unstubAllGlobals();
     });
 
     it("counts filing that waits for its turn until the last of it settled", async () => {
