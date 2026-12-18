@@ -1,11 +1,13 @@
 import { requireApiSession } from "@/lib/auth-server";
 import { ALL_ITEM_KINDS } from "@/lib/content/item-kinds";
+import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import {
     getRecordingMarkdownDocument,
     type SidecarKind,
 } from "@/lib/export/document-sidecars";
 import { contentDispositionAttachment } from "@/lib/recordings/filename";
+import { recordingScreenshotUrl } from "@/lib/recordings/screenshot-metadata";
 import {
     recordingReadCondition,
     requestedRecordingView,
@@ -42,6 +44,7 @@ export const GET = apiHandler<MarkdownContext>(async (request, context) => {
         (view === "received" &&
             access.shared &&
             access.receivedViaCuratorOnly === true);
+    const appUrl = env.APP_URL?.replace(/\/+$/, "");
     const document = await getRecordingMarkdownDocument(
         access.ownerUserId,
         id,
@@ -55,6 +58,10 @@ export const GET = apiHandler<MarkdownContext>(async (request, context) => {
                     session.user.id,
                     access,
                 ),
+                ...(appUrl && {
+                    screenshotLink: (shot) =>
+                        appUrl + recordingScreenshotUrl(id, shot.id, view),
+                }),
             }),
         },
     );

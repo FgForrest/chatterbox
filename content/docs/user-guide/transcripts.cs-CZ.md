@@ -102,8 +102,10 @@ Smazat snímek může pouze vlastník nahrávky. Po volbě **Smazat snímek** m�
 sekund na vrácení změny.
 
 Ve shrnutí nahrávky zápis `![Schéma](#screenshot-3)` zobrazí snímek 3, pokud
-je stále připojený. Ve staženém souboru Markdown se zobrazí číslo a čas snímku.
-Po odebrání snímku zůstane čitelný jeho popis.
+je stále připojený. Stažený soubor Markdown odkazuje na snímek v Klepně, takže
+k jeho otevření potřebujete přístup k nahrávce.
+[Export složky](exports-backups-retention.md#folder-exports) ukládá samotný
+snímek vedle shrnutí. Po odebrání snímku zůstane čitelný jeho popis.
 
 <span id="playing-from-the-transcript" />
 
