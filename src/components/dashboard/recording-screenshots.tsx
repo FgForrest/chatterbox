@@ -33,6 +33,7 @@ import { ScreenshotImage } from "@/components/dashboard/screenshot-image";
 import {
     recheckScreenshotImages,
     screenshotImageBroken,
+    screenshotImageMissing,
     screenshotImageRevision,
     subscribeScreenshotImages,
     takeBrokenScreenshotImages,
@@ -57,7 +58,7 @@ const EMPTY: readonly RecordingScreenshot[] = [];
 /**
  * Present one recording's verified screenshot set in its selected view. An image that fails to load
  * and to load again leaves the shown set and asks for one fresh read of it. Who may delete it gets a
- * placeholder with that action.
+ * placeholder with that action, but only when the server has no original any more.
  */
 export function useRecordingScreenshotGallery({
     recordingId,
@@ -346,11 +347,14 @@ export function useRecordingScreenshotGallery({
             </DialogContent>
         </Dialog>
     );
-    let unavailable: ReactNode = null;
-    if (broken.length > 0 && canDelete) {
-        unavailable = (
+    const missing = canDelete
+        ? broken.filter(({ id }) => screenshotImageMissing(imageUrl(id)))
+        : [];
+    let placeholders: ReactNode = null;
+    if (missing.length > 0) {
+        placeholders = (
             <div className="flex flex-wrap gap-2 py-2">
-                {broken.map((shot) => (
+                {missing.map((shot) => (
                     <div
                         key={shot.id}
                         className="w-full max-w-[320px] space-y-1"
@@ -388,19 +392,23 @@ export function useRecordingScreenshotGallery({
                 ))}
             </div>
         );
-    } else if (broken.length > 0) {
-        unavailable = (
-            <output className="text-sm text-muted-foreground">
-                {i18n("Screenshot unavailable")}
-            </output>
-        );
     }
+    const unavailable = broken.length > 0 && (
+        <>
+            {placeholders}
+            {missing.length < broken.length && (
+                <output className="text-sm text-muted-foreground">
+                    {i18n("Screenshot unavailable")}
+                </output>
+            )}
+        </>
+    );
     return {
         shots,
         renderCount,
         renderShots,
         lightbox,
-        /** What stands for the images that do not load, or null. */
+        /** What stands for the images that do not load, or false. */
         unavailable,
     };
 }

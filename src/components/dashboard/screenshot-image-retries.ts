@@ -2,11 +2,13 @@
 
 /** Waits before the second and the third load of a screenshot image that failed. */
 const RETRY_MS = [1000, 3000];
+const STATUS_TIMEOUT_MS = 10_000;
 
 interface ImageLoads {
     generation: number;
     retries: number;
     state: "shown" | "waiting" | "broken" | "checking";
+    missing: boolean;
     reported: boolean;
 }
 
@@ -23,6 +25,34 @@ function changed() {
 function loadAgain(loads: ImageLoads) {
     loads.state = "shown";
     loads.generation++;
+    changed();
+}
+
+/** What the server answers for `url`, which an image element does not tell. Null without an answer. */
+async function statusOf(url: string) {
+    try {
+        const response = await fetch(url, {
+            signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+        });
+        void response.body?.cancel();
+        return response.status;
+    } catch {
+        return null;
+    }
+}
+
+function loadsAsImage(url: string) {
+    return new Promise<boolean>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(true);
+        image.onerror = () => resolve(false);
+        image.src = url;
+    });
+}
+
+function markBroken(loads: ImageLoads, status: number | null) {
+    loads.state = "broken";
+    loads.missing = status === 404;
     changed();
 }
 
@@ -48,23 +78,31 @@ export function screenshotImageBroken(url: string) {
     return state === "broken" || state === "checking";
 }
 
+/**
+ * Whether the server has no original for the broken image at `url`. An outage or a lost connection
+ * breaks an image too, but its original is still there.
+ */
+export function screenshotImageMissing(url: string) {
+    return screenshotImageBroken(url) && images.get(url)?.missing === true;
+}
+
 /** Record that a copy of the image at `url` failed. All its copies share one schedule of retries. */
 export function screenshotImageFailed(url: string, generation: number) {
     const loads: ImageLoads = images.get(url) ?? {
         generation: 0,
         retries: 0,
         state: "shown",
+        missing: false,
         reported: false,
     };
     if (loads.state !== "shown" || loads.generation !== generation) return;
     images.set(url, loads);
+    loads.state = "waiting";
     const wait = RETRY_MS[loads.retries];
     if (wait === undefined) {
-        loads.state = "broken";
-        changed();
+        void statusOf(url).then((status) => markBroken(loads, status));
         return;
     }
-    loads.state = "waiting";
     setTimeout(() => {
         loads.retries++;
         loadAgain(loads);
@@ -81,16 +119,18 @@ export function recheckScreenshotImages(urls: readonly string[]) {
         if (loads?.state === "shown") loads.retries = 0;
         if (loads?.state !== "broken") continue;
         loads.state = "checking";
-        const check = new Image();
-        check.onload = () => {
-            loads.retries = 0;
-            loadAgain(loads);
-        };
-        check.onerror = () => {
-            loads.state = "broken";
-        };
-        check.src = url;
+        void recheck(url, loads);
     }
+}
+
+async function recheck(url: string, loads: ImageLoads) {
+    const status = await statusOf(url);
+    if (status === 200 && (await loadsAsImage(url))) {
+        loads.retries = 0;
+        loadAgain(loads);
+        return;
+    }
+    markBroken(loads, status);
 }
 
 /**

@@ -57,6 +57,7 @@ describe("markdown rendering", () => {
 describe("meeting screenshots in a summary", () => {
     afterEach(() => {
         vi.useRealTimers();
+        vi.unstubAllGlobals();
     });
 
     const screenshots = {
@@ -138,8 +139,12 @@ describe("meeting screenshots in a summary", () => {
             expect(html).toContain(`>${alt}</span>`);
     });
 
-    it("keeps the image element across rerenders and shows its text only after the last retry failed", () => {
+    it("keeps the image element across rerenders and shows its text only after the last retry failed", async () => {
         vi.useFakeTimers();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response(null, { status: 500 })),
+        );
         const summary = (className: string) => (
             <NextIntlClientProvider
                 locale="en"
@@ -158,11 +163,10 @@ describe("meeting screenshots in a summary", () => {
         const image = screen.getByRole("img", { name: "Diagram" });
         rerender(summary("after"));
         expect(screen.getByRole("img", { name: "Diagram" })).toBe(image);
-        for (const wait of [1000, 3000]) {
+        for (const wait of [1000, 3000, 0]) {
             fireEvent.error(screen.getByRole("img", { name: "Diagram" }));
-            act(() => vi.advanceTimersByTime(wait));
+            await act(async () => vi.advanceTimersByTimeAsync(wait));
         }
-        fireEvent.error(screen.getByRole("img", { name: "Diagram" }));
         expect(screen.queryByRole("img")).toBeNull();
         rerender(summary("again"));
         expect(screen.queryByRole("img")).toBeNull();
