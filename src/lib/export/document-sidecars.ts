@@ -34,10 +34,6 @@ import {
 import { correctionOverlay } from "@/lib/learn/llm-input";
 import { sanitizeDownloadBasename } from "@/lib/recordings/filename";
 import {
-    reconcileRecordingStorage,
-    recordingStorageNeedsReconciliation,
-} from "@/lib/recordings/reconcile-storage";
-import {
     type ScreenshotFile,
     screenshotFilePath,
 } from "@/lib/recordings/screenshot-metadata";
@@ -46,8 +42,6 @@ import {
     summaryScreenshotOrdinals,
 } from "@/lib/recordings/screenshot-references";
 import { sidecarKey } from "@/lib/recordings/storage-files";
-import { createPlainStorage } from "@/lib/storage/factory";
-import type { StorageProvider } from "@/lib/storage/types";
 import { tasksForArchive } from "@/lib/tasks/archive";
 import { formatClock } from "@/lib/topics/timeline";
 import {
@@ -58,15 +52,7 @@ import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import type { SpeakerNameResolver } from "@/lib/transcription/turns";
 import { resolvePrimaryTranscript } from "@/lib/v1/serialize";
 
-const MARKDOWN_CONTENT_TYPE = "text/markdown; charset=utf-8";
-
 export type SidecarKind = "transcript" | "summary";
-
-/** Which sidecars a call should write. Both false is a no-op. */
-export interface SidecarSelection {
-    transcript: boolean;
-    summary: boolean;
-}
 
 export interface TranscriptSidecarInput {
     title: string;
@@ -228,88 +214,6 @@ function tableCell(value: string): string {
         .trim();
 }
 
-/**
- * Write the requested sidecars for one recording and return the kinds that
- * were actually written. Kinds with no content yet (no transcript, no
- * summary) are skipped rather than written empty.
- *
- * Throws on storage failure; callers treat export as best-effort and must
- * not let a failure here roll back the transcript or summary itself.
- */
-export async function exportRecordingSidecars(
-    userId: string,
-    recordingId: string,
-    selection: SidecarSelection,
-    source?: string,
-): Promise<SidecarKind[]> {
-    if (!selection.transcript && !selection.summary) return [];
-
-    const [recording] = await db
-        .select(audioItemColumns)
-        .from(recordings)
-        .innerJoin(chatterItems, recordingItemJoin)
-        .where(
-            and(
-                eq(recordings.id, recordingId),
-                eq(recordings.userId, userId),
-                isNull(recordings.deletedAt),
-            ),
-        )
-        .limit(1);
-
-    if (!recording) return [];
-
-    const title = decryptText(recording.title);
-    const written: SidecarKind[] = [];
-    let storagePath = recording.storagePath;
-    let storage: StorageProvider | null = null;
-
-    const storageState = {
-        id: recording.id,
-        userId,
-        title,
-        storagePath: recording.storagePath,
-        storageFilename: recording.storageFilename,
-    };
-    if (recordingStorageNeedsReconciliation(storageState)) {
-        const reconciled = await reconcileRecordingStorage({
-            ...storageState,
-        });
-        storagePath = reconciled.storagePath;
-    }
-
-    const selectedKinds: SidecarKind[] = [
-        ...(selection.transcript ? (["transcript"] as const) : []),
-        ...(selection.summary ? (["summary"] as const) : []),
-    ];
-    for (const kind of selectedKinds) {
-        const sources = source
-            ? [source]
-            : await contentSources(userId, recordingId, kind);
-        for (const contentSource of sources) {
-            const document = await renderRecordingMarkdownDocument(
-                userId,
-                recording,
-                title,
-                kind,
-                storagePath,
-                { source: contentSource },
-            );
-            if (!document) continue;
-
-            storage ??= createPlainStorage();
-            await storage.uploadFile(
-                sidecarKey(storagePath, kind, contentSource),
-                Buffer.from(document.content, "utf8"),
-                MARKDOWN_CONTENT_TYPE,
-            );
-            written.push(kind);
-        }
-    }
-
-    return written;
-}
-
 /** How a Markdown document is rendered for its reader. */
 export interface RecordingMarkdownOptions {
     source?: string;
@@ -410,7 +314,6 @@ export async function getRecordingMarkdownDocument(
         recording,
         title,
         kind,
-        recording.storagePath,
         options,
     );
 }
@@ -531,7 +434,6 @@ async function renderRecordingMarkdownDocument(
     recording: AudioItemRow,
     title: string,
     kind: SidecarKind,
-    storagePath: string,
     {
         source,
         orgPeopleOnly = false,
@@ -539,7 +441,7 @@ async function renderRecordingMarkdownDocument(
         ownerAuthoredOnly = false,
         screenshotScope,
         screenshotLink,
-    }: RecordingMarkdownOptions = {},
+    }: RecordingMarkdownOptions,
 ): Promise<RecordingMarkdownDocument | null> {
     if (kind === "transcript") {
         const projection = await loadSidecarProjectionContext(
@@ -551,7 +453,7 @@ async function renderRecordingMarkdownDocument(
         );
         const { primary } = projection;
         if (!primary) return null;
-        const filename = sidecarKey(storagePath, kind, primary.source)
+        const filename = sidecarKey(recording.storagePath, kind, primary.source)
             .split("/")
             .at(-1);
         if (!filename) return null;
@@ -617,7 +519,7 @@ async function renderRecordingMarkdownDocument(
         enhancement.transcriptionId,
         orgPeopleOnly,
     );
-    const filename = sidecarKey(storagePath, kind, enhancement.source)
+    const filename = sidecarKey(recording.storagePath, kind, enhancement.source)
         .split("/")
         .at(-1);
     if (!filename) return null;
@@ -852,34 +754,6 @@ export async function exportRecordingSidecarsIfEnabled(
     } catch (error) {
         console.error("Failed to schedule folder export projection:", error);
     }
-}
-
-async function contentSources(
-    userId: string,
-    recordingId: string,
-    kind: SidecarKind,
-): Promise<string[]> {
-    const rows =
-        kind === "transcript"
-            ? await db
-                  .select({ source: transcriptions.source })
-                  .from(transcriptions)
-                  .where(
-                      and(
-                          eq(transcriptions.recordingId, recordingId),
-                          eq(transcriptions.userId, userId),
-                      ),
-                  )
-            : await db
-                  .select({ source: aiEnhancements.source })
-                  .from(aiEnhancements)
-                  .where(
-                      and(
-                          eq(aiEnhancements.itemId, recordingId),
-                          eq(aiEnhancements.userId, userId),
-                      ),
-                  );
-    return [...new Set(rows.map((row) => row.source))];
 }
 
 async function preferredEnhancement(

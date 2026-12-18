@@ -31,17 +31,6 @@ export function isOrgScopeEnabled(): boolean {
     );
 }
 
-async function selectOrgAccountId(
-    executor: Pick<typeof db, "select"> = db,
-): Promise<string | null> {
-    const [row] = await executor
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`${users.role} = 'org'`)
-        .limit(1);
-    return row?.id ?? null;
-}
-
 /**
  * Id of the organization account, or null when the scope is not visible or
  * no account was ever created. Resolved by role, so it outlives its env vars.
@@ -51,21 +40,14 @@ export const getOrgUserId = cache(
         executor: Pick<typeof db, "select"> = db,
     ): Promise<string | null> => {
         if (!isOrgScopeVisible()) return null;
-        return selectOrgAccountId(executor);
+        const [row] = await executor
+            .select({ id: users.id })
+            .from(users)
+            .where(sql`${users.role} = 'org'`)
+            .limit(1);
+        return row?.id ?? null;
     },
 );
-
-/**
- * Id of the organization account whatever the deployment mode.
- *
- * For protections that must outlive a mode switch: audio a recording's
- * colleagues relied on stays protected even if the instance is switched to
- * `local` later.
- */
-export async function findOrgAccountId(): Promise<string | null> {
-    if (env.IS_HOSTED) return null;
-    return selectOrgAccountId();
-}
 
 /** Reject a change to the Organization scope while it is read-only. */
 export function assertOrgScopeWritable(): void {

@@ -127,8 +127,6 @@ RUN npm install
 # Configure sync settings
 ENV NEXT_PUBLIC_SYNC_INTERVAL=600000 # 10 minutes
 ENV NEXT_PUBLIC_MIN_SYNC_INTERVAL=120000 # 2 minutes
-ENV NEXT_PUBLIC_SYNC_ON_MOUNT=true
-ENV NEXT_PUBLIC_SYNC_ON_VISIBILITY=true
 
 # Build application
 RUN npm run build
@@ -155,8 +153,6 @@ services:
       # Sync Configuration
       NEXT_PUBLIC_SYNC_INTERVAL: 300000 # 5 minutes
       NEXT_PUBLIC_MIN_SYNC_INTERVAL: 60000 # 1 minute
-      NEXT_PUBLIC_SYNC_ON_MOUNT: "true"
-      NEXT_PUBLIC_SYNC_ON_VISIBILITY: "true"
       
       # Plaud API
       PLAUD_API_KEY: your-api-key
@@ -221,12 +217,6 @@ For cloud deployments where API costs matter:
 ```bash
 # Increase sync interval to reduce API calls
 NEXT_PUBLIC_SYNC_INTERVAL=900000 # 15 minutes instead of 5
-
-# Disable sync on mount to reduce initial load
-NEXT_PUBLIC_SYNC_ON_MOUNT=false
-
-# Keep visibility sync for better UX
-NEXT_PUBLIC_SYNC_ON_VISIBILITY=true
 ```
 
 ## Monitoring
@@ -261,7 +251,7 @@ Monitor sync health by tracking:
 
 ### Sync Not Working
 
-1. **Check localStorage**: Ensure `riffado_auto_sync_enabled` is `"true"`
+1. **Check the settings**: Automatic sync must be on in Settings > Sync
 2. **Check environment variables**: Verify sync interval is set correctly
 3. **Browser console**: Look for network errors or CORS issues
 4. **API endpoint**: Test `/api/plaud/sync` manually
@@ -270,7 +260,7 @@ Monitor sync health by tracking:
 
 1. **Increase `NEXT_PUBLIC_SYNC_INTERVAL`** in environment variables
 2. **Increase `NEXT_PUBLIC_MIN_SYNC_INTERVAL`** to throttle more aggressively
-3. **Disable `NEXT_PUBLIC_SYNC_ON_VISIBILITY`** if users switch tabs frequently
+3. **Turn off syncing on return to the tab** in Settings > Sync if you switch tabs frequently
 
 ### Missing Recordings
 
@@ -319,22 +309,6 @@ interface SyncStatus {
 function useAutoSync(options?: UseAutoSyncOptions): SyncStatus & {
     manualSync: () => Promise<void>;
 }
-```
-
-### Sync Config Functions
-
-```typescript
-// Get current sync interval
-function getSyncInterval(): number;
-
-// Set sync interval (must be >= minInterval)
-function setSyncInterval(interval: number): void;
-
-// Get auto-sync enabled state
-function getAutoSyncEnabled(): boolean;
-
-// Set auto-sync enabled state
-function setAutoSyncEnabled(enabled: boolean): void;
 ```
 
 ## License

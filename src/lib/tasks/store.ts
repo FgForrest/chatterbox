@@ -34,8 +34,6 @@ import {
 } from "@/lib/tasks/chronology";
 import { logTaskStatusInTx } from "@/lib/tasks/status-transitions";
 
-export { liveFollowUpCondition } from "@/db/queries/tasks";
-
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface ProposedTask {
@@ -625,25 +623,6 @@ export async function writeTaskProposalsInTx(
             )
             .onConflictDoNothing();
     }
-}
-
-/**
- * A recording's tasks, its remembered rejections, and the follow-ups heard
- * on it, gone: the recording itself is going.
- */
-export async function deleteRecordingTasksInTx(
-    tx: Tx,
-    recordingId: string,
-): Promise<void> {
-    await tx
-        .delete(taskUpdateProposals)
-        .where(eq(taskUpdateProposals.itemId, recordingId));
-    await tx
-        .delete(recordingTasks)
-        .where(eq(recordingTasks.itemId, recordingId));
-    await tx
-        .delete(recordingTaskRejections)
-        .where(eq(recordingTaskRejections.itemId, recordingId));
 }
 
 /** Removes only untouched AI review rows before replacing a transcript summary. */

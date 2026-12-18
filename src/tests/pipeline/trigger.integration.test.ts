@@ -337,7 +337,7 @@ describeWithDatabase("pipeline triggers (PostgreSQL)", () => {
                 itemId: ITEM_ID,
                 userId: USER_ID,
                 view: "org",
-                reason: "summary-step-failed",
+                reason: "summary",
             }),
         );
         expect(await processingRows()).toHaveLength(2);
@@ -349,7 +349,7 @@ describeWithDatabase("pipeline triggers (PostgreSQL)", () => {
                     payload: {
                         itemId: ITEM_ID,
                         view: "org",
-                        reason: "summary-step-failed",
+                        reason: "summary",
                     },
                 }),
             ]),

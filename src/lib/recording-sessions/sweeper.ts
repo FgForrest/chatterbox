@@ -63,9 +63,3 @@ export function startRecordingSessionSweeper(): void {
     interval.unref?.();
     void tick();
 }
-
-/** Test seam. */
-export function __resetRecordingSessionSweeperForTests(): void {
-    started = false;
-    running = false;
-}

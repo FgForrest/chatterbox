@@ -1,7 +1,6 @@
 import type { AppLocale } from "@/lib/i18n/config";
 import type { PromptConfiguration, PromptPreset } from "@/types/ai";
 import {
-    defaultTemplateConfig,
     isValidTemplateConfig,
     normalizeTemplateConfig,
     type TemplateKind,
@@ -461,10 +460,6 @@ export const TITLE_TEMPLATE_KIND: TemplateKind<PromptPreset> = {
     presets: PROMPT_PRESETS,
     fallbackId: "default",
 };
-
-export function getDefaultPromptConfig(): PromptConfiguration {
-    return defaultTemplateConfig(TITLE_TEMPLATE_KIND);
-}
 
 /** Read a stored (decrypted) `titleGenerationPrompt`; see normalizeTemplateConfig. */
 export function normalizeTitlePromptConfig(raw: unknown): PromptConfiguration {
