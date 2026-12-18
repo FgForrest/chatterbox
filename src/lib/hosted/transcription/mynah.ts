@@ -52,12 +52,19 @@ function isTransientStatus(status: number): boolean {
     return status === 502 || status === 503 || status === 504 || status === 524;
 }
 
-async function loggableErrorFields(res: Response): Promise<string> {
-    const body: unknown = await res.json().catch(() => null);
-    const error =
-        typeof body === "object" && body !== null && "error" in body
-            ? body.error
-            : null;
+async function readJson(res: Response): Promise<unknown> {
+    // A parse error quotes the body, which can echo the audio link.
+    return res.json().catch(() => null);
+}
+
+function errorOf(body: unknown): unknown {
+    return typeof body === "object" && body !== null && "error" in body
+        ? body.error
+        : null;
+}
+
+function loggableErrorFields(body: unknown): string {
+    const error = errorOf(body);
     if (typeof error !== "object" || error === null) return "";
     const fields = Object.entries(error).filter(
         ([name, value]) =>
@@ -68,6 +75,43 @@ async function loggableErrorFields(res: Response): Promise<string> {
     return fields.length
         ? ` (${fields.map(([name, value]) => `${name}=${value}`).join(", ")})`
         : "";
+}
+
+function reportFailure(input: {
+    userId: string;
+    status: number;
+    body: unknown;
+    problem: string;
+    message: string;
+}): Error {
+    const { userId, status, body, problem, message } = input;
+    // The body can echo the audio link, whose path is a bearer token.
+    console.error(
+        `[mynah] transcription ${problem} (${status}) for user ${userId}${loggableErrorFields(body)}`,
+    );
+    const error = new Error(message);
+    captureServerException(error, {
+        source: "mynah",
+        distinctId: userId,
+        status,
+    });
+    return error;
+}
+
+interface MynahTranscription {
+    text: string;
+    language: string | null;
+}
+
+function parseTranscription(body: unknown): MynahTranscription | null {
+    if (typeof body !== "object" || body === null || errorOf(body) !== null)
+        return null;
+    if (!("text" in body) || typeof body.text !== "string") return null;
+    const language = "language" in body ? body.language : null;
+    return {
+        text: body.text,
+        language: typeof language === "string" ? language : null,
+    };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -89,7 +133,8 @@ interface PostTranscriptionRequestInput {
  * Non-transient failures (4xx, or 5xx after retries are exhausted) throw
  * a status-only `Error`, and the log gets only the status and the body's
  * OpenAI-style error `type` and `code`: the rest of the body can carry
- * internal Mynah diagnostics or echo the audio link.
+ * internal Mynah diagnostics or echo the audio link. A 200 without a
+ * transcription throws too and is not retried.
  *
  * A 502/503/504/524 is ambiguous: the gateway timing out doesn't tell us
  * whether Mynah ever started (or finished) the work, so a naive retry can
@@ -102,7 +147,7 @@ interface PostTranscriptionRequestInput {
  */
 async function postTranscriptionRequest(
     input: PostTranscriptionRequestInput,
-): Promise<{ text?: string; language?: string | null }> {
+): Promise<MynahTranscription> {
     const { mynahBaseUrl, mynahServiceToken, userId, url, language } = input;
     const idempotencyKey = randomUUID();
     let attempt = 0;
@@ -126,10 +171,16 @@ async function postTranscriptionRequest(
         );
 
         if (res.ok) {
-            return (await res.json()) as {
-                text?: string;
-                language?: string | null;
-            };
+            const body = await readJson(res);
+            const transcription = parseTranscription(body);
+            if (transcription) return transcription;
+            throw reportFailure({
+                userId,
+                status: res.status,
+                body,
+                problem: "response was invalid",
+                message: "Mynah returned an invalid transcription response",
+            });
         }
 
         if (isTransientStatus(res.status) && attempt < MAX_RETRIES) {
@@ -143,21 +194,13 @@ async function postTranscriptionRequest(
             continue;
         }
 
-        // The upstream body can echo the audio link, whose path is a bearer
-        // token, so only its error type and code are logged.
-        const fields = await loggableErrorFields(res);
-        console.error(
-            `[mynah] transcription request failed (${res.status}) for user ${userId}${fields}`,
-        );
-        const upstreamError = new Error(
-            `Mynah transcription failed (${res.status})`,
-        );
-        captureServerException(upstreamError, {
-            source: "mynah",
-            distinctId: userId,
+        throw reportFailure({
+            userId,
             status: res.status,
+            body: await readJson(res),
+            problem: "request failed",
+            message: `Mynah transcription failed (${res.status})`,
         });
-        throw upstreamError;
     }
 }
 
@@ -197,7 +240,7 @@ export async function transcribeViaMynah(
             AUDIO_LINK_TTL_SECONDS,
         );
 
-        const body = await postTranscriptionRequest({
+        const transcription = await postTranscriptionRequest({
             mynahBaseUrl,
             mynahServiceToken,
             userId: input.userId,
@@ -208,8 +251,8 @@ export async function transcribeViaMynah(
 
         commitMynahReservation(reservation);
         return {
-            text: body.text ?? "",
-            detectedLanguage: body.language ?? null,
+            text: transcription.text,
+            detectedLanguage: transcription.language,
         };
     } catch (error) {
         await releaseMynahReservation(reservation);

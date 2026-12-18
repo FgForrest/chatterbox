@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin, touchRecording } from "@/db/items";
@@ -38,10 +39,12 @@ import {
     pruneUnsupportedFactsInTx,
 } from "@/lib/knowledge/fact-evidence";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
+import { audioReplacedInTx } from "@/lib/knowledge/transcript-rewrite";
 import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
+import type { PlaudClient } from "@/lib/plaud/client";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
 import { sidecarKey } from "@/lib/recordings/storage-files";
 import { isRecordingShared } from "@/lib/sharing/shared";
@@ -63,11 +66,14 @@ import {
     lockItemTaskGraphInTx,
 } from "@/lib/tasks/mentions";
 import { dropTasksWithoutSummaryInTx } from "@/lib/tasks/store";
+import type { PlaudRecording } from "@/types/plaud";
 
 export type LocalEraseScope = "audio" | "transcript" | "summary";
 export type GeneratedArtifactKind = "transcript" | "summary";
 
 const SIDECAR_SOURCES = [undefined, "plaud", "riffado"] as const;
+const PLAUD_LIST_PAGE_SIZE = 50;
+const PLAUD_LIST_MAX_PAGES = 20;
 
 export function storageKeysForErase(
     audioPath: string,
@@ -909,7 +915,8 @@ async function loadRemoteRecording(userId: string, recordingId: string) {
                 id: recordings.id,
                 plaudFileId: recordings.plaudFileId,
                 deviceSn: recordings.deviceSn,
-                storagePath: recordings.storagePath,
+                fileMd5: recordings.fileMd5,
+                plaudVersion: recordings.plaudVersion,
                 cutAt: recordings.cutAt,
             })
             .from(recordings)
@@ -990,6 +997,55 @@ export async function movePlaudRecordingToTrash(
         );
 }
 
+async function findListedRecording(
+    client: PlaudClient,
+    plaudFileId: string,
+): Promise<PlaudRecording | undefined> {
+    for (let page = 0; page < PLAUD_LIST_MAX_PAGES; page++) {
+        const { data_file_list: files } = await client.getRecordings(
+            page * PLAUD_LIST_PAGE_SIZE,
+            PLAUD_LIST_PAGE_SIZE,
+            0,
+            "edit_time",
+            true,
+        );
+        const listed = files.find(({ id }) => id === plaudFileId);
+        if (listed || files.length < PLAUD_LIST_PAGE_SIZE) return listed;
+    }
+    return undefined;
+}
+
+async function changedAudioMd5(
+    client: PlaudClient,
+    recording: {
+        plaudFileId: string;
+        fileMd5: string;
+        plaudVersion: string;
+    },
+    audio: Buffer,
+): Promise<string | null> {
+    const downloadedMd5 = createHash("md5").update(audio).digest("hex");
+    if (downloadedMd5 === recording.fileMd5) return null;
+    // The stored one may be Plaud's own checksum: only a newer version proves a change.
+    try {
+        const listed = await findListedRecording(client, recording.plaudFileId);
+        if (!listed || listed.version_ms <= Number(recording.plaudVersion))
+            return null;
+        return listed.source === "v4" ? downloadedMd5 : listed.file_md5 || null;
+    } catch (error) {
+        console.warn(
+            "[restore-audio] Plaud's list could not be read, the stored fingerprint stays:",
+            error instanceof AppError ? error.code : ErrorCode.INTERNAL_ERROR,
+        );
+        return null;
+    }
+}
+
+/**
+ * Download a recording's audio from Plaud again after it was erased here.
+ * Audio that changed in Plaud meanwhile replaces the old one as in a sync: it
+ * gets a new fingerprint, and names on kept transcripts become suggestions.
+ */
 export async function restoreAudioFromPlaud(
     userId: string,
     recordingId: string,
@@ -1014,6 +1070,7 @@ export async function restoreAudioFromPlaud(
     const client = await createPlaudClient(connection);
     const audio = await client.downloadRecording(recording.plaudFileId, false);
     const sniffed = sniffAudio(audio);
+    const changedMd5 = await changedAudioMd5(client, recording, audio);
     const storage = createMediaStorage();
     const orgUserId = await sharingOrgUserId();
     // Written under the recording lock, once it is known to be still the
@@ -1024,6 +1081,10 @@ export async function restoreAudioFromPlaud(
             .select({
                 deletedAt: recordings.deletedAt,
                 cutAt: recordings.cutAt,
+                audioReapedAt: recordings.audioReapedAt,
+                storagePath: recordings.storagePath,
+                fileMd5: recordings.fileMd5,
+                plaudVersion: recordings.plaudVersion,
             })
             .from(recordings)
             .where(
@@ -1054,17 +1115,27 @@ export async function restoreAudioFromPlaud(
             orgUserId,
         });
         if (shared) throw writerRefusalError(shared);
+        // A sync brought a newer version during the download.
+        if (
+            !locked.audioReapedAt &&
+            locked.plaudVersion !== recording.plaudVersion
+        )
+            return;
         await storage.uploadFile(
-            recording.storagePath,
+            locked.storagePath,
             audio,
             sniffed.contentType,
         );
+        const fileMd5 = changedMd5 ?? locked.fileMd5;
+        if (fileMd5 !== locked.fileMd5)
+            await purgeMeetSourceInTx(tx, userId, recordingId);
         await tx
             .update(recordings)
             .set({
                 audioReapedAt: null,
                 downloadedAt: new Date(),
                 filesize: audio.length,
+                fileMd5,
                 waveformPeaks: null,
                 updatedAt: new Date(),
             })
@@ -1074,5 +1145,9 @@ export async function restoreAudioFromPlaud(
                     eq(recordings.userId, userId),
                 ),
             );
+        await audioReplacedInTx(tx, recordingId, {
+            from: locked.fileMd5,
+            to: fileMd5,
+        });
     });
 }

@@ -257,6 +257,89 @@ describe("transcribeViaMynah", () => {
         expect(releaseMock).toHaveBeenCalledOnce();
     });
 
+    it.each([
+        [
+            "an error object",
+            Response.json({
+                error: {
+                    message:
+                        "Could not download https://app.test/api/audio/handoff/ah1.secret",
+                    type: "server_error",
+                    code: "audio_unreachable",
+                },
+            }),
+            " (type=server_error, code=audio_unreachable)",
+        ],
+        [
+            "an error beside a text",
+            Response.json({ text: "", error: { code: "model_crashed" } }),
+            " (code=model_crashed)",
+        ],
+        ["no text", Response.json({ language: "en" }), ""],
+        ["a text that is not a string", Response.json({ text: 7 }), ""],
+        ["null", Response.json(null), ""],
+        ["a list", Response.json([{ text: "hello" }]), ""],
+        [
+            "a page instead of JSON",
+            new Response("ah1.secret handoff page", { status: 200 }),
+            "",
+        ],
+    ])("refunds a 200 that carries %s, once and without its body in the error", async (_case, response, fields) => {
+        reserveMock.mockResolvedValue({
+            userId: "u1",
+            seconds: 65,
+            reserved: true,
+        });
+        const fetchSpy = vi.fn().mockResolvedValue(response);
+        vi.stubGlobal("fetch", fetchSpy);
+        const logged = vi
+            .spyOn(console, "error")
+            .mockImplementation(() => undefined);
+
+        await expect(transcribeViaMynah(input)).rejects.toThrow(
+            /^Mynah returned an invalid transcription response$/,
+        );
+
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expect(releaseMock).toHaveBeenCalledOnce();
+        expect(commitMock).not.toHaveBeenCalled();
+        expect(logged.mock.calls).toEqual([
+            [
+                `[mynah] transcription response was invalid (200) for user u1${fields}`,
+            ],
+        ]);
+    });
+
+    it.each([
+        [
+            "silence",
+            { text: "", language: "en" },
+            { text: "", detectedLanguage: "en" },
+        ],
+        [
+            "a null error",
+            { text: "hi", language: null, error: null },
+            { text: "hi", detectedLanguage: null },
+        ],
+        [
+            "a language that is not a string",
+            { text: "hi", language: 7 },
+            { text: "hi", detectedLanguage: null },
+        ],
+    ])("accepts a transcription with %s", async (_case, body, expected) => {
+        reserveMock.mockResolvedValue({
+            userId: "u1",
+            seconds: 65,
+            reserved: true,
+        });
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+
+        await expect(transcribeViaMynah(input)).resolves.toEqual(expected);
+
+        expect(commitMock).toHaveBeenCalledOnce();
+        expect(releaseMock).not.toHaveBeenCalled();
+    });
+
     it("throws budget error and never calls fetch when reservation fails", async () => {
         reserveMock.mockResolvedValue({
             userId: "u1",
