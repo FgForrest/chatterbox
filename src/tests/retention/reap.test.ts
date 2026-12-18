@@ -30,6 +30,7 @@ vi.mock("@/lib/recordings/erase", () => ({
 }));
 vi.mock("@/lib/sharing/notify", () => ({
     notifyItemChanged: vi.fn(),
+    replanItemExports: vi.fn(),
 }));
 
 import type { ReapCandidate, RetentionPolicy } from "@/db/queries/retention";

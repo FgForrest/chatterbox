@@ -9,7 +9,7 @@ import { screenshotStorageAad } from "./screenshot-crypto";
 /** Read and authenticate one bounded original after the caller authorizes its row. */
 export async function readStoredScreenshot(
     shot: { id: string; userId: string; storageKey: string; byteSize: number },
-    signal: AbortSignal,
+    signal: AbortSignal | undefined,
     sourceStorage?: StorageProvider,
 ): Promise<Buffer> {
     try {

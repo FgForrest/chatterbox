@@ -23,7 +23,7 @@ Klikněte na **Přidat export do souborového systému**, zadejte název složky
 
 - **Zvuk**: originální nahrávka.
 - **Přepis**: přepis, ve všech jeho formách.
-- **Shrnutí**: shrnutí ve všech dostupných podobách.
+- **Shrnutí**: shrnutí ve všech dostupných podobách. [Snímky ze schůzky](transcripts.md#meeting-screenshots), které zmiňuje, se uloží do složky `screenshots` vedle něj a shrnutí je odtud zobrazuje.
 - **Pošta** (kde vaše instance přijímá poštu): každý e-mail tak, jak přišel (`message.eml` i s přílohami), a jako čitelný `mail.md` se souhrnem a úkoly. Je vypnutá, dokud ji nezapnete; export jen pošty je v pořádku.
 
 Klikněte na **Uložit export**. Export zahrnuje složku a všechny složky uvnitř ní. Soubory jsou pojmenovány podle názvů nahrávek.
@@ -32,7 +32,7 @@ Klikněte na **Uložit export**. Export zahrnuje složku a všechny složky uvni
 
 ### Do Google Drive
 
-Nejprve propojte svůj Google účet v **Nastavení → Účet Google**. Poté klikněte na **Přidat export na Google Disk**, vyberte složku na Disku Google a u přepisů i souhrnů si zvolte, zda má být exportován soubor ve formátu Markdown, Google Docs, nebo oba. Klepna má přístup právě jen k této složce a k souborům, které v ní sama vytvoří. Dokumenty Google jsou přepsány vždy, když se nahrávka změní, takže vaše úpravy budou přepsány.
+Nejprve propojte svůj Google účet v **Nastavení → Účet Google**. Poté klikněte na **Přidat export na Google Disk**, vyberte složku na Disku Google a u přepisů i souhrnů si zvolte, zda má být exportován soubor ve formátu Markdown, Google Docs, nebo oba. Klepna má přístup právě jen k této složce a k souborům, které v ní sama vytvoří. Dokumenty Google jsou přepsány vždy, když se nahrávka změní, takže vaše úpravy budou přepsány. Dokument Google snímek nezobrazí, jen uvede jeho číslo a čas; obrázek najdete vedle něj ve složce `screenshots`.
 
 <span id="how-an-export-stays-up-to-date" />
 
@@ -40,7 +40,7 @@ Nejprve propojte svůj Google účet v **Nastavení → Účet Google**. Poté k
 
 - Nahrávka, kterou zařadíte do složky, je zapsána; pokud ji odstraníte, soubor se vymaže.
 - Nahrávka, kterou přesunete nebo přejmenujete, způsobí přesun/přejmenování jejích souborů místo nového vytvoření.
-- Soubory smazaných nahrávek, odstraněných přepisů nebo souhrnů, nebo druhů, které jste vypnuli, jsou z exportu vymazány.
+- Soubory smazaných nahrávek, odstraněných přepisů, souhrnů nebo snímků a druhů, které jste vypnuli, se z exportu na disk vymažou. V Google Drive zůstanou, dokud je tam nesmažete.
 - Nahrávka zařazená do více složek má kopii v každé z nich.
 - Klepna se nikdy nedotýká souborů, které sama nevytvořila. Audio, které [uchovávání](#deleting-old-data-automatically) odstranilo z Klepny, zůstává v exportu.
 - Export účtu organizace zapisuje u sdíleného e-mailu jen `mail.md` se skrytými tajnými adresami: zpráva tak, jak přišla, zůstává jejímu odesílateli.

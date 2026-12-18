@@ -5,7 +5,7 @@ import {
     audioItemColumns,
     recordingItemJoin,
 } from "@/db/items";
-import { listRecordingScreenshots } from "@/db/queries/recording-screenshot-reads";
+import { listScreenshotFiles } from "@/db/queries/recording-screenshot-reads";
 import {
     aiEnhancements,
     chatterItems,
@@ -17,6 +17,7 @@ import {
 import { resolveAiOutputLanguage } from "@/lib/ai/summary-presets";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
+import type { ExportFormat } from "@/lib/folder-exports/types";
 import {
     type AppLocale,
     defaultLocale,
@@ -36,6 +37,10 @@ import {
     reconcileRecordingStorage,
     recordingStorageNeedsReconciliation,
 } from "@/lib/recordings/reconcile-storage";
+import {
+    type ScreenshotFile,
+    screenshotFilePath,
+} from "@/lib/recordings/screenshot-metadata";
 import {
     projectScreenshotReferences,
     summaryScreenshotOrdinals,
@@ -104,6 +109,8 @@ export interface SummarySidecarTask {
 export interface RecordingMarkdownDocument {
     content: string;
     filename: string;
+    /** The attached screenshots the content mentions, each once. */
+    screenshots: ScreenshotFile[];
 }
 
 interface SidecarProjectionContext {
@@ -307,6 +314,11 @@ export async function exportRecordingSidecars(
 export interface RecordingMarkdownOptions {
     source?: string;
     screenshotScope?: SQL;
+    /**
+     * Where the document links a screenshot's image. Without it a mention
+     * is the screenshot's number and time alone.
+     */
+    screenshotLink?: (shot: ScreenshotFile) => string;
     /** Rendering for the Organization view: name Organization people only. */
     orgPeopleOnly?: boolean;
     /**
@@ -323,15 +335,21 @@ export interface RecordingMarkdownOptions {
 
 /**
  * How a folder export renders a document: the Organization's view for the
- * organization account, the owner's own content for everyone else.
+ * organization account, the owner's own content for everyone else. A Google
+ * Doc cannot show a file next to it, so only the Markdown links the images.
  */
 export function folderExportDocumentOptions(
     source: string,
     organization: boolean,
+    format: ExportFormat = "file",
 ): RecordingMarkdownOptions {
-    return organization
-        ? { source, orgPeopleOnly: true }
-        : { source, ownerAuthoredOnly: true };
+    return {
+        source,
+        ...(organization
+            ? { orgPeopleOnly: true }
+            : { ownerAuthoredOnly: true }),
+        ...(format === "file" && { screenshotLink: screenshotFilePath }),
+    };
 }
 
 /**
@@ -487,6 +505,7 @@ async function renderMailSummaryMarkdownDocument(
 
     return {
         filename,
+        screenshots: [],
         content: buildSummaryMarkdown({
             title,
             recordedAt: item.occurredAt,
@@ -519,6 +538,7 @@ async function renderRecordingMarkdownDocument(
         sharedAs,
         ownerAuthoredOnly = false,
         screenshotScope,
+        screenshotLink,
     }: RecordingMarkdownOptions = {},
 ): Promise<RecordingMarkdownDocument | null> {
     if (kind === "transcript") {
@@ -560,6 +580,7 @@ async function renderRecordingMarkdownDocument(
 
         return {
             filename,
+            screenshots: [],
             content: buildTranscriptMarkdown({
                 title,
                 recordedAt: recording.occurredAt,
@@ -616,7 +637,7 @@ async function renderRecordingMarkdownDocument(
     const references = summaryScreenshotOrdinals(summaryValue, keyPointValues);
     const attached =
         references.size > 0
-            ? await listRecordingScreenshots(
+            ? await listScreenshotFiles(
                   db,
                   and(
                       eq(recordings.id, recording.id),
@@ -626,20 +647,27 @@ async function renderRecordingMarkdownDocument(
                   ),
               )
             : [];
-    const screenshots = new Map(attached.map((shot) => [shot.ordinal, shot]));
+    const screenshots = attached.filter(({ ordinal }) =>
+        references.has(ordinal),
+    );
+    const screenshotByOrdinal = new Map(
+        screenshots.map((shot) => [shot.ordinal, shot]),
+    );
     const projectScreenshots = (text: string) =>
         projectScreenshotReferences(text, (ordinal) => {
-            const shot = screenshots.get(ordinal);
-            return shot
-                ? translatedSourceMessage(
-                      locale,
-                      "(screenshot {number}, {time})",
-                      {
-                          number: String(shot.ordinal),
-                          time: formatClock(shot.offsetMs),
-                      },
-                  )
-                : undefined;
+            const shot = screenshotByOrdinal.get(ordinal);
+            if (!shot) return undefined;
+            const label = translatedSourceMessage(
+                locale,
+                "(screenshot {number}, {time})",
+                {
+                    number: String(shot.ordinal),
+                    time: formatClock(shot.offsetMs),
+                },
+            );
+            return screenshotLink
+                ? `![${label}](${screenshotLink(shot)})`
+                : label;
         });
     const speakerNumberOffset =
         storedSummarySpeakerNumberOffset(enhancement.inputs) ??
@@ -699,6 +727,7 @@ async function renderRecordingMarkdownDocument(
 
     return {
         filename,
+        screenshots,
         content: buildSummaryMarkdown({
             title,
             recordedAt: recording.occurredAt,

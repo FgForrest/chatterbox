@@ -19,20 +19,20 @@ Click **Add filesystem export**, give a folder name under the instance's export 
 
 - **Audio**: the original recording.
 - **Transcript**: the transcript, in every form it has.
-- **Summary**: the summary, in every form it has.
+- **Summary**: the summary, in every form it has. The [meeting screenshots](transcripts.md#meeting-screenshots) it mentions are saved in a `screenshots` folder next to it, and the summary shows them from there.
 - **Mail** (where your instance receives mail): each mail as it arrived (`message.eml`, attachments included) and as a readable `mail.md` with its summary and tasks. Off until you turn it on; an export of mail alone is fine.
 
 Click **Save export**. The export covers the folder and every folder inside it. Files are named after the recordings' titles.
 
 ### To Google Drive
 
-First connect your Google account in **Settings → Google Account**. Then click **Add Google Drive export**, pick a Drive folder, and choose for transcripts and summaries whether to write Markdown files, Google Docs, or both. Chatterbox can only see that folder and the files it creates there. Google Docs are rewritten when the recording changes, so edits you make in them are overwritten.
+First connect your Google account in **Settings → Google Account**. Then click **Add Google Drive export**, pick a Drive folder, and choose for transcripts and summaries whether to write Markdown files, Google Docs, or both. Chatterbox can only see that folder and the files it creates there. Google Docs are rewritten when the recording changes, so edits you make in them are overwritten. A Google Doc names a screenshot by its number and time instead of showing it; the image is in the `screenshots` folder next to it.
 
 ### How an export stays up to date
 
 - A recording you file into the folder is written; one you take out is removed.
 - A recording you move or rename moves or renames its files instead of being written again.
-- Files of a deleted recording, a removed transcript or summary, or a kind you switched off are deleted from the export.
+- Files of a deleted recording, a removed transcript, summary or screenshot, or a kind you switched off are deleted from the export on a disk. In Google Drive they stay until you delete them there.
 - A recording filed in several folders has one copy in each.
 - Chatterbox never touches files it did not create. Audio that [retention](#deleting-old-data-automatically) removed from Chatterbox stays in the export.
 - The organization account's export writes a shared mail's `mail.md` only, its secret addresses hidden: the message as it arrived stays its sender's.

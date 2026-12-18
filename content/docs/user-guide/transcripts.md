@@ -86,8 +86,11 @@ Only the recording owner can delete a screenshot. After choosing **Delete
 screenshot**, you have five seconds to undo the deletion.
 
 In a recording’s summary, `![Diagram](#screenshot-3)` shows screenshot 3
-when it is still attached. A Markdown download shows the screenshot number
-and timestamp. The description stays readable if the screenshot is removed.
+when it is still attached. A Markdown download links to the image in
+Chatterbox, so opening it needs access to the recording. A
+[folder export](exports-backups-retention.md#folder-exports) keeps the image
+itself next to the summary. The description stays readable if the screenshot
+is removed.
 
 ## Playing from the transcript
 

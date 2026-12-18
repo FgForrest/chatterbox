@@ -1,13 +1,15 @@
 import type { Readable } from "node:stream";
 
 /**
- * What one exported file is: a recording's audio, transcript or summary, or
- * a mail as it arrived (`.eml`) and as a Markdown document of it.
+ * What one exported file is: a recording's audio, transcript or summary, a
+ * screenshot its summary mentions, or a mail as it arrived (`.eml`) and as a
+ * Markdown document of it.
  */
 export type ExportArtifactType =
     | "audio"
     | "transcript"
     | "summary"
+    | "screenshot"
     | "mail"
     | "mail_document";
 export type FolderExportProviderType = "filesystem" | "google-drive";

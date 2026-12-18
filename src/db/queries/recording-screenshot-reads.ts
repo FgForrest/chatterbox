@@ -2,7 +2,10 @@ import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
 import { chatterItems, recordingScreenshots, recordings } from "@/db/schema";
-import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
+import type {
+    RecordingScreenshot,
+    ScreenshotFile,
+} from "@/lib/recordings/screenshot-metadata";
 
 export const liveScreenshotRecordingItem = and(
     recordingItemJoin,
@@ -21,6 +24,21 @@ export async function listRecordingScreenshots(
     executor: Pick<typeof db, "select">,
     scope: SQL | undefined,
 ): Promise<RecordingScreenshot[]> {
+    const files = await listScreenshotFiles(executor, scope);
+    return files.map(({ id, ordinal, offsetMs, width, height }) => ({
+        id,
+        ordinal,
+        offsetMs,
+        width,
+        height,
+    }));
+}
+
+/** Read the attached images as an export writes them, using the enclosing recording read scope. */
+export async function listScreenshotFiles(
+    executor: Pick<typeof db, "select">,
+    scope: SQL | undefined,
+): Promise<ScreenshotFile[]> {
     const rows = await executor
         .select({
             id: recordingScreenshots.id,
@@ -28,6 +46,10 @@ export async function listRecordingScreenshots(
             offsetMs: recordingScreenshots.offsetMs,
             width: recordingScreenshots.width,
             height: recordingScreenshots.height,
+            mimeType: recordingScreenshots.mimeType,
+            byteSize: recordingScreenshots.byteSize,
+            contentDigest: recordingScreenshots.contentDigest,
+            storageKey: recordingScreenshots.storageKey,
         })
         .from(recordingScreenshots)
         .innerJoin(recordings, screenshotRecording)

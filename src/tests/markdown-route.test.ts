@@ -8,9 +8,13 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn().mockResolvedValue({ user: { id: "user-1" } }),
 }));
 
-const { getRecordingMarkdownDocument } = vi.hoisted(() => ({
+const { getRecordingMarkdownDocument, env, requestedView } = vi.hoisted(() => ({
     getRecordingMarkdownDocument: vi.fn(),
+    env: { APP_URL: "https://app.example.test" as string | undefined },
+    requestedView: { current: "private" },
 }));
+
+vi.mock("@/lib/env", () => ({ env }));
 
 vi.mock("@/lib/export/document-sidecars", () => ({
     getRecordingMarkdownDocument,
@@ -18,7 +22,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 
 vi.mock("@/lib/sharing/access", () => ({
     recordingReadCondition: vi.fn(),
-    requestedRecordingView: () => "private",
+    requestedRecordingView: () => requestedView.current,
     requireRecordingView: vi.fn(async (userId: string) => ({
         ownerUserId: userId,
         contentUserId: userId,
@@ -35,6 +39,8 @@ function context(kind: string) {
 describe("recording Markdown route", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        env.APP_URL = "https://app.example.test";
+        requestedView.current = "private";
     });
 
     it("returns the portable disk-export document as an attachment", async () => {
@@ -79,6 +85,34 @@ describe("recording Markdown route", () => {
 
         expect(response.status).toBe(404);
         expect(getRecordingMarkdownDocument).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [
+            "https://app.example.test",
+            "private",
+            "https://app.example.test/api/recordings/rec-1/screenshots/shot-3?view=private",
+        ],
+        [
+            "https://app.example.test/",
+            "org",
+            "https://app.example.test/api/recordings/rec-1/screenshots/shot-3?view=org",
+        ],
+        [undefined, "private", undefined],
+    ])("links a summary's screenshots at %s in the %s view", async (appUrl, view, link) => {
+        env.APP_URL = appUrl;
+        requestedView.current = view;
+        getRecordingMarkdownDocument.mockResolvedValue({
+            filename: "Weekly_status.summary.md",
+            content: "",
+            screenshots: [],
+        });
+        await GET(
+            new Request("http://proxy/api/recordings/rec-1/markdown/summary"),
+            context("summary") as never,
+        );
+        const options = getRecordingMarkdownDocument.mock.calls[0]?.[3];
+        expect(options.screenshotLink?.({ id: "shot-3" })).toBe(link);
     });
 
     it("returns 404 when the requested document does not exist", async () => {

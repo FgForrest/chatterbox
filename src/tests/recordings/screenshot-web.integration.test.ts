@@ -247,21 +247,24 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
         const response = await download(recipient, "received");
         expect(response.status).toBe(200);
         const czech = await response.text();
-        expect(czech.match(/\(snímek 3, 00:04\)/g)).toHaveLength(2);
+        const link = (label: string, view: string) =>
+            `![${label}](https://app.example.test/api/recordings/${id}/screenshots/${screenshot.id}?view=${view})`;
+        expect(czech.split(link("(snímek 3, 00:04)", "received"))).toHaveLength(
+            3,
+        );
         expect(czech).toContain("Chybí");
         expect(czech).toContain("[Mluvčí](#speaker-1)");
         expect(czech).toContain("[^unused]: Poznámka");
         expect(czech).not.toContain("#screenshot-6");
         expect(czech).toContain("`![Kód](#screenshot-3)`");
         expect(czech).toContain("![Úkol](#screenshot-3)");
-        expect(czech).not.toContain(screenshot.id);
         expect(mocks.openRead).not.toHaveBeenCalled();
         await database.db
             .update(aiEnhancements)
             .set({ outputLanguage: "en" })
             .where(eq(aiEnhancements.itemId, id));
         expect(await (await download(owner, "private")).text()).toContain(
-            "(screenshot 3, 00:04)",
+            link("(screenshot 3, 00:04)", "private"),
         );
         expect((await request(DELETE, id, screenshot.id, owner)).status).toBe(
             204,
@@ -269,6 +272,7 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
         const removed = await (await download(owner, "private")).text();
         expect(removed).toContain("Přehled");
         expect(removed).not.toContain("(screenshot 3, 00:04)");
+        expect(removed).not.toContain(screenshot.id);
         await database.db.delete(itemShares).where(eq(itemShares.itemId, id));
         expect((await download(recipient, "received")).status).toBe(404);
     });
