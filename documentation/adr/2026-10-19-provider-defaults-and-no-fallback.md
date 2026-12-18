@@ -1,14 +1,14 @@
 ---
 title: Organization providers are every member's defaults per role, explicit choices fail loudly, and nothing falls back to a hard-coded model
 date: 2026-10-19
-updated: 2026-11-08 19:20
-status: accepted
+updated: 2026-12-18 16:09
+status: superseded
 kind: feature
 issues: []
 prs: [70, 76, 144, 153, 178]
 areas: [src/lib/ai/default-provider.ts, src/lib/ai/provider-resolution-order.ts, src/lib/ai/enhancement-provider.ts, src/lib/ai/list-providers.ts, src/lib/profiles/organization-providers.ts, src/lib/profiles/default-rule.ts, src/components/settings/provider-card.tsx]
 supersedes: [2026-10-19-processing-profiles-and-workflow, 2026-09-23-shared-organization-scope]
-superseded-by: []
+superseded-by: [2026-12-18-no-hosted-mode-hosts-allow-list]
 relates: [2026-10-19-ai-cost-per-provider-card, 2026-10-19-employee-first-onboarding, 2026-11-08-ai-trim-proposal-before-learn]
 ---
 
@@ -24,6 +24,10 @@ the order: the member's own oldest enabled chat provider (for single-user self-h
 Organization's oldest suitable provider (for new members). There is no fallback to a hard-coded
 model: a chat provider without a Default Model cannot be saved and fails at use. Organization
 profiles follow the same pattern as defaults per channel.
+
+**Superseded in part:** [No hosted mode](2026-12-18-no-hosted-mode-hosts-allow-list.md) removes Mynah, and with it the managed transcription
+step at the end of the order. The order before it and the rule that nothing falls back silently still
+hold.
 
 ## Why
 

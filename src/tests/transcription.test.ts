@@ -46,7 +46,7 @@ vi.mock("openai", () => {
             },
         },
     }));
-    return { OpenAI: MockOpenAI };
+    return { OpenAI: MockOpenAI, APIError: class extends Error {} };
 });
 
 vi.mock("@/lib/webhooks/emit", () => ({

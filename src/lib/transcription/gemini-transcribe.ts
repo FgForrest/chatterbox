@@ -1,8 +1,8 @@
-import { fetchWithoutIdleTimeout } from "@/lib/ai/provider-fetch";
+import { vendorFetch } from "@/lib/ai/provider-fetch";
+import { DEFAULT_ENDPOINTS } from "@/lib/ai/provider-presets";
 import { withResponseUsage } from "@/lib/ai/usage-values";
 import { fetchTranscription } from "@/lib/transcription/fetch";
 
-const API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const ERROR_DETAIL_MAX_CHARS = 200;
 
 export interface GeminiTranscribeArgs {
@@ -149,7 +149,7 @@ export async function geminiTranscribe({
 
     return attempt(async () => {
         const response = await fetchTranscription(
-            `${API_BASE}/${resource}:generateContent`,
+            `${DEFAULT_ENDPOINTS.gemini}/${resource}:generateContent`,
             {
                 method: "POST",
                 headers: {
@@ -173,7 +173,7 @@ export async function geminiTranscribe({
                     ],
                 }),
             },
-            fetchWithoutIdleTimeout,
+            vendorFetch,
         );
 
         if (!response.ok) {

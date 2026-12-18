@@ -1,4 +1,5 @@
 import { providerFetch } from "@/lib/ai/provider-fetch";
+import { DEFAULT_ENDPOINTS } from "@/lib/ai/provider-presets";
 import { providerBaseUrl } from "@/lib/ai/validate-base-url";
 import { env } from "@/lib/env";
 import { fetchTranscription } from "@/lib/transcription/fetch";
@@ -31,7 +32,7 @@ import {
  * Pin a region by setting Base URL on the credential -- see
  * `resolveSpeechmaticsBase`.
  */
-const DEFAULT_API_BASE = "https://asr.api.speechmatics.com";
+const DEFAULT_API_BASE = DEFAULT_ENDPOINTS.speechmatics;
 
 const DIARIZE_SUFFIX = "+diarize";
 

@@ -21,11 +21,14 @@ import {
     withUsageFailure,
 } from "@/lib/ai/usage-attempt";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
-import { providerBaseUrl } from "@/lib/ai/validate-base-url";
+import {
+    ProviderHostNotAllowedError,
+    providerBaseUrl,
+} from "@/lib/ai/validate-base-url";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { isHostedLockedOut } from "@/lib/entitlements";
 import { env } from "@/lib/env";
-import { AppError, ErrorCode } from "@/lib/errors";
+import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";
 import {
     exportRecordingSidecarsIfEnabled,
     removeRecordingSidecar,
@@ -1178,13 +1181,18 @@ async function transcribeRecordingInner(
             detectedLanguage,
         };
     } catch (error) {
-        if (error instanceof InvalidHttpUrlError) {
+        // The OpenAI SDK wraps what its fetch throws.
+        const refusal = mapErrorToAppError(error);
+        if (
+            refusal instanceof InvalidHttpUrlError ||
+            refusal instanceof ProviderHostNotAllowedError
+        ) {
             if (!orgView) {
                 await emitEvent("transcription.failed", userId, recordingId, {
-                    error: error.message,
+                    error: refusal.message,
                 });
             }
-            throw error;
+            throw refusal;
         }
         console.error("Error transcribing recording:", error);
         if (isMynahBudgetExhausted(error)) {

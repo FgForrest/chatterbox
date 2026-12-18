@@ -3,7 +3,9 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as PublicTarget from "@/lib/net/public-target";
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: true } }));
+vi.mock("@/lib/env", () => ({
+    env: { AI_PROVIDER_ALLOWED_HOSTS: { publicInternet: true, hosts: [] } },
+}));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/net/public-target", async (importOriginal) => ({
     ...(await importOriginal<typeof PublicTarget>()),
@@ -30,7 +32,7 @@ afterEach(async () => {
     server = undefined;
 });
 
-describe("hosted provider socket idle timeout", () => {
+describe("pinned provider socket idle timeout", () => {
     it.each([
         "headers",
         "body",

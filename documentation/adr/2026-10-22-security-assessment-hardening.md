@@ -1,14 +1,14 @@
 ---
 title: Hosted providers require public pinned targets, OTP is throttled, admin elevation follows its session, and responses carry security headers
 date: 2026-10-22
-updated: 2026-10-23 02:33
-status: accepted
+updated: 2026-12-18 16:09
+status: superseded
 kind: fix
 issues: []
 prs: [263]
 areas: [src/lib/net, src/lib/ai, src/lib/transcription, src/lib/learn/chat-clients.ts, src/lib/summary/summary-model.ts, src/lib/topics/generate-topics.ts, src/lib/webhooks, src/lib/rate-limit.ts, src/lib/env.ts, src/lib/errors.ts, src/lib/hosted/admin, src/app/(hosted)/api/admin/reauth, src/app/api/plaud/auth, src/app/api/settings/ai, src/app/api/folders, src/lib/folder-exports, src/proxy.ts, next.config.ts, docker-compose.yml, .env.example, content/docs/self-hosting]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-18-no-hosted-mode-hosts-allow-list]
 relates: [2026-10-07-external-mcp-server, 2026-09-13-native-transcription-adapters, 2026-10-06-export-ownership-ledger]
 ---
 
@@ -21,6 +21,10 @@ Plaud OTP requests have database-backed limits. Admin elevation belongs to one s
 operators can select exactly which proxy header supplies client IPs.
 Responses now carry same-origin framing protection, `nosniff` and a referrer policy; HTTPS
 deployments also send HSTS using the runtime `APP_URL`.
+
+**Superseded in part:** [No hosted mode](2026-12-18-no-hosted-mode-hosts-allow-list.md) makes the restriction of AI provider addresses a list
+the operator sets (`AI_PROVIDER_ALLOWED_HOSTS`) instead of a property of hosted mode. The pinned
+transport, the address classes and the remaining rules still hold.
 
 ## Why
 

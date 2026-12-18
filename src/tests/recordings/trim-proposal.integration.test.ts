@@ -130,6 +130,7 @@ import { reconcilePipelineSteps } from "@/db/queries/pipeline-reconciler";
 import { reapAudioForRecording } from "@/db/queries/retention";
 import { readOwnerTrimProposal } from "@/db/queries/trim-proposal";
 import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
+import { ProviderHostNotAllowedError } from "@/lib/ai/validate-base-url";
 import {
     decryptJsonField,
     encryptJsonField,
@@ -559,6 +560,19 @@ ${reply}`,
         });
         expect(trimJobHandler.maxAttempts).toBe(2);
         expect(mocks.complete).toHaveBeenCalledOnce();
+    });
+    it("does not retry a provider host the operator does not allow", async () => {
+        mocks.complete.mockRejectedValue(
+            Object.assign(new mocks.APIError("Connection error."), {
+                cause: new ProviderHostNotAllowedError(
+                    new URL("https://api.example.com/v1"),
+                ),
+            }),
+        );
+        await expect(run()).rejects.toMatchObject({
+            message: "TRIM_PROVIDER_FAILED",
+            retryable: false,
+        });
     });
     it("accepts different Plaud sentence starts and cuts its text by sentence start", async () => {
         await db()

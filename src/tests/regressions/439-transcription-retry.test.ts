@@ -16,6 +16,7 @@ import {
 import { recordAiUsage } from "@/lib/ai/usage-cost";
 import { env } from "@/lib/env";
 import { transcribeViaMynah } from "@/lib/hosted/transcription/mynah";
+import { parseAllowedHosts } from "@/lib/net/allowed-hosts";
 import { chatTranscribe } from "@/lib/transcription/chat-transcribe";
 import { elevenLabsTranscribe } from "@/lib/transcription/elevenlabs-transcribe";
 import { fetchTranscription } from "@/lib/transcription/fetch";
@@ -100,7 +101,7 @@ function stubFetch(...outcomes: (Response | Error)[]) {
     return fetch;
 }
 
-function hostedResponse(statusCode: number, rawHeaders: string[]) {
+function pinnedResponse(statusCode: number, rawHeaders: string[]) {
     return (
         _options: RequestOptions,
         receive: (response: IncomingMessage) => void,
@@ -148,6 +149,7 @@ function close(server: Server): Promise<void> {
 
 beforeEach(() => {
     env.IS_HOSTED = false;
+    env.AI_PROVIDER_ALLOWED_HOSTS = undefined;
     env.WHISPER_REQUEST_TIMEOUT_MS = 120_000;
     lookup.mockReset();
     httpsRequest.mockReset();
@@ -420,13 +422,13 @@ describe("transcription retries through the provider guard", () => {
         expect(fetch).toHaveBeenCalledOnce();
     });
 
-    it("re-resolves hosted destinations and checks each DNS answer", async () => {
-        env.IS_HOSTED = true;
+    it("re-resolves public destinations and checks each DNS answer", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         lookup
             .mockResolvedValueOnce([{ address: "8.8.8.8", family: 4 }])
             .mockResolvedValueOnce([{ address: "10.0.0.1", family: 4 }]);
         httpsRequest.mockImplementationOnce(
-            hostedResponse(429, ["Retry-After", "0"]),
+            pinnedResponse(429, ["Retry-After", "0"]),
         );
         await expect(fetchTranscription(url, post)).rejects.toMatchObject({
             code: "INVALID_INPUT",
@@ -436,19 +438,45 @@ describe("transcription retries through the provider guard", () => {
         expect(httpsRequest).toHaveBeenCalledOnce();
     });
 
-    it("refuses a redirect returned by a hosted retry", async () => {
-        env.IS_HOSTED = true;
+    it("refuses a redirect returned by a pinned retry", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }]);
         httpsRequest
-            .mockImplementationOnce(hostedResponse(429, ["Retry-After", "0"]))
+            .mockImplementationOnce(pinnedResponse(429, ["Retry-After", "0"]))
             .mockImplementationOnce(
-                hostedResponse(307, ["Location", "http://10.0.0.1"]),
+                pinnedResponse(307, ["Location", "http://10.0.0.1"]),
             );
         await expect(fetchTranscription(url, post)).rejects.toThrow(
             "redirects are not allowed",
         );
         expect(lookup).toHaveBeenCalledTimes(2);
         expect(httpsRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("refuses a redirect from a named host without contacting its target", async () => {
+        const reached = vi.fn();
+        const target = createServer((_request, response) => {
+            reached();
+            response.end("internal page");
+        });
+        const location = await listen(target);
+        const origin = createServer((request, response) => {
+            request.resume();
+            response.writeHead(307, { Location: location }).end("moved");
+        });
+        const endpoint = await listen(origin);
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts(
+            new URL(endpoint).host,
+        );
+        try {
+            await expect(fetchTranscription(endpoint, post)).rejects.toThrow(
+                "redirects are not allowed",
+            );
+            expect(reached).not.toHaveBeenCalled();
+        } finally {
+            await close(origin);
+            await close(target);
+        }
     });
 
     it("replays the original self-host upload when a redirect target refuses the connection", async () => {
@@ -483,8 +511,8 @@ describe("transcription retries through the provider guard", () => {
         }
     });
 
-    it("enforces the deadline while hosted DNS resolution is pending", async () => {
-        env.IS_HOSTED = true;
+    it("enforces the deadline while DNS resolution is pending", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         env.WHISPER_REQUEST_TIMEOUT_MS = 50;
         const pendingLookup = Promise.withResolvers<unknown>();
         lookup.mockReturnValueOnce(pendingLookup.promise);
@@ -591,8 +619,8 @@ describe("transcription adapters and usage tracking", () => {
         expect(fetch.mock.calls[1][1]?.body).toBe(fetch.mock.calls[0][1]?.body);
     });
 
-    it("retries a hosted Gemini rate limit through its native fetch transport", async () => {
-        env.IS_HOSTED = true;
+    it("retries a Gemini rate limit through its native fetch transport", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         const fetch = stubFetch(
             rateLimited("0"),
             Response.json({
@@ -612,8 +640,8 @@ describe("transcription adapters and usage tracking", () => {
         expect(httpsRequest).not.toHaveBeenCalled();
     });
 
-    it("preserves TimeoutError when a hosted Gemini response body stalls", async () => {
-        env.IS_HOSTED = true;
+    it("preserves TimeoutError when a Gemini response body stalls", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         env.WHISPER_REQUEST_TIMEOUT_MS = 1_000;
         const server = createServer((request, response) => {
             request.resume();

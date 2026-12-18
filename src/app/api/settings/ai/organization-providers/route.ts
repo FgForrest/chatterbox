@@ -11,7 +11,6 @@ import { parseProviderRates } from "@/lib/ai/provider-rate-input";
 import { validateAiBaseUrl } from "@/lib/ai/validate-base-url";
 import { requireApiSessionActor } from "@/lib/auth-server";
 import { encrypt } from "@/lib/encryption";
-import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import {
     createOrganizationProvider,
@@ -93,9 +92,7 @@ export const POST = apiHandler(async (request: Request) => {
             { field: "defaultModel" },
         );
     }
-    const baseUrlCheck = await validateAiBaseUrl(body.baseUrl, {
-        isHosted: env.IS_HOSTED,
-    });
+    const baseUrlCheck = await validateAiBaseUrl(body.baseUrl, body.provider);
     if (!baseUrlCheck.ok) {
         throw new AppError(ErrorCode.INVALID_INPUT, baseUrlCheck.message, 400, {
             field: "baseUrl",

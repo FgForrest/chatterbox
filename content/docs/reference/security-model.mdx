@@ -110,6 +110,22 @@ Loopback, RFC1918, link-local, ULA, multicast, and IPv6 documentation
 prefixes are all rejected. This stops your instance from being used as
 an SSRF relay against its own private network.
 
+## AI provider addresses
+
+Anyone with an account can add an AI provider, and the server sends the
+request. By default it accepts any address the container can reach, because
+local servers such as Ollama are a supported setup. The content of a page
+on your private network could then come back as a transcript or a summary.
+
+`AI_PROVIDER_ALLOWED_HOSTS` limits the addresses to hosts you name, to the
+public internet, or to both. If people you don't fully trust can sign up,
+set it at least to `public`: the server then resolves the host on every
+request, refuses private addresses and connects only to the ones it
+checked. A host you name, `*.example.com` included, is trusted whatever
+address it resolves to, so name only domains whose DNS you trust. See
+[Limiting where AI requests
+go](../guides/ai-providers#limiting-where-ai-requests-go).
+
 ## Per-user query isolation
 
 Every database query that touches user-scoped data carries

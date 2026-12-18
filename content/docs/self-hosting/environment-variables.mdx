@@ -48,6 +48,7 @@ tokens and fingerprints.
 | `CHATTERBOX_VERSION`             | `latest`                           | Read by Docker Compose, not the app. Sets which image tag Compose pulls.                                            |
 | `RIFFADO_VERSION`                | unset                              | Deprecated for one release. Used only when `CHATTERBOX_VERSION` is unset.                                           |
 | `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`   | `false`                            | When `true`, webhook URLs must be HTTPS and resolve to public IPs. Useful when your instance is exposed to others.  |
+| `AI_PROVIDER_ALLOWED_HOSTS`         | unset (any address)                | Comma-separated hosts AI requests may go to: `host`, `host:port`, `*.example.com`, or `public` for the public internet. See [Limiting where AI requests go](../guides/ai-providers#limiting-where-ai-requests-go). |
 | `RATE_LIMIT_TRUST_PROXY_HEADERS`    | `false`                            | When `true`, trust `X-Forwarded-For` for rate-limit buckets. Only safe behind a reverse proxy that overwrites the header. |
 | `RATE_LIMIT_CLIENT_IP_HEADER` | unset | Read only this header for IP rate limits (requires `RATE_LIMIT_TRUST_PROXY_HEADERS=true`) and the admin IP allowlist. For `x-forwarded-for`, use the last entry. No fallback to another header. |
 | `API_TOKEN_HASH_SECRET`             | falls back to `BETTER_AUTH_SECRET` | HMAC key of at least 32 chars for API and recorder keys and stored lookup hashes. To use it with the bundled Compose file, add it to the app service's `environment:`. |
@@ -148,8 +149,7 @@ All optional; the defaults suit most installs.
 
 ## Google integration (Drive export)
 
-Self-host only; ignored when `IS_HOSTED=true`. With the first four set,
-users can connect a Google account and export folders to Google Drive.
+With the first four set, users can connect a Google account and export folders to Google Drive.
 Calendar and Meet need only the client id and secret. See
 [Google Drive, Calendar and Meet](./google-drive) for the Google Cloud setup.
 
@@ -163,8 +163,7 @@ Calendar and Meet need only the client id and secret. See
 
 ## Single sign-on (OpenID Connect)
 
-Self-host only; ignored when `IS_HOSTED=true`. With the first three set,
-the identity provider is the only way to sign in: email/password sign-in,
+With the first three set, the identity provider is the only way to sign in: email/password sign-in,
 registration and password reset are switched off. See
 [Single sign-on](./sso).
 
@@ -179,7 +178,7 @@ registration and password reset are switched off. See
 
 ## External MCP server
 
-Self-host only; off when `IS_HOSTED=true`. Needs [single sign-on](#single-sign-on-openid-connect)
+Needs [single sign-on](#single-sign-on-openid-connect)
 and `APP_URL`; tokens come from the same realm. See
 [External MCP server](./mcp), and [Claude and Claude Code](./claude) for
 the public entrance and connector variables.
@@ -229,7 +228,7 @@ rather than wait for renewal.
 
 ## Learn (knowledge from recordings)
 
-Self-host only; ignored when `IS_HOSTED=true`. All optional.
+All optional.
 
 | Variable               | Default  | Effect                                                                                                   |
 | ---------------------- | -------- | -------------------------------------------------------------------------------------------------------- |

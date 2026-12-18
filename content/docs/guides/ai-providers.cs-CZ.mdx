@@ -178,6 +178,44 @@ Pokud potřebujete toto důvěrné rozhraní minimalizovat, provozujte lokální
 poskytovatele (LM Studio nebo Ollama) na stejném zařízení jako instanci s vlastním hostingem.
 Přepis i sumarizace pak zůstávají kompletně na vašem hardwaru.
 
+<span id="limiting-where-ai-requests-go" />
+
+## Omezení adres pro požadavky na AI
+
+Ve výchozím stavu může každý, kdo má účet, přidat poskytovatele na libovolné
+adrese, na kterou server dosáhne, tedy i službu ve vnitřní síti. Správce to
+může omezit proměnnou `AI_PROVIDER_ALLOWED_HOSTS` v souboru `.env`. Je to
+seznam serverů oddělených čárkou:
+
+| Situace                                      | Hodnota                                            |
+| -------------------------------------------- | -------------------------------------------------- |
+| Libovolná adresa (výchozí stav)              | *(nenastaveno)*                                    |
+| Jen služby schválené ve firmě                | `api.openai.com, agent-bridge:8787, ollama:11434`  |
+| Instance otevřená lidem, které neznáte       | `public, agent-bridge:8787`                        |
+
+- `server` povolí všechny jeho porty, `server:port` jen ten uvedený.
+- `*.example.com` povolí všechny subdomény, samotnou `example.com` ne.
+- `public` povolí libovolnou adresu ve veřejném internetu a nic ve vnitřní
+  síti. Vnitřní server potřebuje vedle něj vlastní položku.
+
+Seznam platí pro osobní poskytovatele i poskytovatele Organizace, a to při
+uložení a znovu při každém požadavku. Dříve přidaný poskytovatel, jehož server
+na seznamu není, přestane fungovat a chyba tento server pojmenuje. Klepna místo
+něj nepoužije jiného. S nastaveným seznamem se také odmítají přesměrování od
+poskytovatele.
+
+Prázdná **Base URL** znamená adresu samotné služby a ta musí být na seznamu
+také: `api.openai.com`, `generativelanguage.googleapis.com`,
+`api.elevenlabs.io` nebo `asr.api.speechmatics.com`.
+
+Spojení se serverem, který povoluje jen `public`, se po pěti minutách bez dat
+přeruší. Pokud kvůli tomu selhávají dlouhé přepisy, přidejte server i jménem,
+například `public, api.openai.com`.
+
+Seznam se netýká webhooků (viz [Zpřísnění cílových URL
+webhooků](../reference/security-model#webhook-target-hardening)) ani služby pro
+embeddingy, jejíž adresu nastavuje jen správce.
+
 <span id="switching-the-active-provider" />
 
 ## Volba poskytovatele pro spuštění

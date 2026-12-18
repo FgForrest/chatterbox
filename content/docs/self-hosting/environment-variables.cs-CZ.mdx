@@ -53,6 +53,7 @@ a zneplatní tokeny a otisky vstupů Učení.
 | `CHATTERBOX_VERSION`             | `latest`                           | Čte pouze Docker Compose, ne aplikace. Určuje, které značky obrazů Compose stahuje.                                  |
 | `RIFFADO_VERSION`                | nenastaveno                        | Zastaralá po dobu jednoho vydání. Použije se pouze tehdy, když `CHATTERBOX_VERSION` není nastavena.                |
 | `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`   | `false`                            | Při `true` musí být webhook URL v HTTPS a řešit na veřejné IP adresy. Užitečné, když Vaše instance je přístupná ostatním. |
+| `AI_PROVIDER_ALLOWED_HOSTS`         | nenastaveno (libovolná adresa)     | Servery, kam smějí odcházet požadavky na AI, oddělené čárkou: `server`, `server:port`, `*.example.com` nebo `public` pro veřejný internet. Viz [Omezení adres pro požadavky na AI](../guides/ai-providers#limiting-where-ai-requests-go). |
 | `RATE_LIMIT_TRUST_PROXY_HEADERS`    | `false`                            | Při hodnotě `true` věřit `X-Forwarded-For` pro rozdělování limitů počtu požadavků. Bezpečné jen za reverzní proxy, která záhlaví přepisuje. |
 | `RATE_LIMIT_CLIENT_IP_HEADER` | nenastaveno | Pro limity podle IP (vyžaduje `RATE_LIMIT_TRUST_PROXY_HEADERS=true`) a seznam povolených IP administrace čte pouze toto záhlaví. U `x-forwarded-for` bere poslední položku. Jiné záhlaví jako náhradu nezkouší. |
 | `API_TOKEN_HASH_SECRET`             | pokud není, použije `BETTER_AUTH_SECRET` | Klíč HMAC o délce alespoň 32 znaků pro API klíče, klíče pro nahrávání a uložené vyhledávací hashe. V přiloženém souboru Compose jej přidejte do `environment:` služby aplikace. |
@@ -160,8 +161,7 @@ Vše volitelné; výchozí hodnoty vyhovují většině instalací.
 
 ## Google integrace (export na Disk)
 
-Pouze vlastní hosting; ignoruje se, pokud je `IS_HOSTED=true`. Po nastavení
-prvních čtyř mohou uživatelé propojit svůj Google účet a exportovat složky na Google Disk.
+Po nastavení prvních čtyř mohou uživatelé propojit svůj Google účet a exportovat složky na Google Disk.
 Kalendáři a Meet stačí ID klienta a tajný klíč. Viz
 [Google Drive, Kalendář a Meet](./google-drive) pro nastavení v Google Cloud.
 
@@ -177,8 +177,7 @@ Kalendáři a Meet stačí ID klienta a tajný klíč. Viz
 
 ## Jednotné přihlášení (OpenID Connect)
 
-Pouze vlastní hosting; ignoruje se, když `IS_HOSTED=true`. Při nastavení
-prvních tří je poskytovatel identity jediný způsob přihlášení: přihlášení
+Při nastavení prvních tří je poskytovatel identity jediný způsob přihlášení: přihlášení
 e-mailem/heslem, registrace a obnovení hesla jsou vypnuty. Viz
 [Jednotné přihlášení](./sso).
 
@@ -195,7 +194,7 @@ e-mailem/heslem, registrace a obnovení hesla jsou vypnuty. Viz
 
 ## Externí MCP server
 
-Pouze vlastní hosting; vypnuto při `IS_HOSTED=true`. Vyžaduje [jednotné přihlášení](#single-sign-on-openid-connect)
+Vyžaduje [jednotné přihlášení](#single-sign-on-openid-connect)
 a `APP_URL`; tokeny jsou ze stejné oblasti. Viz
 [Externí MCP server](./mcp) a pro proměnné veřejného vstupu a konektoru
 [Claude a Claude Code](./claude).
@@ -249,7 +248,7 @@ ihned, bez čekání na automatickou obnovu.
 
 ## Učení (znalosti z nahrávek)
 
-Pouze vlastní hosting; ignorováno při `IS_HOSTED=true`. Vše volitelné.
+Vše volitelné.
 
 | Proměnná               | Výchozí  | Efekt                                                                                                   |
 | ---------------------- | -------- | -------------------------------------------------------------------------------------------------------- |

@@ -1,3 +1,4 @@
+import { DEFAULT_ENDPOINTS } from "@/lib/ai/provider-presets";
 import { providerBaseUrl } from "@/lib/ai/validate-base-url";
 import { fetchTranscription } from "@/lib/transcription/fetch";
 import {
@@ -8,7 +9,7 @@ import {
     withSentenceTiming,
 } from "@/lib/transcription/turns";
 
-const DEFAULT_API_BASE = "https://api.elevenlabs.io";
+const DEFAULT_API_BASE = DEFAULT_ENDPOINTS.elevenlabs;
 const DIARIZE_SUFFIX = "+diarize";
 const ERROR_DETAIL_MAX_CHARS = 200;
 
