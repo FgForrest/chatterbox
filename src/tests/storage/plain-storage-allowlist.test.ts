@@ -33,10 +33,6 @@ const PLAIN_STORAGE_USES: Record<string, { references: number; why: string }> =
             references: 1,
             why: "checks raw mail objects",
         },
-        "src/lib/export/document-sidecars.ts": {
-            references: 1,
-            why: "Markdown sidecars are an export the user reads",
-        },
         "src/lib/recordings/reconcile-storage.ts": {
             references: 1,
             why: "a rename copies audio and sidecars byte for byte",

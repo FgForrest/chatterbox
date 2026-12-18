@@ -26,9 +26,6 @@ export interface ExportJobRow {
 /** How long a completed archive stays downloadable before cleanup deletes it. */
 export const EXPORT_ARCHIVE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Backup cadences the scheduler understands. Anything else means "never". */
-export const BACKUP_FREQUENCIES = ["daily", "weekly", "monthly"] as const;
-
 /**
  * Users whose `backup_frequency` says a scheduled archive is due.
  *

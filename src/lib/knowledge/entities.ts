@@ -419,25 +419,14 @@ export async function renameEntity(
 }
 
 /**
- * Give an entity the actor may change another type: a product that is
- * really a project, say. 409 when that type already has one of its name,
- * or when a current fact of the actor's own about it would no longer fit
- * its relation (`details.factId`, `details.relationKey`): change or erase
- * that fact first. Facts others keep about it are theirs, and stay.
- */
-export async function retypeEntity(
-    actorUserId: string,
-    entityId: string,
-    typeKey: string,
-): Promise<void> {
-    await updateEntity(actorUserId, entityId, { typeKey });
-}
-
-/**
- * Change an entity's name, type and description at once, all or nothing:
- * `renameEntity`, `retypeEntity` and `describeEntity` in one transaction.
+ * Change an entity's name, type and description at once, all or nothing.
  * A member's description of an Organization entity is their private
  * notes; curators may change the Organization's name, type and description.
+ *
+ * Another type is refused with 409 when that type already has an entity of
+ * its name, or when a current fact of the actor's own about it would no
+ * longer fit its relation (`details.factId`, `details.relationKey`): change
+ * or erase that fact first. Facts others keep about it are theirs, and stay.
  */
 export async function updateEntity(
     actorUserId: string,

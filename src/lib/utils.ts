@@ -32,18 +32,6 @@ export function getAudioMimeType(filePath: string): string {
     return "audio/mpeg";
 }
 
-/**
- * Returns a filename with the correct extension for use when constructing
- * a File object sent to an audio transcription API.
- */
-export function audioFilenameWithExt(storagePath: string): string {
-    const lower = storagePath.toLowerCase();
-    for (const ext of Object.keys(AUDIO_MIME_TYPES)) {
-        if (lower.endsWith(ext)) return `audio${ext}`;
-    }
-    return "audio.mp3";
-}
-
 /** Up to two initials, which is all the avatar slot has room for. */
 export function initials(name: string): string {
     return name

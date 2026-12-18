@@ -447,17 +447,10 @@ export async function writeSpeakerInTx(
     }
 }
 
-/** Return a label to open: no name, no suggestion, no "unknown". */
-export async function clearTranscriptSpeaker(
-    args: TranscriptLabelArgs,
-): Promise<void> {
-    await db.transaction(async (tx) => {
-        await lockForSpeakerChange(tx, args);
-        await deleteSpeakerInTx(tx, args);
-    });
-}
-
-/** The delete of `clearTranscriptSpeaker`; the caller holds the lock. */
+/**
+ * Return a label to open: no name, no suggestion, no "unknown". The caller
+ * holds `lockForSpeakerChange`.
+ */
 export async function deleteSpeakerInTx(
     tx: Tx,
     { userId, transcriptionId, label }: Omit<TranscriptLabelArgs, "revision">,

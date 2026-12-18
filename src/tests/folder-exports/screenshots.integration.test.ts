@@ -469,6 +469,39 @@ describeWithDatabase("Screenshots in a filesystem export (PostgreSQL)", () => {
         ]);
     });
 
+    it("treats a deleted transcript, summary and screenshot alike: every file goes", async () => {
+        exportId = (
+            await createFolderExport(OWNER, privateRootId, {
+                targetPath: "all",
+                exportAudio: false,
+                exportTranscript: true,
+                exportSummary: true,
+            })
+        ).id;
+        const exported = () =>
+            files().filter((file) => file.startsWith("all/Weekly sync/"));
+        await exportNow();
+        expect(exported()).toEqual([
+            "all/Weekly sync/",
+            "all/Weekly sync/riffado.summary.md",
+            "all/Weekly sync/riffado.transcript.md",
+            "all/Weekly sync/screenshots/",
+            "all/Weekly sync/screenshots/01-00m04s.jpg",
+            "all/Weekly sync/screenshots/03-00m32s.jpg",
+        ]);
+
+        await db().delete(transcriptions);
+        await db().delete(aiEnhancements);
+        for (const ordinal of [1, 3])
+            await deleteRecordingScreenshot(
+                OWNER,
+                RECORDING,
+                `${RECORDING}-image-${ordinal}`,
+            );
+        await exportNow();
+        expect(exported()).toEqual(["all/Weekly sync/"]);
+    });
+
     it("moves the images with their recording without reading them again", async () => {
         await exportNow();
         stored.reads.length = 0;

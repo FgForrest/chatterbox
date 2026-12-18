@@ -114,8 +114,3 @@ export function startStorageReconciliationSeeder(): void {
             });
         });
 }
-
-/** Test seam. */
-export function __resetStorageReconciliationSeederForTests(): void {
-    started = false;
-}

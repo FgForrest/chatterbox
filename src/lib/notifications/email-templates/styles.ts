@@ -207,29 +207,3 @@ export const emailStyles = {
         margin: "0 0 14px 0",
     },
 };
-
-export const mobileStyles = {
-    content: {
-        padding: "24px 16px",
-    },
-    h1: {
-        fontSize: "22px",
-    },
-    h2: {
-        fontSize: "18px",
-    },
-    text: {
-        fontSize: "15px",
-    },
-    button: {
-        display: "block",
-        width: "100%",
-        padding: "16px 24px",
-    },
-    header: {
-        padding: "20px 16px",
-    },
-    footer: {
-        padding: "20px 16px",
-    },
-};

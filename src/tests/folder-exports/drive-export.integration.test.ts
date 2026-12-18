@@ -732,6 +732,34 @@ describeWithDatabase("Google Drive folder export (PostgreSQL)", () => {
             ).not.toContain("screenshots/");
         });
 
+        it("treats a deleted transcript, summary and screenshot alike: every file stays", async () => {
+            const configuration = await createExport("both");
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+            const exported = drive.tree(ROOT);
+            expect(exported).toEqual(
+                expect.arrayContaining([
+                    "Weekly sync/riffado.summary [doc]",
+                    "Weekly sync/riffado.summary.md",
+                    "Weekly sync/riffado.transcript [doc]",
+                    image,
+                ]),
+            );
+
+            await db().delete(transcriptions);
+            await db().delete(aiEnhancements);
+            await deleteRecordingScreenshot(OWNER, RECORDING, screenshotId);
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+
+            expect(drive.tree(ROOT)).toEqual(exported);
+            expect(
+                (await states())
+                    .filter(({ expected }) => expected)
+                    .map(({ logicalPath }) => logicalPath),
+            ).toEqual([`${ROOT}/Weekly sync/audio.mp3`]);
+        });
+
         it("trashes the image when the placement is revoked", async () => {
             const configuration = await createExport("markdown");
             await planFolderExport(OWNER, configuration.id);

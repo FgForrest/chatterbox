@@ -1,6 +1,5 @@
 import type { AppLocale } from "@/lib/i18n/config";
 import {
-    defaultTemplateConfig,
     isValidTemplateConfig,
     normalizeTemplateConfig,
     type TemplateConfiguration,
@@ -273,10 +272,6 @@ export const SUMMARY_TEMPLATE_KIND: TemplateKind<SummaryPreset> = {
     presets: SUMMARY_PRESETS,
     fallbackId: "general",
 };
-
-export function getDefaultSummaryPromptConfig(): SummaryPromptConfiguration {
-    return defaultTemplateConfig(SUMMARY_TEMPLATE_KIND);
-}
 
 /** Read a stored (decrypted) `summaryPrompt` value; see normalizeTemplateConfig. */
 export function normalizeSummaryPromptConfig(

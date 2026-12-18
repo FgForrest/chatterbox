@@ -186,7 +186,3 @@ export function startFolderExportSeeder(): void {
         console.error("[folder-export] failed to seed pending work:", error);
     });
 }
-
-export function __resetFolderExportSeederForTests(): void {
-    seederStarted = false;
-}

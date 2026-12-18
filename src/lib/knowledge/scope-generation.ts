@@ -77,13 +77,6 @@ export async function readScopeGenerations(
     return generations;
 }
 
-/** A set of scopes a transaction touched, to bump once at its end. */
-export function scopeSet(
-    ...scopes: (string | null | undefined)[]
-): Set<string> {
-    return new Set(scopes.filter((scope): scope is string => Boolean(scope)));
-}
-
 /**
  * Every scope that knows something about these people or entities: their
  * owners', and whoever holds an alias, a note, a fact or a correction

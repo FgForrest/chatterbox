@@ -36,10 +36,3 @@ export function nudge(): void {
     }, NUDGE_DEBOUNCE_MS);
     pending.unref?.();
 }
-
-/** Test seam. */
-export function __resetNudgeForTests(): void {
-    if (pending) clearTimeout(pending);
-    pending = null;
-    ticker = null;
-}
