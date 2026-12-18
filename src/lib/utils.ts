@@ -6,6 +6,7 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export const isBuild = process.env.NEXT_PHASE === "phase-production-build";
+export const isDev = process.env.NODE_ENV === "development";
 
 const AUDIO_MIME_TYPES: Record<string, string> = {
     ".mp3": "audio/mpeg",
@@ -39,4 +40,12 @@ export function initials(name: string): string {
         .slice(0, 2)
         .map((part) => part[0]?.toUpperCase() ?? "")
         .join("");
+}
+
+export function absoluteUrl(path: string) {
+    if (typeof window !== "undefined") {
+        return `${window.location.origin}${path}`;
+    }
+    const { env } = require("@/lib/env");
+    return `${env.APP_URL}${path}`;
 }
