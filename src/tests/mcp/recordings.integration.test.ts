@@ -15,6 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+    chatterItems,
     knowledgeFactEvidence,
     knowledgeFacts,
     recordingFolderAssignments,
@@ -289,6 +290,16 @@ describeWithDatabase("MCP recording tools (PostgreSQL)", () => {
             deletedAt: new Date("2026-09-07T10:00:00Z"),
         });
         await insertRecording(db(), {
+            id: "r6",
+            userId: ALICE,
+            title: "Pricing whose item alone is deleted",
+            startTime: new Date("2026-09-06T09:00:00Z"),
+        });
+        await db()
+            .update(chatterItems)
+            .set({ deletedAt: new Date("2026-09-07T10:00:00Z") })
+            .where(eq(chatterItems.id, "r6"));
+        await insertRecording(db(), {
             id: "r8",
             userId: BOB,
             title: "All hands",
@@ -475,6 +486,7 @@ describeWithDatabase("MCP recording tools (PostgreSQL)", () => {
             ];
             expect(all).not.toContain("r2");
             expect(all).not.toContain("r5");
+            expect(all).not.toContain("r6");
         });
 
         it("names an owner's private speakers to the owner alone", async () => {
