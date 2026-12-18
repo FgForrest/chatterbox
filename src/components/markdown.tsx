@@ -7,10 +7,15 @@ import type {
     RootContent,
 } from "mdast";
 import { useExtracted } from "next-intl";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import type { Components, ExtraProps } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import type { Plugin } from "unified";
+import { ScreenshotImage } from "@/components/dashboard/screenshot-image";
+import {
+    screenshotImageBroken,
+    subscribeScreenshotImages,
+} from "@/components/dashboard/screenshot-image-retries";
 import { IntentLink } from "@/components/intent-link";
 import {
     offsetSpeakerLabel,
@@ -199,7 +204,6 @@ interface MarkdownScreenshots {
     recordingId: string;
     view?: RecordingView;
     attached: readonly RecordingScreenshot[];
-    onUnavailable?: (id: string) => void;
 }
 
 const ScreenshotContext = createContext<MarkdownScreenshots | undefined>(
@@ -210,20 +214,21 @@ function SummaryScreenshotImage({
     alt,
     url,
     shot,
-    onUnavailable,
 }: {
     alt?: string;
     url: string;
     shot: RecordingScreenshot;
-    onUnavailable?: (id: string) => void;
 }) {
     const i18n = useExtracted();
-    const [failed, setFailed] = useState(false);
-    if (failed) return <span className="text-muted-foreground">{alt}</span>;
+    const broken = useSyncExternalStore(
+        subscribeScreenshotImages,
+        () => screenshotImageBroken(url),
+        () => false,
+    );
+    if (broken) return <span className="text-muted-foreground">{alt}</span>;
     return (
-        // biome-ignore lint/performance/noImgElement: authenticated originals use the recording route
-        <img
-            src={url}
+        <ScreenshotImage
+            url={url}
             alt={
                 alt ||
                 i18n("(screenshot {number}, {time})", {
@@ -235,10 +240,6 @@ function SummaryScreenshotImage({
             height={shot.height}
             loading="lazy"
             className="my-2 aspect-video w-full max-w-80 rounded-md border bg-background object-contain"
-            onError={() => {
-                setFailed(true);
-                onUnavailable?.(shot.id);
-            }}
         />
     );
 }
@@ -254,15 +255,7 @@ const MarkdownImage: NonNullable<Components["img"]> = ({ node, alt }) => {
         shot.id,
         screenshots.view,
     );
-    return (
-        <SummaryScreenshotImage
-            key={url}
-            alt={alt}
-            url={url}
-            shot={shot}
-            onUnavailable={screenshots.onUnavailable}
-        />
-    );
+    return <SummaryScreenshotImage key={url} alt={alt} url={url} shot={shot} />;
 };
 
 function containsImage(node: NonNullable<ExtraProps["node"]>): boolean {

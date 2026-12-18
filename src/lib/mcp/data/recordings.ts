@@ -16,7 +16,6 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { recordingItemJoin } from "@/db/items";
 import {
     restrictedItemCondition,
     withheldItemCondition,
@@ -58,6 +57,7 @@ import {
 } from "@/lib/mcp/resolve";
 import {
     knowledgeContextFor,
+    liveRecordingItemJoin,
     mcpRecordingCondition,
     recordingViewFor,
 } from "@/lib/mcp/scope";
@@ -475,7 +475,7 @@ export function loadFilteredRecordings(
             confirmedLanguage: recordings.confirmedLanguage,
         })
         .from(recordings)
-        .innerJoin(chatterItems, recordingItemJoin)
+        .innerJoin(chatterItems, liveRecordingItemJoin)
         .where(
             and(
                 where,

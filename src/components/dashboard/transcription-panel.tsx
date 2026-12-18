@@ -1057,11 +1057,7 @@ export function TranscriptionPanel({
                     >
                         {!inlineScreenshots &&
                             gallery.renderShots(gallery.shots)}
-                        {gallery.unavailable && (
-                            <output className="text-sm text-muted-foreground">
-                                {gallery.unavailable}
-                            </output>
-                        )}
+                        {gallery.unavailable}
                         {!activeTranscript?.text &&
                             !transcriptionRunning &&
                             contentLoading && (
@@ -1324,7 +1320,6 @@ export function TranscriptionPanel({
                         sourceLabel={name}
                         speakerAttributions={summarySpeakerAttributions}
                         screenshots={gallery.shots}
-                        onScreenshotUnavailable={gallery.imageError}
                         speakerLabels={summarySpeakerTags.map(
                             (speaker) => speaker.speaker,
                         )}

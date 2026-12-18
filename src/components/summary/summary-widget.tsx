@@ -94,7 +94,6 @@ interface SummaryWidgetProps {
     speakerAttributions?: SpeakerAttributions;
     speakerLabels?: readonly string[];
     screenshots?: readonly RecordingScreenshot[];
-    onScreenshotUnavailable?: (id: string) => void;
     widget?: WorkflowWidgetState;
     section: WorkflowSection;
     taskWidget?: WorkflowWidgetState;
@@ -126,7 +125,6 @@ export function SummaryWidget({
     speakerAttributions = {},
     speakerLabels = [],
     screenshots,
-    onScreenshotUnavailable,
     widget,
     section,
     taskWidget,
@@ -210,17 +208,9 @@ export function SummaryWidget({
                       recordingId: itemId,
                       view,
                       attached: screenshots,
-                      onUnavailable: onScreenshotUnavailable,
                   }
                 : undefined,
-        [
-            itemId,
-            kind,
-            onScreenshotUnavailable,
-            screenshots,
-            summaryLoaded,
-            view,
-        ],
+        [itemId, kind, screenshots, summaryLoaded, view],
     );
     // Without a summary there is nothing to fold, except to the run line of a finished step.
     const sectionOpen = section.open || (!hasSummary && !widget?.collapsed);
