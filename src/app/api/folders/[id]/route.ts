@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import {
     deleteFolder,
     listRecordingFolderTrees,
@@ -66,6 +67,7 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
             name: body.name,
             version,
             canCurate,
+            origin: readEventOrigin(request.headers),
         });
         return NextResponse.json({ folder });
     }
@@ -94,6 +96,7 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
             ),
             version,
             canCurate,
+            origin: readEventOrigin(request.headers),
         });
         return NextResponse.json({ folder });
     }
@@ -110,6 +113,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
     const { id } = await (context as IdContext).params;
     await deleteFolder(session.user.id, id, {
         canCurate: await actsForOrganization(actor),
+        origin: readEventOrigin(request.headers),
     });
     return NextResponse.json({ deleted: true });
 });

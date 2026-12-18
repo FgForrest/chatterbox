@@ -110,6 +110,10 @@ vi.mock("@/lib/authz/access-state", () => ({
             : { ok: false, reason: "not-granted" },
     ),
 }));
+vi.mock("@/lib/events/personal", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/events/personal")>()),
+    notifyLibraryChanged: vi.fn(),
+}));
 vi.mock("@/lib/posthog-server", () => ({
     captureServerEvent: vi.fn().mockResolvedValue(undefined),
     captureServerException: vi.fn(),
@@ -146,6 +150,7 @@ import * as contentVersions from "@/db/queries/item-content-versions";
 import { deleteMailContent } from "@/db/queries/mail-retention";
 import { completeProcessingGenerationInTx } from "@/db/queries/pipeline";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import {
     assertCategorizableFolder,
     ensureRootFolders,
@@ -1702,7 +1707,8 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
         const itemId = "cancelled-audio-intent";
         await insertAudio(itemId);
         await recordIntent(itemId);
-        await cancelIntendedPlacement(ALICE, itemId, orgFolderId);
+        await cancelIntendedPlacement(ALICE, itemId, orgFolderId, "tab-a");
+        expect(notifyLibraryChanged).toHaveBeenLastCalledWith(ALICE, "tab-a");
         await insertTranscript(itemId);
 
         expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);

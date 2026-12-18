@@ -1,3 +1,4 @@
+import { notifyItemReaders } from "@/db/queries/item-shares";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
 import { getOrgUserId } from "@/lib/org/config";
 import { notifyOrgChange } from "@/lib/org/events";
@@ -26,24 +27,26 @@ export async function orgContentChanged(
 }
 
 /**
- * Tell Organization viewers that the owner changed a shared recording.
+ * Tell everybody who can open an item that its content changed: Organization
+ * viewers while it is published there, otherwise its owner and the people it
+ * is shared with. One event per viewer, because an Organization event also
+ * reaches the owner and every receiver.
  *
- * Until the organization has its own rows, its view shows the owner's
- * transcript and summary, and always the owner's title -- so an owner's
- * private rename or re-run is news to everyone. Best effort, like every
- * notification: it never fails the change that caused it.
+ * Call it after the change committed, also for a change the owner made in
+ * private: the Organization view shows the owner's rows. `origin` is the tab
+ * that made the change. Best effort, like every notification: it never fails
+ * the change that caused it.
  */
-export async function notifyIfShared(
-    recordingId: string,
+export async function notifyItemChanged(
+    itemId: string,
     origin?: string,
 ): Promise<void> {
     try {
         const orgUserId = await getOrgUserId();
-        if (!orgUserId) return;
-        if (await isRecordingShared(recordingId, orgUserId)) {
-            await orgContentChanged(recordingId, origin);
-        }
+        if (orgUserId && (await isRecordingShared(itemId, orgUserId)))
+            await orgContentChanged(itemId, origin);
+        else await notifyItemReaders(itemId, origin);
     } catch (error) {
-        console.error("[org-events] could not check sharing:", error);
+        console.error("[events] could not announce a changed item:", error);
     }
 }

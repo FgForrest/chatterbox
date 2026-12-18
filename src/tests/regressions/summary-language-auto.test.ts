@@ -70,7 +70,7 @@ vi.mock("@/lib/sharing/run-context", () => ({
 vi.mock("@/lib/sharing/writer", () => ({
     contentWriterRefusalNow: vi.fn().mockResolvedValue(null),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/pipeline/driver", () => ({
     pipelineDriver: () => ({ view: "private" }),
 }));

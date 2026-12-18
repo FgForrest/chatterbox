@@ -133,7 +133,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn(),
     removeRecordingSidecar: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: async () => true }));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));

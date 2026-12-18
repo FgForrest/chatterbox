@@ -47,6 +47,30 @@ describe("page refreshes for live events", () => {
         expect(refreshNow).toHaveBeenCalledTimes(2);
     });
 
+    it("refreshes every few seconds while events keep coming, and once after the last", () => {
+        const { result } = mount();
+        for (let event = 0; event < 20; event++) {
+            act(() => result.current.scheduleRefresh());
+            advance(500);
+        }
+        // At 0.3, 5.3 and 10.3 seconds; the last one covers the events since.
+        expect(refreshNow).toHaveBeenCalledTimes(2);
+        advance(300);
+        expect(refreshNow).toHaveBeenCalledTimes(3);
+        advance(60_000);
+        expect(refreshNow).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not let events that follow each other closely put the refresh off", () => {
+        const { result } = mount();
+        for (let event = 0; event < 30; event++) {
+            act(() => result.current.scheduleRefresh());
+            advance(200);
+        }
+        // At 1 and 6 seconds.
+        expect(refreshNow).toHaveBeenCalledTimes(2);
+    });
+
     it.each([
         "before",
         "after",

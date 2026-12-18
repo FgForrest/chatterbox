@@ -1435,7 +1435,7 @@ export function Workstation({
         if (openItem && (treeChanged || openItem.id === event.recordingId)) {
             let change: ItemInvalidation | undefined;
             if (openItem.view === "received") change = "reload";
-            else if (treeChanged) change = "check";
+            else if (treeChanged || openItem.isOwn !== false) change = "check";
             invalidateItemProcessing(openItem.id, change);
         }
         const effect = orgEventEffect(

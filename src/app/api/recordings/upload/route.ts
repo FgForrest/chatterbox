@@ -7,6 +7,7 @@ import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { isHostedLockedOut } from "@/lib/entitlements";
 import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { assertCategorizableFolderInput } from "@/lib/folders/folders";
 import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { deniedOnAdminHost } from "@/lib/hosted/hostname-gate";
@@ -233,6 +234,7 @@ export const POST = apiHandler(async (request: Request) => {
         convertedFromVideo: false,
         folderId,
         ...(agendaId ? { agendaId } : {}),
+        origin: readEventOrigin(request.headers),
     });
 
     return NextResponse.json({

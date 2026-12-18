@@ -29,7 +29,10 @@ import {
 } from "@/db/queries/agenda-source-visibility";
 import { blockTaskEligibility } from "@/db/queries/agenda-suggestions";
 import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
-import { notifyFolderReceiversInTx } from "@/db/queries/item-shares";
+import {
+    notifyFolderReceiversInTx,
+    notifyItemReceiversInTx,
+} from "@/db/queries/item-shares";
 import {
     meetingAudienceWithin,
     meetingItemAudienceInTx,
@@ -108,6 +111,7 @@ import {
     readMeetingCalendarSnapshot,
 } from "@/lib/meetings/calendar-snapshot";
 import { meetingFolderNavigation } from "@/lib/meetings/folders";
+import { meetingListChanged } from "@/lib/meetings/list-changed";
 import { assertAgendaNotLive } from "@/lib/meetings/live-structure";
 import { meetingInvitees } from "@/lib/meetings/meeting-roster";
 import {
@@ -715,6 +719,7 @@ export async function refreshMeetingFolderContext(
 export async function prepareMeeting(
     userId: string,
     raw: z.input<typeof createMeetingInput>,
+    origin?: string,
 ) {
     const input = createMeetingInput.parse(raw);
     const [folder, viewer, tasksViewer] = await Promise.all([
@@ -808,6 +813,8 @@ export async function prepareMeeting(
         );
         return { id: agenda.id, existing: false };
     });
+    if (!result.existing)
+        await meetingListChanged(folder.scope === "org", [userId], origin);
     return { ...result, meeting: await getMeeting(userId, result.id) };
 }
 
@@ -1755,8 +1762,18 @@ export async function patchMeeting(
     userId: string,
     id: string,
     raw: z.input<typeof patchMeetingInput>,
+    origin?: string,
 ) {
     const input = patchMeetingInput.parse(raw);
+    // Lists show the title, the time and whether the meeting is live.
+    const listed = [
+        input.title,
+        input.start,
+        input.end,
+        input.calendarEventId,
+        input.state,
+    ].some((value) => value !== undefined);
+    let listing: { shared: boolean; ownerUserId: string } | undefined;
     if (input.noTaskSource && input.taskSourceItemId)
         invalid("No task source cannot be combined with a recording");
     const calendarLookup = input.calendarEventId
@@ -2017,6 +2034,17 @@ export async function patchMeeting(
                             eq(chatterItems.userId, agenda.userId),
                         ),
                     );
+            if (listed && agenda.meetingItemId) {
+                await notifyItemReceiversInTx(
+                    tx,
+                    agenda.userId,
+                    agenda.meetingItemId,
+                );
+                listing = {
+                    shared: access.shared,
+                    ownerUserId: agenda.userId,
+                };
+            }
             if (
                 updated.taskSourceItemId !== agenda.taskSourceItemId ||
                 updated.noTaskSource !== agenda.noTaskSource ||
@@ -2038,6 +2066,8 @@ export async function patchMeeting(
             }
         },
     );
+    if (listing)
+        await meetingListChanged(listing.shared, [listing.ownerUserId], origin);
     return getMeeting(userId, id);
 }
 
@@ -2061,9 +2091,23 @@ export async function removeMeetingFromFolder(
 }
 
 /** Delete a standalone meeting and its agenda, leaving real task changes intact. */
-export async function deleteMeeting(userId: string, id: string) {
-    await editMeeting(userId, id, "manage", async (tx, { agenda }) => {
+export async function deleteMeeting(
+    userId: string,
+    id: string,
+    origin?: string,
+) {
+    const listing = { shared: false, ownerUserId: userId };
+    await editMeeting(userId, id, "manage", async (tx, { agenda, shared }) => {
+        listing.shared = shared;
+        listing.ownerUserId = agenda.userId;
         assertAgendaNotLive(agenda);
+        // While the rows that say who receives it still exist.
+        if (agenda.meetingItemId)
+            await notifyItemReceiversInTx(
+                tx,
+                agenda.userId,
+                agenda.meetingItemId,
+            );
         await tx.delete(meetingAgendas).where(whereAgenda(agenda));
         if (agenda.meetingItemId)
             await tx
@@ -2077,6 +2121,7 @@ export async function deleteMeeting(userId: string, id: string) {
         await publishAgendaEventInTx(tx, agenda.id, String(agenda.version + 1));
         return false;
     });
+    await meetingListChanged(listing.shared, [listing.ownerUserId], origin);
 }
 
 /** Add one point, preserving author attribution and checking the whole resulting tree. */

@@ -6,6 +6,8 @@ import type {
     PendingUpload,
     PendingUploadPhase,
 } from "@/components/dashboard/pending-upload-row";
+import { EVENT_ORIGIN_HEADER } from "@/lib/events/origin";
+import { tabEventOrigin } from "@/lib/events/tab-origin";
 import { followJob, type JobProgressSnapshot } from "@/lib/jobs/client";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import {
@@ -470,6 +472,7 @@ function sendUpload(
             encodeURIComponent(file.name),
         );
         request.setRequestHeader("X-Upload-Size", String(file.size));
+        request.setRequestHeader(EVENT_ORIGIN_HEADER, tabEventOrigin());
         if (folderId) request.setRequestHeader("X-Upload-Folder-Id", folderId);
         if (agendaId) request.setRequestHeader("x-upload-agenda-id", agendaId);
         request.upload.addEventListener("progress", (event) => {

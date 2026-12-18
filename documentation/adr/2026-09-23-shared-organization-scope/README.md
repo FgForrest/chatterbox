@@ -1,14 +1,14 @@
 ---
 title: Shared Organization scope on self-host, with a dedicated Organization account and nothing copied
 date: 2026-09-23
-updated: 2026-11-11 02:32
+updated: 2026-12-17 21:53
 status: superseded
 kind: feature
 issues: []
 prs: [53]
 areas: [src/lib/sharing, src/lib/org, src/lib/folders/folders.ts, src/lib/knowledge/people.ts, src/db/queries/retention.ts, src/db/queries/events.ts, src/app/api/events/route.ts, src/lib/folder-exports, content/docs/self-hosting/organization.mdx]
 supersedes: []
-superseded-by: [2026-09-30-shared-recording-edited-by-organization, 2026-10-14-identity-provider-authorization, 2026-10-19-processing-profiles-and-workflow, 2026-10-19-provider-defaults-and-no-fallback, 2026-10-21-curators-manage-organization-almanac, 2026-11-10-restricted-organization-folders]
+superseded-by: [2026-09-30-shared-recording-edited-by-organization, 2026-10-14-identity-provider-authorization, 2026-10-19-processing-profiles-and-workflow, 2026-10-19-provider-defaults-and-no-fallback, 2026-10-21-curators-manage-organization-almanac, 2026-11-10-restricted-organization-folders, 2026-12-17-live-updates-outside-the-organization]
 relates: [2026-10-07-backup-scope, 2026-09-30-learn, 2026-10-22-owner-edits-shared-recording, 2026-10-22-person-to-person-sharing]
 ---
 
@@ -24,6 +24,8 @@ and points to the records that carry them. **Superseded in part:** those records
 for the rules they changed; the rest still holds.
 
 **Superseded in part:** [Restricted Organization folders](../2026-11-10-restricted-organization-folders.md) changes publication for withheld placements: Organization filing alone no longer publishes those items or their knowledge; the rest still holds.
+
+**Superseded in part:** [Live updates outside the Organization](../2026-12-17-live-updates-outside-the-organization.md) replaces the row on live updates: items outside the Organization announce their changes too, and the server checks access again before it sends an event that names an item; the rest still holds.
 
 ## Why
 

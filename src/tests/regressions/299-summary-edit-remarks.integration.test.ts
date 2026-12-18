@@ -116,7 +116,7 @@ vi.mock("@/lib/posthog-server", () => ({
     captureServerEvent: vi.fn(),
     captureServerException: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: mocks.sidecars,
     removeRecordingSidecar: mocks.removeSidecar,

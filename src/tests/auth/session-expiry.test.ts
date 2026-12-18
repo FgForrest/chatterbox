@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { toastApiError } from "@/lib/api-errors";
 import { observeSessionExpiry } from "@/lib/auth/session-expiry";
+import { EVENT_ORIGIN_HEADER } from "@/lib/events/origin";
+import { tabEventOrigin } from "@/lib/events/tab-origin";
 import { unsavedWork } from "@/lib/work-in-progress";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
@@ -58,6 +60,49 @@ describe("writes on their way", () => {
     });
 });
 
+describe("the tab a write names", () => {
+    const sent = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const { fetch } = observe(new Response());
+        await window.fetch(input, init);
+        const [url, sentInit] = fetch.mock.calls[0];
+        return new Request(
+            url instanceof Request ? url : new URL(url, window.location.href),
+            sentInit,
+        ).headers;
+    };
+
+    it.each([
+        ["a plain write", "/api/x", { method: "POST" }, true],
+        ["a read", "/api/x", undefined, false],
+        [
+            "a write elsewhere",
+            "https://storage.example/api/x",
+            { method: "PUT" },
+            false,
+        ],
+        ["a write outside the API", "/x", { method: "POST" }, false],
+    ] as const)("%s", async (_, url, init, named) => {
+        expect((await sent(url, init)).get(EVENT_ORIGIN_HEADER)).toBe(
+            named ? tabEventOrigin() : null,
+        );
+    });
+
+    it("keeps the headers of the caller", async () => {
+        const headers = { "content-type": "application/json", "x-one": "1" };
+        const url = new URL("/api/x", window.location.href);
+        for (const [input, init] of [
+            ["/api/x", { method: "PATCH", headers }],
+            [new Request(url, { method: "PATCH", headers }), undefined],
+        ] as const) {
+            const result = await sent(input, init);
+            expect(result.get("content-type")).toBe("application/json");
+            expect(result.get("x-one")).toBe("1");
+            expect(result.get(EVENT_ORIGIN_HEADER)).toBe(tabEventOrigin());
+            stop();
+        }
+    });
+});
+
 describe("session expiry fetch observer", () => {
     it.each([
         "string",
@@ -79,7 +124,10 @@ describe("session expiry fetch observer", () => {
         await vi.waitFor(() => expect(expired).toHaveBeenCalledTimes(1));
         expect(result).toBe(response);
         expect(await result.json()).toEqual(body);
-        expect(fetch).toHaveBeenCalledWith(input, init);
+        expect(fetch).toHaveBeenCalledWith(input, {
+            method: "POST",
+            headers: expect.any(Headers),
+        });
     });
 
     it.each([

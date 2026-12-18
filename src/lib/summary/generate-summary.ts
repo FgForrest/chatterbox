@@ -48,7 +48,7 @@ import {
 } from "@/lib/recordings/language";
 import type { TitleInputFence } from "@/lib/recordings/title-input";
 import type { RecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { resolveRunContext } from "@/lib/sharing/run-context";
 import {
     contentWriterRefusalNow,
@@ -716,7 +716,7 @@ export async function generateSummaryForRecording(
         "summary",
         "riffado",
     );
-    await notifyIfShared(recordingId);
+    await notifyItemChanged(recordingId);
 
     await captureServerEvent({
         distinctId: ctx.actorUserId,

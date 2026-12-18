@@ -35,12 +35,14 @@ vi.mock("@/lib/sharing/writer", () => ({
 vi.mock("@/lib/recordings/apply-generated-title", () => ({
     applyGeneratedTitle: mocks.applyGeneratedTitle,
 }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: mocks.emitEvent }));
 vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile: mocks.resolveItemProfile,
 }));
 
 import { updateTitleAfterSummary } from "@/lib/recordings/title-after-summary";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 
 const fence = {
     contentId: "transcript-1",
@@ -100,6 +102,7 @@ describe("title after summary", () => {
             "user-1",
             "rec-1",
         );
+        expect(notifyItemChanged).toHaveBeenCalledExactlyOnceWith("rec-1");
     });
 
     it("settles a shared title before calling its provider", async () => {
@@ -221,6 +224,7 @@ describe("title after summary", () => {
             content: fence,
             reason: "first_summary_title_failed",
         });
+        expect(notifyItemChanged).not.toHaveBeenCalled();
     });
 
     it.each([

@@ -110,6 +110,7 @@ vi.mock("@/lib/posthog-server", () => ({
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 const { createCompletion } = vi.hoisted(() => ({
@@ -288,6 +289,7 @@ import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { deletePersonalProfile, updateProfile } from "@/lib/profiles/store";
 import { eraseLearnResults } from "@/lib/recordings/erase";
 import { requireRecordingView } from "@/lib/sharing/access";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 import { generateSummaryForRecording } from "@/lib/summary/generate-summary";
 import { upsertTranscription } from "@/lib/transcription/persist";
@@ -1429,6 +1431,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     status: "ready",
                     items: 1,
                 });
+                expect(notifyItemChanged).toHaveBeenLastCalledWith(REC);
                 expect(createCompletion).toHaveBeenCalledTimes(1);
                 const body = createCompletion.mock.calls[0]?.[0] as {
                     model: string;

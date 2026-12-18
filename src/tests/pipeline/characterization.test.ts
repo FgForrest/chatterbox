@@ -184,7 +184,7 @@ vi.mock("@/lib/sharing/access", () => ({
 }));
 
 vi.mock("@/lib/sharing/notify", () => ({
-    notifyIfShared: vi.fn().mockResolvedValue(undefined),
+    notifyItemChanged: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/sharing/run-context", () => ({

@@ -90,7 +90,7 @@ vi.mock("@/lib/learn/chat-clients", () => ({
         payerUserId: "quick-owner",
     }),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 
 import { encrypt } from "@/lib/encryption";
 import * as encryptionFields from "@/lib/encryption/fields";
@@ -121,7 +121,7 @@ import { gatherFacts } from "@/lib/pipeline/facts";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { emitEvent } from "@/lib/webhooks/emit";
 import { insertRecordings } from "@/tests/integration/items";
 import { shareRecording } from "@/tests/mcp/fixtures";
@@ -721,7 +721,8 @@ const turns = [0, 1].map((n) => ({
         expect(
             (await db().select().from(chatterItems))[0].summaryDueAt,
         ).toBeNull();
-        expect(notifyIfShared).not.toHaveBeenCalled();
+        // What the run applied by itself; who hears of it is up to notifyItemChanged.
+        expect(notifyItemChanged).toHaveBeenCalledExactlyOnceWith(ITEM);
         expect(emitEvent).not.toHaveBeenCalled();
     });
 });

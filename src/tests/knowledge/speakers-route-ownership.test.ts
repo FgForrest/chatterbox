@@ -62,6 +62,7 @@ vi.mock("@/lib/knowledge/meet-identities", () => ({
 const { refreshExistingRecordingSidecars } = vi.hoisted(() => ({
     refreshExistingRecordingSidecars: vi.fn(),
 }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars,
 }));

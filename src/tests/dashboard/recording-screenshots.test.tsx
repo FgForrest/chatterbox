@@ -131,7 +131,13 @@ function content(images = shots, version = "one") {
 const peaks = () =>
     Response.json({ peaks: [], cutAt: null, audioReapedAt: null });
 
+const subscribers = new Set<{
+    event: (event: ClientEvent) => void;
+    status?: (state: ConnectionState) => void;
+}>();
+
 beforeEach(() => {
+    subscribers.clear();
     mocks.undo = undefined;
     mocks.event = undefined;
     mocks.state = undefined;
@@ -144,14 +150,19 @@ beforeEach(() => {
         .mockImplementation(
             (
                 event: (event: ClientEvent) => void,
-                status: (state: ConnectionState) => void,
+                status?: (state: ConnectionState) => void,
             ) => {
-                mocks.event = event;
-                mocks.state = status;
-                status(mocks.initialState);
+                const subscriber = { event, status };
+                subscribers.add(subscriber);
+                mocks.event = (value) => {
+                    for (const each of subscribers) each.event(value);
+                };
+                mocks.state = (value) => {
+                    for (const each of subscribers) each.status?.(value);
+                };
+                status?.(mocks.initialState);
                 return () => {
-                    mocks.event = undefined;
-                    mocks.state = undefined;
+                    subscribers.delete(subscriber);
                 };
             },
         );

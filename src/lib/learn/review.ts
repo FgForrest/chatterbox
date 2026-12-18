@@ -140,7 +140,6 @@ import {
     type RecordingViewContext,
     requireRecordingView,
 } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
 import {
     contentWriterScope,
     sharingOrgUserId,
@@ -1036,7 +1035,6 @@ export async function finishReview(
             access.ownerUserId,
             access.recordingId,
         );
-        await notifyIfShared(access.recordingId);
     }
     return finished;
 }

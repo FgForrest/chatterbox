@@ -38,6 +38,7 @@ import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import type { AudioProfileSettings } from "@/lib/profiles/settings";
 import { recordingOutputLanguage } from "@/lib/recordings/language";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { resolveRunContext } from "@/lib/sharing/run-context";
 import type { RecordingView } from "@/lib/sharing/view";
 import {
@@ -512,6 +513,7 @@ export async function generateTopicsForTranscript(
         );
     }
     if (outcome.advance) nudge();
+    await notifyItemChanged(recordingId);
 
     await captureServerEvent({
         distinctId: ctx.actorUserId,

@@ -32,7 +32,6 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import {
     lockCategorizableFolderInTx,
     lockOrgTree,
-    orgTreeChanged,
     withdrawRecordingInTx,
 } from "@/lib/folders/folders";
 import { nudge } from "@/lib/jobs/nudge";
@@ -40,6 +39,7 @@ import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
 import { meetingAttachmentAudienceInTx } from "@/lib/meetings/attachment-audience";
 import { meetingFolderNavigation } from "@/lib/meetings/folders";
+import { meetingListChanged } from "@/lib/meetings/list-changed";
 import { meetingPipelineMessage } from "@/lib/meetings/messages";
 import { meetingOverlap } from "@/lib/meetings/model";
 import {
@@ -446,9 +446,12 @@ export async function attachAgenda(
     id: string,
     recordingItemId: string,
     shareRecording = false,
+    origin?: string,
 ) {
     const viewer = await meetingViewer(userId);
-    await requireMeetingAccess(userId, id, "edit", { viewer });
+    const { agenda, shared } = await requireMeetingAccess(userId, id, "edit", {
+        viewer,
+    });
     await retryOnDeadlock(() =>
         db.transaction(async (tx) => {
             if (viewer.orgUserId) await lockOrgTree(tx);
@@ -469,6 +472,7 @@ export async function attachAgenda(
         }),
     );
     nudge();
+    await meetingListChanged(shared, [agenda.userId, userId], origin);
     if (shareRecording) {
         try {
             return {
@@ -683,9 +687,14 @@ export async function agendaCandidates(userId: string, itemId: string) {
 }
 
 /** Restore the standalone item; summaries and actual task changes remain untouched. */
-export async function detachAgenda(userId: string, recordingItemId: string) {
+export async function detachAgenda(
+    userId: string,
+    recordingItemId: string,
+    origin?: string,
+) {
     const viewer = await meetingViewer(userId);
-    let withdrew = false;
+    let shared = false;
+    let authorId = userId;
     await retryOnDeadlock(() =>
         db.transaction(async (tx) => {
             if (viewer.orgUserId) await lockOrgTree(tx);
@@ -731,15 +740,23 @@ export async function detachAgenda(userId: string, recordingItemId: string) {
                         userId,
                     ),
                 );
-                withdrew = true;
             }
-            if (row.agenda.meetingItemId)
-                await notifyFolderReceiversInTx(
-                    tx,
-                    row.agenda.userId,
-                    row.agenda.meetingItemId,
-                );
+            await notifyFolderReceiversInTx(
+                tx,
+                row.agenda.userId,
+                row.agenda.meetingItemId,
+            );
+            // Organization lists lose the recording, get the meeting back, or both.
+            shared =
+                wasShared ||
+                (viewer.orgUserId !== null &&
+                    (await isRecordingShared(
+                        row.agenda.meetingItemId,
+                        viewer.orgUserId,
+                        tx,
+                    )));
+            authorId = row.agenda.userId;
         }),
     );
-    if (withdrew) await orgTreeChanged();
+    await meetingListChanged(shared, [userId, authorId], origin);
 }

@@ -137,6 +137,7 @@ vi.mock("@/lib/authz/curator", () => ({
         ["demo-curator", "demo-organization"].includes(actor.actorId),
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));

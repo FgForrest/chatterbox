@@ -20,6 +20,7 @@ import { encryptText } from "@/lib/encryption/fields";
 import { isHostedLockedOut } from "@/lib/entitlements";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import { exportRecordingSidecarsIfEnabled } from "@/lib/export/document-sidecars";
 import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { type AppLocale, normalizeLocale } from "@/lib/i18n/config";
@@ -45,6 +46,7 @@ import {
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { importedDetectedLanguage } from "@/lib/recordings/language";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
@@ -696,6 +698,7 @@ async function processRecording(
                 context.userId,
                 existingRecording.id,
             );
+            await notifyItemChanged(existingRecording.id);
             return {
                 status: "updated",
                 recordingId: existingRecording.id,
@@ -866,6 +869,8 @@ export async function syncRecordingsForUser(
     inFlightSyncs.set(userId, run);
     try {
         const result = await run;
+        // Once for the whole sync; an updated recording announced itself.
+        if (result.newRecordings > 0) await notifyLibraryChanged(userId);
         // Bloat guard: only fire on syncs that actually changed something --
         // a background cron tick with zero new/updated recordings is pure
         // noise, not a usage signal.
@@ -1248,6 +1253,7 @@ async function importPlaudContent(
 
     for (const candidate of candidates) {
         if (tokenDead) break;
+        let filled = false;
         try {
             const gaps = await loadPlaudContentGaps(
                 context,
@@ -1294,6 +1300,7 @@ async function importPlaudContent(
                         audioMd5: candidate.audioMd5,
                     });
                     if (committed) {
+                        filled = true;
                         await exportRecordingSidecarsIfEnabled(
                             context.userId,
                             candidate.recordingId,
@@ -1350,6 +1357,7 @@ async function importPlaudContent(
                             model: "plaud-native",
                         });
                         if (committed) {
+                            filled = true;
                             await exportRecordingSidecarsIfEnabled(
                                 context.userId,
                                 candidate.recordingId,
@@ -1384,5 +1392,6 @@ async function importPlaudContent(
                 );
             }
         }
+        if (filled) await notifyItemChanged(candidate.recordingId);
     }
 }

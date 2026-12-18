@@ -132,6 +132,7 @@ import {
 } from "@/lib/profiles/resolve";
 import type { ProviderPin } from "@/lib/profiles/settings";
 import { readConfirmedLanguage } from "@/lib/recordings/read-language";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     type contentWriterRefusal,
     contentWriterScope,
@@ -776,6 +777,9 @@ async function settled(runId: string): Promise<void> {
         .where(eq(learnRuns.id, runId));
     if (!run || run.status === "queued" || run.status === "running") return;
     await releaseAutoLearnHold(run.recordingId);
+    // Lists show that the item waits for its review. A run that finished by itself applied what it knew.
+    if (run.status === "ready" || run.status === "finished")
+        await notifyItemChanged(run.recordingId);
 }
 
 export const learnJobHandler: JobHandler<LearnJobPayload> = {

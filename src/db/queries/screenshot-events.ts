@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { recordingScreenshots } from "@/db/schema";
 import { isOrgScopeVisible } from "@/lib/org/config";
-import { publishEvent } from "./events";
+import { PERSONAL_CHANNEL, publishEvent } from "./events";
 import { notifyItemReceiversInTx } from "./item-shares";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -15,7 +15,7 @@ export async function publishScreenshotChangeInTx(
     recordingDeleted = false,
 ) {
     await publishEvent(
-        "riffado_personal",
+        PERSONAL_CHANNEL,
         { type: "screenshots", userId, recordingId },
         tx,
     );

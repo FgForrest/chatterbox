@@ -23,7 +23,7 @@ import {
     storeEditedSpeakerReferences,
 } from "@/lib/knowledge/speaker-references";
 import type { ReadableRecordingViewContext } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     assertMayChange,
     contentWriterRefusal,
@@ -116,6 +116,8 @@ export async function editSummary(input: {
     keyPoints: string[];
     revision: number;
     summaryId: string;
+    /** The tab that saved it. */
+    origin?: string;
 }): Promise<StoredSummary> {
     const saved = await withSummaryOwnerWrite(
         input.access,
@@ -223,7 +225,7 @@ export async function editSummary(input: {
         "summary",
         "riffado",
     );
-    await notifyIfShared(input.itemId);
+    await notifyItemChanged(input.itemId, input.origin);
     return storedSummaryOf(saved);
 }
 

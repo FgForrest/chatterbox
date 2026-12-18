@@ -13,6 +13,12 @@ export type ClientEvent =
     | { type: "share" }
     /** Events were lost: read everything on screen again. */
     | { type: "resync" }
+    /** Something in the viewer's own library appeared, disappeared or moved. */
+    | { type: "library"; origin?: string }
+    /** The content of an item outside the Organization changed. */
+    | { type: "item"; recordingId: string; origin?: string }
+    /** The processing of the viewer's own item moved. */
+    | { type: "processing"; recordingId: string }
     | { type: "screenshots"; recordingId: string };
 
 /** Read the build named by the first frame of a stream. Null for any other frame. */
@@ -34,54 +40,56 @@ export function parseHello(data: string): { build?: string } | null {
     }
 }
 
-/** Parse only the public invalidation frame shapes. */
+/** The optional fields a frame of each type may carry, beside the id it must name. */
+const FRAMES: Record<
+    ClientEvent["type"],
+    { named: boolean; optional?: readonly ("origin" | "screenshots")[] }
+> = {
+    tree: { named: false },
+    resync: { named: false },
+    mail: { named: false },
+    share: { named: false },
+    library: { named: false, optional: ["origin"] },
+    recording: { named: true, optional: ["origin", "screenshots"] },
+    item: { named: true, optional: ["origin"] },
+    processing: { named: true },
+    screenshots: { named: true },
+};
+
+const FIELDS = {
+    recordingId: (value: unknown) =>
+        typeof value === "string" && value.length > 0,
+    origin: (value: unknown) => typeof value === "string",
+    screenshots: (value: unknown) => value === true,
+};
+
+/** Accept only the public invalidation frame shapes, without any further field. */
+export function readClientEvent(value: unknown): ClientEvent | null {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return null;
+    const { type, ...fields } = value as Record<string, unknown>;
+    if (typeof type !== "string" || !Object.hasOwn(FRAMES, type)) return null;
+    const frame = FRAMES[type as ClientEvent["type"]];
+    const allowed: readonly string[] = [
+        ...(frame.named ? ["recordingId"] : []),
+        ...(frame.optional ?? []),
+    ];
+    if (frame.named && !("recordingId" in fields)) return null;
+    for (const [name, field] of Object.entries(fields)) {
+        if (
+            !allowed.includes(name) ||
+            !FIELDS[name as keyof typeof FIELDS](field)
+        )
+            return null;
+    }
+    return { type, ...fields } as ClientEvent;
+}
+
+/** Parse one frame of the stream. */
 export function parseClientEvent(data: string): ClientEvent | null {
     try {
-        const value: unknown = JSON.parse(data);
-        if (!value || typeof value !== "object" || Array.isArray(value))
-            return null;
-        const keys = Object.keys(value);
-        if ("type" in value) {
-            if (
-                keys.length === 1 &&
-                (value.type === "tree" ||
-                    value.type === "resync" ||
-                    value.type === "mail" ||
-                    value.type === "share")
-            ) {
-                return { type: value.type };
-            }
-            if (
-                "recordingId" in value &&
-                typeof value.recordingId === "string" &&
-                value.recordingId.length > 0
-            ) {
-                if (keys.length === 2 && value.type === "screenshots")
-                    return { type: value.type, recordingId: value.recordingId };
-                const origin =
-                    "origin" in value && typeof value.origin === "string"
-                        ? value.origin
-                        : undefined;
-                const screenshots =
-                    "screenshots" in value && value.screenshots === true
-                        ? true
-                        : undefined;
-                if (
-                    value.type !== "recording" ||
-                    keys.length !==
-                        2 +
-                            Number(origin !== undefined) +
-                            Number(screenshots !== undefined)
-                )
-                    return null;
-                return {
-                    type: "recording",
-                    recordingId: value.recordingId,
-                    ...(origin === undefined ? {} : { origin }),
-                    ...(screenshots === undefined ? {} : { screenshots }),
-                };
-            }
-        }
-    } catch {}
-    return null;
+        return readClientEvent(JSON.parse(data));
+    } catch {
+        return null;
+    }
 }

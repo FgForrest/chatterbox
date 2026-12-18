@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readEventOrigin } from "@/lib/events/origin";
 import { attachAgenda } from "@/lib/meetings/attachment";
 import { meetingRoute } from "@/lib/meetings/route";
 export const POST = meetingRoute(async ({ userId, params, request }) => {
@@ -13,5 +14,6 @@ export const POST = meetingRoute(async ({ userId, params, request }) => {
         params.id,
         input.recordingItemId,
         input.shareRecording,
+        readEventOrigin(request.headers),
     );
 });

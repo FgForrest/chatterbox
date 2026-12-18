@@ -9,6 +9,7 @@ import {
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { personalNotification } from "@/db/queries/events";
 import { folderParticipantCondition } from "@/db/queries/folder-participants";
 import { ownerItemFolderAudienceRows } from "@/db/queries/item-folder-audience";
 import {
@@ -236,9 +237,54 @@ export async function notifyFolderReceiversInTx(
 export async function notifyItemReceiversInTx(
     tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
     ownerUserId: string,
-    items: SQL,
+    items: SQL | string,
 ) {
-    await notifyReceiversInTx(tx, ownerUserId, items, undefined, true);
+    await notifyReceiversInTx(
+        tx,
+        ownerUserId,
+        typeof items === "string" ? sql`select ${items}::text as id` : items,
+        undefined,
+        true,
+    );
+}
+
+/**
+ * Tell the owner and everybody who reads an unpublished item that its content changed. Only for people
+ * who keep their access: a former reader may not learn the id.
+ */
+export async function notifyItemReaders(
+    itemId: string,
+    origin?: string,
+): Promise<void> {
+    const event = {
+        type: "item",
+        recordingId: itemId,
+        ...(origin ? { origin } : {}),
+    };
+    await db.transaction(async (tx) => {
+        const [item] = await tx
+            .select({ userId: chatterItems.userId })
+            .from(chatterItems)
+            .where(
+                and(
+                    eq(chatterItems.id, itemId),
+                    isNull(chatterItems.deletedAt),
+                ),
+            )
+            .limit(1);
+        if (!item) return;
+        await tx.execute(
+            sql`select ${personalNotification(event, sql`${item.userId}::text`)}`,
+        );
+        await notifyReceiversInTx(
+            tx,
+            item.userId,
+            sql`select ${itemId}::text as id`,
+            undefined,
+            true,
+            event,
+        );
+    });
 }
 
 async function notifyReceiversInTx(
@@ -247,6 +293,7 @@ async function notifyReceiversInTx(
     items: SQL,
     folderId: string | undefined,
     includeDirect: boolean,
+    event: object = { type: "share" },
 ) {
     if (!isOrgScopeVisible()) return;
     const restricted = await tx
@@ -272,6 +319,7 @@ async function notifyReceiversInTx(
     await notifyRestrictedAudienceInTx(
         tx,
         restricted.map(({ folderId }) => folderId),
+        event,
     );
     await tx.execute(sql`with affected_items as (${items}), eligible_folders as (
         select ${recordingFolders.id}, ${recordingFolders.userId} from ${recordingFolderAssignments}
@@ -302,6 +350,6 @@ async function notifyReceiversInTx(
                 : sql``
         }
     )
-    select pg_notify(${"riffado_personal"}, json_build_object('type', 'share', 'userId', recipients.id)::text)
+    select ${personalNotification(event, sql`recipients.id`)}
     from recipients where recipients.id <> ${ownerUserId}`);
 }

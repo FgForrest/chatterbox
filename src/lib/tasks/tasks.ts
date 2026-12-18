@@ -82,7 +82,7 @@ import {
 import { assertOrgScopeWritable } from "@/lib/org/config";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import { hasAudio } from "@/lib/recordings/audio-availability";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 import {
     ANY_TASK_ITEM,
@@ -327,7 +327,7 @@ async function tasksChanged(
     origin?: string,
 ): Promise<void> {
     if (!recordingId) return;
-    await notifyIfShared(recordingId, origin);
+    await notifyItemChanged(recordingId, origin);
     await refreshExistingRecordingSidecars(ownerUserId, recordingId);
     await exportRecordingSidecarsIfEnabled(ownerUserId, recordingId, "summary");
 }
@@ -4202,7 +4202,7 @@ export async function skipTaskReview(
         }),
     );
     nudge();
-    await notifyIfShared(itemId);
+    await notifyItemChanged(itemId);
 }
 
 /** Remember an edit begun in the review before its field loses focus. */

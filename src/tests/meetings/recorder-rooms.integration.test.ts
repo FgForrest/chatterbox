@@ -91,6 +91,7 @@ vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: async () => {},
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => {},
 }));
 vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));

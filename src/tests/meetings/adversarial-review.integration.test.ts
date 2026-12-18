@@ -152,6 +152,7 @@ vi.mock("@/lib/storage/factory", () => {
 });
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: async () => undefined }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => undefined,
 }));
 vi.mock("@/lib/notifications/person-share", () => ({

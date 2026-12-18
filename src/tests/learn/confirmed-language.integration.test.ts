@@ -89,7 +89,7 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn(),
 }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: vi.fn() }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/learn/chat-clients", () => ({
     learnChatClients: async () => ({
         chat: { complete: chat },
@@ -136,7 +136,7 @@ import { ensureOrgAccount } from "@/lib/org/account";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { createProfile, setDefaultProfile } from "@/lib/profiles/store";
 import { requireRecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import { getV1RecordingDetailForUser } from "@/lib/v1/serialize";
@@ -379,6 +379,9 @@ suite("confirmed language with PostgreSQL", () => {
             (row) => row.kind === "language",
         );
         if (!item) throw new Error("Language item missing");
+        // The run announced that it waits for a review.
+        expect(notifyItemChanged).toHaveBeenCalledExactlyOnceWith(REC);
+        vi.mocked(notifyItemChanged).mockClear();
         const before = (await db().select().from(recordings))[0];
         const draft = await decideReviewItem(access, item.id, {
             decision: "rejected",
@@ -403,7 +406,7 @@ suite("confirmed language with PostgreSQL", () => {
         ).toBe("rejected");
         expect(await db().select().from(learnDismissals)).toHaveLength(1);
         expect(emitEvent).not.toHaveBeenCalled();
-        expect(notifyIfShared).not.toHaveBeenCalled();
+        expect(notifyItemChanged).not.toHaveBeenCalled();
         expect(await learn("cs", 0.97)).toMatchObject({
             status: "finished",
             items: 0,
@@ -415,7 +418,7 @@ suite("confirmed language with PostgreSQL", () => {
         await patchLanguage(request("PATCH", "cs"), context);
         const before = (await db().select().from(recordings))[0];
         vi.mocked(emitEvent).mockClear();
-        vi.mocked(notifyIfShared).mockClear();
+        vi.mocked(notifyItemChanged).mockClear();
         const access = await requireRecordingView(OWNER, REC, "private");
         const review = await loadReview(access);
         const result = await finishReview(access, OWNER, {
@@ -427,7 +430,7 @@ suite("confirmed language with PostgreSQL", () => {
         expect(result.confirmedLanguageChanged).toBeUndefined();
         expect((await db().select().from(recordings))[0]).toEqual(before);
         expect(emitEvent).not.toHaveBeenCalled();
-        expect(notifyIfShared).not.toHaveBeenCalled();
+        expect(notifyItemChanged).not.toHaveBeenCalled();
     });
 
     it("counts only published items after confirmation during Learn", async () => {
@@ -460,13 +463,13 @@ suite("confirmed language with PostgreSQL", () => {
         if (language) await patchLanguage(request("PATCH", language), context);
         const before = (await db().select().from(recordings))[0];
         vi.mocked(emitEvent).mockClear();
-        vi.mocked(notifyIfShared).mockClear();
+        vi.mocked(notifyItemChanged).mockClear();
         expect(
             (await patchLanguage(request("PATCH", language), context)).status,
         ).toBe(200);
         expect((await db().select().from(recordings))[0]).toEqual(before);
         expect(emitEvent).not.toHaveBeenCalled();
-        expect(notifyIfShared).not.toHaveBeenCalled();
+        expect(notifyItemChanged).not.toHaveBeenCalled();
         if (language) {
             expect(
                 await (
@@ -477,7 +480,7 @@ suite("confirmed language with PostgreSQL", () => {
                 (await db().select().from(recordings))[0]?.confirmedLanguage,
             ).toBeNull();
             expect(emitEvent).toHaveBeenCalledOnce();
-            expect(notifyIfShared).toHaveBeenCalledOnce();
+            expect(notifyItemChanged).toHaveBeenCalledOnce();
         }
     });
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/auth-server";
 import { ALL_ITEM_KINDS } from "@/lib/content/item-kinds";
 import { apiHandler } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { loadFolderWriteProcessing } from "@/lib/pipeline/presentation";
 import { cancelIntendedPlacement } from "@/lib/pipeline/share-intent";
 import { requireRecordingView } from "@/lib/sharing/access";
@@ -21,6 +22,7 @@ export const DELETE = apiHandler<IntentContext>(async (request, context) => {
         access.ownerUserId,
         id,
         folderId,
+        readEventOrigin(request.headers),
     );
     return NextResponse.json({
         cancelled: true,

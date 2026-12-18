@@ -29,12 +29,12 @@ vi.mock("@/lib/recordings/erase", () => ({
         movePlaudRecordingToTrash(...args),
 }));
 vi.mock("@/lib/sharing/notify", () => ({
-    notifyIfShared: vi.fn(),
+    notifyItemChanged: vi.fn(),
 }));
 
 import type { ReapCandidate, RetentionPolicy } from "@/db/queries/retention";
 import { reapRecording, unmarkReaped } from "@/lib/retention/reap";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
 const NOW = new Date("2026-09-13T12:00:00.000Z");
@@ -207,6 +207,7 @@ describe("reapRecording", () => {
         expect(result.reaped).toEqual([]);
         expect(result.skipped.audio).toBe("no longer governed by this policy");
         expect(s.deleteFile).not.toHaveBeenCalled();
+        expect(notifyItemChanged).not.toHaveBeenCalled();
     });
 
     it("stamps transcript and summary when rows were actually removed", async () => {
@@ -255,7 +256,20 @@ describe("reapRecording", () => {
             "transcript",
             "summary",
         ]);
-        expect(notifyIfShared).toHaveBeenCalledWith("rec-1");
+        expect(vi.mocked(notifyItemChanged).mock.calls).toEqual([["rec-1"]]);
+    });
+
+    it("announces what went although a later kind failed", async () => {
+        deleteTranscriptsForRecording.mockRejectedValue(new Error("database"));
+        await expect(
+            reapRecording(
+                storage().provider,
+                policy({ audioDays: 30, transcriptDays: 30 }),
+                candidate(),
+                NOW,
+            ),
+        ).rejects.toThrow("database");
+        expect(vi.mocked(notifyItemChanged).mock.calls).toEqual([["rec-1"]]);
     });
 
     it("applies each kind's retention period independently", async () => {
