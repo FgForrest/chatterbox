@@ -105,6 +105,7 @@ import {
     processingProfilePanelAutomation,
 } from "@/lib/profiles/settings";
 import { readStoredScreenshot } from "@/lib/recording-sessions/screenshot-storage";
+import { screenshotFilePath } from "@/lib/recordings/screenshot-metadata";
 import { awaitStorageOperation } from "@/lib/storage/abortable";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
@@ -172,15 +173,6 @@ type ScreenshotArchivePlan = {
     folder: string;
     screenshots: ArchivedScreenshot[];
 };
-
-function screenshotArchivePath(shot: ArchivedScreenshot) {
-    const seconds = Math.floor(shot.offsetMs / 1000);
-    const minute = String(Math.floor(seconds / 60)).padStart(2, "0");
-    const second = String(seconds % 60).padStart(2, "0");
-    const ordinal = String(shot.ordinal).padStart(2, "0");
-    const extension = shot.mimeType === "image/webp" ? "webp" : "jpg";
-    return `screenshots/${ordinal}-${minute}m${second}s.${extension}`;
-}
 
 function* screenshotChunks(image: Buffer) {
     const chunkSize = 64 * 1024;
@@ -487,7 +479,7 @@ export async function buildAndUploadExportArchive(input: {
                 continue;
             }
 
-            const file = screenshotArchivePath(shot);
+            const file = screenshotFilePath(shot);
             await appendAcknowledged(
                 `${folder}/${file}`,
                 Readable.from(screenshotChunks(image), { objectMode: false }),

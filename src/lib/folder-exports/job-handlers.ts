@@ -37,11 +37,12 @@ export const exportMaterializeJobHandler: JobHandler<ExportMaterializePayload> =
         backoff: { baseMs: 10_000, maxMs: 10 * 60_000, jitter: 0.3 },
         parsePayload: parseExportMaterializePayload,
         isRetryable: isExportErrorRetryable,
-        async run({ userId, payload, reportProgress }) {
+        async run({ userId, payload, signal, reportProgress }) {
             reportProgress({ phase: "materializing" });
             const exported = await materializeFolderExport(
                 userId,
                 payload.materializationId,
+                signal,
             );
             return { exported };
         },

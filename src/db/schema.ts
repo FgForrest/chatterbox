@@ -1484,7 +1484,12 @@ export const folderExportMaterializations = pgTable(
         // a Markdown document of it rendered when written (`mail_document`).
         artifactType: varchar("artifact_type", { length: 16 })
             .$type<
-                "audio" | "transcript" | "summary" | "mail" | "mail_document"
+                | "audio"
+                | "transcript"
+                | "summary"
+                | "screenshot"
+                | "mail"
+                | "mail_document"
             >()
             .notNull(),
         artifactId: text("artifact_id").notNull(),

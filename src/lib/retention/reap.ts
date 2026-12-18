@@ -12,7 +12,7 @@ import {
     releaseRemoteOriginalReapClaim,
 } from "@/db/queries/retention";
 import { movePlaudRecordingToTrash } from "@/lib/recordings/erase";
-import { notifyItemChanged } from "@/lib/sharing/notify";
+import { notifyItemChanged, replanItemExports } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
 export type { RetentionKind } from "@/db/queries/retention";
@@ -48,7 +48,9 @@ function isDue(startTime: Date, retentionDays: number | null, now: Date) {
  * is an *export* the user asked to have written into a folder they own,
  * not Riffado's copy of the data, and deleting files out of someone's
  * Documents folder is not a thing a retention setting should quietly do.
- * Removing the export is a manual act.
+ * Removing the export is a manual act. A folder export is different: its
+ * next plan drops the documents and images that are gone here and keeps the
+ * audio. Removed screenshots queue that plan at once.
  *
  * A shared recording is the Organization's policy's, and only its: each
  * kind is re-checked before it goes, the rows under the lock sharing and
@@ -70,6 +72,8 @@ export async function reapRecording(
         // Once for all kinds, also for those removed before a later one failed.
         if (outcome.reaped.some((kind) => kind !== "remoteOriginal"))
             await notifyItemChanged(recording.id);
+        if (outcome.reaped.includes("screenshots"))
+            await replanItemExports(recording.userId, recording.id);
     }
     // Each kind's marker was stamped with its deletion, whichever policy
     // reaped it: the markers describe the recording.

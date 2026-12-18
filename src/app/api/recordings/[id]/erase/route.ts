@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { readEventOrigin } from "@/lib/events/origin";
+import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import {
     eraseLearnResults,
     eraseLocalArtifact,
@@ -61,6 +62,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         });
     }
 
+    await refreshExistingRecordingSidecars(session.user.id, id);
     await notifyItemChanged(id, readEventOrigin(request.headers));
     return NextResponse.json({ success: true, scope: parsed.data.scope });
 });

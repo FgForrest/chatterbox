@@ -11,6 +11,7 @@ import {
     requireRecordingAccess,
     requireRecordingView,
 } from "@/lib/sharing/access";
+import { replanItemExports } from "@/lib/sharing/notify";
 
 type Context = { params: Promise<{ id: string; screenshotId: string }> };
 
@@ -52,6 +53,7 @@ const deleteScreenshot = apiHandler<Context>(async (request, context) => {
     const { id, screenshotId } = await (context as Context).params;
     if (!(await deleteRecordingScreenshot(viewer.user.id, id, screenshotId)))
         throw recordingNotFound();
+    await replanItemExports(viewer.user.id, id);
     return new Response(null, { status: 204 });
 });
 

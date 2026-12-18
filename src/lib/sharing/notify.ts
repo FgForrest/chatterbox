@@ -27,6 +27,25 @@ export async function orgContentChanged(
 }
 
 /**
+ * Re-plan the folder exports that show an item: its owner's and, while it is
+ * published, the Organization's. For a change whose transaction already
+ * published its event. Best effort: it never fails the change itself.
+ */
+export async function replanItemExports(
+    ownerUserId: string,
+    itemId: string,
+): Promise<void> {
+    try {
+        await enqueueExportPlansForUser(ownerUserId);
+        const orgUserId = await getOrgUserId();
+        if (orgUserId && (await isRecordingShared(itemId, orgUserId)))
+            await enqueueExportPlansForUser(orgUserId);
+    } catch (error) {
+        console.error("[events] could not schedule exports:", error);
+    }
+}
+
+/**
  * Tell everybody who can open an item that its content changed: Organization
  * viewers while it is published there, otherwise its owner and the people it
  * is shared with. One event per viewer, because an Organization event also
