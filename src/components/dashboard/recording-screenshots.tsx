@@ -5,14 +5,17 @@ import {
     ChevronLeft,
     ChevronRight,
     Download,
+    ImageOff,
     Images,
     Play,
     Trash2,
 } from "lucide-react";
 import { useExtracted } from "next-intl";
 import {
+    type ReactNode,
     type RefObject,
     useCallback,
+    useEffect,
     useMemo,
     useRef,
     useState,
@@ -26,6 +29,15 @@ import {
     screenshotIsPending,
     subscribeScreenshotDeletions,
 } from "@/components/dashboard/screenshot-deletions";
+import { ScreenshotImage } from "@/components/dashboard/screenshot-image";
+import {
+    recheckScreenshotImages,
+    screenshotImageBroken,
+    screenshotImageRevision,
+    subscribeScreenshotImages,
+    takeBrokenScreenshotImages,
+} from "@/components/dashboard/screenshot-image-retries";
+import type { ScreenshotRevalidation } from "@/components/items/use-screenshot-events";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
     Dialog,
@@ -42,7 +54,11 @@ import { formatClock } from "@/lib/topics/timeline";
 
 const EMPTY: readonly RecordingScreenshot[] = [];
 
-/** Present one recording's verified screenshot set in its selected view. */
+/**
+ * Present one recording's verified screenshot set in its selected view. An image that fails to load
+ * and to load again leaves the shown set and asks for one fresh read of it. Who may delete it gets a
+ * placeholder with that action.
+ */
 export function useRecordingScreenshotGallery({
     recordingId,
     view,
@@ -59,7 +75,7 @@ export function useRecordingScreenshotGallery({
     screenshots?: readonly RecordingScreenshot[];
     version?: string;
     canDelete?: boolean;
-    onInvalidated?: () => void;
+    onInvalidated?: (reason: ScreenshotRevalidation) => void;
     play?: (ms: number) => void;
     speakerAt: (ms: number) => string | undefined;
     focusFallback?: RefObject<HTMLElement | null>;
@@ -70,27 +86,41 @@ export function useRecordingScreenshotGallery({
         screenshotDeletionRevision,
         () => 0,
     );
+    const imageRevision = useSyncExternalStore(
+        subscribeScreenshotImages,
+        screenshotImageRevision,
+        () => 0,
+    );
     const display = JSON.stringify([recordingId, view ?? "private", version]);
     const [selection, setSelection] = useState<{
         display: string;
         id: string;
     }>();
-    const [unavailable, setUnavailable] = useState<{
-        display: string;
-        ids: string[];
-    }>();
-    const failed =
-        unavailable?.display === display ? unavailable.ids : undefined;
-    // biome-ignore lint/correctness/useExhaustiveDependencies: revision tracks the external pending set
-    const shots = useMemo(
-        () =>
-            screenshots.filter(
-                ({ id }) =>
-                    !screenshotIsPending(recordingId, id) &&
-                    !failed?.includes(id),
-            ),
-        [deletionRevision, failed, recordingId, screenshots],
+    const imageUrl = useCallback(
+        (id: string) => recordingScreenshotUrl(recordingId, id, view),
+        [recordingId, view],
     );
+    // biome-ignore lint/correctness/useExhaustiveDependencies: revisions track the external pending and broken sets
+    const { shots, broken } = useMemo(() => {
+        const listed = screenshots.filter(
+            ({ id }) => !screenshotIsPending(recordingId, id),
+        );
+        return {
+            shots: listed.filter(
+                ({ id }) => !screenshotImageBroken(imageUrl(id)),
+            ),
+            broken: listed.filter(({ id }) =>
+                screenshotImageBroken(imageUrl(id)),
+            ),
+        };
+    }, [deletionRevision, imageRevision, imageUrl, recordingId, screenshots]);
+    useEffect(() => {
+        recheckScreenshotImages(screenshots.map(({ id }) => imageUrl(id)));
+    }, [imageUrl, screenshots]);
+    useEffect(() => {
+        if (takeBrokenScreenshotImages(broken.map(({ id }) => imageUrl(id))))
+            onInvalidated?.("background");
+    }, [broken, imageUrl, onInvalidated]);
     const index =
         selection?.display === display
             ? shots.findIndex(({ id }) => id === selection.id)
@@ -114,19 +144,18 @@ export function useRecordingScreenshotGallery({
         const next = shots[index + direction];
         if (next) setSelection({ display, id: next.id });
     };
-    const imageError = useCallback(
-        (id: string) => {
-            if (failed?.includes(id)) return;
-            setUnavailable((previous) => ({
-                display,
-                ids: [
-                    ...(previous?.display === display ? previous.ids : []),
-                    id,
-                ],
-            }));
-            onInvalidated?.();
-        },
-        [display, failed, onInvalidated],
+    const focusTarget = () =>
+        [origin.current, ...countButtons.current, focusFallback?.current].find(
+            (element) => element?.isConnected && !element.closest("[hidden]"),
+        );
+    const timeOf = (shot: RecordingScreenshot) => (
+        <span
+            aria-hidden="true"
+            className="flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums"
+        >
+            <Camera className="size-3.5" />
+            {formatClock(shot.offsetMs)}
+        </span>
     );
     const remove = (id: string) => {
         let notification: ReturnType<typeof toast> | undefined;
@@ -161,27 +190,15 @@ export function useRecordingScreenshotGallery({
                         onClick={(event) => open(shot.id, event.currentTarget)}
                         className="w-full max-w-[320px] space-y-1 rounded-md text-left focus-visible:ring-2"
                     >
-                        <span
-                            aria-hidden="true"
-                            className="flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums"
-                        >
-                            <Camera className="size-3.5" />
-                            {formatClock(shot.offsetMs)}
-                        </span>
+                        {timeOf(shot)}
                         <span className="relative block aspect-video overflow-hidden rounded-md border bg-muted">
-                            {/* biome-ignore lint/performance/noImgElement: authenticated originals use the recording route */}
-                            <img
-                                src={recordingScreenshotUrl(
-                                    recordingId,
-                                    shot.id,
-                                    view,
-                                )}
+                            <ScreenshotImage
+                                url={imageUrl(shot.id)}
                                 alt=""
                                 width={shot.width}
                                 height={shot.height}
                                 loading="lazy"
                                 className="absolute inset-0 size-full object-contain"
-                                onError={() => imageError(shot.id)}
                             />
                         </span>
                     </button>
@@ -226,15 +243,7 @@ export function useRecordingScreenshotGallery({
             <DialogContent
                 className="max-h-[90vh] overflow-y-auto sm:max-w-5xl"
                 onCloseAutoFocus={(event) => {
-                    const target = [
-                        origin.current,
-                        ...countButtons.current,
-                        focusFallback?.current,
-                    ].find(
-                        (element) =>
-                            element?.isConnected &&
-                            !element.closest("[hidden]"),
-                    );
+                    const target = focusTarget();
                     if (!target) return;
                     event.preventDefault();
                     target.focus();
@@ -263,21 +272,15 @@ export function useRecordingScreenshotGallery({
                                 .filter(Boolean)
                                 .join(" · ")}
                         </DialogDescription>
-                        {/* biome-ignore lint/performance/noImgElement: authenticated originals use the recording route */}
-                        <img
+                        <ScreenshotImage
                             key={selected.id}
-                            src={recordingScreenshotUrl(
-                                recordingId,
-                                selected.id,
-                                view,
-                            )}
+                            url={imageUrl(selected.id)}
                             alt={i18n("Screenshot at {time}", {
                                 time: formatClock(selected.offsetMs),
                             })}
                             width={selected.width}
                             height={selected.height}
                             className="max-h-[62vh] w-full rounded-md bg-muted object-contain"
-                            onError={() => imageError(selected.id)}
                         />
                         <div className="flex flex-wrap items-center gap-2">
                             <Button
@@ -343,12 +346,61 @@ export function useRecordingScreenshotGallery({
             </DialogContent>
         </Dialog>
     );
+    let unavailable: ReactNode = null;
+    if (broken.length > 0 && canDelete) {
+        unavailable = (
+            <div className="flex flex-wrap gap-2 py-2">
+                {broken.map((shot) => (
+                    <div
+                        key={shot.id}
+                        className="w-full max-w-[320px] space-y-1"
+                    >
+                        {timeOf(shot)}
+                        <div className="flex aspect-video flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted text-sm text-muted-foreground">
+                            <span className="flex items-center gap-1.5">
+                                <ImageOff
+                                    aria-hidden="true"
+                                    className="size-4"
+                                />
+                                {i18n("Screenshot unavailable")}
+                            </span>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                aria-label={i18n(
+                                    "Delete screenshot at {time}",
+                                    {
+                                        time: formatClock(shot.offsetMs),
+                                    },
+                                )}
+                                onClick={() => {
+                                    remove(shot.id);
+                                    focusTarget()?.focus({
+                                        preventScroll: true,
+                                    });
+                                }}
+                            >
+                                <Trash2 />
+                                {i18n("Delete screenshot")}
+                            </Button>
+                        </div>
+                    </div>
+                ))}
+            </div>
+        );
+    } else if (broken.length > 0) {
+        unavailable = (
+            <output className="text-sm text-muted-foreground">
+                {i18n("Screenshot unavailable")}
+            </output>
+        );
+    }
     return {
         shots,
         renderCount,
         renderShots,
         lightbox,
-        imageError,
-        unavailable: failed?.length ? i18n("Screenshot unavailable") : null,
+        /** What stands for the images that do not load, or null. */
+        unavailable,
     };
 }

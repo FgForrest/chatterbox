@@ -432,6 +432,26 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
         expect((await request(DELETE, id, shot.id, owner)).status).toBe(404);
     });
 
+    it("keeps listing a screenshot whose original is missing until its owner deletes it", async () => {
+        const id = "missing-original";
+        const shot = await setup(id);
+        mocks.openRead.mockRejectedValue(new StorageObjectMissingError());
+        expect((await request(GET, id, shot.id, owner)).status).toBe(404);
+        const listed = await loadRecordingContent(owner, id, "private");
+        expect(listed.canDeleteScreenshots).toBe(true);
+        expect(listed.screenshots.map((each) => each.id)).toEqual([shot.id]);
+        expect((await request(DELETE, id, shot.id, "member")).status).toBe(404);
+        expect((await request(DELETE, id, shot.id, owner)).status).toBe(204);
+        const left = await loadRecordingContent(owner, id, "private");
+        expect(left.screenshots).toEqual([]);
+        expect(
+            await database.db
+                .select()
+                .from(storageDeletions)
+                .where(eq(storageDeletions.storageKey, shot.storageKey)),
+        ).toMatchObject([{ reason: "screenshot-deleted", state: "delete" }]);
+    });
+
     it("rolls back a failed ledger transfer and serves a cut that committed before the read", async () => {
         const id = "rollback";
         const shot = await setup(id);

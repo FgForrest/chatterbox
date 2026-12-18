@@ -8,10 +8,15 @@
  * can introduce an element we did not choose.
  */
 
-import { fireEvent, render as mount, screen } from "@testing-library/react";
+import {
+    act,
+    fireEvent,
+    render as mount,
+    screen,
+} from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "@/components/markdown";
 import { messagesForLocale } from "@/lib/i18n/messages";
 
@@ -50,6 +55,10 @@ describe("markdown rendering", () => {
 });
 
 describe("meeting screenshots in a summary", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     const screenshots = {
         recordingId: "project-notes",
         view: "received" as const,
@@ -129,7 +138,8 @@ describe("meeting screenshots in a summary", () => {
             expect(html).toContain(`>${alt}</span>`);
     });
 
-    it("keeps the original image element and its failed state across summary rerenders", () => {
+    it("keeps the image element across rerenders and shows its text only after the last retry failed", () => {
+        vi.useFakeTimers();
         const summary = (className: string) => (
             <NextIntlClientProvider
                 locale="en"
@@ -148,7 +158,12 @@ describe("meeting screenshots in a summary", () => {
         const image = screen.getByRole("img", { name: "Diagram" });
         rerender(summary("after"));
         expect(screen.getByRole("img", { name: "Diagram" })).toBe(image);
-        fireEvent.error(image);
+        for (const wait of [1000, 3000]) {
+            fireEvent.error(screen.getByRole("img", { name: "Diagram" }));
+            act(() => vi.advanceTimersByTime(wait));
+        }
+        fireEvent.error(screen.getByRole("img", { name: "Diagram" }));
+        expect(screen.queryByRole("img")).toBeNull();
         rerender(summary("again"));
         expect(screen.queryByRole("img")).toBeNull();
         expect(screen.getByText("Diagram")).toBeDefined();

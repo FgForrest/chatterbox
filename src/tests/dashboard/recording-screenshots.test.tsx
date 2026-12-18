@@ -68,6 +68,7 @@ const row: Recording = {
 };
 
 function Gallery({
+    recordingId = row.id,
     images = shots,
     version = "one",
     play,
@@ -75,17 +76,18 @@ function Gallery({
     onInvalidated,
     summary = false,
 }: {
+    recordingId?: string;
     images?: RecordingScreenshot[];
     version?: string;
     play?: (ms: number) => void;
     owner?: boolean;
-    onInvalidated?: () => void;
+    onInvalidated?: (reason: string) => void;
     summary?: boolean;
 }) {
     const pane = useRef<HTMLDivElement>(null);
     const view = owner ? "private" : "received";
     const gallery = useRecordingScreenshotGallery({
-        recordingId: row.id,
+        recordingId,
         view,
         screenshots: images,
         version,
@@ -104,10 +106,9 @@ function Gallery({
             {summary && (
                 <Markdown
                     screenshots={{
-                        recordingId: row.id,
+                        recordingId,
                         view,
                         attached: gallery.shots,
-                        onUnavailable: gallery.imageError,
                     }}
                 >
                     {"![Diagram](#screenshot-3)"}
@@ -128,8 +129,30 @@ function content(images = shots, version = "one") {
     });
 }
 
+const thumbnail = (time: string) => {
+    const image = screen
+        .getByRole("button", {
+            name: `Open screenshot at ${time}`,
+            hidden: true,
+        })
+        .querySelector("img");
+    if (!image) throw new Error(`no image at ${time}`);
+    return image;
+};
+
+/** Fail every load of an image: the first one and both retries. */
+async function failEveryLoad(image: () => HTMLImageElement) {
+    for (const wait of [1000, 3000, 0]) {
+        fireEvent.error(image());
+        await act(async () => vi.advanceTimersByTimeAsync(wait));
+    }
+}
+
 const peaks = () =>
     Response.json({ peaks: [], cutAt: null, audioReapedAt: null });
+
+/** The background checks of broken images; jsdom loads none by itself. */
+let checks: { src: string; onload?: () => void; onerror?: () => void }[];
 
 const subscribers = new Set<{
     event: (event: ClientEvent) => void;
@@ -137,6 +160,18 @@ const subscribers = new Set<{
 }>();
 
 beforeEach(() => {
+    checks = [];
+    vi.stubGlobal(
+        "Image",
+        class {
+            src = "";
+            onload?: () => void;
+            onerror?: () => void;
+            constructor() {
+                checks.push(this);
+            }
+        },
+    );
     subscribers.clear();
     mocks.undo = undefined;
     mocks.event = undefined;
@@ -300,12 +335,48 @@ describe("the recording screenshot gallery", () => {
         }
     });
 
-    it("clears all displayed copies after a summary image fails and requests a fresh authorized set", () => {
+    it("loads a failed image again after one and three more seconds and keeps its place meanwhile", async () => {
+        vi.useFakeTimers();
         const revalidate = vi.fn();
-        render(<Gallery onInvalidated={revalidate} summary />);
-        const summary = screen.getByRole("img", { name: "Diagram" });
+        render(<Gallery recordingId="retried" onInvalidated={revalidate} />);
+        const first = thumbnail("00:02");
+        fireEvent.error(first);
+        await act(async () => vi.advanceTimersByTimeAsync(999));
+        expect(thumbnail("00:02")).toBe(first);
+        expect(
+            screen.getByRole("button", { name: "2 screenshots" }),
+        ).toBeDefined();
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+        const second = thumbnail("00:02");
+        expect(second).not.toBe(first);
+        fireEvent.error(second);
+        await act(async () => vi.advanceTimersByTimeAsync(2999));
+        expect(thumbnail("00:02")).toBe(second);
+        await act(async () => vi.advanceTimersByTimeAsync(1));
+        expect(thumbnail("00:02")).not.toBe(second);
+        await act(async () => vi.advanceTimersByTimeAsync(60_000));
+        expect(
+            screen.getByRole("button", { name: "2 screenshots" }),
+        ).toBeDefined();
+        expect(screen.queryByText("Screenshot unavailable")).toBeNull();
+        expect(revalidate).not.toHaveBeenCalled();
+    });
+
+    it("clears all displayed copies after a summary image fails and requests a fresh authorized set", async () => {
+        vi.useFakeTimers();
+        const revalidate = vi.fn();
+        render(
+            <Gallery
+                recordingId="withdrawn"
+                onInvalidated={revalidate}
+                summary
+            />,
+        );
         fireEvent.click(screen.getByRole("button", { name: "2 screenshots" }));
-        fireEvent.error(summary);
+        // The open dialog hides the summary from the accessibility tree.
+        await failEveryLoad(() =>
+            screen.getByRole("img", { name: "Diagram", hidden: true }),
+        );
         expect(screen.queryByRole("img", { name: "Diagram" })).toBeNull();
         expect(
             screen.queryByRole("button", { name: "Open screenshot at 00:02" }),
@@ -315,6 +386,76 @@ describe("the recording screenshot gallery", () => {
         ).toBeDefined();
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(screen.getByText("Screenshot unavailable")).toBeDefined();
+        expect(
+            screen.queryByRole("button", { name: /Delete screenshot/ }),
+        ).toBeNull();
+        expect(revalidate).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows the owner an image that never loads as a placeholder to delete", async () => {
+        vi.useFakeTimers();
+        const remove = vi
+            .fn()
+            .mockResolvedValue(new Response(null, { status: 204 }));
+        vi.stubGlobal("fetch", remove);
+        render(<Gallery recordingId="broken" owner />);
+        await failEveryLoad(() => thumbnail("00:02"));
+        expect(
+            screen.queryByRole("button", { name: "Open screenshot at 00:02" }),
+        ).toBeNull();
+        expect(
+            screen.getByRole("button", { name: "1 screenshot" }),
+        ).toBeDefined();
+        expect(screen.getByText("Screenshot unavailable")).toBeDefined();
+        fireEvent.click(
+            screen.getByRole("button", { name: "Delete screenshot at 00:02" }),
+        );
+        expect(screen.queryByText("Screenshot unavailable")).toBeNull();
+        expect(document.activeElement).toBe(
+            screen.getByRole("button", { name: "1 screenshot" }),
+        );
+        await act(async () => vi.advanceTimersByTimeAsync(5000));
+        expect(remove).toHaveBeenCalledExactlyOnceWith(
+            "/api/recordings/broken/screenshots/image-3?view=private",
+            expect.objectContaining({ method: "DELETE" }),
+        );
+        expect(mocks.success).toHaveBeenCalledWith("Screenshot deleted");
+    });
+
+    it("keeps a broken image off the screen through new reads and mounts until it has loaded", async () => {
+        vi.useFakeTimers();
+        const revalidate = vi.fn();
+        const gallery = () => (
+            <Gallery
+                recordingId="reread"
+                images={[...shots]}
+                onInvalidated={revalidate}
+            />
+        );
+        const shown = () =>
+            screen.queryByRole("button", { name: "Open screenshot at 00:02" });
+        const { rerender, unmount } = render(gallery());
+        await failEveryLoad(() => thumbnail("00:02"));
+        expect(revalidate).toHaveBeenCalledExactlyOnceWith("background");
+        expect(checks).toHaveLength(0);
+
+        rerender(gallery());
+        rerender(gallery());
+        expect(checks.map(({ src }) => src)).toEqual([
+            "/api/recordings/reread/screenshots/image-3?view=received",
+        ]);
+        expect(shown()).toBeNull();
+        act(() => checks[0].onerror?.());
+        unmount();
+        render(gallery());
+        expect(shown()).toBeNull();
+        expect(checks).toHaveLength(2);
+
+        act(() => checks[1].onload?.());
+        expect(shown()).not.toBeNull();
+        expect(screen.queryByText("Screenshot unavailable")).toBeNull();
+        await failEveryLoad(() => thumbnail("00:02"));
+        expect(shown()).toBeNull();
         expect(revalidate).toHaveBeenCalledTimes(1);
     });
 
@@ -680,6 +821,39 @@ describe("the screenshots of an open recording", () => {
         expect(contentReads).toBe(2);
         expect(deleted()).toBeNull();
         expect(other.isConnected).toBe(true);
+    });
+
+    it("reads the recording once more for an image that does not load, then waits for the next read", async () => {
+        render(card());
+        await screen.findByRole("button", {
+            name: "Open screenshot at 00:02",
+            hidden: true,
+        });
+        expect(contentReads).toBe(1);
+        vi.useFakeTimers();
+        const placeholder = () =>
+            screen.queryByRole("button", {
+                name: "Delete screenshot at 00:02",
+                hidden: true,
+            });
+        await failEveryLoad(() => thumbnail("00:02"));
+        expect(contentReads).toBe(2);
+        expect(checks).toHaveLength(1);
+        act(() => checks[0].onerror?.());
+        await act(async () => vi.advanceTimersByTimeAsync(60_000));
+        expect(contentReads).toBe(2);
+        expect(checks).toHaveLength(1);
+        expect(placeholder()).not.toBeNull();
+        expect(thumbnail("00:03")).toBeDefined();
+
+        await act(async () =>
+            mocks.event?.({ type: "screenshots", recordingId: row.id }),
+        );
+        expect(contentReads).toBe(3);
+        expect(placeholder()).not.toBeNull();
+        act(() => checks[1].onload?.());
+        expect(placeholder()).toBeNull();
+        expect(thumbnail("00:02")).toBeDefined();
     });
 
     it("keeps the count out of the title's way in the line and in the card", async () => {
