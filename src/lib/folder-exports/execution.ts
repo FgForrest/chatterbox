@@ -12,6 +12,7 @@ import {
     recordings,
     transcriptions,
 } from "@/db/schema";
+import { AppError, ErrorCode } from "@/lib/errors";
 import {
     folderExportDocumentOptions,
     getRecordingMarkdownDocument,
@@ -287,12 +288,28 @@ async function materializeLocked(
                     : null;
             };
             const shot = await loadPlanned();
-            const image =
-                shot &&
-                (await readStoredScreenshot(
-                    { ...shot, userId: state.ownerUserId },
-                    signal,
-                ));
+            let image: Buffer | null = null;
+            try {
+                image =
+                    shot &&
+                    (await readStoredScreenshot(
+                        { ...shot, userId: state.ownerUserId },
+                        signal,
+                    ));
+            } catch (error) {
+                if (
+                    !(error instanceof AppError) ||
+                    error.code !== ErrorCode.RECORDING_NOT_FOUND
+                )
+                    throw error;
+                // Not thrown: one lost original is no failure of the export.
+                await markMaterializationFailed(
+                    userId,
+                    state.id,
+                    "The screenshot's original is missing from storage",
+                );
+                return false;
+            }
             // Checked again: it may be deleted or cut while it is read.
             if (!image || !(await loadPlanned())) {
                 await markProjectionStale(userId, state.id);
@@ -384,22 +401,11 @@ async function materializeLocked(
             );
         return true;
     } catch (error) {
-        await db
-            .update(folderExportMaterializations)
-            .set({
-                status: "failed",
-                lastError: (error instanceof Error
-                    ? error.message
-                    : String(error)
-                ).slice(0, 2000),
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(folderExportMaterializations.id, state.id),
-                    eq(folderExportMaterializations.userId, userId),
-                ),
-            );
+        await markMaterializationFailed(
+            userId,
+            state.id,
+            error instanceof Error ? error.message : String(error),
+        );
         await recordExportFailure(userId, state.exportId, error).catch(
             () => {},
         );
@@ -518,6 +524,26 @@ async function checkMaterializations(
 
 function sqlIncrement(column: typeof folderExportMaterializations.attempts) {
     return sql`${column} + 1`;
+}
+
+async function markMaterializationFailed(
+    userId: string,
+    id: string,
+    message: string,
+): Promise<void> {
+    await db
+        .update(folderExportMaterializations)
+        .set({
+            status: "failed",
+            lastError: message.slice(0, 2000),
+            updatedAt: new Date(),
+        })
+        .where(
+            and(
+                eq(folderExportMaterializations.id, id),
+                eq(folderExportMaterializations.userId, userId),
+            ),
+        );
 }
 
 async function markProjectionStale(userId: string, id: string): Promise<void> {

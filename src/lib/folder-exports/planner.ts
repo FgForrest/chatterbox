@@ -20,6 +20,7 @@ import { decryptText } from "@/lib/encryption/fields";
 import {
     folderExportDocumentOptions,
     getRecordingMarkdownDocument,
+    type RecordingMarkdownDocument,
 } from "@/lib/export/document-sidecars";
 import { listExportFolderOrganization } from "@/lib/folders/folders";
 import {
@@ -671,21 +672,25 @@ async function planLocked(
             for (const summary of summaryRows.filter(
                 (row) => row.recordingId === recording.id,
             )) {
+                let document: RecordingMarkdownDocument | null = null;
                 for (const file of documentFiles(
                     configuration.googleDrive?.summaryFormat ?? "markdown",
                     sourceFilename(summary.source, "summary"),
                 )) {
-                    const document = await getRecordingMarkdownDocument(
-                        summary.userId,
-                        recording.id,
-                        "summary",
-                        folderExportDocumentOptions(
-                            summary.source,
-                            isOrg,
-                            file.format,
-                        ),
-                    );
-                    if (!document) continue;
+                    // The formats differ only in how they show a screenshot.
+                    if (!document || document.screenshots.length > 0) {
+                        document = await getRecordingMarkdownDocument(
+                            summary.userId,
+                            recording.id,
+                            "summary",
+                            folderExportDocumentOptions(
+                                summary.source,
+                                isOrg,
+                                file.format,
+                            ),
+                        );
+                    }
+                    if (!document) break;
                     const content = Buffer.from(document.content);
                     artifacts.push({
                         artifactType: "summary",

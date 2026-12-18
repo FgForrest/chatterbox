@@ -113,7 +113,7 @@ vi.mock("@/lib/storage/factory", () => {
         openRead: async (key: string) => {
             await stored.beforeRead?.();
             const object = stored.objects.get(key);
-            if (!object) throw new Error("object is missing");
+            if (!object) throw new StorageObjectMissingError(key);
             stored.reads.push(key);
             return {
                 totalSize: object.length,
@@ -138,11 +138,13 @@ import {
     cutRecordingScreenshotsInTx,
     deleteRecordingScreenshot,
 } from "@/db/queries/recording-screenshots";
+import { encryptBuffer } from "@/lib/encryption";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { createFolderExport } from "@/lib/folder-exports/configurations";
 import { materializeFolderExport } from "@/lib/folder-exports/execution";
 import { EXPORT_PLAN_JOB_KIND } from "@/lib/folder-exports/jobs";
 import { planFolderExport } from "@/lib/folder-exports/planner";
+import { loadExportTarget } from "@/lib/folder-exports/target";
 import {
     addRecordingToFolder,
     createFolder,
@@ -150,7 +152,9 @@ import {
     removeRecordingFromFolder,
 } from "@/lib/folders/folders";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { screenshotStorageAad } from "@/lib/recording-sessions/screenshot-crypto";
 import { reapRecording } from "@/lib/retention/reap";
+import { StorageObjectMissingError } from "@/lib/storage/errors";
 import type { StorageProvider } from "@/lib/storage/types";
 import { insertAttachedScreenshot } from "@/tests/helpers/attached-screenshots";
 import { insertRecordings } from "@/tests/integration/items";
@@ -519,6 +523,40 @@ describeWithDatabase("Screenshots in a filesystem export (PostgreSQL)", () => {
         expect(await plansQueuedBy(planned(3))).toEqual([OWNER]);
         expect(stored.reads).toHaveLength(1);
         expect(files()).toEqual(["rec/", `${DIRECTORY}/`]);
+    });
+
+    it("exports the rest and reports no failure when an original is missing", async () => {
+        stored.objects.delete(`${OWNER}/screenshots/${RECORDING}-image-1.jpg`);
+        await exportNow();
+        expect(files()).toEqual([
+            "rec/",
+            `${DIRECTORY}/`,
+            `${DIRECTORY}/riffado.summary.md`,
+            `${DIRECTORY}/screenshots/`,
+            `${DIRECTORY}/screenshots/03-00m32s.jpg`,
+        ]);
+        expect((await loadExportTarget(OWNER, exportId))?.lastError).toBeNull();
+        expect(
+            (await states())
+                .filter(({ status }) => status !== "exported")
+                .map(({ artifactId, lastError }) => [artifactId, lastError]),
+        ).toEqual([
+            [
+                `${RECORDING}-image-1`,
+                "The screenshot's original is missing from storage",
+            ],
+        ]);
+
+        const [shot] = await db()
+            .select()
+            .from(recordingScreenshots)
+            .where(eq(recordingScreenshots.id, `${RECORDING}-image-1`));
+        stored.objects.set(
+            shot.storageKey,
+            encryptBuffer(IMAGE, screenshotStorageAad(OWNER, shot.id)),
+        );
+        await exportNow();
+        expect(files()).toContain(`${DIRECTORY}/screenshots/01-00m04s.jpg`);
     });
 
     it("refuses to write over a file someone put in an image's place", async () => {
