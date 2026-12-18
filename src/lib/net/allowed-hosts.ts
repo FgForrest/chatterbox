@@ -7,9 +7,9 @@ export interface AllowedHosts {
 
 interface AllowedHost {
     hostname: string;
-    /** `*.example.com`: every subdomain, not `example.com` itself. */
+    // `*.example.com`: every subdomain, not `example.com` itself.
     subdomains: boolean;
-    /** `null` allows every port. */
+    // `null` allows every port.
     port: string | null;
 }
 

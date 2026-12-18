@@ -75,21 +75,18 @@ export function checkVendorHost(url: URL): void {
     throw new ProviderHostNotAllowedError(url);
 }
 
-/** Check the vendor address a provider without a base URL is reached at. */
-export function checkDefaultEndpoint(provider: string): void {
-    checkVendorHost(
-        new URL(DEFAULT_ENDPOINTS[getTranscriptionStyle(provider)]),
-    );
-}
-
-/** Validate an AI provider `baseUrl` before it is saved or probed. */
+/**
+ * Validate an AI provider `baseUrl` before it is saved or probed. A blank
+ * one stands for the vendor address the provider is then reached at.
+ */
 export async function validateAiBaseUrl(
     input: unknown,
     provider: string,
 ): Promise<BaseUrlValidationResult> {
     try {
         if (input == null || (typeof input === "string" && !input.trim())) {
-            checkDefaultEndpoint(provider);
+            const style = getTranscriptionStyle(provider);
+            checkVendorHost(new URL(DEFAULT_ENDPOINTS[style]));
         } else {
             await checkProviderHost(
                 requireHttpUrl(input, {

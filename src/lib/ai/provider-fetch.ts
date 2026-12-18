@@ -38,7 +38,7 @@ function isRedirect(status: number): boolean {
     return status >= 300 && status < 400 && status !== 304;
 }
 
-/** A redirect would lead around the operator's list of allowed hosts. */
+// Following a redirect would lead around the operator's list of hosts.
 function redirectRefused(): TypeError {
     return new TypeError("Provider redirects are not allowed");
 }
@@ -135,7 +135,7 @@ async function fetchAllowedHost(
     throw redirectRefused();
 }
 
-/** Fetch from a vendor host fixed in code, if `AI_PROVIDER_ALLOWED_HOSTS` allows it. */
+/** Fetch from a vendor host fixed in our code, if the operator allows it. */
 export const vendorFetch: typeof globalThis.fetch = async (input, init) => {
     if (!env.AI_PROVIDER_ALLOWED_HOSTS) {
         return fetchWithoutIdleTimeout(input, init);
