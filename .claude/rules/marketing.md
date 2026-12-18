@@ -17,8 +17,8 @@ paths:
 
 Marketing surfaces (landing page copy, FAQ, pricing, e-mails, README feature sections, any in-app
 marketing surface) follow product design, not the agent style rules in `AGENTS.md`. They do follow
-the positioning rules below. The landing page is shown only when `IS_HOSTED=true`
-(`src/app/page.tsx`).
+the positioning rules below. The landing, legal and pricing pages belong to the hosted mode being
+removed (`.claude/rules/hosted.md`): do not work on them.
 
 ## Positioning rules
 
@@ -60,8 +60,7 @@ is the only device family supported today, marketing copy stays vendor-agnostic 
 ## Delivery tiers
 
 - **Self-host (free, forever)**: AGPL source, `docker compose up`. Shipped. Default for Slice 2.
-  `IS_HOSTED` unset or false.
-- **Hosted**: same codebase, `IS_HOSTED=true`, operated by upstream Riffado (`.claude/rules/hosted.md`).
+- There is no hosted tier. Upstream Riffado's hosted service is a different product.
 
 ## Marketing-vs-product gap
 

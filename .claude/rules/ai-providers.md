@@ -26,10 +26,17 @@ paths:
 - Organization defaults apply to members who have not made an explicit choice; a member's own
   choice wins.
 - **Selection precedence** (`src/lib/transcription/transcribe-recording.ts`): explicit
-  `opts.providerId` → stored pointer → managed provider (Mynah) if configured →
-  `NO_TRANSCRIPTION_PROVIDER`. An explicit credential id that doesn't resolve **must fail loudly**,
-  never silently fall back to the managed provider. Mynah itself is hosted-only
-  (`.claude/rules/hosted.md`).
+  `opts.providerId` → stored pointer → `NO_TRANSCRIPTION_PROVIDER`. An explicit credential id that
+  doesn't resolve **must fail loudly**. The managed provider (Mynah) still in the code belongs to the
+  hosted mode being removed (`.claude/rules/hosted.md`).
+
+## Where requests may go
+
+`AI_PROVIDER_ALLOWED_HOSTS` lets the operator name the hosts AI requests may reach (unset: any). Every
+request passes the check, so every client sends through `providerFetch`, or `vendorFetch` for a host
+fixed in our code. An address used when the base URL is blank belongs in `DEFAULT_ENDPOINTS`
+(`src/lib/ai/provider-presets.ts`), which the check at save time reads. A refusal names the host and is
+final: never try another provider instead.
 
 ## Adding a provider
 
@@ -44,7 +51,7 @@ paths:
    `<provider>Transcribe()` function, and branch on the **style** in `transcribeRecording()`.
    Alternatively front the provider behind an OpenAI-compatible proxy and use option 1.
    The adapter sends through `providerFetch` (`src/lib/ai/provider-fetch.ts`), or its
-   `fetchWithoutIdleTimeout` for a fixed vendor host, and an OpenAI SDK client gets
+   `vendorFetch` for a fixed vendor host, and an OpenAI SDK client gets
    `fetch: providerFetch`. Plain `fetch` under Bun drops a request after five idle minutes
    whatever its signal allows, which fails every long transcription (#266).
 3. A provider with no `chat/completions` surface sets `transcriptionOnly: true` on its preset. That
