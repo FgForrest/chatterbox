@@ -1,6 +1,5 @@
 "use client";
 
-import posthog from "posthog-js";
 import { useEffect, useState } from "react";
 import { defaultLocale, normalizeLocale } from "@/lib/i18n/config";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
@@ -11,19 +10,11 @@ import { translatedSourceMessage } from "@/lib/i18n/messages";
  * because it renders inside the layout it would need to replace. Must
  * render its own <html>/<body>; Next.js swaps the whole document in.
  */
-export default function GlobalError({
-    error,
-}: {
-    error: Error & { digest?: string };
-    reset: () => void;
-}) {
+export default function GlobalError() {
     const [locale, setLocale] = useState(defaultLocale);
     useEffect(() => {
         setLocale(normalizeLocale(navigator.language) ?? defaultLocale);
-        if (posthog.__loaded) {
-            posthog.captureException(error);
-        }
-    }, [error]);
+    }, []);
 
     return (
         <html lang={locale}>

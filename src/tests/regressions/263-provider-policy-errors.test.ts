@@ -16,7 +16,6 @@ vi.mock("node:https", () => ({ request: transport }));
 vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/profiles/providers", () => ({ resolveStepProvider }));
 vi.mock("@/lib/ai/usage-cost", () => ({ recordChatCompletionUsage: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { env } from "@/lib/env";
 import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";

@@ -7,7 +7,6 @@ import {
     renewStripeWebhookEventClaim,
     withStripeWebhookEventLock,
 } from "@/db/queries/billing";
-import { captureServerException } from "@/lib/posthog-server";
 import { handleStripeWebhook } from "./webhook";
 
 const MAX_EVENTS_PER_TICK = 20;
@@ -106,12 +105,6 @@ async function processEvent(row: {
                     `[stripe-webhook-inbox] event ${row.eventId} failed permanently after ${outcome.attempts} attempt(s):`,
                     error,
                 );
-                captureServerException(error, {
-                    source: "worker:billing-webhook-inbox",
-                    eventId: row.eventId,
-                    eventType: row.type,
-                    attempts: outcome.attempts,
-                });
                 return { completed: 0, retried: 0, failed: 1 };
             }
             console.warn(

@@ -99,7 +99,6 @@ vi.mock("@/lib/authz/curator", () => ({
     actsForOrganization: async () => mocks.viewer === "org",
     userCuratesOrganizationNow: async () => mocks.viewer === "org",
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),

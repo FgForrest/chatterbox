@@ -21,7 +21,6 @@ import {
     projectTranscript,
 } from "@/lib/knowledge/project-transcript";
 import { confirmedOverlays } from "@/lib/learn/llm-input";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { type ArchivedTask, tasksForArchive } from "@/lib/tasks/archive";
 import { resolvePrimaryTranscript } from "@/lib/v1/serialize";
 
@@ -350,15 +349,6 @@ export const GET = apiHandler(async (request: Request) => {
                 { field: "format" },
             );
     }
-
-    await captureServerEvent({
-        distinctId: session.user.id,
-        event: "data_exported",
-        properties: {
-            format: exportFormat,
-            recording_count: userRecordings.length,
-        },
-    });
 
     return new NextResponse(exportData, {
         headers: {

@@ -19,7 +19,6 @@ const {
 vi.mock("@/db/queries/task-list", () => ({ listTaskFolderIds }));
 vi.mock("@/lib/tasks/route-helpers", () => ({ requireTaskViewer }));
 vi.mock("@/lib/tasks/tasks", () => ({ listTasks, listTrackedAssignees }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const viewer: TaskViewer = {
     userId: "user-1",

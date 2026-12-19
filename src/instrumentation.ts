@@ -1,10 +1,5 @@
 import type { sanitizeDatabaseLogArgument } from "./lib/database-error";
 import { usesDefaultPostgresPassword } from "./lib/postgres-password";
-import type {
-    captureServerException,
-    captureServerExceptionImmediate,
-} from "./lib/posthog-server";
-import { redactAudioHandoffPaths } from "./lib/recordings/audio-handoff-path";
 
 type WebhookWorkerModule = {
     startWebhookWorker: () => void;
@@ -82,10 +77,6 @@ type McpConfigModule = { mcpConfigWarnings: () => string[] };
 
 type AutoLearnModule = { startAutoLearnSweeper: () => void };
 type PipelineModule = { startPipelineSweeper: () => void };
-type PosthogServerModule = {
-    captureServerException: typeof captureServerException;
-    captureServerExceptionImmediate: typeof captureServerExceptionImmediate;
-};
 
 let databaseLogRedactionInstalled = false;
 
@@ -106,7 +97,7 @@ export async function register() {
     const databaseErrors = require("./lib/database-error") as {
         sanitizeDatabaseLogArgument: typeof sanitizeDatabaseLogArgument;
     };
-    // Next logs request errors before calling onRequestError.
+    // Next logs request errors itself.
     installDatabaseLogRedaction(databaseErrors.sanitizeDatabaseLogArgument);
 
     // Deferred require (matches the worker import below): a top-level
@@ -220,76 +211,14 @@ export async function register() {
         require("./lib/recording-sessions/sweeper") as RecordingSessionSweeperModule;
     startRecordingSessionSweeper();
 
-    // Catch anything that escapes a background worker's own try/catch (or
-    // any other unexpected process-level throw) instead of only ever
-    // hitting the container log. Both no-op on self-host (no PostHog
-    // client configured).
-    const { captureServerException, captureServerExceptionImmediate } =
-        require("./lib/posthog-server") as PosthogServerModule;
-
-    // `uncaughtException` means the process is in an unknown state --
-    // Node's own guidance is log then exit, never swallow-and-continue.
-    // Without an explicit exit here, adding this listener would silently
-    // change today's behavior from "process crashes, orchestrator restarts
-    // it" to "process keeps running corrupted", which is worse than not
-    // capturing at all. Capture is awaited (bounded) so the exception has
-    // a chance to actually reach PostHog before the process dies --
-    // `captureServerException`'s normal fire-and-forget shape can't
-    // guarantee that here.
+    // After an uncaught exception the process is in an unknown state. Having a
+    // listener keeps it running, so it has to exit itself: the container restarts it.
     process.on("uncaughtException", (error) => {
         console.error("[process] uncaughtException:", error);
-        const flush = captureServerExceptionImmediate(error, {
-            source: "process:uncaughtException",
-        });
-        Promise.race([flush, new Promise((r) => setTimeout(r, 3000))]).finally(
-            () => process.exit(1),
-        );
+        process.exit(1);
     });
+    // Without a listener an unhandled rejection would end the process.
     process.on("unhandledRejection", (reason) => {
         console.error("[process] unhandledRejection:", reason);
-        captureServerException(reason, {
-            source: "process:unhandledRejection",
-        });
     });
-}
-
-type RequestErrorRequest = Readonly<{ path: string; method: string }>;
-type RequestErrorContext = Readonly<{ routerKind: string; routeType: string }>;
-
-/**
- * What `onRequestError` reports a failed request with. The path is Next's
- * request URL with any audio handoff token redacted: a handoff stream that
- * fails after its response started reaches the hook with the bearer token
- * in that URL.
- */
-export function requestErrorReport(
-    request: RequestErrorRequest,
-    context: RequestErrorContext,
-) {
-    return {
-        source: "onRequestError",
-        route: redactAudioHandoffPaths(request.path),
-        method: request.method,
-        routerKind: context.routerKind,
-        routeType: context.routeType,
-    };
-}
-
-/**
- * Next.js request-error hook (App Router, Node runtime). Fires for any
- * error that escapes a Server Component, Route Handler, or Server Action
- * without being caught -- this is what closes the gap `apiHandler`-based
- * capture can't: routes that don't use `apiHandler` (better-auth, health,
- * the Rybbit proxy passthroughs, etc.) and React Server Component render
- * errors. Hard-gated on IS_HOSTED inside `captureServerException` itself.
- */
-export async function onRequestError(
-    error: unknown,
-    request: RequestErrorRequest,
-    context: RequestErrorContext,
-): Promise<void> {
-    if (process.env.NEXT_RUNTIME !== "nodejs") return;
-    const { captureServerException } =
-        require("./lib/posthog-server") as PosthogServerModule;
-    captureServerException(error, requestErrorReport(request, context));
 }

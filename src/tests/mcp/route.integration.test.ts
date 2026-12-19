@@ -88,10 +88,6 @@ const { dbProxy, dbRef, mockEnv, baseEnv, verify, fakeTools } = vi.hoisted(
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/mcp/token", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     verifyMcpToken: verify,

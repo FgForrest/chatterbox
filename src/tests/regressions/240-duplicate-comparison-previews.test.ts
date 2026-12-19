@@ -63,10 +63,6 @@ vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: vi.fn(async () => true),
 }));
 vi.mock("@/lib/org/config", () => ({ getOrgUserId: async () => "org" }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 const testUrl = getTestDatabaseUrl();
 const withDatabase = testUrl ? describe : describe.skip;

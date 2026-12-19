@@ -40,7 +40,6 @@ vi.mock("@/lib/folders/folders", () => ({}));
 vi.mock("@/lib/pipeline/state", () => ({}));
 vi.mock("@/db", () => ({ db: {} }));
 vi.mock("@/lib/env", () => ({ env: {} }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { GET as config } from "@/app/api/v1/recorder/config/route";
 import { POST as complete } from "@/app/api/v1/recording-sessions/[id]/complete/route";

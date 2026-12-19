@@ -140,7 +140,6 @@ vi.mock("@/lib/events/personal", () => ({
     notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn(async (request: Request) => {

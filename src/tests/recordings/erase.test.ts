@@ -26,9 +26,6 @@ vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/db/items", () => ({
     recordingItemJoin: undefined,
     touchRecording: vi.fn(),

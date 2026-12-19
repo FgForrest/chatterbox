@@ -100,7 +100,6 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
         authn: { user: { id: "owner" }, apiKeyId: "recorder" },
     }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/integrations/google/calendar-events", () => ({
     getCalendarEvent: async () => {
         throw new Error("Calendar unavailable");

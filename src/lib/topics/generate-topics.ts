@@ -31,7 +31,6 @@ import { isRetryableError } from "@/lib/jobs/retryable";
 import type { JobProgress } from "@/lib/jobs/types";
 import { modelInput } from "@/lib/learn/llm-input";
 import { markSummaryStepDoneInTx } from "@/lib/pipeline/state";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { resolveTopicPrompt } from "@/lib/profiles/prompts";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
@@ -514,17 +513,6 @@ export async function generateTopicsForTranscript(
     }
     if (outcome.advance) nudge();
     await notifyItemChanged(recordingId);
-
-    await captureServerEvent({
-        distinctId: ctx.actorUserId,
-        event: "topics_generated",
-        properties: {
-            trigger: opts.trigger,
-            provider: credentials.provider,
-            topic_count: topics.length,
-            windows: windows.length,
-        },
-    });
 
     return {
         topics,

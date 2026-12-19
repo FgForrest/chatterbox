@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/tasks/tasks", () => mocks);
 vi.mock("@/lib/tasks/proposals", () => ({}));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/tasks/route-helpers", () => ({
     requireTaskViewer: mocks.viewer,
     enforceTaskWriteRateLimit: vi.fn(),

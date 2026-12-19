@@ -64,9 +64,6 @@ vi.mock("@/lib/auth-server", async () => {
     });
 });
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/transcription/transcription-job", () => ({
     enqueueTranscriptionJob: mocks.enqueueTranscriptionJob,
     TRANSCRIPTION_JOB_KIND: "transcription",

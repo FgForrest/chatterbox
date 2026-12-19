@@ -8,10 +8,6 @@ vi.mock("@/lib/env", () => ({
 }));
 
 vi.mock("@/db", () => ({ db: {} }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 vi.mock("@/lib/v1/rate-limit", () => ({
     enforceV1IpRateLimit: vi.fn().mockResolvedValue(null),

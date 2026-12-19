@@ -82,7 +82,6 @@ vi.mock("@/lib/profiles/legacy-settings", () => ({
     readLegacySettingsFromProfiles: async () => ({}),
     writeLegacySettingsToProfiles: async () => undefined,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import {
     GET as getOrganization,

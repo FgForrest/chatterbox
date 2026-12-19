@@ -60,10 +60,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: mocks.db, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/integrations/google/connection", () => ({
     getGoogleConnectionStatus: mocks.connection,
     getGoogleAccessToken: mocks.token,

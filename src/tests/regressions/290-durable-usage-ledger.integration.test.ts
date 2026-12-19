@@ -103,10 +103,6 @@ vi.mock("@/lib/env", () => ({
         BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/profiles/resolve-manual", () => ({
     resolveManualItemProfile: vi.fn(async () => resolvedAudioProfile()),
 }));

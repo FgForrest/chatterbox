@@ -194,7 +194,6 @@ vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: async () => {},
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: async () => {},
 }));

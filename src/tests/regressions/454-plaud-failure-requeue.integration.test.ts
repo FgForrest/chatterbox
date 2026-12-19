@@ -94,10 +94,6 @@ vi.mock("@/lib/env", () => ({
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 20,
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("openai", () => ({
     OpenAI: class {

@@ -3,7 +3,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LoginForm } from "@/components/auth/login-form";
-import { NewsletterForm } from "@/components/marketing/newsletter-form";
 import { PlaudConnectTabs } from "@/components/plaud-connect-tabs";
 import { FolderCombobox } from "@/components/recordings/folder-combobox";
 import { ProviderFormDialog } from "@/components/settings/provider-form-dialog";
@@ -15,7 +14,6 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
 vi.mock("@/lib/auth-client", () => ({ signIn: { email: vi.fn() } }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 
 const optOutAttributes = {
     "data-bwignore": "true",
@@ -226,14 +224,6 @@ describe("credential and non-credential forms", () => {
             await screen.findByLabelText("Verification Code"),
             "one-time-code",
         );
-    });
-
-    it("keeps the newsletter email autofillable and the honeypot out", () => {
-        const { container } = render(<NewsletterForm />);
-        expectCredential(screen.getByLabelText("Email address"), "email");
-        const honeypot = container.querySelector("#newsletter-hp");
-        expect(honeypot).not.toBeNull();
-        if (honeypot) expectOptOut(honeypot);
     });
 
     it("opts the Plaud access-token paste box out with new-password", () => {

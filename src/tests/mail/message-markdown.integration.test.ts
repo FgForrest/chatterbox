@@ -59,7 +59,6 @@ const { dbRef, dbProxy, mockEnv } = vi.hoisted(() => {
 });
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
         user: { id: request.headers.get("x-test-user") },

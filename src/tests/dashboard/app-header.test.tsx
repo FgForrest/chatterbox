@@ -139,7 +139,6 @@ vi.mock("@/hooks/use-theme", () => ({
     useTheme: () => ({ theme: "system", setTheme: vi.fn() }),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: mocks.signOut }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 
 const config: AppChromeConfig = {
     initialSettings: {

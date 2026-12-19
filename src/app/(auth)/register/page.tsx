@@ -1,9 +1,6 @@
 import { redirect } from "next/navigation";
 import { getExtracted, getLocale } from "next-intl/server";
-import {
-    HostedAuthChrome,
-    SelfHostAuthChrome,
-} from "@/components/auth/auth-chrome";
+import { AuthChrome } from "@/components/auth/auth-chrome";
 import { RegisterForm } from "@/components/auth/register-form";
 import { emailVerificationRequired } from "@/lib/auth";
 import { redirectIfAuthenticated } from "@/lib/auth-server";
@@ -24,23 +21,8 @@ export default async function RegisterPage() {
         redirect("/login");
     }
 
-    if (env.IS_HOSTED) {
-        return (
-            <HostedAuthChrome
-                title={i18n("Create your account")}
-                subtitle={i18n(
-                    "Free to start. Upgrade only when you outgrow it.",
-                )}
-            >
-                <RegisterForm
-                    requireEmailVerification={emailVerificationRequired}
-                />
-            </HostedAuthChrome>
-        );
-    }
-
     return (
-        <SelfHostAuthChrome
+        <AuthChrome
             title={i18n("Create your account")}
             subtitle={i18n(
                 "The first account on a new {name} instance becomes the admin.",
@@ -50,6 +32,6 @@ export default async function RegisterPage() {
             <RegisterForm
                 requireEmailVerification={emailVerificationRequired}
             />
-        </SelfHostAuthChrome>
+        </AuthChrome>
     );
 }

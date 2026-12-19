@@ -57,7 +57,6 @@ vi.mock("@/lib/authz/curator", () => ({
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: holder.caller } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { PATCH } from "@/app/api/meetings/[id]/suggestions/route";
 

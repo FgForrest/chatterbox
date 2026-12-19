@@ -153,10 +153,6 @@ vi.mock("@/lib/tasks/mentions", () => ({
     lockItemTaskGraphInTx: vi.fn().mockResolvedValue(undefined),
     withdrawItemTaskHomesInTx: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 import { DELETE, PATCH } from "@/app/api/folders/[id]/route";
 import { POST } from "@/app/api/folders/route";

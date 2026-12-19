@@ -32,7 +32,6 @@ vi.mock("@/lib/org/config", () => ({
     getOrgUserId: async () => mocks.org,
     isOrgScopeVisible: () => mocks.sharing,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/org/events", () => ({
     subscribeOrgEvents: (listener: (event: OrgEvent) => void) => {
         mocks.orgListeners.add(listener);

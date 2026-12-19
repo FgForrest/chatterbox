@@ -30,9 +30,6 @@ vi.mock("@/hooks/use-theme", () => ({
     useTheme: () => ({ theme: "system", setTheme: vi.fn() }),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: vi.fn() }));
-vi.mock("posthog-js", () => ({
-    default: { capture: vi.fn(), reset: vi.fn() },
-}));
 
 function renderMenu(
     onOpenOnboarding = vi.fn(),

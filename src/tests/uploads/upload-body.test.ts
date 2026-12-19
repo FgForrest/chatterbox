@@ -1,9 +1,5 @@
 import * as path from "node:path";
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
+import { describe, expect, it } from "vitest";
 
 import { AppError } from "@/lib/errors";
 import { formatUploadLimit, uploadExtension } from "@/lib/uploads/media-types";

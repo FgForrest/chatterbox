@@ -410,7 +410,6 @@ describe("POST /api/plaud/auth/connect-token (happy path)", () => {
             makeRequest({
                 accessToken: makeJwt({ exp: futureSec }),
                 apiBase: "https://api-euc1.plaud.ai",
-                source: "paste",
             }),
         );
 

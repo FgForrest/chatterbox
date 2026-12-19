@@ -62,7 +62,6 @@ vi.mock("next-intl", () => ({
             );
         },
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("sonner", () => ({
     toast: {
         error: vi.fn(),

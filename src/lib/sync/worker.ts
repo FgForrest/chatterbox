@@ -3,7 +3,6 @@ import { db } from "@/db";
 import { plaudConnections, users } from "@/db/schema";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { captureServerException } from "@/lib/posthog-server";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 
 // ponytail: skip users synced in the last 4 min -- they likely just client-synced
@@ -71,10 +70,7 @@ async function tick(): Promise<void> {
         let errors = 0;
         for (const userId of userIds) {
             try {
-                const result = await syncRecordingsForUser(
-                    userId,
-                    "background",
-                );
+                const result = await syncRecordingsForUser(userId);
                 if (result.skipped) continue;
                 if (result.errors.length > 0 || result.needsReconnect) {
                     errors++;
@@ -96,11 +92,6 @@ async function tick(): Promise<void> {
                 console.error(
                     `[background-sync] user=${userId} errors=1 needsReconnect=false skipped=false code=${code}`,
                 );
-                captureServerException(new Error("Background sync failed"), {
-                    source: "worker:sync",
-                    distinctId: userId,
-                    code,
-                });
             }
         }
 
@@ -111,10 +102,6 @@ async function tick(): Promise<void> {
         const code =
             error instanceof AppError ? error.code : ErrorCode.INTERNAL_ERROR;
         console.error("[background-sync] tick failed", { code });
-        captureServerException(new Error("Background sync tick failed"), {
-            source: "worker:sync",
-            code,
-        });
     } finally {
         running = false;
     }

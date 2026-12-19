@@ -100,10 +100,6 @@ vi.mock("@/lib/knowledge/availability", () => ({
     isAutoLearnOffered: async () => false,
     isLearnDeploymentAvailable: () => true,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 import { GET, PUT } from "@/app/api/settings/user/route";
 import { resolveDefaultProfile } from "@/lib/profiles/resolve";

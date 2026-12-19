@@ -107,10 +107,6 @@ vi.mock("@/lib/mcp/rate-limit", () => ({
     limitMcpSubject: vi.fn().mockResolvedValue(null),
     mcpClientIp: vi.fn().mockReturnValue(null),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),

@@ -30,7 +30,6 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh, push, replace }),
     useSearchParams: () => new URLSearchParams(window.location.search),
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("@/components/app-chrome-provider", () => ({
     useAppChrome: () => ({
         settingsOpen: false,

@@ -127,10 +127,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef, clientOptions } =
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: sqlProxy }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/storage/factory", () => {
     const createStorage = vi.fn(() => ({

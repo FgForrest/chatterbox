@@ -39,7 +39,6 @@ import {
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { getOrgUserId } from "@/lib/org/config";
 import { StepFailedError } from "@/lib/pipeline/outcome";
-import { captureServerException } from "@/lib/posthog-server";
 import { backoffDelayMs } from "./backoff";
 import { runHousekeeping } from "./housekeeping";
 import { setJobTicker } from "./nudge";
@@ -231,10 +230,6 @@ async function runJob(
                     `[job-worker] could not settle completed job ${job.id}:`,
                     error,
                 );
-                captureServerException(error, {
-                    source: `worker:settle:${job.kind}`,
-                    distinctId: job.userId,
-                });
             }
         }
     } catch (error) {
@@ -309,13 +304,6 @@ async function runJob(
                 `[job-worker] job ${job.id} (${job.kind}) failed permanently after ${outcome.attempts} attempt(s):`,
                 error,
             );
-            // Only the terminal failure is reported. A retried attempt is
-            // noise -- the job may well succeed on the next one.
-            captureServerException(error, {
-                source: `worker:job:${job.kind}`,
-                distinctId: job.userId,
-                attempts: outcome.attempts,
-            });
         } else {
             console.warn(
                 `[job-worker] job ${job.id} (${job.kind}) attempt ${outcome.attempts}/${job.maxAttempts} failed, retrying in ${Math.round(delayMs / 1000)}s: ${message}`,
@@ -391,9 +379,7 @@ function startStorageDeletion(): void {
         })
         .catch((error) => {
             nextStorageDeletionAt = Date.now() + STORAGE_DELETION_IDLE_MS;
-            captureServerException(error, {
-                source: "worker:storage-deletion-sweep",
-            });
+            console.error("[job-worker] storage-deletion-sweep failed:", error);
         })
         .finally(() => {
             storageDeletion = null;
@@ -434,7 +420,6 @@ export async function tick(): Promise<void> {
         startStorageDeletion();
     } catch (error) {
         console.error("[job-worker] tick failed:", error);
-        captureServerException(error, { source: "worker:jobs" });
     } finally {
         ticking = false;
     }

@@ -230,8 +230,6 @@ export const POST = apiHandler(async (request: Request) => {
         extension: ext,
         buffer,
         storage,
-        sourceExtension: ext,
-        convertedFromVideo: false,
         folderId,
         ...(agendaId ? { agendaId } : {}),
         origin: readEventOrigin(request.headers),

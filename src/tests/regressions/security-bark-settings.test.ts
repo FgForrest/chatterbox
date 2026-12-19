@@ -45,7 +45,6 @@ vi.mock("@/lib/profiles/legacy-settings", () => ({
 vi.mock("@/lib/settings/organization", () => ({
     organizationSettingsContext: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const settingsUrl = "https://app.example.com/api/settings/user";
 const pushUrl = "https://bark.example.com/test-device-key/push";

@@ -59,7 +59,6 @@ vi.mock("@/lib/org/config", () => ({
     isOrgScopeVisible: () => true,
 }));
 vi.mock("@/lib/mail/config", () => ({ isMailEnabled: () => false }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { GET } from "@/app/api/events/route";
 import {

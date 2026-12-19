@@ -12,7 +12,6 @@ vi.mock("@/lib/sharing/access", () => ({ requireRecordingAccess: access }));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { GET } from "@/app/api/recordings/[id]/agenda/route";
 import { AppError, ErrorCode } from "@/lib/errors";

@@ -37,7 +37,6 @@ vi.mock("@/lib/v1/rate-limit", () => ({
     enforceV1AuthenticatedRateLimit: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@/lib/env", () => ({ env: envMock }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/hosted/billing/enforcement", () => ({
     reserveMynah: reserveMock,
     commitMynahReservation: commitMock,
@@ -56,7 +55,6 @@ import {
 } from "@/app/api/audio/handoff/[token]/route";
 import { GET as v1Audio } from "@/app/api/v1/recordings/[id]/audio/route";
 import { db } from "@/db";
-import { requestErrorReport } from "@/instrumentation";
 import {
     encryptSegmentedBuffer,
     SEGMENT_SIZE,
@@ -630,46 +628,6 @@ describe("audio handoff refusals", () => {
             [bucket("rec-1")]: 61,
             [bucket("rec-2")]: 1,
         });
-    });
-});
-
-describe("a handoff stream that fails after the response started", () => {
-    it("reaches the request error report without the token", async () => {
-        const failure = new Error("storage read failed");
-        state.media = {
-            openRead: async () => ({
-                body: new ReadableStream<Uint8Array>({
-                    start(controller) {
-                        controller.enqueue(plaintext.subarray(0, S));
-                    },
-                    pull(controller) {
-                        controller.error(failure);
-                    },
-                }),
-                totalSize: plaintext.length,
-                range: null,
-            }),
-        };
-        selectRows([rowFor(subject)]);
-        const link = linkFor();
-        const response = await fetchLink(link);
-        expect(response.status).toBe(200);
-        await expect(response.arrayBuffer()).rejects.toBe(failure);
-
-        const url = new URL(link);
-        const report = requestErrorReport(
-            { path: `${url.pathname}?attempt=2`, method: "GET" },
-            { routerKind: "App Router", routeType: "route" },
-        );
-        expect(report).toEqual({
-            source: "onRequestError",
-            route: "/api/audio/handoff/[token]?attempt=2",
-            method: "GET",
-            routerKind: "App Router",
-            routeType: "route",
-        });
-        expect(JSON.stringify(report)).not.toContain(tokenOf(link));
-        expect(failure.message).not.toContain(tokenOf(link));
     });
 });
 

@@ -99,10 +99,6 @@ vi.mock("@/lib/recordings/apply-generated-title", () => ({
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 import {
     claimDueJobs,

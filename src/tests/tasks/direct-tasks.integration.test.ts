@@ -182,7 +182,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 }));
 vi.mock("@/lib/org/events", () => ({ notifyOrgChange: vi.fn() }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: async () => true }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const url = getTestDatabaseUrl();
 function viewer(userId: string): TaskViewer {

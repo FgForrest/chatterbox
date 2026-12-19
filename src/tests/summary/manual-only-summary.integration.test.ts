@@ -129,10 +129,6 @@ vi.mock("@/lib/storage/factory", async (importOriginal) => ({
     createMediaStorage: () => ({ deleteFile: vi.fn() }),
     createPlainStorage: () => ({ deleteFile: vi.fn() }),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("openai", async (importOriginal) => ({
     ...(await importOriginal<typeof OpenAI>()),
     OpenAI: class {

@@ -75,7 +75,6 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 }));
 vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 function viewer(userId = "viewer"): TaskViewer {
     return {

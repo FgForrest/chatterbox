@@ -21,7 +21,6 @@ vi.mock("@/lib/recording-sessions/serialize", () => ({
 }));
 vi.mock("@/lib/pipeline/state", () => ({}));
 vi.mock("@/lib/storage/factory", () => ({}));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { PATCH } from "@/app/api/v1/recording-sessions/[id]/route";
 import {

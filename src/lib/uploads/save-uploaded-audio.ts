@@ -13,7 +13,6 @@ import {
     resolveArrivalProfile,
 } from "@/lib/pipeline/arrival";
 import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-context";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -27,8 +26,6 @@ export interface SaveUploadedAudioInput {
     extension: string;
     buffer: Buffer;
     storage: StorageProvider;
-    sourceExtension: string;
-    convertedFromVideo: boolean;
     folderId?: string | null;
     agendaId?: string;
     /**
@@ -196,17 +193,6 @@ export async function saveUploadedAudio(
     }
 
     await notifyLibraryChanged(input.userId, input.origin);
-    await captureServerEvent({
-        distinctId: input.userId,
-        event: "recording_uploaded",
-        properties: {
-            duration_ms: durationMs,
-            filesize_bytes: input.buffer.length,
-            extension: input.extension,
-            source_extension: input.sourceExtension,
-            converted_from_video: input.convertedFromVideo,
-        },
-    });
 
     try {
         await enqueueStorageReconciliationJob({

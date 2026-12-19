@@ -14,7 +14,6 @@ import { notifyLibraryChanged } from "@/lib/events/personal";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-context";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -179,17 +178,6 @@ export async function saveUploadedAudioFile(input: {
         throw error;
     }
     await notifyLibraryChanged(input.userId);
-    await captureServerEvent({
-        distinctId: input.userId,
-        event: "recording_uploaded",
-        properties: {
-            duration_ms: durationMs,
-            filesize_bytes: info.size,
-            extension: input.extension,
-            source_extension: ".webm",
-            converted_from_video: false,
-        },
-    });
     await enqueueStorageReconciliationJob({
         userId: input.userId,
         recordingId,

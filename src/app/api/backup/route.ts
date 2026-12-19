@@ -15,7 +15,6 @@ import {
     resolveArchiveScope,
 } from "@/lib/export/resolve-archive-scope";
 import { serializeExportJob as serializeJob } from "@/lib/export/serialize-job";
-import { captureServerEvent } from "@/lib/posthog-server";
 
 function responseForJob(
     job: ExportJobRow,
@@ -78,12 +77,7 @@ export const POST = apiHandler(async (request: Request) => {
     const job = requestedByUserId
         ? await createExportJob(ownerId, { requestedByUserId })
         : await createExportJob(ownerId);
-    const response = responseForJob(job, publishedOnly, 202);
-    await captureServerEvent({
-        distinctId: requestedByUserId ?? ownerId,
-        event: "backup_created",
-    });
-    return response;
+    return responseForJob(job, publishedOnly, 202);
 });
 
 /**

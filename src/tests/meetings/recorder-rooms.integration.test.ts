@@ -94,7 +94,6 @@ vi.mock("@/lib/events/personal", () => ({
     notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => {},
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("next/server", async (importOriginal) => ({
     ...(await importOriginal<typeof NextServer>()),
     after: () => {},

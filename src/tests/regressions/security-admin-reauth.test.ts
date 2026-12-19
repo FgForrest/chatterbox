@@ -41,7 +41,6 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/db", () => ({ db: { select: state.select } }));
 vi.mock("better-auth/crypto", () => ({ verifyPassword: state.verifyPassword }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/db/queries/rate-limit", () => ({
     upsertRateLimitBucket: async ({
         key,

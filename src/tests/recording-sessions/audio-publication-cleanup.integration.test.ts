@@ -71,10 +71,6 @@ vi.mock("@/lib/uploads/audio-duration", () => ({
     readAudioFileDurationMs: async () => 100,
     readAudioDurationMs: async () => 100,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 const url = getTestDatabaseUrl();
 type Tx = Parameters<Parameters<TestDatabase["transaction"]>[0]>[0];

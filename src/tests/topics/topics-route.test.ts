@@ -19,10 +19,6 @@ vi.mock("@/lib/authz/curator", () => ({
 vi.mock("@/lib/env", () => ({
     env: { AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 60 },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/sharing/access", () => ({
     recordingReadCondition: vi.fn(),
     requestedRecordingView: (request: Request) =>

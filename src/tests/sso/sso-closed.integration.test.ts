@@ -76,10 +76,6 @@ vi.mock("@/lib/auth", async (importOriginal) => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/hosted/billing/cycle-close", () => ({
     closeCycleForUser: vi.fn().mockResolvedValue(undefined),
 }));

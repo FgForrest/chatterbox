@@ -21,9 +21,6 @@ vi.mock("@/lib/encryption/fields", () => ({
 vi.mock("@/lib/profiles/access", () => ({
     mayUseProfile: vi.fn().mockResolvedValue(true),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 
 import { ErrorCode } from "@/lib/errors";
 import {

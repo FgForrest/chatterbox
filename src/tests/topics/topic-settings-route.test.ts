@@ -18,11 +18,6 @@ vi.mock("@/lib/knowledge/availability", () => ({
     isAutoLearnOffered: async () => false,
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
-
 vi.mock("@/lib/profiles/legacy-settings", () => ({
     readLegacySettingsFromProfiles: vi.fn(async () => ({})),
     writeLegacySettingsToProfiles: vi.fn(async () => {}),

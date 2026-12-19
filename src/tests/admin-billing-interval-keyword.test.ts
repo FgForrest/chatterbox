@@ -1,6 +1,5 @@
 /**
- * Regression guard for a production crash on /admin/billing (PostHog issue
- * 019f905d-4454-7612-8681-02f489bbf1ed): every render threw a masked
+ * Regression guard for a production crash on /admin/billing: every render threw a masked
  * "An error occurred in the Server Components render" digest error.
  *
  * Root cause: `billingOverview()`'s raw SQL referenced the `subscriptions`

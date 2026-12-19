@@ -111,10 +111,6 @@ vi.mock("@/lib/mail/auto-process", () => ({
 vi.mock("@/lib/recordings/title-job", () => ({
     TITLE_JOB_KIND: "title.generate",
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/summary/auto-summary", () => ({
     queueAutoSummary: mocks.queueAutoSummary,
 }));

@@ -41,10 +41,6 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 
 import { failLearnRunAfterTerminalJob } from "@/lib/learn/learn-job";
 

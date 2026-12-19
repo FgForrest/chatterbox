@@ -179,7 +179,7 @@ export interface MultiPassResult {
     /** Passes that returned a parseable object. */
     passesUsed: number;
     merged: boolean;
-    /** Short human string for logs and analytics. */
+    /** Short human string for logs. */
     detail: string;
     /**
      * One entry per requested pass, for diagnosing a degraded run.

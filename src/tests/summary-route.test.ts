@@ -45,11 +45,6 @@ vi.mock("@/lib/org/config", () => ({
     assertNotOrgAccount: async () => {},
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
-
 vi.mock("@/lib/authz/curator", () => ({
     actsForOrganization: vi.fn().mockResolvedValue(false),
     userCuratesOrganizationNow: vi.fn().mockResolvedValue(false),

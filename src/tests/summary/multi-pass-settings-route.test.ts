@@ -11,8 +11,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
 
-// `apiHandler` reaches posthog-server, which pulls the validated env and
-// demands DATABASE_URL. Out of scope for a route-shape test.
 // The route says whether automatic Learn is offered here.
 vi.mock("@/lib/settings/organization", () => ({
     organizationSettingsContext: vi.fn(),
@@ -21,11 +19,6 @@ vi.mock("@/lib/settings/organization", () => ({
 vi.mock("@/lib/knowledge/availability", () => ({
     isAutoLearnOffered: async () => false,
     isLearnDeploymentAvailable: () => true,
-}));
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/profiles/legacy-settings", () => ({

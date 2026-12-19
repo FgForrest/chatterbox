@@ -6,7 +6,7 @@ This file is the entry point for every coding agent. Area rules live in `.claude
 
 ## First task
 
-If the user did not give you a concrete task, read this file + `README.md` + `BRANCHING.md`, then ask which area to work on (sync, transcription, AI providers, summaries and tasks, Learn and the Almanac, mail, the Organization and sharing, storage, export and backup, MCP and SSO, UI, settings, onboarding, notifications, the recorder extension, landing).
+If the user did not give you a concrete task, read this file + `README.md` + `BRANCHING.md`, then ask which area to work on (sync, transcription, AI providers, summaries and tasks, Learn and the Almanac, mail, the Organization and sharing, storage, export and backup, MCP and SSO, UI, settings, onboarding, notifications, the recorder extension).
 
 ## The One Rule
 
@@ -29,7 +29,7 @@ Using AI to write code is fine. Submitting AI-generated code you don't understan
 - Preserve upstream Riffado attribution, author names, copyright notices, license text, and historical issue/PR links when renaming product copy.
 - The product is Chatterbox in English and Klepna (declined) in Czech copy (`.claude/rules/i18n.md`).
 
-Marketing surfaces (landing page copy, README feature sections) are exempt from this section; they follow product design and `.claude/rules/marketing.md`.
+README feature sections are exempt from this section; they follow product design and `.claude/rules/marketing.md`.
 
 ## Code quality
 
@@ -188,7 +188,7 @@ Before you edit files matching a pattern below, read the rule file. Claude Code 
 | `src/lib/notifications/**` | `.claude/rules/notifications.md` | adding a notification backend |
 | `messages/**`, `src/**/*.tsx`, `content/docs/**`, `extensions/recorder/_locales/**` | `.claude/rules/i18n.md` | strings and extraction, Klepna, product naming, docs twins |
 | `src/components/**`, `src/app/**/*.tsx`, `src/hooks/**`, `src/app/globals.css` | `.claude/rules/ui.md` | server components, toasts, shared widget bodies, Organization colour |
-| `src/components/landing/**`, `src/app/page.tsx`, legal and changelog pages, `README.md` | `.claude/rules/marketing.md` | positioning, audiences, marketing-vs-product gap |
+| `README.md` | `.claude/rules/marketing.md` | positioning, audiences, marketing-vs-product gap |
 | `extensions/**`, `src/app/api/v1/recorder/**`, `src/app/api/v1/recording-sessions/**` | `.claude/rules/recorder-extension.md` | compatibility with released servers, Store releases |
 | `documentation/adr/**` | `.claude/rules/adr.md` | decision records, plans |
 

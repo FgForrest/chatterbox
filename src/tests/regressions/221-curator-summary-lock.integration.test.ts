@@ -59,10 +59,6 @@ vi.mock("@/lib/jobs/watch", () => ({
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: () => {} }));
 vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 import { POST } from "@/app/api/recordings/[id]/summary/route";
 import * as pipelineJobs from "@/db/queries/pipeline-jobs";

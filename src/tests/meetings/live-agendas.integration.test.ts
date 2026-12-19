@@ -89,7 +89,6 @@ vi.mock("@/lib/integrations/google/calendar-events", () => ({
 vi.mock("@/lib/integrations/google/connection", () => ({
     getGoogleConnectionStatus: async () => null,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 const principal = vi.hoisted(() => ({ id: "owner" }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: principal.id } }),

@@ -72,10 +72,8 @@ vi.mock("next-intl/server", () => ({
     getLocale: async () => "en",
 }));
 vi.mock("@/components/auth/auth-chrome", () => ({
-    SelfHostAuthChrome: ({ children }: PropsWithChildren) => children,
-    HostedAuthChrome: ({ children }: PropsWithChildren) => children,
+    AuthChrome: ({ children }: PropsWithChildren) => children,
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 beforeEach(() => {

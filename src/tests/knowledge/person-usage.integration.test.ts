@@ -63,7 +63,6 @@ vi.mock("@/lib/auth-server", () => ({
         user: { id: request.headers.get("x-test-user") },
     }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const subject = "org-person";

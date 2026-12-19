@@ -55,10 +55,6 @@ vi.mock("@/lib/env", () => ({
         DATABASE_URL: "postgres://unused",
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 
 import {
     PIPELINE_ADVANCE_JOB_KIND,

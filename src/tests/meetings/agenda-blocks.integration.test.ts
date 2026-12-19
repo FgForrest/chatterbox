@@ -109,7 +109,6 @@ vi.mock("@/lib/authz/curator", () => ({
     actsForOrganization: async () => false,
 }));
 vi.mock("@/lib/auth-server", () => ({ requireApiSession: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/events/personal", () => ({
     notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => undefined,

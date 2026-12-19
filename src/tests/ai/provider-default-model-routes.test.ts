@@ -45,11 +45,6 @@ vi.mock("@/lib/env", () => ({
     env: { IS_HOSTED: false },
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
-
 vi.mock("@/lib/profiles/organization-providers", () => ({
     createOrganizationProvider,
     listOrganizationProviders: vi.fn().mockResolvedValue([]),

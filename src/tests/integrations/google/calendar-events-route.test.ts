@@ -5,7 +5,6 @@ vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvance: vi.fn().mockResolvedValue(null),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/db", () => ({ db: { select: vi.fn() } }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn().mockResolvedValue({ user: { id: "owner" } }),

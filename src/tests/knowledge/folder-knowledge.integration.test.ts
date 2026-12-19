@@ -89,7 +89,6 @@ vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: mocks.viewer } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const url = getTestDatabaseUrl();
 const withDatabase = url ? describe : describe.skip;

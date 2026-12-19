@@ -78,10 +78,6 @@ vi.mock("@/lib/auth-server", () => ({
         return { user: { id: state.userId } };
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;

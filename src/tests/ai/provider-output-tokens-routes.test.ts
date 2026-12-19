@@ -23,10 +23,6 @@ vi.mock("@/lib/auth-server", () => ({
         actor: { kind: "user", actorId: "user-1" },
     }),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/encryption", () => ({
     encrypt: (value: string) => `encrypted:${value}`,
 }));

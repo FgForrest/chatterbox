@@ -39,10 +39,6 @@ import {
     selectContentItems,
 } from "@/lib/plaud/content";
 import { markPlaudConnectionInvalidated } from "@/lib/plaud/persist-connection";
-import {
-    captureServerEvent,
-    captureServerException,
-} from "@/lib/posthog-server";
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { importedDetectedLanguage } from "@/lib/recordings/language";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
@@ -857,7 +853,6 @@ async function processBatch(
 /** Paginated, batched sync. Coalesces concurrent same-user calls in-process. */
 export async function syncRecordingsForUser(
     userId: string,
-    trigger: "manual" | "background" = "manual",
 ): Promise<SyncResult> {
     const inFlight = inFlightSyncs.get(userId);
     if (inFlight) {
@@ -871,46 +866,6 @@ export async function syncRecordingsForUser(
         const result = await run;
         // Once for the whole sync; an updated recording announced itself.
         if (result.newRecordings > 0) await notifyLibraryChanged(userId);
-        // Bloat guard: only fire on syncs that actually changed something --
-        // a background cron tick with zero new/updated recordings is pure
-        // noise, not a usage signal.
-        if (result.newRecordings > 0 || result.updatedRecordings > 0) {
-            await captureServerEvent({
-                distinctId: userId,
-                event: "plaud_synced",
-                properties: {
-                    trigger,
-                    new_recordings: result.newRecordings,
-                    updated_recordings: result.updatedRecordings,
-                },
-            });
-        }
-        // `skipped` covers the expected-state early returns (no
-        // connection yet, suspended, hosted lockout) -- not bugs, so
-        // they don't get captured as exceptions even though `errors`
-        // carries a message for the client.
-        //
-        // Deliberately do NOT join `result.errors` into the exception
-        // message: per-recording failures embed the Plaud filename
-        // ("Failed to sync <filename>: ...", see processRecording's catch
-        // block) so callers can show a legible error in their own
-        // dashboard -- but that's client-matter-sensitive content (Slice
-        // 2 users are lawyers/journalists) that must never leave this
-        // process into third-party telemetry. Only a count crosses that
-        // boundary.
-        if (result.errors.length > 0 && !result.skipped) {
-            captureServerException(
-                new Error(
-                    `Sync completed with ${result.errors.length} error(s)`,
-                ),
-                {
-                    source: "sync",
-                    distinctId: userId,
-                    trigger,
-                    errorCount: result.errors.length,
-                },
-            );
-        }
         return result;
     } finally {
         inFlightSyncs.delete(userId);

@@ -11,7 +11,15 @@
  * and watches it finish.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    type MockInstance,
+    vi,
+} from "vitest";
 
 const { queries, housekeeping, storageSweep } = vi.hoisted(() => ({
     housekeeping: { runHousekeeping: vi.fn() },
@@ -34,10 +42,6 @@ vi.mock("@/db/queries/async-jobs", () => queries);
 vi.mock("@/lib/jobs/housekeeping", () => housekeeping);
 vi.mock("@/lib/jobs/storage-deletion-sweep", () => storageSweep);
 vi.mock("@/lib/org/config", () => ({ getOrgUserId: async () => null }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 import { AppError, ErrorCode } from "@/lib/errors";
 import { clearJobHandlers, registerJobHandler } from "@/lib/jobs/registry";
@@ -51,7 +55,6 @@ import {
     tick,
     waitForIdle,
 } from "@/lib/jobs/worker";
-import { captureServerException } from "@/lib/posthog-server";
 
 interface TestPayload {
     value?: string;
@@ -115,7 +118,10 @@ async function runTick() {
 }
 
 describe("job worker", () => {
+    let logged: MockInstance<typeof console.error>;
+
     beforeEach(() => {
+        logged = vi.spyOn(console, "error").mockImplementation(() => {});
         vi.clearAllMocks();
         __resetJobWorkerForTests();
         clearJobHandlers();
@@ -139,6 +145,7 @@ describe("job worker", () => {
     });
 
     afterEach(() => {
+        logged.mockRestore();
         __resetJobWorkerForTests();
         clearJobHandlers();
     });
@@ -208,10 +215,10 @@ describe("job worker", () => {
         expect(run).toHaveBeenCalledOnce();
         expect(queries.completeJob).toHaveBeenCalledTimes(4);
         expect(queries.failJobAttempt).not.toHaveBeenCalled();
-        expect(captureServerException).toHaveBeenCalledWith(expect.any(Error), {
-            source: "worker:settle:test",
-            distinctId: "user-1",
-        });
+        expect(logged).toHaveBeenCalledExactlyOnceWith(
+            "[job-worker] could not settle completed job job-1:",
+            expect.any(Error),
+        );
     });
 
     it("settles after a connection reset clears without repeating the handler", async () => {
@@ -360,7 +367,7 @@ describe("job worker", () => {
         await runTick();
 
         // The row is read back by the browser, so the message on it has to be
-        // the safe one. The original still reaches the console and PostHog.
+        // the safe one. The original still reaches the console.
         expect(queries.failJobAttempt.mock.calls[0][0].message).not.toContain(
             "hunter2",
         );
@@ -465,7 +472,7 @@ describe("job worker", () => {
 
         await runTick();
 
-        expect(captureServerException).not.toHaveBeenCalled();
+        expect(logged).not.toHaveBeenCalled();
     });
 
     it("reports only the terminal failure, not each retry", async () => {
@@ -480,7 +487,7 @@ describe("job worker", () => {
         await runTick();
         // Still retrying: reporting here would be noise for a job that may
         // well succeed on its next attempt.
-        expect(captureServerException).not.toHaveBeenCalled();
+        expect(logged).not.toHaveBeenCalled();
 
         queries.failJobAttempt.mockResolvedValue({
             status: "failed",
@@ -488,7 +495,10 @@ describe("job worker", () => {
         });
         claimOnce(claimed({ attempts: 3 }));
         await runTick();
-        expect(captureServerException).toHaveBeenCalledTimes(1);
+        expect(logged).toHaveBeenCalledExactlyOnceWith(
+            "[job-worker] job job-1 (test) failed permanently after 3 attempt(s):",
+            expect.any(Error),
+        );
     });
 
     it("notifies a handler only after its job reaches terminal failure", async () => {
@@ -586,9 +596,22 @@ describe("job worker", () => {
         // A worker that throws out of its own interval stops sweeping
         // forever, which would silently strand every queued job.
         await expect(tick()).resolves.toBeUndefined();
-        expect(captureServerException).toHaveBeenCalledWith(expect.any(Error), {
-            source: "worker:jobs",
-        });
+        expect(logged).toHaveBeenCalledExactlyOnceWith(
+            "[job-worker] tick failed:",
+            expect.any(Error),
+        );
+    });
+
+    it("says in the log that deleting stored files failed", async () => {
+        const failure = new Error("storage down");
+        storageSweep.runStorageDeletionSweep.mockRejectedValue(failure);
+
+        await runTick();
+
+        expect(logged).toHaveBeenCalledExactlyOnceWith(
+            "[job-worker] storage-deletion-sweep failed:",
+            failure,
+        );
     });
 
     it("skips a kind whose handler this deploy no longer has", async () => {

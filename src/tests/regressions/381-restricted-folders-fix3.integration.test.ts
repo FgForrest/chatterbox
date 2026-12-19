@@ -203,10 +203,6 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
         user: {
@@ -454,8 +450,6 @@ suite("restricted folders review 3 (PostgreSQL)", () => {
                 extension: ".wav",
                 buffer: Buffer.from("audio"),
                 storage,
-                sourceExtension: ".wav",
-                convertedFromVideo: false,
                 folderId: folder.id,
             });
         };

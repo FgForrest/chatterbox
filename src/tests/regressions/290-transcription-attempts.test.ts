@@ -99,10 +99,6 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 }));
 vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 function rows(value: unknown[]) {
     const query = {

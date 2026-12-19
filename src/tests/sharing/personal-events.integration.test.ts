@@ -114,10 +114,6 @@ vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 import { GET as eventStream } from "@/app/api/events/route";
 import { DELETE as undoCorrection } from "@/app/api/recordings/[id]/corrections/[correctionId]/route";

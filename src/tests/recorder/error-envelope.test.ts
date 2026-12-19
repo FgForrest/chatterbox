@@ -13,10 +13,6 @@ vi.mock("@/lib/auth-request", () => ({
 }));
 vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: vi.fn() }));
 vi.mock("@/lib/org/config", () => ({ assertNotOrgAccount: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/rate-limit", () => ({
     consumeRateLimitBucket: vi.fn(),
     getClientIp: () => "127.0.0.1",

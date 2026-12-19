@@ -89,10 +89,6 @@ vi.mock("@/lib/auth-server", () => ({
         return { user: { id: state.userId } };
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/org/events", () => ({

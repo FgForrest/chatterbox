@@ -73,7 +73,6 @@ vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
         user: { id: request.headers.get("x-test-user") ?? "owner" },

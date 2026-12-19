@@ -85,10 +85,6 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 import { POST as PREVIEW } from "@/app/api/recordings/[id]/categorize/preview/route";
 import { POST } from "@/app/api/recordings/[id]/categorize/route";

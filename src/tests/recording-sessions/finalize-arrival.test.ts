@@ -22,9 +22,6 @@ vi.mock("@/lib/encryption/fields", () => ({
 vi.mock("@/lib/env", () => ({
     env: { DEFAULT_STORAGE_TYPE: "local" },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("@/lib/folders/folders", () => ({
     assertCategorizableFolder: vi.fn(async () => ({
         folderId: "folder-1",
@@ -218,8 +215,6 @@ describe("recording-session finalization arrival", () => {
             extension: ".m4a",
             buffer: Buffer.from("audio"),
             storage,
-            sourceExtension: ".mkv",
-            convertedFromVideo: true,
             folderId: "folder-1",
             deferredFolderFallback: {
                 kind: "video extraction job",

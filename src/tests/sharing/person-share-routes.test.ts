@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import { requirePersonShareSession } from "@/lib/sharing/person-share-routes";
 
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: "viewer" } }),
 }));

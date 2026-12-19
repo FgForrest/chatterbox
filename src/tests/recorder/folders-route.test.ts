@@ -59,10 +59,6 @@ vi.mock("@/lib/identity/factory", () => ({
     isIdpAuthorization: () => state.idp,
 }));
 vi.mock("@/lib/authz/access-state", () => ({ holderAccess }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: gate,
 }));

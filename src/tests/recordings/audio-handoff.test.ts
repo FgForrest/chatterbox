@@ -15,7 +15,6 @@ import {
     issueAudioHandoffToken,
     verifyAudioHandoffToken,
 } from "@/lib/recordings/audio-handoff";
-import { redactAudioHandoffPaths } from "@/lib/recordings/audio-handoff-path";
 
 const subject: AudioHandoffSubject = {
     recordingId: "rec-1",
@@ -198,22 +197,6 @@ describe("audio handoff link", () => {
         envMock.APP_URL = appUrl;
         expect(() => audioHandoffUrl("mynah", subject, 3600, now)).toThrow(
             /APP_URL/,
-        );
-    });
-});
-
-describe("audio handoff path redaction", () => {
-    it("replaces the token of every handoff path and keeps the rest", () => {
-        const issued = token();
-        expect(
-            redactAudioHandoffPaths(
-                `GET /api/audio/handoff/${issued}?retry=1 failed; again https://app.example.test/api/audio/handoff/${issued}`,
-            ),
-        ).toBe(
-            "GET /api/audio/handoff/[token]?retry=1 failed; again https://app.example.test/api/audio/handoff/[token]",
-        );
-        expect(redactAudioHandoffPaths("/api/v1/recordings/rec-1/audio")).toBe(
-            "/api/v1/recordings/rec-1/audio",
         );
     });
 });

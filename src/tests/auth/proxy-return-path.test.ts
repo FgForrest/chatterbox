@@ -45,7 +45,6 @@ describe("proxy login destination", () => {
 
     it.each([
         "/api/recordings",
-        "/api/int/script.js",
         "/api/admin/users",
     ])("does not add a destination to %s", (path) => {
         const response = proxy(new NextRequest(`https://example.com${path}`));
@@ -61,22 +60,6 @@ describe("proxy login destination", () => {
         expect(response.headers.has("x-middleware-override-headers")).toBe(
             false,
         );
-    });
-
-    it("keeps analytics credentials stripped", () => {
-        const response = proxy(
-            new NextRequest("https://example.com/api/int/script.js", {
-                headers: {
-                    cookie: "session=example",
-                    authorization: "Bearer example",
-                },
-            }),
-        );
-        expect(response.headers.has("x-middleware-request-cookie")).toBe(false);
-        expect(response.headers.has("x-middleware-request-authorization")).toBe(
-            false,
-        );
-        expect(response.headers.has(forwardedHeader)).toBe(false);
     });
 
     it("preserves the admin pathname on the admin host", () => {

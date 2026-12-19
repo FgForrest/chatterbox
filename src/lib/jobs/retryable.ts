@@ -88,8 +88,8 @@ export function isRetryableError(error: unknown): boolean {
  *
  * Always the MAPPED message, never `error.message`: a raw provider error can
  * carry upstream request details or key fragments, and this row is read back
- * by the browser. The unredacted error still reaches the console and PostHog,
- * where it belongs.
+ * by the browser. The unredacted error still reaches the console, where it
+ * belongs.
  */
 export function describeJobError(error: unknown): {
     message: string;

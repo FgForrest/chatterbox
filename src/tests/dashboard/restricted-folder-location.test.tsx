@@ -29,7 +29,6 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh: mock.refresh }),
     useSearchParams: () => new URLSearchParams(window.location.search),
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("@/hooks/use-dashboard-refresh", () => ({
     useDashboardRefresh: () => mock.refresh,
     noteDashboardUrlChange: vi.fn(),
