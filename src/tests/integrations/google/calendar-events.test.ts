@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 const connection = vi.hoisted(() => ({
     status: vi.fn(),

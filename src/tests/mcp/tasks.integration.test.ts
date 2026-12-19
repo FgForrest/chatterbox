@@ -55,7 +55,6 @@ const { dbProxy, dbRef, mockEnv, audit, allowScan } = vi.hoisted(() => {
         audit: vi.fn(),
         allowScan: vi.fn(),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             APP_URL: "https://riffado.example.test",
             ORG_ACCOUNT_EMAIL: "org@example.test",

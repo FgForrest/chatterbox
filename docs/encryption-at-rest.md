@@ -39,7 +39,7 @@ Out of scope for this layer:
 - A compromised `ENCRYPTION_KEY`. Treat the key like a database master credential.
 - A compromised AI provider. Plaintext is sent to whichever transcription / enhancement provider the user configured. That trust boundary is the user's choice and is independent of this layer.
 
-If you require true zero-knowledge — where even Chatterbox's hosted operators cannot read your data — **self-host with browser-based transcription** (Transformers.js) and a local LLM (Ollama / LM Studio). Hosted cannot give you that and we will not claim it does.
+Whoever runs the instance holds the key and can read its data. If you require that nobody else can, **run your own instance with browser-based transcription** (Transformers.js) and a local LLM (Ollama / LM Studio). An instance somebody else operates cannot give you that, and we will not claim it does.
 
 ## Key management
 

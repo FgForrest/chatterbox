@@ -58,11 +58,7 @@ export async function lockArrivalOrganizationTree(
     tx: Tx,
     touchesOrganization = false,
 ): Promise<void> {
-    if (
-        touchesOrganization &&
-        !env.IS_HOSTED &&
-        env.SELF_HOST_MODE === "shared"
-    )
+    if (touchesOrganization && env.SELF_HOST_MODE === "shared")
         await lockOrgTree(tx);
 }
 

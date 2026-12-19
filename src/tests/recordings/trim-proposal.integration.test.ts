@@ -69,7 +69,6 @@ vi.mock("@/lib/env", () => ({
         get ENCRYPTION_KEY() {
             return mocks.keys.encryption;
         },
-        IS_HOSTED: false,
         AUTHZ_MODE: "local",
         SELF_HOST_MODE: "personal",
         get AUTO_SUMMARY_RATE_LIMIT_PER_HOUR() {

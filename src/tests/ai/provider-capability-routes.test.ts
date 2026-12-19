@@ -21,7 +21,7 @@ vi.mock("@/lib/pipeline/provider-recovery", () => ({
 }));
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false },
+    env: {},
 }));
 
 vi.mock("@/lib/encryption", () => ({

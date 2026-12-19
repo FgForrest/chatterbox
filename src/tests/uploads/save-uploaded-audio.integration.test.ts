@@ -55,7 +55,6 @@ vi.mock("@/lib/env", () => ({
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "uploaded-audio-test-secret",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: undefined,

@@ -53,7 +53,6 @@ import { env } from "@/lib/env";
 import { nudge } from "@/lib/jobs/nudge";
 import { JobDeferredError } from "@/lib/jobs/retryable";
 import { InvalidJobPayloadError, type JobHandler } from "@/lib/jobs/types";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { readSummaryCorrectionBlocker } from "@/lib/learn/correction-liveness";
 import {
     settleDeadLearnRuns,
@@ -82,7 +81,6 @@ export const LEARN_RELEASE_JOB_KIND = "learn.release";
 
 export type AutoLearnSkipReason =
     | "profile_off"
-    | "hosted"
     | "no_provider"
     | "no_timings"
     | "unreadable"
@@ -107,9 +105,6 @@ export async function startAutomaticLearn(input: {
     try {
         if (source !== "mail" && !input.timed) {
             return { status: "skipped", reason: "no_timings" };
-        }
-        if (!isLearnDeploymentAvailable()) {
-            return { status: "skipped", reason: "hosted" };
         }
         const profile = await resolveItemProfile(itemId, "private", userId);
         const learn = profile.settings.steps.learn;

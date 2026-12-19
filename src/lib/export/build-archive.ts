@@ -61,7 +61,6 @@ import {
 } from "@/db/schema";
 import { decryptBuffer } from "@/lib/encryption";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
     type ArchiveScope,
@@ -979,15 +978,14 @@ async function collectArchiveEntries(
         ? new Map<string, ArchivedTaskUpdate[]>()
         : await taskUpdatesForArchive(scope, mailIds, archivedTaskIds);
 
-    const meet =
-        !publishedOnly && !env.IS_HOSTED
-            ? await collectMeetIdentityArchive(
-                  undefined,
-                  scope,
-                  recordingIds,
-                  userTranscriptions,
-              )
-            : null;
+    const meet = publishedOnly
+        ? null
+        : await collectMeetIdentityArchive(
+              undefined,
+              scope,
+              recordingIds,
+              userTranscriptions,
+          );
 
     writer.startUpload();
     const maskArchive = publishedOnly

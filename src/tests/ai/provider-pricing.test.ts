@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false },
+    env: {},
 }));
 
 vi.mock("@/db", () => ({

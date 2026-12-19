@@ -4,7 +4,6 @@ import { HardDrive } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { BreakdownBar } from "@/components/settings-sections/storage/breakdown-bar";
@@ -17,11 +16,8 @@ import { UsageHero } from "@/components/settings-sections/storage/usage-hero";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useProductName } from "@/hooks/use-product-name";
 import { useSettings } from "@/hooks/use-settings";
-
-interface StorageSectionProps {
-    isHosted?: boolean;
-}
 
 const RETENTION_KINDS = [
     {
@@ -99,10 +95,9 @@ interface StorageUsage {
         startTime: string;
     }[];
     diskFreeBytes: number | null;
-    quotaBytes: number | null;
 }
 
-export function StorageSection({ isHosted = false }: StorageSectionProps) {
+export function StorageSection() {
     const i18n = useExtracted();
     const name = useProductName();
     const retentionCopy = {
@@ -217,7 +212,6 @@ export function StorageSection({ isHosted = false }: StorageSectionProps) {
                         totalDurationMs: data.totalDurationMs ?? 0,
                         largest: data.largest,
                         diskFreeBytes: data.diskFreeBytes ?? null,
-                        quotaBytes: data.quotaBytes ?? null,
                     } satisfies StorageUsage;
                 }
                 return null;
@@ -421,7 +415,6 @@ export function StorageSection({ isHosted = false }: StorageSectionProps) {
                     recordingCount={usage.recordingCount}
                     totalDurationMs={usage.totalDurationMs}
                     diskFreeBytes={usage.diskFreeBytes}
-                    quotaBytes={usage.quotaBytes}
                 />
             ) : (
                 <div className="rounded-lg border border-dashed bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground">
@@ -442,23 +435,21 @@ export function StorageSection({ isHosted = false }: StorageSectionProps) {
                 </div>
             )}
 
-            {!isHosted && (
-                <div className="rounded-lg border bg-card/40 px-4 py-3 space-y-2">
-                    <div className="flex items-center justify-between text-sm">
-                        <span className="text-muted-foreground">
-                            {i18n("Backend")}
-                        </span>
-                        <span className="font-medium capitalize">
-                            {usage?.storageType ?? i18n("local")}
-                        </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                        {i18n(
-                            "Storage backend is configured at the instance level via environment variables.",
-                        )}
-                    </p>
+            <div className="rounded-lg border bg-card/40 px-4 py-3 space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">
+                        {i18n("Backend")}
+                    </span>
+                    <span className="font-medium capitalize">
+                        {usage?.storageType ?? i18n("local")}
+                    </span>
                 </div>
-            )}
+                <p className="text-xs text-muted-foreground">
+                    {i18n(
+                        "Storage backend is configured at the instance level via environment variables.",
+                    )}
+                </p>
+            </div>
 
             <SettingsCard
                 title={i18n("Auto-delete old data")}

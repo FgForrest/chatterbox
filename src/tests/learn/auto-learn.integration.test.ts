@@ -70,7 +70,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -538,18 +537,7 @@ describeWithDatabase("automatic Learn holds (PostgreSQL)", () => {
         expect(await kinds()).toEqual([]);
     });
 
-    it("refuses hosted Learn, follows the Organization profile while shared, and defers rate-limited work", async () => {
-        mockEnv.IS_HOSTED = true;
-        await expect(
-            startAutomaticLearn({
-                userId: OWNER,
-                itemId: REC,
-                source: "riffado",
-                timed: true,
-            }),
-        ).resolves.toEqual({ status: "skipped", reason: "hosted" });
-        mockEnv.IS_HOSTED = false;
-
+    it("follows the Organization profile while shared, and defers rate-limited work", async () => {
         const [org] = await db()
             .select({ id: users.id })
             .from(users)

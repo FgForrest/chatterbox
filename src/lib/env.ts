@@ -117,17 +117,20 @@ function commaList(val: string | undefined): string[] {
 }
 
 const baseEnvSchema = z.object({
-    /** True for the Riffado-operated hosted instance; default false (self-host). */
+    /**
+     * Only read to refuse to start: `true` asks for the removed hosted mode
+     * (`validateEnv`).
+     */
     IS_HOSTED: z
         .string()
         .optional()
         .transform((val) => val === "true"),
 
-    /** Self-host topology. Ignored by hosted deployments. */
+    /** Who shares this instance: `shared` has an Organization, `local` keeps every account private. */
     SELF_HOST_MODE: z.enum(["local", "shared"]).optional().default("shared"),
 
     /**
-     * Organization account for the shared Organization scope. Self-host with
+     * Organization account for the shared Organization scope, with
      * SELF_HOST_MODE=shared only; both must be set to enable the scope.
      */
     ORG_ACCOUNT_EMAIL: z
@@ -162,7 +165,7 @@ const baseEnvSchema = z.object({
     ),
 
     /**
-     * OpenID Connect single sign-on (self-host only). With issuer, client id
+     * OpenID Connect single sign-on. With issuer, client id
      * and client secret set, the identity provider is the only way in:
      * email/password sign-in, sign-up and password reset are switched off.
      */
@@ -461,7 +464,7 @@ const baseEnvSchema = z.object({
         .optional()
         .transform((val) => val === "true"),
 
-    /** Disable the self-host update-available check. */
+    /** Disable the update-available check. */
     DISABLE_UPDATE_CHECK: z
         .string()
         .optional()
@@ -492,7 +495,7 @@ const baseEnvSchema = z.object({
         }),
     APP_URL: z.string().url("APP_URL must be a valid URL").optional(),
 
-    /** Require public HTTPS webhook targets. Defaults to IS_HOSTED. */
+    /** Require public HTTPS webhook targets. Off by default. */
     WEBHOOKS_REQUIRE_PUBLIC_TARGETS: optionalStrictBoolean,
 
     /**
@@ -542,8 +545,8 @@ const baseEnvSchema = z.object({
         .transform((val) => (val?.trim() ? val.trim() : undefined)),
 
     /**
-     * Google integration (self-host only): an OAuth "Web application" client
-     * of a consent screen with User Type Internal. With all four set, users
+     * Google integration: an OAuth "Web application" client of a consent
+     * screen with User Type Internal. With all four set, users
      * can connect their Google account and export folders to Google Drive.
      */
     GOOGLE_CLIENT_ID: z
@@ -568,7 +571,7 @@ const baseEnvSchema = z.object({
             message: "GOOGLE_CLOUD_PROJECT_NUMBER must be numeric",
         }),
     /**
-     * Learn (self-host only). The embedding service, an OpenAI-compatible
+     * Learn. The embedding service, an OpenAI-compatible
      * `embeddings` endpoint such as the compose `embeddings` service;
      * unset, Learn matches names by their words only.
      */
@@ -954,9 +957,6 @@ function validateAuthorization(
         return;
     }
 
-    if (parsed.IS_HOSTED) {
-        issue("AUTHZ_MODE", "AUTHZ_MODE=idp is self-host only");
-    }
     if (!oidcConfigured) {
         issue(
             "AUTHZ_MODE",
@@ -1150,12 +1150,11 @@ export const envSchema = baseEnvSchema.superRefine((parsed, ctx) => {
 
     // With single sign-on nobody signs in with a password, the organization
     // account included, so its password is optional.
-    const orgPasswordRequired = !(oidcConfigured && !parsed.IS_HOSTED);
     if (
         (parsed.ORG_ACCOUNT_PASSWORD && !parsed.ORG_ACCOUNT_EMAIL) ||
         (parsed.ORG_ACCOUNT_EMAIL &&
             !parsed.ORG_ACCOUNT_PASSWORD &&
-            orgPasswordRequired)
+            !oidcConfigured)
     ) {
         ctx.addIssue({
             code: "custom",
@@ -1328,7 +1327,7 @@ export function validateEnv(): Env {
             ) {
                 throw new Error(
                     "BETTER_AUTH_SECRET is a placeholder. Generate a new value with `openssl rand -hex 32` and restart the app.\n" +
-                        "Rotation signs users out, interrupts in-progress SSO and invalidates outstanding email verification and email change links.\n" +
+                        "Rotation signs users out and interrupts in-progress SSO.\n" +
                         "If API_TOKEN_HASH_SECRET was unset, this also invalidates API keys, recorder keys, stored lookup hashes and Learn tokens and fingerprints, and resets rate-limit buckets.\n" +
                         "To preserve the hashes and other HMAC values, pass the old secret as API_TOKEN_HASH_SECRET.",
                 );

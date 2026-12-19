@@ -7,7 +7,6 @@ import { chatterItems } from "@/db/schema";
 import { requireAuth } from "@/lib/auth-server";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { itemDetailHref } from "@/lib/item-detail";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { groupPhrases } from "@/lib/knowledge/phrase-groups";
 import {
     listVocabularyProposals,
@@ -28,9 +27,7 @@ export default async function ReviewQueuePage() {
     const i18n = await getExtracted();
     const organization = await userCuratesOrganizationNow(session.user.id);
     const orgUserId = await getOrgUserId();
-    const rows = isLearnDeploymentAvailable()
-        ? await reviewQueue(session.user.id)
-        : [];
+    const rows = await reviewQueue(session.user.id);
     const taskRows = await recordingsAwaitingTaskReview(
         await taskViewer({ id: session.user.id, email: session.user.email }),
     );

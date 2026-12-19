@@ -240,10 +240,7 @@ export async function callerFolderOrganization(
         caller.kind === "service"
             ? await listExportFolderOrganization(caller.orgUserId)
             : await listFolderOrganization(caller.userId);
-    return organizationForDeployment(organization, {
-        isHosted: env.IS_HOSTED,
-        selfHostMode: env.SELF_HOST_MODE,
-    });
+    return organizationForDeployment(organization, env.SELF_HOST_MODE);
 }
 
 function treeUserId(caller: McpCaller): string {

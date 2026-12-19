@@ -9,37 +9,27 @@ interface UsageHeroProps {
     usedBytes: number;
     recordingCount: number;
     totalDurationMs: number;
-    /** Free space on the host disk. Only set for self-host + local. */
+    /** Free space on the host disk. Only set with local storage. */
     diskFreeBytes: number | null;
-    /**
-     * Reserved seam for per-account quotas. Always null today. When set,
-     * takes precedence over `diskFreeBytes` so the ring reflects the
-     * account-level cap rather than the host's filesystem capacity.
-     */
-    quotaBytes: number | null;
 }
 
 /**
  * Top-of-section usage summary.
  *
  * Two layouts driven by data, not props:
- * - With a meaningful denominator (local disk free, or a future
- *   account quota) we render a radial progress ring wrapping the big
- *   "Used" number. The ring merges the absolute and relative answers
- *   into one focal element — no separate progress bar needed.
- * - Without a denominator (S3, hosted-with-no-quota), the ring is
- *   omitted; just number + sub-line. Drawing a fake/empty ring would
- *   imply a limit that doesn't exist.
- *
- * Mode differences (hosted vs self-host) are decided server-side by
- * what's populated; no copy here hints at plans, tiers, or upgrades.
+ * - With a meaningful denominator (local disk free) we render a radial
+ *   progress ring wrapping the big "Used" number. The ring merges the
+ *   absolute and relative answers into one focal element — no separate
+ *   progress bar needed.
+ * - Without a denominator (S3), the ring is omitted; just number +
+ *   sub-line. Drawing a fake/empty ring would imply a limit that
+ *   doesn't exist.
  */
 export function UsageHero({
     usedBytes,
     recordingCount,
     totalDurationMs,
     diskFreeBytes,
-    quotaBytes,
 }: UsageHeroProps) {
     const i18n = useExtracted();
     const locale = useLocale();
@@ -51,13 +41,7 @@ export function UsageHero({
         total: number;
         remainingLabel: string;
     } | null = null;
-    if (typeof quotaBytes === "number" && quotaBytes > 0) {
-        capacity = {
-            used: usedBytes,
-            total: quotaBytes,
-            remainingLabel: `${formatBytes(Math.max(0, quotaBytes - usedBytes))} remaining`,
-        };
-    } else if (typeof diskFreeBytes === "number" && diskFreeBytes >= 0) {
+    if (typeof diskFreeBytes === "number" && diskFreeBytes >= 0) {
         capacity = {
             used: usedBytes,
             total: usedBytes + diskFreeBytes,

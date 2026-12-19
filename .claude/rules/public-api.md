@@ -7,7 +7,7 @@ paths:
   - "src/lib/auth-request.ts"
 ---
 
-# The public API, egress, and the hosted mode being removed
+# The public API, egress, and instances open to strangers
 
 ## The public API is a contract
 
@@ -41,20 +41,20 @@ limits are settings the operator turns on:
 
 A new kind of request to an address a person enters gets the same: resolve, check, pin, no redirects.
 
-## The hosted mode is being removed
+## One deployment mode
 
-The multi-tenant service upstream Riffado operates (`IS_HOSTED=true`, billing, administration,
-campaigns, Mynah) is no longer supported here: an instance that turns it on refuses to start
-(`validateEnv()` in `src/lib/env.ts`). Its features are already gone; what is left is the switch
-itself, its branches in shared files and the second product name. Why, and what replaces it:
+The multi-tenant service upstream Riffado operates (billing, administration, campaigns, Mynah) is not
+part of this code base. All that is left of it is a refusal: an instance with `IS_HOSTED=true` or
+`BILLING_ENABLED=true` does not start (`validateEnv()` in `src/lib/env.ts`), so nobody loses its
+protections without noticing. Why, and what an instance open to strangers uses instead:
 `documentation/adr/2026-12-18-no-hosted-mode-hosts-allow-list.md`.
 
-- The code behind `IS_HOSTED` cannot run any more; removing it is no regression. Do not extend it, fix it, or add a new branch on the switch.
-- When a shared file loses the switch, keep what self-host does today (`IS_HOSTED` is `false`).
+- Nothing but that refusal reads `IS_HOSTED`. Do not add a branch on it or another mode switch; a
+  protection such an instance needs is a setting of its own (see above).
 - Its database tables and columns are unused and wait for their drop in
-  `src/db/deprecated-columns.ts`. `admin_action_log` is not one of them: every change of the
-  Organization's AI providers writes to it.
-- Protections that look hosted-only but serve every instance stay: the caller check on every query,
-  fair queues, rate limits, `DISABLE_REGISTRATION`, and the `suspendedAt` checks (set in the database
-  by the operator; nothing in the app writes the column any more).
+  `src/db/deprecated-columns.ts` (issue #576). `admin_action_log` is not one of them: every change of
+  the Organization's AI providers writes to it.
+- Protections that look like leftovers of it serve every instance and stay: the caller check on every
+  query, fair queues, rate limits, `DISABLE_REGISTRATION`, and the `suspendedAt` checks (set in the
+  database by the operator; nothing in the app writes the column).
 - **Never claim compliance we don't own** (`AGENTS.md`, Product invariants).

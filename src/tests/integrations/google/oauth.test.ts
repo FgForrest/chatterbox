@@ -9,7 +9,6 @@ vi.mock("@/lib/env", () => ({
         GOOGLE_CLIENT_ID: "client-id",
         GOOGLE_CLIENT_SECRET: "client-secret",
         GOOGLE_WORKSPACE_DOMAINS: ["example.com"],
-        IS_HOSTED: false,
     },
 }));
 vi.mock("@/lib/auth-server", () => ({

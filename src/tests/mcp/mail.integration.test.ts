@@ -69,7 +69,6 @@ const { dbProxy, dbRef, mockEnv, createCompletion } = vi.hoisted(() => {
             MCP_CONNECTOR_KEYS: [],
             MCP_ALLOWED_CLIENTS: [],
             MCP_PUBLIC_CLIENTS: [],
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as const,
             APP_URL: "https://riffado.example.test",
             ORG_ACCOUNT_EMAIL: "org@example.test",

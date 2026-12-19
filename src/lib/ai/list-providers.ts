@@ -3,7 +3,6 @@ import { db } from "@/db";
 import { apiCredentials } from "@/db/schema";
 import { loadDefaultProviderPointers } from "@/lib/ai/default-provider";
 import { type AiRate, hasRate, storedRate } from "@/lib/ai/published-rates";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 
 export interface ProviderListItem {
     id: string;
@@ -17,10 +16,6 @@ export interface ProviderListItem {
     isDefaultTopics?: boolean;
     isDefaultTitle?: boolean;
     isDefaultTrim?: boolean;
-    /**
-     * Whether Learn runs on it; absent where this instance has no Learn,
-     * so the list offers the choice only where it means something.
-     */
     isDefaultLearn?: boolean;
     /** The price the user set on this card; null leaves the catalog's. */
     rate?: AiRate | null;
@@ -77,7 +72,6 @@ export async function listUserProviders(
         // millisecond.
         .orderBy(apiCredentials.createdAt, apiCredentials.id);
 
-    const learn = isLearnDeploymentAvailable();
     return rows.map(
         ({
             inputUsdPerMillion,
@@ -99,7 +93,7 @@ export async function listUserProviders(
                 isDefaultTopics: row.id === pointers.topics,
                 isDefaultTitle: row.id === pointers.title,
                 isDefaultTrim: row.id === pointers.trim,
-                ...(learn ? { isDefaultLearn: row.id === pointers.learn } : {}),
+                isDefaultLearn: row.id === pointers.learn,
             };
         },
     );

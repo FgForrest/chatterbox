@@ -46,7 +46,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             APP_URL: "https://chatterbox.example.com",
             ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -532,11 +531,7 @@ describeWithDatabase("MCP task notes (PostgreSQL)", () => {
         });
     });
 
-    it.each([
-        false,
-        true,
-    ])("writes own-task notes without Organization scope (hosted=%s)", async (hosted) => {
-        mockEnv.IS_HOSTED = hosted;
+    it("writes own-task notes without Organization scope", async () => {
         mockEnv.SELF_HOST_MODE = "local";
         try {
             const client = await connect(
@@ -566,7 +561,6 @@ describeWithDatabase("MCP task notes (PostgreSQL)", () => {
                 note_by: { id: "author" },
             });
         } finally {
-            mockEnv.IS_HOSTED = false;
             mockEnv.SELF_HOST_MODE = "shared";
         }
     });

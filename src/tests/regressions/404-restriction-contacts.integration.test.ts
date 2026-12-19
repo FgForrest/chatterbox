@@ -48,7 +48,6 @@ const { dbProxy, dbRef, state, mockEnv, verify } = vi.hoisted(() => {
         ),
         state: { userId: "member", signedIn: true },
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local",
             ORG_ACCOUNT_EMAIL: "org@example.com",
@@ -215,16 +214,9 @@ describeWithDatabase("restriction contacts endpoint (#404)", () => {
             error: "NOT_FOUND",
         });
     });
-    it("conceals the Organization in local-only and hosted deployments", async () => {
+    it("conceals the Organization in local mode", async () => {
         mockEnv.SELF_HOST_MODE = "local";
         expect((await read()).status).toBe(404);
-        mockEnv.SELF_HOST_MODE = "shared";
-        mockEnv.IS_HOSTED = true;
-        try {
-            expect((await read()).status).toBe(404);
-        } finally {
-            mockEnv.IS_HOSTED = false;
-        }
     });
     it("allows a restricted folder's audience to read its contacts", async () => {
         await db().insert(restrictedFolderMembers).values({

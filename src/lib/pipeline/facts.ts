@@ -14,7 +14,6 @@ import {
     recordings,
     transcriptions,
 } from "@/db/schema";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { recordingSharedCondition } from "@/lib/knowledge/org-people";
 import { correctionBlocksSummary } from "@/lib/learn/correction-liveness";
 import { learnRunCurrentScope, learnRunOpen } from "@/lib/learn/learn-open";
@@ -166,9 +165,7 @@ export async function gatherFacts(
                 "summary",
                 null,
             ),
-            learnAvailability: isLearnDeploymentAvailable()
-                ? "no_provider"
-                : "hosted",
+            learnAvailability: "no_provider",
             learnRunOpen: false,
             mail: null,
             summary: { exists: false, stale: false, jobActive: false },
@@ -648,9 +645,7 @@ export async function gatherFacts(
           }
         : null;
     let learnAvailability: PipelineFacts["learnAvailability"] = "no_provider";
-    if (!isLearnDeploymentAvailable()) {
-        learnAvailability = "hosted";
-    } else if (
+    if (
         !manualOnly &&
         resolvedProfile &&
         resolvedProfile.settings.steps.learn.automatic

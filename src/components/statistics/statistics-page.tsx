@@ -2,7 +2,7 @@
 
 import { useExtracted } from "next-intl";
 import { useState } from "react";
-import { useProductName } from "@/components/product-name-provider";
+import { useProductName } from "@/hooks/use-product-name";
 import {
     type DayRange,
     type StatisticsData,

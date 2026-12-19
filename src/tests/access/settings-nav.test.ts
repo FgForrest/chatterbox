@@ -72,7 +72,6 @@ function person(...capabilities: Capability[]): ActorContext {
 
 function showsAccess(actor: ActorContext | null): boolean {
     return buildSettingsNav({
-        isHosted: false,
         accessManagement: accessManagementAvailable(actor),
     }).some((item) => item.id === "access");
 }
@@ -107,17 +106,14 @@ describe("Settings -> Access", () => {
 });
 
 describe("Settings -> Meeting Recorder", () => {
-    it.each([
-        false,
-        true,
-    ])("hides the section for the Organization account (hosted: %s)", (isHosted) => {
+    it("hides the section for the Organization account", () => {
         expect(
-            buildSettingsNav({ isHosted, isOrgAccount: true }).some(
+            buildSettingsNav({ isOrgAccount: true }).some(
                 (item) => item.id === "recorder",
             ),
         ).toBe(false);
         expect(
-            buildSettingsNav({ isHosted, isOrgAccount: false }).some(
+            buildSettingsNav({ isOrgAccount: false }).some(
                 (item) => item.id === "recorder",
             ),
         ).toBe(true);
@@ -131,11 +127,8 @@ describe("Organization account personal settings", () => {
         "recorder",
         "mail",
     ] as const;
-    it.each([
-        false,
-        true,
-    ])("filters every navigation group in hosted mode %s", (isHosted) => {
-        const options = { isHosted, isOrgAccount: true, mailEnabled: true };
+    it("filters every navigation group", () => {
+        const options = { isOrgAccount: true, mailEnabled: true };
         const groups = buildSettingsNavGroups(options);
         const navigation = buildSettingsNav(options).map((item) => item.id);
         for (const section of personalSections)
@@ -163,7 +156,7 @@ describe("Organization account personal settings", () => {
         window.location.hash = section;
         localStorage.setItem(SETTINGS_STORAGE_KEY, section);
         const { result } = renderHook(() =>
-            useSettingsNav(true, vi.fn(), false, true, false, true),
+            useSettingsNav(true, vi.fn(), true, false, true),
         );
         expect(result.current.activeSection).toBe("providers");
         act(() => result.current.setActiveSection(section));
@@ -174,7 +167,7 @@ describe("Organization account personal settings", () => {
     it("drops an active personal section when the audience changes", () => {
         const { result, rerender } = renderHook(
             ({ orgAccount }) =>
-                useSettingsNav(false, vi.fn(), false, true, false, orgAccount),
+                useSettingsNav(false, vi.fn(), true, false, orgAccount),
             { initialProps: { orgAccount: false } },
         );
         act(() => result.current.setActiveSection("plaud-account"));
@@ -195,7 +188,6 @@ describe("Organization account personal settings", () => {
                 createElement(SettingsNavMobile, {
                     activeSection: "providers",
                     onSectionChange: vi.fn(),
-                    isHosted: false,
                     isOrgAccount: true,
                     mailEnabled: true,
                 }),
@@ -203,7 +195,6 @@ describe("Organization account personal settings", () => {
                     activeSection: "providers",
                     keyboardSelectedIndex: 0,
                     onSectionChange: vi.fn(),
-                    isHosted: false,
                     isOrgAccount: true,
                     mailEnabled: true,
                 }),

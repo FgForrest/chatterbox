@@ -50,12 +50,9 @@ export const GET = apiHandler(async (request: Request) => {
         filename: decryptText(r.filename),
     }));
 
-    // Disk-free is self-host + local only.
+    // Disk-free is known for local storage only.
     let diskFreeBytes: number | null = null;
-    let storageType: string = env.DEFAULT_STORAGE_TYPE;
-    if (env.IS_HOSTED) {
-        storageType = "hosted";
-    } else if (env.DEFAULT_STORAGE_TYPE === "local") {
+    if (env.DEFAULT_STORAGE_TYPE === "local") {
         try {
             const stat = await fsp.statfs(env.LOCAL_STORAGE_PATH);
             diskFreeBytes = Number(stat.bavail) * Number(stat.bsize);
@@ -68,13 +65,12 @@ export const GET = apiHandler(async (request: Request) => {
     }
 
     return NextResponse.json({
-        storageType,
+        storageType: env.DEFAULT_STORAGE_TYPE,
         usedBytes: Number(totals?.usedBytes ?? 0),
         recordingCount: Number(totals?.recordingCount ?? 0),
         totalDurationMs: Number(totals?.totalDurationMs ?? 0),
         largest,
         diskFreeBytes,
-        quotaBytes: null as number | null,
         // Mail has its own retention policy here, the Organization's too.
         mailRetentionOffered: isMailEnabled(),
     });

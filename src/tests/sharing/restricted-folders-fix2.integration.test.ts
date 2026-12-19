@@ -132,7 +132,6 @@ const { ref, mockEnv, authority } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",

@@ -15,7 +15,6 @@ import type { SettingsSection } from "@/types/settings";
 interface Props {
     activeSection: SettingsSection;
     onSectionChange: (section: SettingsSection) => void;
-    isHosted: boolean;
     isOrgAccount?: boolean;
     mailEnabled?: boolean;
     accessManagement?: boolean;
@@ -29,7 +28,6 @@ interface Props {
 export function SettingsNavMobile({
     activeSection,
     onSectionChange,
-    isHosted,
     isOrgAccount = false,
     mailEnabled = false,
     accessManagement = false,
@@ -38,12 +36,11 @@ export function SettingsNavMobile({
     const settingsNav = useMemo(
         () =>
             buildSettingsNav({
-                isHosted,
                 isOrgAccount,
                 mailEnabled,
                 accessManagement,
             }),
-        [isHosted, isOrgAccount, mailEnabled, accessManagement],
+        [isOrgAccount, mailEnabled, accessManagement],
     );
     const activeNavItem = settingsNav.find((item) => item.id === activeSection);
     const sectionName = (section: SettingsSection) => {

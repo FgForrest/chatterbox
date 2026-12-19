@@ -146,7 +146,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "local",
         DEFAULT_STORAGE_TYPE: "local",
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 50,

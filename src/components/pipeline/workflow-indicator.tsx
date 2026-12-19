@@ -299,8 +299,6 @@ export function WorkflowStrip({
             case "profile_off":
             case "disabled":
                 return i18n("This step is not automatic for this profile.");
-            case "hosted":
-                return i18n("Learn is available only when self-hosted.");
             case "no_provider":
                 return i18n("No provider is available for this step.");
             case "no_timings":

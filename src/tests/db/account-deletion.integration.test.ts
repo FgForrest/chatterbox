@@ -47,7 +47,7 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy }));
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, SELF_HOST_MODE: "local" },
+    env: { SELF_HOST_MODE: "local" },
 }));
 
 import { deleteUser } from "@/db/queries/account-deletion";

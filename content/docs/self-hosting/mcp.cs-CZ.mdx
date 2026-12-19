@@ -161,7 +161,6 @@ MCP_AUDIENCE=chatterbox-mcp          # client id of the resource client below
   nastavení vydavatele není: druhý realm by mohl vydat token, jehož `sub`
   se bude shodovat se skutečným uživatelem.
 - Při nezadané hodnotě `MCP_AUDIENCE` odpovídá `/api/mcp` a jeho metadata 404.
-- Hostovaná Klepna jednotné přihlášení ignoruje, takže server zde zůstává vypnutý.
 - `docker-compose.yml` předává všechny tyto proměnné dál.
 - Při prázdném `MCP_ALLOWED_CLIENTS` server při startu zapíše do logu
   varování: volat smí kterýkoliv klient realmu, jehož token nese potřebná oprávnění.

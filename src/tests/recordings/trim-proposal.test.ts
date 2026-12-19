@@ -342,9 +342,9 @@ describe("trim pipeline gate", () => {
             input: f.trimContent,
         });
     });
-    it("still queues trim on hosted where Learn is unavailable", () => {
+    it("still queues trim where Learn is unavailable", () => {
         const f = facts();
-        f.learnAvailability = "hosted";
+        f.learnAvailability = "no_provider";
         expect(planAdvance(f).actions.at(-1)?.type).toBe("queueTrim");
     });
     it("does not renew a pending deadline", () => {

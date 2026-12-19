@@ -44,7 +44,6 @@ const { dbRef, dashboardUser, mockEnv } = vi.hoisted(() => ({
     dbRef: { current: null as Record<PropertyKey, unknown> | null },
     dashboardUser: { id: "curator-outside" },
     mockEnv: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "idp" as "idp" | "local",
         AUTHZ_VERIFICATION_MAX_AGE: 1800,

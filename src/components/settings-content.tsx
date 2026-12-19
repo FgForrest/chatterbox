@@ -37,7 +37,6 @@ const EMPTY_PROVIDERS: Provider[] = [];
 interface SettingsContentProps {
     activeSection: SettingsSection;
     initialProviders?: Provider[];
-    isHosted?: boolean;
     isOrgAccount?: boolean;
     organizationBackupView?: boolean;
     mailEnabled?: boolean;
@@ -49,7 +48,6 @@ interface SettingsContentProps {
 export function SettingsContent({
     activeSection,
     initialProviders = EMPTY_PROVIDERS,
-    isHosted = false,
     isOrgAccount = false,
     organizationBackupView = false,
     mailEnabled = false,
@@ -59,12 +57,7 @@ export function SettingsContent({
     if (isOrgAccount && isPersonalSettingsSection(activeSection)) return null;
     switch (activeSection) {
         case "providers":
-            return (
-                <ProvidersSection
-                    initialProviders={initialProviders}
-                    isHosted={isHosted}
-                />
-            );
+            return <ProvidersSection initialProviders={initialProviders} />;
         case "api-keys":
             return <ApiKeysSection />;
         case "recorder":
@@ -101,9 +94,8 @@ export function SettingsContent({
                 />
             );
         case "storage":
-            return <StorageSection isHosted={isHosted} />;
+            return <StorageSection />;
         case "google-account":
-            if (isHosted) return null;
             return <GoogleAccountSection />;
         case "mail":
             if (!mailEnabled) return null;

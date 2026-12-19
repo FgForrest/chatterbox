@@ -40,7 +40,6 @@ import {
 } from "@/components/pipeline/workflow-widget";
 import type { PlayAtTarget } from "@/components/playback/play-at-button";
 import { usePlayback } from "@/components/playback/playback-context";
-import { useProductName } from "@/components/product-name-provider";
 import {
     RecordingCutButton,
     RecordingCutPanel,
@@ -70,6 +69,7 @@ import {
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useItemPartFetch } from "@/hooks/use-item-part-fetch";
 import { useLearnFollowUps } from "@/hooks/use-learn-follow-ups";
+import { useProductName } from "@/hooks/use-product-name";
 import type { TranscriptJump } from "@/hooks/use-transcript-follow";
 import { useTranscriptTopics } from "@/hooks/use-transcript-topics";
 import type { SummarySource } from "@/hooks/use-transcription-summary";

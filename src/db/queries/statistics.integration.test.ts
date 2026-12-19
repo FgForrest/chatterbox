@@ -56,7 +56,7 @@ import {
 
 const { ref, mode, statements } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
-    mode: { IS_HOSTED: false, SELF_HOST_MODE: "shared", AUTHZ_MODE: "local" },
+    mode: { SELF_HOST_MODE: "shared", AUTHZ_MODE: "local" },
     statements: [] as unknown[],
 }));
 vi.mock("@/db", () => ({
@@ -134,7 +134,6 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
     afterEach(() => vi.useRealTimers());
     beforeEach(async () => {
         vi.useFakeTimers({ toFake: ["Date"], now: at });
-        mode.IS_HOSTED = false;
         mode.SELF_HOST_MODE = "shared";
         statements.length = 0;
         await database.db.delete(users);
@@ -270,14 +269,11 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
         expect(statements).toHaveLength(0);
     });
     it.each([
-        [true, "shared", "organization"],
-        [true, "shared", "everyone"],
-        [false, "local", "organization"],
-        [false, "local", "everyone"],
-    ])("returns 403 through the API in hosted=%s mode=%s for %s", async (hosted, selfHostMode, scope) => {
-        mode.IS_HOSTED = Boolean(hosted);
-        mode.SELF_HOST_MODE = String(selfHostMode);
-        const response = await api(String(scope));
+        "organization",
+        "everyone",
+    ])("returns 403 through the API in local mode for %s", async (scope) => {
+        mode.SELF_HOST_MODE = "local";
+        const response = await api(scope);
         expect(response.status).toBe(403);
         expect(await response.json()).toMatchObject({ code: "FORBIDDEN" });
         expect(statements).toHaveLength(0);
@@ -290,11 +286,9 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
         expect(total(data, "minutes")).toBe(10);
     });
     it.each([
-        [true, "shared", "mine", ["mine"]],
-        [false, "local", "mine", ["mine"]],
-        [false, "shared", "organization", ["mine", "organization", "everyone"]],
-    ] as const)("wires the real server page in hosted=%s mode=%s", async (hosted, selfHostMode, expectedScope, expectedScopes) => {
-        mode.IS_HOSTED = hosted;
+        ["local", "mine", ["mine"]],
+        ["shared", "organization", ["mine", "organization", "everyone"]],
+    ] as const)("wires the real server page in %s mode", async (selfHostMode, expectedScope, expectedScopes) => {
         mode.SELF_HOST_MODE = selfHostMode;
         const page = await StatisticsRoute();
         const content = findElement(page, StatisticsPage);
@@ -524,17 +518,14 @@ describe.skipIf(!url)("statistics scopes (PostgreSQL)", () => {
     it.each([
         "organization",
         "everyone",
-    ] as const)("refuses %s in hosted and local mode before aggregate queries", async (scope) => {
-        for (const hosted of [true, false]) {
-            mode.IS_HOSTED = hosted;
-            mode.SELF_HOST_MODE = hosted ? "shared" : "local";
-            const before = statements.length;
-            await expect(
-                loadStatistics("viewer", scope, "UTC", at),
-            ).rejects.toMatchObject({ statusCode: 403 });
-            expect(statements.length).toBe(before);
-            expect(await statisticsScopes()).toEqual(["mine"]);
-        }
+    ] as const)("refuses %s in local mode before aggregate queries", async (scope) => {
+        mode.SELF_HOST_MODE = "local";
+        const before = statements.length;
+        await expect(
+            loadStatistics("viewer", scope, "UTC", at),
+        ).rejects.toMatchObject({ statusCode: 403 });
+        expect(statements.length).toBe(before);
+        expect(await statisticsScopes()).toEqual(["mine"]);
     });
     it("uses local calendar days and hours, including a UTC date crossing", async () => {
         await recording(

@@ -13,8 +13,8 @@ import { SpeakerPicker } from "@/components/people/speaker-picker";
 import type { PlayAtTarget } from "@/components/playback/play-at-button";
 import { SpeakerTurnChip } from "@/components/playback/play-turn-button";
 import { usePlayback } from "@/components/playback/playback-context";
-import { useProductName } from "@/components/product-name-provider";
 import { useItemPartFetch } from "@/hooks/use-item-part-fetch";
+import { useProductName } from "@/hooks/use-product-name";
 import { parseApiError, toastApiError } from "@/lib/api-errors";
 import type {
     PersonNameIssue,

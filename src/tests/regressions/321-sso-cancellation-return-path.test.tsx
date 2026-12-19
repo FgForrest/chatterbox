@@ -36,7 +36,6 @@ vi.mock("@/lib/sso/config", () => ({ isSsoEnabled: ssoEnabled }));
 vi.mock("@/lib/smtp", () => ({ isSmtpConfigured: () => false }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         DISABLE_REGISTRATION: false,
         OIDC_PROVIDER_NAME: "Acme",
     },

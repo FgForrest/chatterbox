@@ -7,18 +7,11 @@ import {
     restoreMeetIdentityArchive,
 } from "@/lib/export/meet-identities";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { jsonBody } from "@/lib/knowledge/route-helpers";
 import { assertOwnScopeWritable } from "@/lib/org/config";
 
 export const POST = apiHandler(async (request) => {
     const session = await requireApiSession(request);
-    if (!isLearnDeploymentAvailable())
-        throw new AppError(
-            ErrorCode.NOT_FOUND,
-            "Meet identity restore not found",
-            404,
-        );
     const scope = await resolveArchiveScope(session.user.id);
     await assertOwnScopeWritable(session.user.id);
     const body = meetIdentityRestoreInput.safeParse(

@@ -64,7 +64,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local" as "local" | "idp",
             AUTHZ_VERIFICATION_MAX_AGE: 300,

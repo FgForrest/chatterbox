@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { jsonBody } from "@/lib/knowledge/route-helpers";
 import {
     LEARN_SEEN_RESTORE_MAX_BYTES,
@@ -13,9 +12,6 @@ import { assertOwnScopeWritable } from "@/lib/org/config";
 
 export const POST = apiHandler(async (request) => {
     const session = await requireApiSession(request);
-    if (!isLearnDeploymentAvailable()) {
-        throw new AppError(ErrorCode.NOT_FOUND, "Learn not found", 404);
-    }
     const scope = await resolveArchiveScope(session.user.id);
     await assertOwnScopeWritable(session.user.id);
     const body = seenNameRestoreInput.safeParse(

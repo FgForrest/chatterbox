@@ -23,9 +23,8 @@ on production secrets.
 | `ENCRYPTION_KEY`            | hex(64)  | Exactly 64 hex chars (32 bytes); see [Encryption](../reference/encryption-at-rest)|
 
 Generate `BETTER_AUTH_SECRET` with `openssl rand -hex 32`. The app refuses to
-start with a shipped placeholder. Rotation signs everyone out, interrupts
-in-progress SSO and invalidates outstanding email verification and
-email-change links.
+start with a shipped placeholder. Rotation signs everyone out and interrupts
+in-progress SSO.
 
 To keep API keys, recorder keys and stored lookup hashes working, keep the same
 effective HMAC secret. If `API_TOKEN_HASH_SECRET` was unset, pass the previous
@@ -64,8 +63,7 @@ have no effect. If you choose `x-forwarded-for`, the app uses its last entry,
 which the trusted proxy must append or overwrite. A missing or empty selected
 header yields an unknown client IP; the app never tries another header.
 With the option unset, rate limits keep the legacy order: `CF-Connecting-IP`,
-`X-Real-IP`, then the first non-empty `X-Forwarded-For` entry. The admin
-allowlist keeps its legacy XFF-first order unless the option is set.
+`X-Real-IP`, then the first non-empty `X-Forwarded-For` entry.
 With `x-forwarded-for`, the last entry is the client only when the trusted proxy is the single hop in front of the app; with several proxies, select a header the last proxy sets, such as `x-real-ip`.
 Existing installations need no changes. To opt in, pass the new variable
 through your app service's `environment:` and set it in `.env`.

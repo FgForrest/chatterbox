@@ -42,7 +42,6 @@ vi.mock("@/lib/env", () => ({
         AUTHZ_MODE: "local",
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        IS_HOSTED: false,
     },
 }));
 vi.mock("@/lib/auth-server", () => ({
@@ -76,7 +75,6 @@ vi.mock("@/lib/identity/factory", () => ({
 }));
 vi.mock("@/lib/knowledge/availability", () => ({
     isAutoLearnOffered: async () => false,
-    isLearnDeploymentAvailable: () => false,
 }));
 vi.mock("@/lib/profiles/legacy-settings", () => ({
     readLegacySettingsFromProfiles: async () => ({}),

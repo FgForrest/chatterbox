@@ -3,7 +3,7 @@
 import { Users } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useMemo, useState } from "react";
-import { useProductName } from "@/components/product-name-provider";
+import { useProductName } from "@/hooks/use-product-name";
 import {
     latencyPercentile,
     type StatisticsScope,

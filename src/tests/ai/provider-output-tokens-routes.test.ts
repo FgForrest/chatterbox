@@ -13,7 +13,7 @@ const { create, update, transaction, select } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/db", () => ({ db: { select, transaction } }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({
         user: { id: "user-1", email: "user@example.test" },

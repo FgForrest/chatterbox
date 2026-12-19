@@ -28,12 +28,7 @@ export interface GoogleIntegrationConfig extends GoogleOAuthConfig {
 }
 
 export function getGoogleOAuthConfig(): GoogleOAuthConfig | null {
-    if (
-        env.IS_HOSTED ||
-        !env.GOOGLE_CLIENT_ID ||
-        !env.GOOGLE_CLIENT_SECRET ||
-        !env.APP_URL
-    ) {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.APP_URL) {
         return null;
     }
     return {
@@ -48,8 +43,8 @@ export function getGoogleOAuthConfig(): GoogleOAuthConfig | null {
 }
 
 /**
- * The Google integration's settings, or null where it is off: on hosted
- * deployments, and wherever any of the four required variables is unset.
+ * The Google integration's settings, or null where any of the four required
+ * variables is unset.
  */
 export function getGoogleIntegrationConfig(): GoogleIntegrationConfig | null {
     const oauth = getGoogleOAuthConfig();

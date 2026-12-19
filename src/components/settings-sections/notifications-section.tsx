@@ -3,13 +3,13 @@
 import { Bell, BellRing, Mail, Smartphone, Volume2 } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useEffect, useState } from "react";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { ToggleRow } from "@/components/settings/toggle-row";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useProductName } from "@/hooks/use-product-name";
 import { useSettings } from "@/hooks/use-settings";
 import { requestNotificationPermission } from "@/lib/notifications/browser";
 

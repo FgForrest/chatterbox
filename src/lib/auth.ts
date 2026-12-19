@@ -9,12 +9,7 @@ import { sessionAccess } from "./authz/session-access";
 import { env } from "./env";
 import { localeFromAcceptLanguage, normalizeLocale } from "./i18n/config";
 import { isIdpAuthorization } from "./identity/factory";
-import {
-    sendEmailChangeConfirm,
-    sendPasswordResetEmail,
-    sendVerifyEmail,
-} from "./notifications/email";
-import { isSmtpConfigured } from "./smtp";
+import { sendPasswordResetEmail } from "./notifications/email";
 import {
     afterSsoSession,
     guardSsoSession,
@@ -32,19 +27,6 @@ import {
 import { SSO_PROVIDER_ID, SSO_UNAVAILABLE_ERROR } from "./sso/constants";
 import { boundedSsoProvider, withSsoDeadline } from "./sso/discovery";
 
-const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
-
-/**
- * Email verification is enforced only on the hosted instance (and only
- * when SMTP is actually configured there -- no delivery channel for the
- * link otherwise). Self-host instances never enforce verification, even
- * when they configure SMTP for notification emails: gating on
- * `isSmtpConfigured()` alone would flip verification on for any self-host
- * deployment that has SMTP configured and immediately lock out its existing
- * unverified accounts.
- */
-const verificationActive = env.IS_HOSTED && isSmtpConfigured();
-
 function authEmailLocale(user: object, request?: Request) {
     const configuredLocale =
         "uiLocale" in user && typeof user.uiLocale === "string"
@@ -59,20 +41,11 @@ function authEmailLocale(user: object, request?: Request) {
 }
 
 /**
- * Public alias for `verificationActive`, for callers outside this module
- * (e.g. the register page/form) that need to know whether sign-up leaves
- * the user unauthenticated pending email verification. Single source of
- * truth -- don't re-derive the `IS_HOSTED && isSmtpConfigured()` condition
- * elsewhere.
- */
-export const emailVerificationRequired = verificationActive;
-
-/**
  * With single sign-on the identity provider is the only way in: passwords,
  * sign-up and local email changes are off, and an SSO login attaches to an
  * existing account only when the provider vouches for the email
- * (`email_verified`). Riffado's own `emailVerified` is not required, since
- * self-host never verifies addresses.
+ * (`email_verified`). The account's own `emailVerified` is not required,
+ * since this app never verifies addresses.
  */
 const ssoEnabled = isSsoEnabled();
 
@@ -212,7 +185,6 @@ function createAuthInstance(includeProvider: boolean) {
         },
         emailAndPassword: {
             enabled: !ssoEnabled,
-            requireEmailVerification: verificationActive,
             disableSignUp: env.DISABLE_REGISTRATION,
             sendResetPassword: async ({ user, url }, request) => {
                 const locale = authEmailLocale(user, request);
@@ -221,42 +193,12 @@ function createAuthInstance(includeProvider: boolean) {
             resetPasswordTokenExpiresIn: 60 * 60,
             revokeSessionsOnPasswordReset: true,
         },
-        emailVerification: {
-            sendVerificationEmail: async ({ user, url }, request) => {
-                if (!verificationActive) return;
-                await sendVerifyEmail({
-                    email: user.email,
-                    verificationUrl: url,
-                    expiresInSeconds: EMAIL_VERIFICATION_TTL_SECONDS,
-                    locale: authEmailLocale(user, request),
-                });
-            },
-            sendOnSignUp: verificationActive,
-            autoSignInAfterVerification: true,
-            expiresIn: EMAIL_VERIFICATION_TTL_SECONDS,
-        },
         user: {
             additionalFields: {
                 uiLocale: {
                     type: "string",
                     required: false,
                     input: false,
-                },
-            },
-            changeEmail: {
-                enabled: !ssoEnabled,
-                sendChangeEmailConfirmation: async (
-                    { user, newEmail, url },
-                    request,
-                ) => {
-                    if (!verificationActive) return;
-                    await sendEmailChangeConfirm({
-                        sendTo: user.email,
-                        newEmail,
-                        confirmUrl: url,
-                        expiresInSeconds: EMAIL_VERIFICATION_TTL_SECONDS,
-                        locale: authEmailLocale(user, request),
-                    });
                 },
             },
         },

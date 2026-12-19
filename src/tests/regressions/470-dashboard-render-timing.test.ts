@@ -24,7 +24,7 @@ vi.mock("@/lib/auth-server", () => ({
     requireAuth: vi.fn(async () => ({ user: { id: "viewer" } })),
     getSessionActor: async () => null,
 }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/folder-exports/configurations", () => ({
     exportProvidersAvailability: () => ({}),
 }));

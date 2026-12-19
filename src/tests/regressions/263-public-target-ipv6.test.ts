@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { lookup } = vi.hoisted(() => ({ lookup: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: true } }));
+vi.mock("@/lib/env", () => ({
+    env: { WEBHOOKS_REQUIRE_PUBLIC_TARGETS: true },
+}));
 
 import {
     assertAllowedPublicHostname,

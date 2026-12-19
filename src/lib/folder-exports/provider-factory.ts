@@ -1,4 +1,4 @@
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { env } from "@/lib/env";
 import { defaultLocale } from "@/lib/i18n/config";
 import {
@@ -29,7 +29,7 @@ export async function createExportProvider(
             return new FilesystemExportProvider(
                 env.FILESYSTEM_EXPORT_ROOT ?? "",
                 new DbFilesystemNodeStore(target.userId, target.id),
-                deploymentProductName(defaultLocale),
+                productName(defaultLocale),
             );
         case "google-drive": {
             const drive = target.googleDrive;
@@ -51,7 +51,7 @@ export async function createExportProvider(
                 }),
                 nodes: new DbDriveNodeStore(target.userId, target.id),
                 managedFolderDescription: managedFolderDescription(
-                    deploymentProductName(defaultLocale),
+                    productName(defaultLocale),
                 ),
             });
         }

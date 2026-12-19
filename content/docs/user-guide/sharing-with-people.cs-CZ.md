@@ -3,7 +3,7 @@ title: Sdílení s lidmi
 description: Pozvěte kolegu ke čtení soukromé nahrávky nebo e-mailu bez zveřejnění Organizaci.
 ---
 
-Na vlastní instanci se zobrazenou Organizací můžete soukromou nahrávku nebo e-mail sdílet s konkrétními kolegy. V hostované Klepně ani v instalaci bez Organizace tato funkce není dostupná. Účet Organizace nemůže pozvánky přijímat.
+Na instanci se zobrazenou Organizací můžete soukromou nahrávku nebo e-mail sdílet s konkrétními kolegy. V instalaci bez Organizace tato funkce není dostupná. Účet Organizace nemůže pozvánky přijímat.
 
 ## Pozvání kolegy
 

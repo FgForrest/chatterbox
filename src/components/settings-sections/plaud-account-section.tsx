@@ -5,7 +5,6 @@ import { useExtracted, useLocale } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PlaudConnectTabs } from "@/components/plaud-connect-tabs";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
 import { useLiveNow } from "@/hooks/use-live-now";
+import { useProductName } from "@/hooks/use-product-name";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import { plaudConnectionBannerState } from "@/lib/plaud/connection-expiry";
 import { PLAUD_SERVERS, type PlaudServerKey } from "@/lib/plaud/servers";

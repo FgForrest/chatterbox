@@ -56,7 +56,6 @@ vi.mock("@/db", () => ({ db: mocks.proxy }));
 vi.mock("@/lib/env", () => ({
     env: {
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         BETTER_AUTH_SECRET: "cut-shared-regression",

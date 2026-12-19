@@ -96,7 +96,6 @@ vi.mock("@/lib/knowledge/attribution", () => ({
 
 vi.mock("@/lib/knowledge/availability", () => ({
     isLearnAvailableFor: mocks.isLearnAvailableFor,
-    isLearnDeploymentAvailable: vi.fn().mockReturnValue(true),
 }));
 
 vi.mock("@/lib/knowledge/speaker-label-rules", () => ({

@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { requireReadableBackupJob } from "@/lib/export/backup-access";
 import { isPublishedBackupResult } from "@/lib/export/job-policy";
@@ -46,7 +46,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
     }
 
     const storage = createBackupStorageProvider();
-    const filename = `${deploymentProductName(defaultLocale).toLowerCase()}-export-${job.id}.zip`;
+    const filename = `${productName(defaultLocale).toLowerCase()}-export-${job.id}.zip`;
 
     // Ask where the ARCHIVE lives, not where recordings live. With
     // BACKUP_STORAGE_PATH set the two differ, and redirecting to a

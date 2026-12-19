@@ -43,7 +43,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -399,11 +398,7 @@ describeWithDatabase("page-scoped search (PostgreSQL)", () => {
         expect(all.almanac.length).toBeGreaterThan(0);
         expect(all.tasks.length).toBeGreaterThan(0);
     });
-    it.each([
-        true,
-        false,
-    ])("keeps Organization knowledge out when hosted=%s and Organization visibility is off", async (hosted) => {
-        mockEnv.IS_HOSTED = hosted;
+    it("keeps Organization knowledge out when Organization visibility is off", async () => {
         mockEnv.SELF_HOST_MODE = "local";
         try {
             expect((await searchAlmanac(ALICE, "Organization")).hits).toEqual(
@@ -415,7 +410,6 @@ describeWithDatabase("page-scoped search (PostgreSQL)", () => {
             });
             expect((await searchTasks(local, "shared")).hits).toEqual([]);
         } finally {
-            mockEnv.IS_HOSTED = false;
             mockEnv.SELF_HOST_MODE = "shared";
         }
     });
@@ -437,16 +431,8 @@ describeWithDatabase("page-scoped search (PostgreSQL)", () => {
             (await searchApp(alice, "chatter", "Deleted planning")).chatter,
         ).toEqual([]);
     });
-    it.each([
-        { hosted: false, mode: "local" },
-        { hosted: true, mode: "local" },
-        { hosted: true, mode: "shared" },
-    ])("matches Chatter list visibility with hosted=$hosted and mode=$mode", async ({
-        hosted,
-        mode,
-    }) => {
-        mockEnv.IS_HOSTED = hosted;
-        mockEnv.SELF_HOST_MODE = mode;
+    it("matches Chatter list visibility in local mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         try {
             const results = await searchApp(alice, "chatter", "planning");
             expect(results.chatter.map((hit) => hit.id)).toEqual([
@@ -454,7 +440,6 @@ describeWithDatabase("page-scoped search (PostgreSQL)", () => {
             ]);
             expect(await loadSharedMailRows(ALICE, orgId)).toEqual([]);
         } finally {
-            mockEnv.IS_HOSTED = false;
             mockEnv.SELF_HOST_MODE = "shared";
         }
     });

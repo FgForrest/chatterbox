@@ -57,7 +57,7 @@ vi.mock("@/components/learn/review-events", () => ({
 vi.mock("@/components/tasks/use-pending-tasks", () => ({
     usePendingTasks: () => 0,
 }));
-vi.mock("@/components/product-name-provider", () => ({
+vi.mock("@/hooks/use-product-name", () => ({
     useProductName: () => "Example",
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));

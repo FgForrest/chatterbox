@@ -14,7 +14,7 @@ import { usageAttemptFetch, withUsageFailure } from "@/lib/ai/usage-attempt";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, WHISPER_REQUEST_TIMEOUT_MS: 60_000 },
+    env: { WHISPER_REQUEST_TIMEOUT_MS: 60_000 },
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordAiUsage: vi.fn().mockResolvedValue(undefined),

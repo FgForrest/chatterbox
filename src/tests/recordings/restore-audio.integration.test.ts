@@ -61,7 +61,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: mocks.proxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ORG_ACCOUNT_PASSWORD: "organization-password",

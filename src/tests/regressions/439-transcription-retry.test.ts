@@ -28,7 +28,6 @@ vi.mock("node:dns/promises", () => ({ lookup }));
 vi.mock("node:https", () => ({ request: httpsRequest }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         WHISPER_REQUEST_TIMEOUT_MS: 120_000,
     },
 }));

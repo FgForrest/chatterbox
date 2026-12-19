@@ -1,12 +1,12 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-19 16:52
-status: partially-implemented
+updated: 2026-12-19 18:55
+status: accepted
 kind: refactor
-issues: []
-prs: [572, 573, 574, 575]
-areas: [src/lib/env.ts, src/lib/net/allowed-hosts.ts, src/lib/ai/provider-fetch.ts, src/lib/ai/validate-base-url.ts, src/lib/profiles/providers.ts, src/db/deprecated-columns.ts, src/db/queries/account-deletion.ts, docker-compose.yml, .env.example, AGENTS.md, .claude/rules/hosted.md]
+issues: [576]
+prs: [572, 573, 574, 575, 577]
+areas: [src/lib/env.ts, src/lib/net/allowed-hosts.ts, src/lib/ai/provider-fetch.ts, src/lib/ai/validate-base-url.ts, src/lib/profiles/providers.ts, src/db/deprecated-columns.ts, src/db/queries/account-deletion.ts, docker-compose.yml, .env.example, AGENTS.md, .claude/rules/public-api.md]
 supersedes: [2026-10-18-per-deployment-product-name, 2026-10-19-provider-defaults-and-no-fallback, 2026-10-22-agent-instructions-and-decision-records, 2026-10-22-security-assessment-hardening]
 superseded-by: []
 relates: []
@@ -20,7 +20,8 @@ transcription service (Mynah). This repository never ran it. The maintainer deci
 entirely, while keeping the door open for hosting Chatterbox for other people one day. An instance that
 turns the mode on now refuses to start, and its one protection that a self-hosted instance may want,
 the guard on AI provider addresses, became a setting of its own: `AI_PROVIDER_ALLOWED_HOSTS`, a list of
-hosts, unset by default. The code behind the switch is removed in the pull requests that follow.
+hosts, unset by default. The code behind the switch, and then the switch itself, were removed in five
+pull requests.
 
 ## Why
 
@@ -79,7 +80,7 @@ keeps the old protection (public answers only, pinned connection).
 matter of separate settings, each useful alone: `AI_PROVIDER_ALLOWED_HOSTS`,
 `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`, `SELF_HOST_MODE=local`, `DISABLE_REGISTRATION` and the rate-limit
 proxy headers. If Chatterbox is ever offered as a service, what it needs beyond these (plans, billing)
-is designed anew. The database tables of the hosted mode stay until a separate decision, because schema
+is designed anew. The database tables of the hosted mode are dropped later (issue #576), because schema
 changes are additive.
 
 ## Key technical details
@@ -119,12 +120,16 @@ changes are additive.
 - **An instance with `IS_HOSTED=true` or `BILLING_ENABLED=true` does not start.** The message says what
   to remove and which settings replace the protections. Nothing changes for any other instance until the
   list is filled in.
-- The removal follows in separate pull requests: public pages and analytics (done); administration,
-  campaigns and newsletter (done); billing and Mynah (done); then the switch itself with the two product
-  names. This record becomes `accepted` with the last one.
+- **Only the refusal to start still reads `IS_HOSTED`.** Where a shared file branched on it, the
+  self-hosted behavior stayed. The product name no longer depends on the deployment either: Chatterbox
+  in English, Klepna in Czech.
+- **Asking for a verification e-mail or a change of address now fails openly.** The mails were sent in
+  hosted mode only. Elsewhere Better Auth's `/send-verification-email` and `/change-email` answered as if
+  they had been sent; now they answer 400. No screen calls either of them.
 - **The tables and columns are dropped later, in one migration.** Eleven tables and nine columns of
   `users` have no reader and no writer. `src/db/deprecated-columns.ts` lists them with the date by which
-  they must go, so that an installation can still go back one release; a test fails after that date.
+  they must go (issue #576), so that an installation can still go back one release; a test fails after
+  that date.
 - **A setting may still name the included transcription.** Its id was `riffado-included`, never a
   credential. As a default or a profile pin it now fails like any provider that no longer exists, with
   no other provider tried.
@@ -142,8 +147,9 @@ changes are additive.
 - **The log is the only place an error is reported.** Nothing is sent to an analytics or error service
   any more, so a background job that catches an error has to write it to the log itself. Three did not
   (two in the recording session sweep, one in the deletion of stored files) and now do.
-- Records that say a feature is hidden or ignored in hosted mode (Drive export, single sign-on, MCP)
-  keep their rules; the condition has only lost its subject. The same holds for the records that have a
+- Records that say a feature is hidden, ignored or limited in hosted mode (Drive export, single sign-on,
+  MCP, Learn, embeddings, the pause between backups) keep their rules; the condition has only lost its
+  subject. The same holds for the records that have a
   route outside the proxy check the administration's own hostname (uploads, MCP, incoming mail): those
   routes stay outside the proxy, and `ADMIN_HOSTNAME` is gone.
 
@@ -166,4 +172,4 @@ changes are additive.
 - **2026-12-18**: removal decided; the allow-list proposed by the maintainer instead of a switch; list
   and refusal to start implemented.
 - **2026-12-19**: public pages, PostHog and Rybbit removed; then the administration, campaigns and
-  newsletter; then billing and Mynah.
+  newsletter; then billing and Mynah; then the switch and the second product name.

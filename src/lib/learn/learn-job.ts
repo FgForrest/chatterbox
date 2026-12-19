@@ -29,7 +29,6 @@ import type { AppLocale } from "@/lib/i18n/config";
 import { nudge } from "@/lib/jobs/nudge";
 import { JobDeferredError } from "@/lib/jobs/retryable";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { selectMeetEventInTx } from "@/lib/knowledge/meet-identities";
 import { vocabularyVersion } from "@/lib/knowledge/vocabulary";
@@ -98,8 +97,8 @@ export interface StartedLearnRun {
  * curator (or the organization account) on the Organization's. The
  * actor's chat provider pays, as for summaries.
  *
- * Refused: Learn not available to the actor (no chat provider, or a hosted
- * instance), no such transcript, or one without timed turns.
+ * Refused: no chat provider for the actor, no such transcript, or one
+ * without timed turns.
  */
 export async function startLearnRun(input: {
     access: RecordingViewContext;
@@ -132,13 +131,6 @@ export async function startLearnRun(input: {
         throw new AppError(
             ErrorCode.INVALID_INPUT,
             "Calendar context is only available to the recording owner",
-            400,
-        );
-    }
-    if (!isLearnDeploymentAvailable()) {
-        throw new AppError(
-            ErrorCode.AI_PROVIDER_NOT_CONFIGURED,
-            "Learn needs a chat provider. Add an OpenAI-compatible provider to run it.",
             400,
         );
     }

@@ -49,7 +49,6 @@ const { databaseRef, databaseProxy } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: databaseProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "single",
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

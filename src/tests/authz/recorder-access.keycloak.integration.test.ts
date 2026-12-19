@@ -64,8 +64,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
-            BILLING_ENABLED: undefined as boolean | undefined,
             SELF_HOST_MODE: "shared" as "shared" | "local",
             ORG_ACCOUNT_EMAIL: "org@example.test" as string | undefined,
             ORG_ACCOUNT_PASSWORD: undefined as string | undefined,
@@ -113,9 +111,7 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/notifications/email", () => ({
-    sendEmailChangeConfirm: vi.fn(),
     sendPasswordResetEmail: vi.fn(),
-    sendVerifyEmail: vi.fn(),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 

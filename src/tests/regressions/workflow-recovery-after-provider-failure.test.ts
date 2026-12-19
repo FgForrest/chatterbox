@@ -73,7 +73,6 @@ const { dbProxy, dbRef, mockEnv, transcribe } = vi.hoisted(() => {
         ),
         transcribe: vi.fn(),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "test-password",
@@ -153,7 +152,7 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
     }, 30_000);
     beforeEach(async () => {
         vi.clearAllMocks();
-        mockEnv.IS_HOSTED = false;
+        mockEnv.SELF_HOST_MODE = "shared";
         await db().delete(users);
         await db()
             .insert(users)
@@ -778,7 +777,7 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
         });
         expect(await active("pipeline.advance")).toHaveLength(2);
         await clearDrivers();
-        mockEnv.IS_HOSTED = true;
+        mockEnv.SELF_HOST_MODE = "local";
         expect(await requestProviderRecovery("organization")).toBe(0);
         expect(await active("pipeline.advance")).toHaveLength(0);
     });

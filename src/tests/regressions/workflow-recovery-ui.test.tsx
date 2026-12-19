@@ -182,7 +182,6 @@ describe("workflow recovery presentation", () => {
     it.each([
         "no_provider",
         "no_timings",
-        "hosted",
         "shared",
         "start_failed",
         "profile_off",

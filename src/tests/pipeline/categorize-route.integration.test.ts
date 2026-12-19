@@ -73,7 +73,6 @@ vi.mock("@/lib/encryption/fields", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "categorize-org@example.test",
         ORG_ACCOUNT_PASSWORD: "password",

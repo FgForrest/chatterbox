@@ -256,7 +256,6 @@ describe("credential and non-credential forms", () => {
                               }
                     }
                     open
-                    isHosted={false}
                     onOpenChange={vi.fn()}
                     onSuccess={vi.fn()}
                 />,

@@ -56,7 +56,7 @@ const { dbProxy, dbRef, state } = vi.hoisted(() => {
 });
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/encryption", () => ({
     encrypt: (value: string) => `encrypted:${value}`,
     decrypt: (value: string) => value.replace(/^encrypted:/, ""),

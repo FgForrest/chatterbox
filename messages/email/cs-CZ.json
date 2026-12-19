@@ -1,8 +1,6 @@
 {
-  "emailChange": "Potvrďte novou e-mailovou adresu k účtu {name}",
   "exportReady": "Export aplikace {name} je připraven",
   "newRecording": "{count, plural, one {Nová nahrávka byla synchronizována} few {Byly synchronizovány # nové nahrávky} other {Bylo synchronizováno # nových nahrávek}}",
   "passwordReset": "Obnovte si heslo k účtu {name}",
-  "test": "Testovací e-mail aplikace {name}",
-  "verify": "Potvrďte svůj e-mail k účtu {name}"
+  "test": "Testovací e-mail aplikace {name}"
 }

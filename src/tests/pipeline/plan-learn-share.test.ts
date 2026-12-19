@@ -102,10 +102,6 @@ describe("Learn prerequisite planning", () => {
             },
         },
         {
-            reason: "hosted",
-            change: { learnAvailability: "hosted" as const },
-        },
-        {
             reason: "no_provider",
             change: { learnAvailability: "no_provider" as const },
         },

@@ -2,7 +2,6 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProductNameProvider } from "@/components/product-name-provider";
 import { ProfileEditor } from "@/components/settings/profile-editor";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
@@ -62,14 +61,12 @@ describe("profile editor transcription default", () => {
 
     it("explains which provider Default uses", async () => {
         render(
-            <ProductNameProvider isHosted={false}>
-                <ProfileEditor
-                    profileId="audio-profile"
-                    open
-                    onOpenChange={() => undefined}
-                    onSaved={() => undefined}
-                />
-            </ProductNameProvider>,
+            <ProfileEditor
+                profileId="audio-profile"
+                open
+                onOpenChange={() => undefined}
+                onSaved={() => undefined}
+            />,
         );
 
         expect(

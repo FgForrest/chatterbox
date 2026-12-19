@@ -1653,8 +1653,8 @@ export const people = pgTable(
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
         // Encrypted: these are personal data about third parties who never
-        // had an account here, held in a database that is multi-tenant when
-        // hosted. See `src/lib/knowledge/lookup-hash.ts` for why the email
+        // had an account here, held in a database many people share. See
+        // `src/lib/knowledge/lookup-hash.ts` for why the email
         // is additionally hashed instead of simply left in the clear.
         displayName: text("display_name").notNull(),
         primaryEmail: text("primary_email"),

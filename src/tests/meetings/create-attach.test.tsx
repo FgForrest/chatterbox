@@ -82,7 +82,6 @@ afterEach(() => {
 });
 describe("create dialog", () => {
     it.each([
-        "hosted",
         "not_configured",
         "not_connected",
         "no_calendar_scope",

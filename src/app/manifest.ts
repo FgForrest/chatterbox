@@ -1,9 +1,9 @@
 import type { MetadataRoute } from "next";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { defaultLocale } from "@/lib/i18n/config";
 
 export default function manifest(): MetadataRoute.Manifest {
-    const name = deploymentProductName(defaultLocale);
+    const name = productName(defaultLocale);
     return {
         name,
         short_name: name,

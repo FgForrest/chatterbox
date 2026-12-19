@@ -65,7 +65,7 @@ SECURITY_PATHS = [
     "src/app/api/*", "*/route.ts", "src/middleware.ts", "src/proxy.ts",
     "*auth*", "*session*", "*permission*", "*access*", "*sharing*", "*crypt*",
     "src/lib/env.ts", "src/db/queries/*", "src/db/schema.ts", "src/lib/storage/*",
-    "src/lib/hosted/*", "src/lib/webhooks/*", "*mcp*", "*token*", "*secret*",
+    "src/lib/webhooks/*", "*mcp*", "*token*", "*secret*",
 ]
 
 INVISIBLE_RANGES = [

@@ -72,15 +72,7 @@ export async function listUsersDueForScheduledBackup(
         row.frequency === null ? [] : [{ ...row, frequency: row.frequency }],
     );
 }
-/**
- * Minimum gap between two completed exports for the same user. A full
- * archive is a real, avoidable storage cost on hosted (audio duplicated
- * into a retained zip) -- there's no legitimate reason to rebuild one
- * more than about once a day, so this is set for cost control rather
- * than UX (the "get my data before I leave" case needs exactly one).
- * Hosted only: a self-hosted instance's disk is its operator's own.
- */
-export const EXPORT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 /** A build attempt failing this many times in a row stops retrying and sticks as `failed`. */
 export const EXPORT_MAX_ATTEMPTS = 3;
 
@@ -110,30 +102,6 @@ export async function getActiveExportJobForUser(
                 sql`${exportJobs.status} in ('pending', 'processing')`,
             ),
         )
-        .limit(1);
-    return (row as ExportJobRow) ?? null;
-}
-
-/**
- * Most recent completed, still-unexpired job for the user. Used both to
- * enforce the cooldown and to hand back an existing archive instead of
- * building a redundant one.
- */
-export async function getRecentCompletedExportJobForUser(
-    userId: string,
-): Promise<ExportJobRow | null> {
-    const [row] = await db
-        .select()
-        .from(exportJobs)
-        .where(
-            and(
-                eq(exportJobs.userId, userId),
-                eq(exportJobs.status, "completed"),
-                isNotNull(exportJobs.expiresAt),
-                sql`${exportJobs.expiresAt} > now()`,
-            ),
-        )
-        .orderBy(sql`${exportJobs.completedAt} desc`)
         .limit(1);
     return (row as ExportJobRow) ?? null;
 }
@@ -309,9 +277,8 @@ export async function completeExportJob(input: {
  * (`claimToken`) that failed. If the job hasn't hit
  * `EXPORT_MAX_ATTEMPTS` yet, it's requeued to `pending` (clearing the
  * claim token so the next claim gets a fresh one) instead of being
- * marked permanently `failed` -- most failures in a multi-tenant hosted
- * environment are transient (a storage blip, a network hiccup), not a
- * durable reason the job can never succeed.
+ * marked permanently `failed` -- most failures are transient (a storage
+ * blip, a network hiccup), not a durable reason the job can never succeed.
  *
  * Returns `null` if the claim token no longer matches (the job was
  * reclaimed elsewhere) -- the caller has nothing to report on a job it

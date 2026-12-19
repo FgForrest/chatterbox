@@ -19,7 +19,6 @@ import {
     transcriptSpeakers,
 } from "@/db/schema";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { recordingSharedCondition } from "@/lib/knowledge/org-people";
 import { transcriptSpeakerLabels } from "@/lib/knowledge/speaker-labels";
 import { effectiveManualOnly } from "@/lib/pipeline/effective-profile";
@@ -54,8 +53,7 @@ export async function placementNeedsAutomaticReview(
     settings: ProfileSettings,
     processing: { profileRevisionId: string | null; phases: PipelinePhases },
 ): Promise<boolean> {
-    const learn =
-        settings.steps.learn.automatic && isLearnDeploymentAvailable();
+    const learn = settings.steps.learn.automatic;
     const summary = settings.steps.summary;
     if (!learn && !summary.automatic) return false;
     const content = await readPreferredTranscriptInput(
@@ -182,8 +180,7 @@ export async function loadShareGate(
     const preferred = preferredTranscript(transcripts);
     const [learnUnfinished, summaryUnfinished, attributions] =
         await Promise.all([
-            profile?.settings.steps.learn.automatic &&
-            isLearnDeploymentAvailable()
+            profile?.settings.steps.learn.automatic
                 ? unfinishedLearn(
                       executor,
                       recordingId,

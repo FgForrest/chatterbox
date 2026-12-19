@@ -17,7 +17,6 @@ import { AgendaBody } from "@/components/meetings/agenda-body";
 import { CalendarEventPicker } from "@/components/meetings/calendar-event-picker";
 import { MeetingSettings } from "@/components/meetings/meeting-settings";
 import type { CalendarChoices } from "@/components/meetings/types";
-import { ProductNameProvider } from "@/components/product-name-provider";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
 import type { RecordingFolder } from "@/types/folder";
 import { at, detail } from "./ui-fixtures";
@@ -76,12 +75,8 @@ const choices: CalendarChoices = {
         },
     ],
 };
-function frame(children: ReactNode, hosted = false) {
-    return (
-        <ProductNameProvider isHosted={hosted}>
-            <ConfirmDialogProvider>{children}</ConfirmDialogProvider>
-        </ProductNameProvider>
-    );
+function frame(children: ReactNode) {
+    return <ConfirmDialogProvider>{children}</ConfirmDialogProvider>;
 }
 beforeEach(() => {
     mocks.locale = "en";
@@ -384,7 +379,6 @@ it("keeps Calendar export accessible to a non-manager organizer", async () => {
                 onSave={vi.fn()}
                 onDelete={vi.fn()}
             />,
-            true,
         ),
     );
     fireEvent.click(screen.getByRole("button", { name: "Agenda settings" }));
@@ -443,7 +437,7 @@ it.each([
     ).toBeNull();
 });
 
-it("uses the per-deployment English name and cancellation never deletes", () => {
+it("names the product in the confirmation and cancellation never deletes", () => {
     const onDelete = vi.fn();
     render(
         frame(
@@ -452,13 +446,12 @@ it("uses the per-deployment English name and cancellation never deletes", () => 
                 onSave={vi.fn()}
                 onDelete={onDelete}
             />,
-            true,
         ),
     );
     fireEvent.click(screen.getByRole("button", { name: "Agenda settings" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete agenda" }));
     const dialog = screen.getByRole("alertdialog");
-    expect(dialog.textContent).toContain("Delete this agenda in Riffado?");
+    expect(dialog.textContent).toContain("Delete this agenda in Chatterbox?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onDelete).not.toHaveBeenCalled();
 });

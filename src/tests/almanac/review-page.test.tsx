@@ -19,9 +19,6 @@ vi.mock("@/lib/auth-server", () => ({
         user: { id: "user-1", email: "person@example.test" },
     })),
 }));
-vi.mock("@/lib/knowledge/availability", () => ({
-    isLearnDeploymentAvailable: vi.fn(() => true),
-}));
 vi.mock("@/lib/knowledge/phrase-groups", () => ({ groupPhrases: vi.fn() }));
 vi.mock("@/lib/knowledge/vocabulary", () => ({
     listVocabularyProposals: vi.fn(async () => []),

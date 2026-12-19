@@ -13,7 +13,6 @@ import {
 import { useExtracted } from "next-intl";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useProductName } from "@/components/product-name-provider";
 import {
     useWithdrawPreview,
     WithdrawRetentionWarning,
@@ -37,6 +36,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { ActionTooltip } from "@/components/ui/tooltip";
+import { useProductName } from "@/hooks/use-product-name";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import type { Recording } from "@/types/recording";
 

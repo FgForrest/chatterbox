@@ -154,7 +154,6 @@ MCP_AUDIENCE=chatterbox-mcp          # client id of the resource client below
   issuer setting: a second realm could issue a token whose `sub` equals a
   real user's.
 - With `MCP_AUDIENCE` unset, `/api/mcp` and its metadata answer 404.
-- Hosted Chatterbox ignores single sign-on, so the server stays off there.
 - `docker-compose.yml` passes all of them through.
 - With `MCP_ALLOWED_CLIENTS` empty, the server logs a warning at start:
   any client of the realm whose token carries the required permissions may call.

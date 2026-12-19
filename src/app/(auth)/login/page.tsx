@@ -5,7 +5,7 @@ import { LoginForm } from "@/components/auth/login-form";
 import { SsoLogin } from "@/components/auth/sso-login";
 import { loginReturnPath } from "@/lib/auth/return-path";
 import { getSession } from "@/lib/auth-server";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { env } from "@/lib/env";
 import { isSmtpConfigured } from "@/lib/smtp";
 import { isSsoEnabled } from "@/lib/sso/config";
@@ -20,7 +20,7 @@ interface LoginPageProps {
 export default async function LoginPage({ searchParams }: LoginPageProps) {
     const i18n = await getExtracted();
     const locale = await getLocale();
-    const name = deploymentProductName(locale);
+    const name = productName(locale);
     const instanceSubtitle = i18n("Sign in to your {name} instance.", {
         name,
     });

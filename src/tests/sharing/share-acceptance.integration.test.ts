@@ -42,7 +42,6 @@ import {
 const { ref, mockEnv } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     mockEnv: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         MAIL_DOMAIN: "mail.example.com",

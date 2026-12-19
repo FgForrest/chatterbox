@@ -54,7 +54,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: mocks.proxy }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         DATABASE_URL: "postgres://unused",
         BETTER_AUTH_SECRET: "fixture-secret",

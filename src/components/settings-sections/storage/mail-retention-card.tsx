@@ -3,11 +3,11 @@
 import { useExtracted } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useProductName } from "@/hooks/use-product-name";
 
 const MAIL_KINDS = [
     { key: "raw", setting: "retentionMailRawDays" },

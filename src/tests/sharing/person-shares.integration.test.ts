@@ -101,7 +101,6 @@ const { ref, mockEnv, sendMail } = vi.hoisted(() => ({
     sendMail: vi.fn().mockResolvedValue(true),
     ref: { current: null as Record<PropertyKey, unknown> | null },
     mockEnv: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "organization@example.com",
@@ -238,7 +237,6 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
     beforeEach(async () => {
         sendMail.mockClear();
         mockEnv.AUTHZ_MODE = "local";
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "shared";
         await database.db.delete(mailAddresses);
         await database.db.delete(users);
@@ -579,12 +577,8 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
         ]);
     });
 
-    it.each([
-        "hosted",
-        "local",
-    ])("disables sharing in %s mode", async (mode) => {
-        mockEnv.IS_HOSTED = mode === "hosted";
-        mockEnv.SELF_HOST_MODE = mode === "local" ? "local" : "shared";
+    it("disables sharing in local mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         await expect(
             inviteToItem(owner, "audio-item", [receiver]),
         ).rejects.toMatchObject({ statusCode: 404 });

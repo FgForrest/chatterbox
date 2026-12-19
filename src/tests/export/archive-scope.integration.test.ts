@@ -102,7 +102,6 @@ const { dbProxy, dbRef, mockEnv, sessionUser } = vi.hoisted(() => {
         dbRef: ref,
         sessionUser: { id: "" },
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -141,7 +140,6 @@ import {
     POST as startBackup,
 } from "@/app/api/backup/route";
 import { GET as exportFile } from "@/app/api/export/route";
-import { POST as restoreCare } from "@/app/api/knowledge/care/restore/route";
 import { POST as restoreSeenNames } from "@/app/api/knowledge/learn-seen-names/restore/route";
 import {
     claimPendingExportJobs,
@@ -1612,28 +1610,6 @@ describeWithDatabase("backup and export scope (PostgreSQL)", () => {
             restored: 1,
             skippedNames: 1,
         });
-    });
-
-    it("makes both knowledge restore endpoints unavailable on hosted deployments", async () => {
-        sessionUser.id = ALICE;
-        mockEnv.IS_HOSTED = true;
-        try {
-            const input = {
-                archive: { version: 1, scope: "personal", names: [] },
-                idMap: {},
-            };
-            const request = (path: string) =>
-                new Request(`http://localhost/api/knowledge/${path}/restore`, {
-                    method: "POST",
-                    body: JSON.stringify(input),
-                });
-            expect((await restoreCare(request("care"))).status).toBe(404);
-            expect(
-                (await restoreSeenNames(request("learn-seen-names"))).status,
-            ).toBe(404);
-        } finally {
-            mockEnv.IS_HOSTED = false;
-        }
     });
 
     it("gives the Organization every shared recording with its owner, and nobody's private content", async () => {

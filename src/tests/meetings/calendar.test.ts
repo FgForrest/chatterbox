@@ -3,7 +3,6 @@ import fixtures from "../fixtures/meeting-room-urls.json";
 
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         GOOGLE_CLIENT_ID: "test",
         GOOGLE_CLIENT_SECRET: "test",
         APP_URL: "https://example.com",

@@ -150,7 +150,6 @@ const { ref, sqlRef, mockEnv, authority, probedInputs } = vi.hoisted(() => ({
     sqlRef: { current: null as postgres.Sql | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",

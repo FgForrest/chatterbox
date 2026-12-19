@@ -27,7 +27,6 @@ import {
     users,
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
 import { GOOGLE_MEET_READ_SCOPE } from "@/lib/integrations/google/meet-consent";
 import { domainLookupHash, lookupHash } from "@/lib/knowledge/lookup-hash";
 import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
@@ -342,7 +341,6 @@ export async function captureMeetRoster(
         capture: MeetRosterCapture;
     },
 ) {
-    if (env.IS_HOSTED) return false;
     return db.transaction(async (tx) => {
         await lockOrgPeopleShared(tx);
         const current = await lockMeetSource(tx, input);
@@ -514,7 +512,6 @@ export async function publishMeetRosterInTx(
     key: MeetSourceKey & { orgId: string },
     reconcileExisting = true,
 ) {
-    if (env.IS_HOSTED) return;
     if (key.orgId === key.ownerId) return;
     if (!(await isPublished(tx, key, key.orgId))) return;
     const source = await meetSnapshotFor(tx, key.ownerId, key);
@@ -717,7 +714,6 @@ export async function reconcileMeetAnswerInTx(
         markConfirmation: boolean;
     },
 ) {
-    if (env.IS_HOSTED) return;
     const [source] = await tx
         .select({
             generation: recordings.meetRosterGeneration,

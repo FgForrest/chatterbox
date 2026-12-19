@@ -21,7 +21,6 @@ import type { SettingsSection } from "@/types/settings";
 export function useSettingsNav(
     open: boolean,
     onClose: () => void,
-    isHosted: boolean,
     mailEnabled = false,
     accessManagement = false,
     isOrgAccount = false,
@@ -29,12 +28,11 @@ export function useSettingsNav(
     const settingsNav = useMemo(
         () =>
             buildSettingsNav({
-                isHosted,
                 isOrgAccount,
                 mailEnabled,
                 accessManagement,
             }),
-        [isHosted, isOrgAccount, mailEnabled, accessManagement],
+        [isOrgAccount, mailEnabled, accessManagement],
     );
     const [activeSection, setActiveSection] = useState<SettingsSection>(() => {
         if (typeof window === "undefined") return "providers";

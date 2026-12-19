@@ -45,7 +45,7 @@ const { dbRef, dbProxy, actor } = vi.hoisted(() => {
     };
 });
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/encryption", () => ({
     encrypt: (value: string) => `encrypted:${value}`,
     decrypt: (value: string) => value.replace(/^encrypted:/, ""),
@@ -53,9 +53,6 @@ vi.mock("@/lib/encryption", () => ({
 }));
 vi.mock("@/lib/pipeline/provider-recovery", () => ({
     requestProviderRecoveryInTx: vi.fn(),
-}));
-vi.mock("@/lib/knowledge/availability", () => ({
-    isLearnDeploymentAvailable: () => false,
 }));
 vi.mock("@/lib/org/config", () => ({
     getOrgUserId: async () => "org-user",

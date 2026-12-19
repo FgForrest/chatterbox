@@ -59,7 +59,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "mcp-agenda-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         APP_URL: "https://example.com",
     },
 }));

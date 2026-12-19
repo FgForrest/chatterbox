@@ -69,7 +69,7 @@ vi.mock("@/lib/org/config", () => ({
 }));
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60 },
+    env: { ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60 },
 }));
 
 const { createMock, plaudActionItems, profileLegacy, tasksEnabled } =

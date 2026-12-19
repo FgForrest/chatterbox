@@ -36,7 +36,6 @@ import { holderAccess } from "@/lib/authz/access-state";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { isSerializationFailure, retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
     notifyLibraryChanged,
@@ -129,11 +128,6 @@ const PRIVATE_ROOT: RootSpec = {
     kind: "private",
     name: "Private",
     sortOrder: 0,
-};
-const LEGACY_PUBLIC_ROOT: RootSpec = {
-    kind: "public",
-    name: "Public",
-    sortOrder: 1000,
 };
 const ORG_ROOT: RootSpec = {
     kind: "public",
@@ -257,10 +251,7 @@ function staleFolder(): AppError {
 }
 
 function rootsFor(isOrg: boolean): RootSpec[] {
-    if (isOrg) return [ORG_ROOT];
-    // Hosted keeps the per-user Public root it always had. Self-host replaces
-    // it with the shared Organization tree.
-    return env.IS_HOSTED ? [PRIVATE_ROOT, LEGACY_PUBLIC_ROOT] : [PRIVATE_ROOT];
+    return [isOrg ? ORG_ROOT : PRIVATE_ROOT];
 }
 
 async function insertRoots(
@@ -3166,7 +3157,7 @@ export async function moveRecordingBetweenFolders(input: {
 }
 
 /**
- * Retire the per-user Public roots of a self-host instance.
+ * Retire the per-user Public roots of older releases.
  *
  * They were never shared with anyone. Empty ones are deleted; any with
  * content become a "Former Public" folder in their owner's Private tree, so

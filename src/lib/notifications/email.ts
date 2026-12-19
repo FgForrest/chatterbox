@@ -1,7 +1,7 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import React from "react";
 import { claimEmailSend, releaseEmailSend } from "@/db/queries/email-log";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { env } from "@/lib/env";
 import {
     type AppLocale,
@@ -10,12 +10,10 @@ import {
 } from "@/lib/i18n/config";
 import { createEmailTranslator } from "@/lib/i18n/email-messages";
 import { isSmtpConfigured, resolveFromAddress } from "@/lib/smtp";
-import { EmailChangeConfirmEmail } from "./email-templates/email-change-confirm";
 import { ExportReadyEmail } from "./email-templates/export-ready";
 import { NewRecordingEmail } from "./email-templates/new-recording-email";
 import { PasswordResetEmail } from "./email-templates/password-reset-email";
 import { TestEmail } from "./email-templates/test-email";
-import { VerifyEmailEmail } from "./email-templates/verify-email";
 import { renderEmailHtml } from "./render-email";
 
 interface EmailOptions {
@@ -194,7 +192,7 @@ export async function sendPasswordResetEmail(
 ): Promise<boolean> {
     const locale = resolveEmailLocale(requestedLocale);
     const subject = createEmailTranslator(locale)("passwordReset", {
-        name: deploymentProductName(locale),
+        name: productName(locale),
     });
 
     const html = await renderEmailHtml(
@@ -207,74 +205,6 @@ export async function sendPasswordResetEmail(
     return sendEmail({
         to: email,
         subject,
-        html,
-    });
-}
-
-/**
- * Send a verification email. Called from the Better Auth
- * `emailVerification.sendVerificationEmail` callback on sign-up and
- * on explicit "resend verification" requests.
- */
-export async function sendVerifyEmail(input: {
-    email: string;
-    verificationUrl: string;
-    expiresInSeconds: number;
-    locale?: AppLocale | null;
-}): Promise<boolean> {
-    const locale = resolveEmailLocale(input.locale);
-    const expiresInHours = Math.max(
-        1,
-        Math.round(input.expiresInSeconds / 3600),
-    );
-    const html = await renderEmailHtml(
-        React.createElement(VerifyEmailEmail, {
-            verificationUrl: input.verificationUrl,
-            expiresInHours,
-        }),
-        locale,
-    );
-    return sendEmail({
-        to: input.email,
-        subject: createEmailTranslator(locale)("verify", {
-            name: deploymentProductName(locale),
-        }),
-        html,
-    });
-}
-
-/**
- * Send the confirmation link for an email-address change. Called from
- * the Better Auth `user.changeEmail.sendChangeEmailVerification`
- * callback. Sent to the OLD address per Better Auth defaults so the
- * change can be canceled if the account was compromised.
- */
-export async function sendEmailChangeConfirm(input: {
-    /** Address the link is mailed to (the current address on file). */
-    sendTo: string;
-    newEmail: string;
-    confirmUrl: string;
-    expiresInSeconds: number;
-    locale?: AppLocale | null;
-}): Promise<boolean> {
-    const locale = resolveEmailLocale(input.locale);
-    const expiresInHours = Math.max(
-        1,
-        Math.round(input.expiresInSeconds / 3600),
-    );
-    const html = await renderEmailHtml(
-        React.createElement(EmailChangeConfirmEmail, {
-            confirmUrl: input.confirmUrl,
-            newEmail: input.newEmail,
-            expiresInHours,
-        }),
-        locale,
-    );
-    return sendEmail({
-        to: input.sendTo,
-        subject: createEmailTranslator(locale)("emailChange", {
-            name: deploymentProductName(locale),
-        }),
         html,
     });
 }
@@ -302,7 +232,7 @@ export async function sendExportReadyEmail(input: {
             return {
                 to: input.email,
                 subject: createEmailTranslator(locale)("exportReady", {
-                    name: deploymentProductName(locale),
+                    name: productName(locale),
                 }),
                 html,
             };
@@ -316,7 +246,7 @@ export async function sendTestEmail(
 ): Promise<void> {
     const locale = resolveEmailLocale(requestedLocale);
     const subject = createEmailTranslator(locale)("test", {
-        name: deploymentProductName(locale),
+        name: productName(locale),
     });
 
     const baseUrl = env.APP_URL;

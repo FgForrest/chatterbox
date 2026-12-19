@@ -189,9 +189,9 @@ async function tick(): Promise<void> {
 }
 
 /**
- * Start the retention sweep. Runs on hosted and self-host alike, and
- * no-ops for every user who has not explicitly selected something to
- * delete (see `listArmedRetentionPolicies`). Safe to call more than once.
+ * Start the retention sweep. It no-ops for every user who has not explicitly
+ * selected something to delete (see `listArmedRetentionPolicies`). Safe to
+ * call more than once.
  */
 export function startRetentionWorker(): void {
     if (started) return;

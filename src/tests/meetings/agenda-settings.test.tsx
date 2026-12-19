@@ -71,7 +71,6 @@ it("opens Agenda next to Topics and Learning and saves or clears its default ind
                 <SettingsNavSidebar
                     activeSection={section}
                     keyboardSelectedIndex={-1}
-                    isHosted={false}
                     onSectionChange={setSection}
                 />
                 <SettingsContent activeSection={section} />

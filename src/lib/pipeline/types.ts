@@ -169,7 +169,7 @@ export interface PipelineFacts {
     stepAvailability?: Partial<
         Record<SummaryStepName, "available" | "no_provider">
     >;
-    learnAvailability?: "available" | "hosted" | "no_provider";
+    learnAvailability?: "available" | "no_provider";
     learnRunOpen?: boolean;
     learnRunInFlight?: boolean;
     learnRunReadyForReview?: boolean;

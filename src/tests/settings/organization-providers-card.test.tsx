@@ -522,7 +522,6 @@ describe.each([
                 mode={mode}
                 provider={source}
                 open
-                isHosted={false}
                 onOpenChange={vi.fn()}
                 onSuccess={vi.fn()}
             />,
@@ -571,7 +570,6 @@ describe("provider Default Model validation", () => {
                 mode="edit"
                 provider={source}
                 open
-                isHosted={false}
                 onOpenChange={vi.fn()}
                 onSuccess={vi.fn()}
             />,
@@ -599,7 +597,6 @@ describe("provider Default Model validation", () => {
                 mode="edit"
                 provider={source}
                 open
-                isHosted={false}
                 onOpenChange={vi.fn()}
                 onSuccess={vi.fn()}
             />,
@@ -757,7 +754,6 @@ describe.each([
                     defaultModel: "scribe_v2",
                 }}
                 open
-                isHosted={false}
                 onOpenChange={vi.fn()}
                 onSuccess={vi.fn()}
             />,
@@ -773,7 +769,6 @@ describe.each([
                 mode="edit"
                 provider={providerFor(scope)}
                 open
-                isHosted={false}
                 onOpenChange={vi.fn()}
                 onSuccess={vi.fn()}
             />,

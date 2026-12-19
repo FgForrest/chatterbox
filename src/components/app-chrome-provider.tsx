@@ -44,7 +44,6 @@ export interface AppChromeConfig {
     initialSettings: InitialSettings;
     isOrgAccount: boolean;
     userEmail: string | null;
-    isHosted: boolean;
     mailEnabled: boolean;
     accessManagement: boolean;
     onboardingCapabilities: OnboardingCapabilities;
@@ -260,7 +259,6 @@ export function AppChromeProvider({
                     ) : undefined
                 }
                 initialProviders={chrome.providers}
-                isHosted={config.isHosted}
                 isOrgAccount={config.isOrgAccount}
                 organizationBackupView={chrome.organizationBackupView}
                 mailEnabled={config.mailEnabled}

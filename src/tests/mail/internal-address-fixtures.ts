@@ -1,5 +1,4 @@
 export const internalMailEnv = {
-    IS_HOSTED: false,
     SELF_HOST_MODE: "local" as "local" | "shared",
     MAIL_DOMAIN: "inbound.example.test" as string | undefined,
     MAIL_ORG_NICKNAME: "team",

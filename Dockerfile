@@ -3,7 +3,7 @@
 FROM oven/bun:1.4.0 AS base
 WORKDIR /app
 
-# Install with pnpm, same pin as hosted CI (`.github/workflows/ci.yml`).
+# Install with pnpm, same pin as CI (`.github/workflows/ci.yml`).
 # bun 1.4.0 cannot consume this repo's pnpm lock under `--frozen-lockfile`.
 # `--ignore-scripts` skips the `fumadocs-mdx` postinstall (declared in
 # package.json by PR #131). That hook needs `source.config.ts` and

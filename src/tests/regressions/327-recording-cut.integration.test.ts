@@ -102,7 +102,6 @@ vi.mock("@/lib/env", () => ({
     env: {
         BETTER_AUTH_SECRET: "recording-cut-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ENCRYPTION_KEY:

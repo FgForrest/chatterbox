@@ -52,7 +52,6 @@ const { dbProxy, dbRef, mockEnv, allowScan } = vi.hoisted(() => {
         dbRef: ref,
         allowScan: vi.fn(async () => true),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",

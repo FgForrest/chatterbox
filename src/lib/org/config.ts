@@ -7,11 +7,11 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import { isSsoEnabled } from "@/lib/sso/config";
 
 /**
- * Whether this deployment shows the Organization scope at all: self-host in
- * `shared` mode. `local` keeps every account strictly private.
+ * Whether this deployment shows the Organization scope at all: the `shared`
+ * mode. `local` keeps every account strictly private.
  */
 export function isOrgScopeVisible(): boolean {
-    return !env.IS_HOSTED && env.SELF_HOST_MODE === "shared";
+    return env.SELF_HOST_MODE === "shared";
 }
 
 /**

@@ -94,7 +94,6 @@ const {
 } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     mode: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "org@example.com",
@@ -220,7 +219,6 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
         await database?.dispose();
     }, 60000);
     beforeEach(async () => {
-        mode.IS_HOSTED = false;
         mode.SELF_HOST_MODE = "shared";
         actor.id = "owner";
         arrivalPause.run = null;
@@ -1375,12 +1373,10 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
     });
 
     it.each([
-        "hosted",
         "local",
         "organization",
     ])("returns 404 for %s person sharing", async (variant) => {
         const plan = await create();
-        if (variant === "hosted") mode.IS_HOSTED = true;
         if (variant === "local") mode.SELF_HOST_MODE = "local";
         await expect(
             inviteToItem(
