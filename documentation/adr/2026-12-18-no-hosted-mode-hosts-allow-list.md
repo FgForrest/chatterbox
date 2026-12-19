@@ -1,11 +1,11 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-19 13:50
+updated: 2026-12-19 14:03
 status: partially-implemented
 kind: refactor
 issues: []
-prs: [572, 573]
+prs: [572, 573, 574]
 areas: [src/lib/env.ts, src/lib/net/allowed-hosts.ts, src/lib/ai/provider-fetch.ts, src/lib/ai/validate-base-url.ts, src/lib/hosted, src/app/(hosted), docker-compose.yml, .env.example, AGENTS.md, .claude/rules/hosted.md]
 supersedes: [2026-10-18-per-deployment-product-name, 2026-10-19-provider-defaults-and-no-fallback, 2026-10-22-agent-instructions-and-decision-records, 2026-10-22-security-assessment-hardening]
 superseded-by: []
@@ -139,11 +139,12 @@ changes are additive.
 ## Related work
 
 - [Security assessment hardening](2026-10-22-security-assessment-hardening.md): this record changes its
-  rule that provider addresses are restricted in hosted mode only. The pinned transport, the address
-  classes and the rest of that record still hold.
+  rule that provider addresses are restricted in hosted mode only. Its hostname gate, the headers for
+  the administration and the Reacher endpoint went with the code they served. The pinned transport, the
+  address classes and the rest of that record still hold.
 - [Per-deployment product name](2026-10-18-per-deployment-product-name.md): asked to be revisited "only
   if the codebase stops shipping a hosted mode". It does: the hosted name goes, the Chatterbox/Klepna
-  names stay.
+  names stay. Its unsubscribe links, which worked everywhere, went with the campaigns that sent them.
 - [Provider defaults and no fallback](2026-10-19-provider-defaults-and-no-fallback.md): the managed
   transcription step at the end of its order goes with Mynah.
 - [Agent instructions and decision records](2026-10-22-agent-instructions-and-decision-records.md): the
