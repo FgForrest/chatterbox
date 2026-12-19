@@ -68,10 +68,6 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 
 import { DELETE } from "@/app/api/recordings/[id]/intended-placements/[folderId]/route";
 import { POST } from "@/app/api/recordings/[id]/intended-placements/confirm/route";

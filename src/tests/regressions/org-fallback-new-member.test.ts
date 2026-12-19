@@ -111,10 +111,6 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: async () => {} }));
 vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: async () => {} }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: async () => {},
-    captureServerException: () => {},
-}));
 
 const url = getTestDatabaseUrl();
 const withDatabase = url ? describe : describe.skip;

@@ -41,54 +41,18 @@ ENV NEXT_PUBLIC_APP_VERSION=$APP_VERSION
 ENV NEXT_PUBLIC_APP_REPOSITORY=$DOCS_REPOSITORY
 
 # `fumadocs-mdx`'s `lastModified` plugin shells out to `git log` for every
-# MDX page (see source.config.ts). `curl` installs `posthog-cli` for the
-# guarded source-map step below. The pinned `oven/bun:1.4.0` image is
-# Debian slim and ships without either, so install them here.
+# MDX page (see source.config.ts). The pinned `oven/bun:1.4.0` image is
+# Debian slim and ships without git, so install it here.
 # Builder-stage only -- the `runner` stage below does not inherit this layer.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git curl \
+    && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 
 # Compile MDX docs into `src/.source/` before `next build` -- this is what
 # the postinstall hook would have done on a non-Docker install.
 RUN bunx fumadocs-mdx source.config.ts src/.source
 
-ARG TARGETARCH
-ARG POSTHOG_CLI_HOST=https://eu.posthog.com
-# BuildKit omits secret values from cache keys, so source-map builds need a distinct cache key.
-ARG POSTHOG_SOURCEMAPS=false
-# Delete emitted source map files before BuildKit commits the layer.
-RUN --mount=type=secret,id=POSTHOG_CLI_API_KEY \
-    --mount=type=secret,id=POSTHOG_CLI_PROJECT_ID \
-    set -e; \
-    if [ "$POSTHOG_SOURCEMAPS" != true ] || \
-       [ ! -s /run/secrets/POSTHOG_CLI_API_KEY ] || [ ! -s /run/secrets/POSTHOG_CLI_PROJECT_ID ]; then \
-        exec bun run build; \
-    fi; \
-    POSTHOG_CLI_API_KEY=enabled bun run build; \
-    upload_sourcemaps() ( \
-        case "$TARGETARCH" in \
-            amd64) arch=x86_64; checksum=29f2d4409f08205bab7d52f9cc919e964ea2c867ec568b3acdd9ee3eb4149c3d ;; \
-            arm64) arch=aarch64; checksum=eb3d4135fdeac40d7fe8f5706830216d1220d3d20a600f0afa6a0621b6b437a8 ;; \
-            *) echo "[docker-build] unsupported posthog-cli architecture: $TARGETARCH"; exit 1 ;; \
-        esac; \
-        dir="$(mktemp -d)" || exit 1; \
-        trap 'rm -rf "$dir"' EXIT; \
-        asset="posthog-cli-${arch}-unknown-linux-gnu"; \
-        version=0.18.10; \
-        curl --proto '=https' --tlsv1.2 -LsSf \
-            "https://github.com/PostHog/posthog/releases/download/posthog-cli/v${version}/${asset}.tar.gz" \
-            -o "$dir/$asset.tar.gz" || exit 1; \
-        printf '%s  %s\n' "$checksum" "$dir/$asset.tar.gz" | sha256sum --check || exit 1; \
-        tar -xzf "$dir/$asset.tar.gz" -C "$dir" "$asset/posthog-cli" || exit 1; \
-        POSTHOG_CLI_API_KEY="$(cat /run/secrets/POSTHOG_CLI_API_KEY)" || exit 1; \
-        POSTHOG_CLI_PROJECT_ID="$(cat /run/secrets/POSTHOG_CLI_PROJECT_ID)" || exit 1; \
-        export POSTHOG_CLI_API_KEY POSTHOG_CLI_PROJECT_ID POSTHOG_CLI_HOST; \
-        "$dir/$asset/posthog-cli" sourcemap inject --directory .next && \
-        "$dir/$asset/posthog-cli" sourcemap upload --directory .next --release-name riffado --delete-after \
-    ); \
-    upload_sourcemaps || echo "[docker-build] posthog-cli source-map step failed; continuing without it"; \
-    find .next -name '*.js.map' -delete
+RUN bun run build
 
 # Bundle idempotent migration script with all dependencies
 RUN bun build src/db/migrate-idempotent.ts --target=bun --outfile=migrate-idempotent.js

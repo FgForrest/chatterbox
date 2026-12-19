@@ -4,9 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getExtracted, getLocale, getMessages } from "next-intl/server";
 import { AppProgress } from "@/components/app-progress";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
-import { PostHogAnalytics } from "@/components/posthog-analytics";
 import { ProductNameProvider } from "@/components/product-name-provider";
-import { RybbitAnalytics } from "@/components/rybbit-analytics";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -64,9 +62,6 @@ export async function generateMetadata(): Promise<Metadata> {
         },
         twitter: {
             card: "summary_large_image",
-            ...(env.IS_HOSTED
-                ? { site: "@riffadohq", creator: "@riffadohq" }
-                : {}),
             title,
             description: socialDescription,
             images: ["/og-home.png"],
@@ -131,8 +126,6 @@ export default async function RootLayout({
                                     </ConfirmDialogProvider>
                                 </TooltipProvider>
                             </ThemeProvider>
-                            <RybbitAnalytics />
-                            <PostHogAnalytics />
                         </AppProgress>
                     </ProductNameProvider>
                 </NextIntlClientProvider>

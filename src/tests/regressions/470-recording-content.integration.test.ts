@@ -120,10 +120,6 @@ vi.mock("@/lib/auth-server", () => ({
     requireAuth: mocks.session,
     getSessionActor: async () => null,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/audio/server-waveform", () => ({
     generateServerWaveform: mocks.waveform,

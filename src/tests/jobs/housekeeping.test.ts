@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prunes, posthog } = vi.hoisted(() => ({
+const { prunes } = vi.hoisted(() => ({
     prunes: {
         holdOverdueMeetings: vi.fn(),
         pruneRecorderRoomPresence: vi.fn(),
@@ -14,7 +14,6 @@ const { prunes, posthog } = vi.hoisted(() => ({
         pruneMailDeliveryLog: vi.fn(),
         pruneSettledWebhookDeliveries: vi.fn(),
     },
-    posthog: { captureServerException: vi.fn() },
 }));
 
 vi.mock("@/db/queries/recorder-rooms", () => ({
@@ -54,7 +53,6 @@ vi.mock("@/db/queries/webhook-deliveries", () => ({
     pruneSettledWebhookDeliveries: prunes.pruneSettledWebhookDeliveries,
 }));
 vi.mock("@/lib/env", () => ({ env: { MCP_AUDIT_RETENTION_DAYS: 30 } }));
-vi.mock("@/lib/posthog-server", () => posthog);
 
 import { writeStorageSnapshots } from "@/db/queries/storage-snapshots";
 import { pruneInBatches, runHousekeeping } from "@/lib/jobs/housekeeping";
@@ -105,6 +103,10 @@ describe("runHousekeeping", () => {
             .mockImplementation(() => {});
 
         const pruned = await runHousekeeping(limits);
+        expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
+            "[housekeeping] pruning async_jobs failed:",
+            expect.any(Error),
+        );
         errorSpy.mockRestore();
 
         expect(pruned).toEqual({
@@ -126,10 +128,6 @@ describe("runHousekeeping", () => {
         expect(writeStorageSnapshots).toHaveBeenCalledTimes(1);
         expect(prunes.pruneMcpAccessLog).toHaveBeenCalledWith(30, 10);
         expect(prunes.pruneMailDeliveryLog).toHaveBeenCalledWith(30, 10);
-        expect(posthog.captureServerException).toHaveBeenCalledWith(
-            expect.any(Error),
-            expect.objectContaining({ table: "async_jobs" }),
-        );
     });
     it("reports a snapshot failure after finishing all independent prunes", async () => {
         vi.mocked(writeStorageSnapshots).mockRejectedValueOnce(
@@ -141,12 +139,12 @@ describe("runHousekeeping", () => {
         await expect(runHousekeeping(limits)).rejects.toThrow(
             "snapshot failed",
         );
+        expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
+            "[housekeeping] storage snapshot failed:",
+            expect.any(Error),
+        );
         errorSpy.mockRestore();
         for (const prune of Object.values(prunes))
             expect(prune).toHaveBeenCalledTimes(1);
-        expect(posthog.captureServerException).toHaveBeenCalledWith(
-            expect.any(Error),
-            expect.objectContaining({ table: "storage_daily_snapshots" }),
-        );
     });
 });

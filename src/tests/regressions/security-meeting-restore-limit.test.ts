@@ -9,7 +9,6 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: "example-user" } }),
 }));
 vi.mock("@/lib/meetings/restore", () => ({ restoreMeetings }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({}));
 
 const MAX_BYTES = 32 * 1024 * 1024;

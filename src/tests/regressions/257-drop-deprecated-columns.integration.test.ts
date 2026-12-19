@@ -47,10 +47,6 @@ vi.mock("@/lib/env", () => ({
         DATABASE_URL: "postgres://unused",
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 import { decryptText, encryptText } from "@/lib/encryption/fields";

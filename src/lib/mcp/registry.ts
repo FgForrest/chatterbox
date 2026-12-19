@@ -15,7 +15,6 @@ import { type McpOutcome, recordMcpAccess } from "@/lib/mcp/audit";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { McpToolError } from "@/lib/mcp/errors";
 import type { McpRole } from "@/lib/mcp/roles";
-import { captureServerException } from "@/lib/posthog-server";
 import { MAX_SCREENSHOT_BYTES } from "@/lib/recording-sessions/screenshot-config";
 
 /** What a tool's `run` gets besides its arguments. */
@@ -190,12 +189,6 @@ async function callTool(
             callerKind: caller.kind,
             clientId: caller.clientId,
             error: error instanceof Error ? error.message : String(error),
-        });
-        captureServerException(error, {
-            source: "mcp:tool",
-            tool: tool.name,
-            callerKind: caller.kind,
-            clientId: caller.clientId,
         });
         return failure(new McpToolError(INTERNAL_ERROR, "error"));
     };

@@ -17,7 +17,6 @@ vi.mock("@/lib/auth-server", () => ({
     requireAuth: async () => ({ user: { id: "viewer" } }),
     requireApiSession: async () => ({ user: { id: "viewer" } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/i18n/user-time-zone", () => ({
     userTimeZone: vi.fn(),
     requestTimeZone: vi.fn(),

@@ -4,7 +4,6 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { captureServerException } from "@/lib/posthog-server";
 import { isSsoEnabled } from "@/lib/sso/config";
 
 /**
@@ -101,22 +100,17 @@ export async function assertNotOrgAccount(
     recorder?: { surface: string; sessionId?: string },
 ): Promise<void> {
     if (await isOrgAccount(userId)) {
-        const error = new AppError(
+        if (recorder && firstRefusalInWindow(userId, recorder.surface)) {
+            console.warn("[recorder] Organization account refused", {
+                userId,
+                ...recorder,
+            });
+        }
+        throw new AppError(
             ErrorCode.FORBIDDEN,
             "The organization account cannot own recordings",
             403,
         );
-        if (recorder && firstRefusalInWindow(userId, recorder.surface)) {
-            const context = { userId, ...recorder };
-            console.warn("[recorder] Organization account refused", context);
-            captureServerException(error, {
-                source: "recorder",
-                distinctId: userId,
-                reason: "organization_account_refused",
-                ...context,
-            });
-        }
-        throw error;
     }
 }
 

@@ -19,8 +19,6 @@ const {
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/db/queries/organization-tree", () => ({ lockOrgTree: lockTree }));
 
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
-
 vi.mock("@/lib/folders/folders", () => ({
     lockCategorizableFolderInTx: lockFolder,
 }));

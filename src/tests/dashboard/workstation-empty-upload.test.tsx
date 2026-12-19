@@ -88,8 +88,6 @@ vi.mock("sonner", () => ({
     },
 }));
 
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
-
 vi.mock("@/components/app-chrome-provider", () => ({
     useAppChrome: () => ({
         settingsOpen: false,

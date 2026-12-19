@@ -69,10 +69,6 @@ vi.mock("better-auth", async (importOriginal) => {
 });
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 
 import { accessManagementAvailable, listAccess } from "@/lib/access/service";
 import { auth } from "@/lib/auth";

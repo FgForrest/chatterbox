@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
     complete: vi.fn(),
 }));
 vi.mock("@/lib/env", () => ({ env: {} }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: vi.fn(async () => ({
         authn: { user: { id: "owner" }, apiKeyId: "key" },

@@ -19,10 +19,6 @@ vi.mock("@/db/queries/async-jobs", () => ({
     enqueueJob: mocks.enqueueJob,
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: mocks.nudge }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/transcription/transcribe-recording", () => ({
     transcribeRecording: mocks.transcribeRecording,
 }));

@@ -51,8 +51,8 @@ A new kind of request to an address a person enters gets the same: resolve, chec
 
 The multi-tenant service upstream Riffado operates (`IS_HOSTED=true`, billing, administration,
 campaigns, Mynah) is no longer supported here: an instance that turns it on refuses to start
-(`validateEnv()` in `src/lib/env.ts`). Why, and what replaces it:
-`documentation/adr/2026-12-18-no-hosted-mode-hosts-allow-list.md`.
+(`validateEnv()` in `src/lib/env.ts`). Its public pages and analytics are already gone. Why, and what
+replaces it: `documentation/adr/2026-12-18-no-hosted-mode-hosts-allow-list.md`.
 
 - The code behind `IS_HOSTED` cannot run any more. It goes in separate pull requests; removing it is
   no regression. Do not extend it, fix it, or add a new branch on the switch.

@@ -25,10 +25,6 @@ vi.mock("@/lib/learn/llm-input", () => ({
         fingerprint: "input-fingerprint",
     })),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile,
 }));

@@ -29,7 +29,6 @@ vi.mock("@/lib/env", () => ({
         APP_URL: "https://example.test",
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: state.gate,
 }));

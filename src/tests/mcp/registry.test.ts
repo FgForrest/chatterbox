@@ -4,13 +4,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-const { record, capture } = vi.hoisted(() => ({
-    record: vi.fn(),
-    capture: vi.fn(),
-}));
+const { record } = vi.hoisted(() => ({ record: vi.fn() }));
 
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: record }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: capture }));
 
 import type { McpCaller } from "@/lib/mcp/caller";
 import { McpToolError, notFound } from "@/lib/mcp/errors";
@@ -343,9 +339,8 @@ describe("buildMcpServer", () => {
             );
         }
         expect(record).toHaveBeenCalledTimes(2);
-        expect(logged).toHaveBeenCalled();
-        expect(capture).toHaveBeenCalledTimes(2);
-        expect(String(capture.mock.calls[1]?.[0])).not.toContain(
+        expect(logged).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(logged.mock.calls[1])).not.toContain(
             "secret detail",
         );
         logged.mockRestore();

@@ -100,10 +100,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: async () => undefined,
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 import { DELETE, PATCH, POST } from "@/app/api/recordings/[id]/folders/route";
 import { db } from "@/db";

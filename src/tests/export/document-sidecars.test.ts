@@ -12,10 +12,6 @@ vi.mock("@/lib/tasks/archive", () => ({
 vi.mock("@/lib/learn/llm-input", () => ({
     correctionOverlay: vi.fn(async () => []),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 vi.mock("@/db", () => ({ db: { select: vi.fn() } }));
 

@@ -27,7 +27,6 @@ import { maskedContentForModel, secretAddressMasker } from "@/lib/mail/redact";
 import { pipelineDriver } from "@/lib/pipeline/driver";
 import { itemScopeFingerprint } from "@/lib/pipeline/scope-fingerprint";
 import { readProcessing } from "@/lib/pipeline/state";
-import { captureServerEvent } from "@/lib/posthog-server";
 import {
     BUILTIN_PROMPTS_VERSION,
     resolveSummaryPrompt,
@@ -458,19 +457,6 @@ export async function generateMailSummary(
         "riffado",
     );
     await notifyItemChanged(itemId);
-    await captureServerEvent({
-        distinctId: ctx.actorUserId,
-        event: "summary_generated",
-        properties: {
-            trigger: opts.trigger ?? "manual",
-            provider: credentials.provider,
-            kind: "mail",
-            multi_pass: multiPass !== undefined,
-            multi_pass_rounds: multiPass?.roundsRequested,
-            multi_pass_passes_used: multiPass?.passesUsed,
-            multi_pass_merged: multiPass?.merged,
-        },
-    });
 
     return {
         ownerUserId: ctx.ownerUserId,

@@ -18,7 +18,6 @@ const { dnsLookup, env, httpsRequest } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/env", () => ({ env }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: dnsLookup }));
 vi.mock("node:https", () => ({ request: httpsRequest }));
 

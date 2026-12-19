@@ -6,7 +6,6 @@ import {
     reserveMynah,
 } from "@/lib/hosted/billing/enforcement";
 import { requireHttpUrl } from "@/lib/net/http-url";
-import { captureServerException } from "@/lib/posthog-server";
 import {
     type AudioHandoffSubject,
     audioHandoffUrl,
@@ -89,13 +88,7 @@ function reportFailure(input: {
     console.error(
         `[mynah] transcription ${problem} (${status}) for user ${userId}${loggableErrorFields(body)}`,
     );
-    const error = new Error(message);
-    captureServerException(error, {
-        source: "mynah",
-        distinctId: userId,
-        status,
-    });
-    return error;
+    return new Error(message);
 }
 
 interface MynahTranscription {

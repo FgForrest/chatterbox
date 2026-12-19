@@ -8,10 +8,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/org/config", () => ({ getOrgUserId: async () => null }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/profiles/access", () => ({
     mayEditProfile: async () => false,
 }));

@@ -73,10 +73,6 @@ vi.mock("@/lib/auth-server", () => ({
         user: { id: request.headers.get("x-test-user") ?? "summary-owner" },
     }),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/learn/llm-input", () => ({ llmRendering: async () => null }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 

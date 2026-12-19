@@ -9,10 +9,6 @@ vi.mock("@/lib/pipeline/trigger", () => ({
 vi.mock("@/lib/learn/llm-input", () => ({
     confirmedOverlays: vi.fn(async () => new Map()),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 // Every caller here is an ordinary account: its own content.
 vi.mock("@/lib/export/resolve-archive-scope", () => ({

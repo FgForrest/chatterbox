@@ -95,10 +95,6 @@ vi.mock("@/lib/pipeline/state", () => ({
 vi.mock("@/lib/recordings/erase", () => ({
     allowManualArtifactGeneration: vi.fn().mockResolvedValue(true),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));

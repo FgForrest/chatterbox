@@ -2,7 +2,6 @@ import {
     listRecordingSessionSweepCandidates,
     sweepTerminalRecordingSession,
 } from "@/db/queries/recording-session-sweep";
-import { captureServerException } from "@/lib/posthog-server";
 import { reconcileRecordingSession } from "./finalize-publication";
 import { expireRecordingCaptureKeys } from "./store";
 
@@ -32,9 +31,10 @@ export async function sweepRecordingSessions(
                       );
             if (swept) count++;
         } catch (error) {
-            captureServerException(error, {
-                source: "recording-session-sweep-candidate",
-            });
+            console.error(
+                `[recording-sessions] sweep of session ${id} failed:`,
+                error,
+            );
         }
     }
     await expireRecordingCaptureKeys(MAX_SESSIONS_PER_TICK);
@@ -47,7 +47,7 @@ async function tick(): Promise<void> {
     try {
         await sweepRecordingSessions();
     } catch (error) {
-        captureServerException(error, { source: "recording-sessions-sweeper" });
+        console.error("[recording-sessions] sweep failed:", error);
     } finally {
         running = false;
     }

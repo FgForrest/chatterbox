@@ -31,9 +31,6 @@ vi.mock("@/lib/profiles/providers", () => ({
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordChatCompletionUsage: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 
 import { generateTitleFromTranscription } from "@/lib/ai/generate-title";
 import { AppError, ErrorCode } from "@/lib/errors";

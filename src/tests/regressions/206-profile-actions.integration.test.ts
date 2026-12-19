@@ -70,10 +70,6 @@ vi.mock("@/lib/auth-server", () => ({
         user: { id: state.viewerId, email: `${state.viewerId}@example.test` },
     })),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 import { GET as getMail } from "@/app/api/mail/[id]/route";

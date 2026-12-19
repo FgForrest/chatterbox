@@ -114,10 +114,6 @@ vi.mock("@/lib/events/personal", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/lib/events/personal")>()),
     notifyLibraryChanged: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));

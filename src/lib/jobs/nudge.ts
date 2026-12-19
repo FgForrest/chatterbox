@@ -2,8 +2,8 @@
  * "Sweep the queue now" without depending on the worker.
  *
  * Enqueueing code wants to say "and please start it", but it should not have
- * to import the worker to do so -- that would drag the whole queue runtime,
- * PostHog and the database config into every module that merely queues
+ * to import the worker to do so -- that would drag the whole queue runtime
+ * and the database config into every module that merely queues
  * something, and into every test of one.
  *
  * So the worker registers its tick here at startup, and enqueueing code calls

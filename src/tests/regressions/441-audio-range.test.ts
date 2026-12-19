@@ -43,7 +43,6 @@ vi.mock("@/lib/auth-server", () => ({
 }));
 vi.mock("@/lib/encryption/fields", () => ({ decryptText: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: {} }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/sharing/access", () => ({
     requireRecordingAccess: vi.fn().mockResolvedValue({ ownerUserId: "owner" }),
 }));

@@ -16,7 +16,6 @@ import { pruneRecorderRoomPresence } from "@/db/queries/recorder-rooms";
 import { writeStorageSnapshots } from "@/db/queries/storage-snapshots";
 import { pruneSettledWebhookDeliveries } from "@/db/queries/webhook-deliveries";
 import { env } from "@/lib/env";
-import { captureServerException } from "@/lib/posthog-server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -126,20 +125,12 @@ export async function runHousekeeping(
             pruned[table] = await pruneInBatches(prune, limits);
         } catch (error) {
             console.error(`[housekeeping] pruning ${table} failed:`, error);
-            captureServerException(error, {
-                source: "worker:housekeeping",
-                table,
-            });
         }
     }
     try {
         await writeStorageSnapshots(new Date(now));
     } catch (error) {
         console.error("[housekeeping] storage snapshot failed:", error);
-        captureServerException(error, {
-            source: "worker:housekeeping",
-            table: "storage_daily_snapshots",
-        });
         throw error;
     }
     return pruned;

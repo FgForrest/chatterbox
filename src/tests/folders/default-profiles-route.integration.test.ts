@@ -116,10 +116,6 @@ vi.mock("@/lib/auth-server", () => ({
         };
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 import { GET, PUT } from "@/app/api/folders/[id]/default-profiles/route";
 

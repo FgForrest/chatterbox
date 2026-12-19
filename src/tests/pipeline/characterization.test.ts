@@ -162,11 +162,6 @@ vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvanceInTx: mocks.requestAdvanceInTx,
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
-
 vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile: mocks.resolveItemProfile,
 }));

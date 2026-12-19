@@ -14,9 +14,6 @@ const { queryMock, webhookMock } = vi.hoisted(() => ({
 
 vi.mock("@/db/queries/billing", () => queryMock);
 vi.mock("@/lib/hosted/billing/webhook", () => webhookMock);
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 
 import { processStripeWebhookInbox } from "@/lib/hosted/billing/webhook-inbox";
 

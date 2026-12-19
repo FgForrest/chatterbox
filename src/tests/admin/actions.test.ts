@@ -19,11 +19,6 @@ vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvance: vi.fn().mockResolvedValue(null),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
-
 vi.mock("@/db", () => ({ db: dbMock }));
 
 vi.mock("@/db/queries/recording-screenshots", () => ({

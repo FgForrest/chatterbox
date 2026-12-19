@@ -43,14 +43,6 @@ function gatedResponse(request: NextRequest): NextResponse {
             break;
     }
 
-    /* ── Rybbit analytics proxy: strip auth headers ── */
-    if (pathname.startsWith("/api/int/")) {
-        const headers = new Headers(request.headers);
-        headers.delete("cookie");
-        headers.delete("authorization");
-        return NextResponse.next({ request: { headers } });
-    }
-
     if (pathname.startsWith("/api/")) return NextResponse.next();
 
     const headers = new Headers(request.headers);
@@ -73,12 +65,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-    // NOTE: "js" is deliberately NOT in this extension exclusion list.
-    // /api/int/script.js and /api/int/replay.js (the Rybbit analytics
-    // proxy paths) must still hit this middleware -- excluding .js would
-    // skip both the admin-host isolation gate and the auth-header
-    // stripping below for those routes.
-    //
     // The upload, MCP, internal mail, and recorder screenshot/complete routes are excluded
     // because Next buffers the whole request body in memory for any route the
     // proxy runs on (and cuts it off past 10 MB): video uploads run to

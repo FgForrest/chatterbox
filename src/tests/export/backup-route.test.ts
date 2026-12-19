@@ -25,9 +25,6 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn().mockResolvedValue({ user: { id: "user-1" } }),
 }));
 vi.mock("@/lib/env", () => ({ env: envMock }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-}));
 
 import { POST } from "@/app/api/backup/route";
 

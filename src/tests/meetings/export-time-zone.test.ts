@@ -3,7 +3,6 @@ import { meetingMarkdown } from "@/lib/meetings/export";
 import { detail } from "./ui-fixtures";
 
 vi.mock("@/lib/meetings/service", () => ({ getMeeting: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: { APP_URL: "https://example.com" } }));
 vi.mock("@/lib/meetings/access", () => ({ requireMeetingAccess: vi.fn() }));
 vi.mock("@/lib/i18n/user-time-zone", () => ({ userTimeZone: vi.fn() }));

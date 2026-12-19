@@ -106,11 +106,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
-
 import { db } from "@/db";
 import { sniffAudio } from "@/lib/audio/sniff";
 import { createPlaudClient } from "@/lib/plaud/client-factory";

@@ -9,7 +9,6 @@ import {
     type RetentionPolicy,
 } from "@/db/queries/retention";
 import { getOrgUserId } from "@/lib/org/config";
-import { captureServerException } from "@/lib/posthog-server";
 import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import { reapRecording } from "./reap";
@@ -150,10 +149,6 @@ async function sweepMail(orgUserId: string | null): Promise<void> {
                 `[retention] mail sweep failed for user ${policy.userId}:`,
                 error,
             );
-            captureServerException(error, {
-                source: "retention-worker",
-                userId: policy.userId,
-            });
         }
     }
 }
@@ -171,7 +166,6 @@ async function tick(): Promise<void> {
         // Its own failure leaves the recordings' sweep to run.
         await sweepMail(orgUserId).catch((error: unknown) => {
             console.error("[retention] mail sweep failed:", error);
-            captureServerException(error, { source: "retention-worker" });
         });
         const policies = await listArmedRetentionPolicies(MAX_USERS_PER_TICK);
         if (policies.length === 0) return;
@@ -185,15 +179,10 @@ async function tick(): Promise<void> {
                     `[retention] sweep failed for user ${policy.userId}:`,
                     error,
                 );
-                captureServerException(error, {
-                    source: "retention-worker",
-                    userId: policy.userId,
-                });
             }
         }
     } catch (error) {
         console.error("[retention] tick failed:", error);
-        captureServerException(error, { source: "retention-worker" });
     } finally {
         running = false;
     }

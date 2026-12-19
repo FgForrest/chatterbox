@@ -56,10 +56,6 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/pipeline/provider-recovery", () => ({
     requestProviderRecoveryInTx: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/encryption", () => ({
     encrypt: (value: string) => `encrypted:${value}`,
 }));

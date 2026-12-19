@@ -51,10 +51,6 @@ vi.mock("@/lib/encryption", () => ({
     decrypt: (value: string) => value.replace(/^encrypted:/, ""),
     decryptBuffer: (value: Buffer) => value,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/pipeline/provider-recovery", () => ({
     requestProviderRecoveryInTx: vi.fn(),
 }));

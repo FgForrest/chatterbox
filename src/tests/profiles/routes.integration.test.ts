@@ -71,10 +71,6 @@ vi.mock("@/lib/env", () => ({
         DATABASE_URL: "postgres://unused",
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/org/config", () => ({
     getOrgUserId: async () => "profile-org",
     isOrgScopeEnabled: () => state.orgEnabled,

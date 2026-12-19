@@ -103,7 +103,6 @@ vi.mock("@/lib/auth", () => ({
         },
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 function findElement(node: ReactNode, type: unknown): ReactElement | undefined {
     for (const child of Children.toArray(node)) {

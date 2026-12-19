@@ -104,10 +104,6 @@ vi.mock("@/lib/profiles/providers", () => ({
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: mocks.caller.id } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("openai", () => ({
     APIError: mocks.APIError,
     OpenAI: class {

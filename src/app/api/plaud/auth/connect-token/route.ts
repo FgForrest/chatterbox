@@ -70,7 +70,6 @@ export const POST = apiHandler(async (request: Request) => {
         accessToken?: unknown;
         refreshToken?: unknown;
         apiBase?: unknown;
-        source?: unknown;
     } | null;
 
     if (!body || typeof body.accessToken !== "string") {
@@ -152,10 +151,6 @@ export const POST = apiHandler(async (request: Request) => {
     // plaud_connections.plaud_email is nullable.
     const plaudEmail = await fetchPlaudUserMeEmail(accessToken, apiBaseRaw);
 
-    const method =
-        body.source === "connector" || body.source === "paste"
-            ? body.source
-            : "unknown";
     const suppliedRefreshToken =
         typeof body.refreshToken === "string"
             ? body.refreshToken.trim() || null
@@ -199,7 +194,6 @@ export const POST = apiHandler(async (request: Request) => {
         tokens,
         apiBase: apiBaseRaw,
         plaudEmail,
-        method,
     });
 
     return NextResponse.json({

@@ -85,7 +85,6 @@ export const POST = apiHandler(async (request: Request) => {
         tokens,
         apiBase,
         plaudEmail,
-        method: "otp",
     });
 
     return NextResponse.json({

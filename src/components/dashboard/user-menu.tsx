@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
-import posthog from "posthog-js";
 import { useState } from "react";
 import { useHelp } from "@/components/help/help-provider";
 import { Button } from "@/components/ui/button";
@@ -264,10 +263,6 @@ export function UserMenu({
                     <DropdownMenuItem
                         variant="destructive"
                         onSelect={async () => {
-                            if (posthog.__loaded) {
-                                posthog.capture("user_signed_out");
-                                posthog.reset();
-                            }
                             await signOut();
                             push("/");
                             refresh();

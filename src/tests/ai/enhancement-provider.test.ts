@@ -13,10 +13,6 @@ vi.mock("@/lib/ai/usage-cost", () => ({
     recordChatCompletionUsage: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
-
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProvider: vi.fn(),
 }));

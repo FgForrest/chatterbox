@@ -1,7 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
-
 const mocks = vi.hoisted(() => ({
     authenticate: vi.fn(),
     ip: vi.fn(),

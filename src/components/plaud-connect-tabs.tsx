@@ -164,7 +164,6 @@ function ConnectorPane({
                     accessToken: payload.accessToken,
                     refreshToken: payload.refreshToken,
                     apiBase: payload.apiBase,
-                    source: "connector",
                 }),
             });
             if (!res.ok) {
@@ -562,7 +561,6 @@ function PasteTokenPane({ onConnected, onUseConnector }: PasteTokenPaneProps) {
                 body: JSON.stringify({
                     accessToken: trimmed,
                     apiBase,
-                    source: "paste",
                 }),
             });
             if (!res.ok) {

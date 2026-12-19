@@ -128,7 +128,6 @@ vi.mock("@/lib/sharing/writer", async (importOriginal) => ({
     sharingOrgUserId: async () => null,
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({ recordChatCompletionUsage: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerEvent: vi.fn() }));
 vi.mock("openai", () => ({
     OpenAI: class {
         chat = { completions: { create: mocks.create } };

@@ -91,10 +91,6 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/hosted/billing/storage-cap", () => ({
     enforceStorageCap: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/storage/factory", () => ({
     createMediaStorage: () => mocks.storage,
     createPlainStorage: () => mocks.storage,

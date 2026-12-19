@@ -106,7 +106,6 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: async () => true }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const url = getTestDatabaseUrl();
 function viewer(userId: string): TaskViewer {

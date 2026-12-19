@@ -12,11 +12,6 @@ vi.mock("@/lib/env", () => ({
     env: { IS_HOSTED: false },
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
-
 vi.mock("@/lib/encryption", () => ({
     encrypt: vi.fn((plaintext: string) => `encrypted:${plaintext}`),
     decrypt: vi.fn(),

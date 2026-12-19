@@ -71,10 +71,6 @@ vi.mock("@/lib/org/config", () => ({
     assertOrgScopeWritable: () => {},
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: mocks.exports,
 }));

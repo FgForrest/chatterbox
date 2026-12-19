@@ -42,7 +42,6 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordAiUsage: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/hosted/billing/enforcement", () => ({
     reserveMynah: vi.fn(async () => ({
         reserved: true,

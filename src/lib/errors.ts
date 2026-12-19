@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { APIError as OpenAIAPIError } from "openai";
 import { sanitizeDatabaseError } from "@/lib/database-error";
-import { captureServerException } from "@/lib/posthog-server";
 
 export enum ErrorCode {
     UNAUTHORIZED = "UNAUTHORIZED",
@@ -167,11 +166,6 @@ export function errorResponse(error: AppError | Error | unknown): NextResponse {
             app.code,
             sanitizeDatabaseError(error),
         );
-        captureServerException(error, {
-            source: "api",
-            errorId,
-            code: app.code,
-        });
     }
     return NextResponse.json(app.toJSON(), {
         status: app.statusCode,
@@ -201,13 +195,6 @@ export function apiHandler<Ctx = unknown>(
                     app.code,
                     sanitizeDatabaseError(error),
                 );
-                captureServerException(error, {
-                    source: "api",
-                    errorId,
-                    code: app.code,
-                    route: pathname,
-                    method: request.method,
-                });
             }
             return NextResponse.json(app.toJSON(), {
                 status: app.statusCode,

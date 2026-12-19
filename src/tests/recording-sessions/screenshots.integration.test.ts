@@ -191,10 +191,6 @@ vi.mock("@/lib/storage/factory", () => ({
     createMediaStorage: () => state.local,
     createPlainStorage: () => state.local,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
     enqueueStorageReconciliationJob: vi.fn(async () => ({ created: true })),
 }));

@@ -6,7 +6,6 @@ import type * as PublicTarget from "@/lib/net/public-target";
 vi.mock("@/lib/env", () => ({
     env: { AI_PROVIDER_ALLOWED_HOSTS: { publicInternet: true, hosts: [] } },
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/net/public-target", async (importOriginal) => ({
     ...(await importOriginal<typeof PublicTarget>()),
     resolvePublicHostname: vi.fn(async () => [

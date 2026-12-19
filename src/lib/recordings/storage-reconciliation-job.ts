@@ -4,7 +4,6 @@ import { type EnqueueJobResult, enqueueJob } from "@/db/queries/async-jobs";
 import { recordings, users } from "@/db/schema";
 import { nudge } from "@/lib/jobs/nudge";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
-import { captureServerException } from "@/lib/posthog-server";
 
 export const STORAGE_RECONCILIATION_SCAN_JOB_KIND =
     "recording-storage-reconciliation-scan";
@@ -109,8 +108,5 @@ export function startStorageReconciliationSeeder(): void {
                 "[storage-reconciliation] failed to seed startup scans:",
                 error,
             );
-            captureServerException(error, {
-                source: "worker:storage-reconciliation-seeder",
-            });
         });
 }

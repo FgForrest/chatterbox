@@ -114,9 +114,8 @@ export function parseSummaryJobPayload(
         );
     }
     // An unrecognised trigger is treated as automatic rather than rejected:
-    // the field only selects analytics labelling and the multi-pass auto
-    // opt-in, and the conservative reading of an unknown value is the one
-    // that does not spend extra passes.
+    // the field only selects the multi-pass auto opt-in, and the conservative
+    // reading of an unknown value is the one that does not spend extra passes.
     const trigger = raw.trigger === "manual" ? "manual" : "auto";
     if (
         raw.view !== undefined &&

@@ -52,9 +52,6 @@ vi.mock("@/lib/env", () => ({
         BACKGROUND_SYNC_INTERVAL_MS: 300_000,
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/sync/sync-recordings", () => ({
     syncRecordingsForUser: vi.fn(),
 }));

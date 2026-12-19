@@ -112,10 +112,6 @@ vi.mock("@/lib/knowledge/knowledge-loader", async (original) => {
 });
 vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn(),
 }));

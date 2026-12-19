@@ -114,10 +114,6 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({ recordChatCompletionUsage: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
 
 const transcriptText = "Zítra pošlu návrh smlouvy. Termín potvrdíme v pátek.";

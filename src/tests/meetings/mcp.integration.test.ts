@@ -74,7 +74,6 @@ vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: async () => false,
 }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const principal = (userId: string): McpCaller => ({
     kind: "user",

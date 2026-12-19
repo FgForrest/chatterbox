@@ -15,7 +15,6 @@ vi.mock("node:https", () => ({ request: transport }));
 vi.mock("@/lib/env", () => ({
     env: { WHISPER_REQUEST_TIMEOUT_MS: 60_000 },
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { providerFetch, vendorFetch } from "@/lib/ai/provider-fetch";
 import { providerBaseUrl, validateAiBaseUrl } from "@/lib/ai/validate-base-url";

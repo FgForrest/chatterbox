@@ -80,10 +80,6 @@ vi.mock("@/lib/auth-server", () => ({
         actor: { userId: mocks.viewer },
     }),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProvider: async () => ({

@@ -33,10 +33,6 @@ export default async function AdminInstancePage() {
             v: env.S3_ENDPOINT ?? "(local-only)",
         },
         { k: "SMTP", v: env.SMTP_HOST ? `set: ${env.SMTP_HOST}` : "unset" },
-        {
-            k: "Rybbit",
-            v: env.RYBBIT_SITE_ID ? "configured" : "off",
-        },
         { k: "Encryption key fingerprint", v: keyFp },
         { k: "Auth secret fingerprint", v: authFp },
         {

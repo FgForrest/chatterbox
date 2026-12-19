@@ -1,7 +1,7 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-18 16:31
+updated: 2026-12-19 02:00
 status: partially-implemented
 kind: refactor
 issues: []
@@ -119,9 +119,12 @@ changes are additive.
 - **An instance with `IS_HOSTED=true` or `BILLING_ENABLED=true` does not start.** The message says what
   to remove and which settings replace the protections. Nothing changes for any other instance until the
   list is filled in.
-- The removal follows in separate pull requests: public pages and analytics; administration, campaigns
-  and newsletter; billing and Mynah; then the switch itself with the two product names. This record
-  becomes `accepted` with the last one.
+- The removal follows in separate pull requests: public pages and analytics (done); administration,
+  campaigns and newsletter; billing and Mynah; then the switch itself with the two product names. This
+  record becomes `accepted` with the last one.
+- **The log is the only place an error is reported.** Nothing is sent to an analytics or error service
+  any more, so a background job that catches an error has to write it to the log itself. Three did not
+  (two in the recording session sweep, one in the deletion of stored files) and now do.
 - Records that say a feature is hidden or ignored in hosted mode (Drive export, single sign-on, MCP)
   keep their rules; the condition has only lost its subject.
 
@@ -142,3 +145,4 @@ changes are additive.
 
 - **2026-12-18**: removal decided; the allow-list proposed by the maintainer instead of a switch; list
   and refusal to start implemented.
+- **2026-12-19**: public pages, PostHog and Rybbit removed.

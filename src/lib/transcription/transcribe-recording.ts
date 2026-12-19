@@ -56,10 +56,6 @@ import { InvalidHttpUrlError } from "@/lib/net/http-url";
 import { isOrgScopeEnabled } from "@/lib/org/config";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import {
-    captureServerEvent,
-    captureServerException,
-} from "@/lib/posthog-server";
-import {
     type ResolvedStepProvider,
     resolveStepProvider,
 } from "@/lib/profiles/providers";
@@ -154,11 +150,6 @@ export async function storeBrowserTranscription(
     // Hosted lockout: a lapsed account is read-only, even for the
     // zero-cost browser path. No-op on self-host.
     if (await isHostedLockedOut(userId)) {
-        await captureServerEvent({
-            distinctId: userId,
-            event: "hosted_locked_out_attempt",
-            properties: { trigger: "browser" },
-        });
         return {
             success: false,
             error: "Your hosted plan has lapsed. Subscribe to resume transcription.",
@@ -418,11 +409,6 @@ export async function storeBrowserTranscription(
 
     await emitEvent("transcription.completed", userId, recordingId);
     await notifyItemChanged(recordingId, input.origin);
-    await captureServerEvent({
-        distinctId: userId,
-        event: "recording_transcribed",
-        properties: { trigger: "browser", provider_type: "browser" },
-    });
     return { success: true, text, detectedLanguage };
 }
 
@@ -444,7 +430,7 @@ export interface TranscribeOptions {
      * idempotent.
      */
     force?: boolean;
-    /** What triggered this call. Drives the `recording_transcribed` event's `trigger` property. */
+    /** What asked for the transcript. Defaults to a person. */
     trigger?: "manual" | "sync" | "upload" | "pipeline";
     /**
      * `org` transcribes the Organization view of a shared recording: the
@@ -532,11 +518,6 @@ async function transcribeRecordingInner(
         // Hosted lockout: a lapsed account is read-only. No-op on
         // self-host (isHostedLockedOut always false there).
         if (await isHostedLockedOut(ctx.actorUserId)) {
-            await captureServerEvent({
-                distinctId: ctx.actorUserId,
-                event: "hosted_locked_out_attempt",
-                properties: { trigger: opts.trigger ?? "manual" },
-            });
             return {
                 success: false,
                 error: "Your hosted plan has lapsed. Subscribe to resume transcription.",
@@ -1164,16 +1145,6 @@ async function transcribeRecordingInner(
 
         await emitEvent("transcription.completed", userId, recordingId);
         await notifyItemChanged(recordingId);
-        await captureServerEvent({
-            distinctId: ctx.actorUserId,
-            event: "recording_transcribed",
-            properties: {
-                trigger: opts.trigger ?? "manual",
-                provider_type:
-                    persistProvider === "mynah" ? "mynah" : "own_key",
-                detected_language: detectedLanguage ?? null,
-            },
-        });
 
         return {
             success: true,
@@ -1201,22 +1172,12 @@ async function transcribeRecordingInner(
                     error: "included_transcription_budget_exhausted",
                 });
             }
-            await captureServerEvent({
-                distinctId: ctx.actorUserId,
-                event: "mynah_budget_exhausted",
-                properties: { trigger: opts.trigger ?? "manual" },
-            });
             return {
                 success: false,
                 error: "You've used all of your included Mynah transcription for this cycle. It resets next cycle, or add your own AI provider to keep transcribing.",
                 errorCode: "MYNAH_BUDGET_EXHAUSTED",
             };
         }
-        captureServerException(error, {
-            source: "transcription",
-            distinctId: ctx.actorUserId,
-            trigger: opts.trigger ?? "manual",
-        });
         if (!orgView) {
             await emitEvent("transcription.failed", userId, recordingId, {
                 error: error instanceof Error ? error.message : String(error),

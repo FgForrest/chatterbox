@@ -63,7 +63,6 @@ import type { PhaseRecord, PipelinePhases } from "@/lib/pipeline/types";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
 import { mapPlaudV4Item, plaudV4DetailToLegacy } from "@/lib/plaud/v4";
-import { captureServerException } from "@/lib/posthog-server";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requestRecordingCut } from "@/lib/recordings/cut";
 import {
@@ -157,10 +156,6 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/plaud/client-factory", () => ({ createPlaudClient: vi.fn() }));
 vi.mock("@/lib/storage/factory", () => {
     const createStorage = () => ({
@@ -1542,7 +1537,6 @@ describe.skipIf(!databaseUrl)(
             const errors = vi
                 .spyOn(console, "error")
                 .mockImplementation(() => undefined);
-            vi.mocked(captureServerException).mockClear();
             await mockTranscriptImport(language, null, async () => {
                 throw unsafeError;
             });
@@ -1551,12 +1545,7 @@ describe.skipIf(!databaseUrl)(
                 "Plaud content import failed for f_test (DrizzleQueryError)",
             ]);
             const diagnostics = inspect(
-                [
-                    result.errors,
-                    warnings.mock.calls,
-                    errors.mock.calls,
-                    vi.mocked(captureServerException).mock.calls,
-                ],
+                [result.errors, warnings.mock.calls, errors.mock.calls],
                 { depth: null },
             );
             expect(diagnostics).not.toContain(language);

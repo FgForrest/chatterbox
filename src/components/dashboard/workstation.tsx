@@ -2,7 +2,6 @@
 
 import { useSearchParams } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
-import posthog from "posthog-js";
 import {
     useCallback,
     useEffect,
@@ -1476,9 +1475,6 @@ export function Workstation({
                     },
                 );
                 if (!res.ok) throw new Error(i18n("Delete failed"));
-                if (posthog.__loaded) {
-                    posthog.capture("recording_deleted");
-                }
                 if (recording.kind !== "mail") {
                     toast.success(i18n("Recording deleted"));
                 }

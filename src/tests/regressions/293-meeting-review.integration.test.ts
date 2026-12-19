@@ -192,7 +192,6 @@ const principal = vi.hoisted(() => ({ userId: "owner", frozen: false }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: principal.userId } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/storage/factory", () => {
     const createStorage = () => ({
         deleteFile: async () => undefined,

@@ -80,10 +80,6 @@ const { dbProxy, dbRef, mockEnv, audioOwners, sessionState } = vi.hoisted(
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: sessionState.userId } }),

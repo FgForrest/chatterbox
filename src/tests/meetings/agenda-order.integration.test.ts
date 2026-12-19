@@ -100,7 +100,6 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
     }),
 }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { PATCH as patchAgenda } from "@/app/api/meetings/[id]/route";
 import { PATCH as reorderTasks } from "@/app/api/meetings/[id]/tasks/route";

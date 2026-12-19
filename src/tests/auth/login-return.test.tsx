@@ -24,7 +24,6 @@ const { email, social, push, refresh } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/auth-client", () => ({ signIn: { email, social } }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh }) }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 afterEach(() => {

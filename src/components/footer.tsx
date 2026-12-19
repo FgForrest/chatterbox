@@ -16,9 +16,6 @@ import { APP_RELEASE_URL, APP_REPOSITORY, APP_VERSION } from "@/lib/version";
  * chrome that ships under every workstation, dashboard, and settings
  * pane, so weight here is paid for on every view.
  *
- * The richer marketing footer lives in `landing-footer.tsx` and is
- * mounted on `/` and the `(legal)` layout.
- *
  * Server component so it can read `env.IS_HOSTED` directly -- hosted
  * gets a support link, self-host gets the update badge. Neither side
  * sees both. PR #124 already dropped the original `"use client"`.
@@ -71,19 +68,6 @@ export function Footer() {
                         >
                             {APP_VERSION}
                         </Link>
-                        {/* Hosted-only "What's new" link to the public,
-                            plain-language changelog. Self-host already
-                            has the version tag above which points at
-                            the GitHub release notes, so adding it
-                            there would just duplicate the entry point. */}
-                        {env.IS_HOSTED ? (
-                            <IntentLink
-                                href="/changelog"
-                                className="hover:text-foreground transition-colors"
-                            >
-                                {i18n("What's new")}
-                            </IntentLink>
-                        ) : null}
                         <IntentLink
                             href="/statistics"
                             className="hover:text-foreground transition-colors"

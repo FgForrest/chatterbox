@@ -5,7 +5,6 @@ import { createApiKey, getApiKeyPrefix, hashApiKey } from "@/lib/auth-request";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { assertNotOrgAccount } from "@/lib/org/config";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import {
     getRecorderServerConfig,
@@ -67,11 +66,6 @@ export const POST = apiHandler(async (request: Request) => {
             scopes: ["recordings:write"],
         })
         .returning({ id: apiKeys.id });
-
-    await captureServerEvent({
-        distinctId: session.user.id,
-        event: "recorder_paired",
-    });
 
     const config = getRecorderServerConfig();
     return NextResponse.json(

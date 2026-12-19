@@ -53,11 +53,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
-
 vi.mock("@/lib/entitlements", () => ({
     isHostedLockedOut: vi.fn().mockResolvedValue(false),
 }));
@@ -134,7 +129,6 @@ import {
 } from "@/lib/hosted/transcription/mynah";
 import { transcriptRewrittenInTx } from "@/lib/knowledge/transcript-rewrite";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
-import { captureServerException } from "@/lib/posthog-server";
 import {
     storeBrowserTranscription,
     transcribeRecording,
@@ -269,7 +263,6 @@ describe("Transcription", () => {
                 expect.anything(),
                 expect.anything(),
             );
-            expect(captureServerException).not.toHaveBeenCalled();
         });
 
         it("returns the same no-provider failure for a Mynah pointer when Mynah is not configured", async () => {

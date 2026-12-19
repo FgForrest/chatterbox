@@ -75,11 +75,6 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
-
 const { createMock } = vi.hoisted(() => ({ createMock: vi.fn() }));
 
 vi.mock("openai", async (importOriginal) => {

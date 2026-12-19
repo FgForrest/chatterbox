@@ -62,10 +62,6 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy }));
 vi.mock("@/lib/env", () => ({ env: { MCP_AUDIT_RETENTION_DAYS: 90 } }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 import { runHousekeeping } from "@/lib/jobs/housekeeping";
 

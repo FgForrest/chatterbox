@@ -54,10 +54,6 @@ vi.mock("@/lib/storage/factory", () => ({
     }),
 }));
 vi.mock("@/lib/env", () => ({ env: mocks.env }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 import { GET as download } from "@/app/api/backup/[jobId]/download/route";
 import { GET as poll } from "@/app/api/backup/[jobId]/route";

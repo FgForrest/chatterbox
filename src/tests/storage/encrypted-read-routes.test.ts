@@ -34,7 +34,6 @@ vi.mock("@/lib/encryption/fields", () => ({
     decryptText: vi.fn((value: string) => value),
 }));
 vi.mock("@/lib/env", () => ({ env: {} }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/sharing/access", () => ({
     requireRecordingAccess: vi
         .fn()

@@ -19,7 +19,6 @@ import { mayUseDelegatedBackup } from "@/lib/export/delegated-access";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { normalizeLocale } from "@/lib/i18n/config";
 import { sendExportReadyEmail } from "@/lib/notifications/email";
-import { captureServerException } from "@/lib/posthog-server";
 import {
     createBackupStorageProvider,
     createMediaStorage,
@@ -222,11 +221,6 @@ async function processJob(job: {
                 `[export-worker] job ${job.id} failed permanently after ${outcome.attempts} attempt(s):`,
                 requester ? message : error,
             );
-            captureServerException(requester ? new Error(message) : error, {
-                source: "worker:export",
-                distinctId: job.userId,
-                attempts: outcome.attempts,
-            });
         } else {
             console.warn(
                 `[export-worker] job ${job.id} failed (attempt ${outcome.attempts}/${EXPORT_MAX_ATTEMPTS}), requeued:`,
@@ -389,7 +383,6 @@ export async function tick(): Promise<void> {
         }
     } catch (error) {
         console.error("[export-worker] tick failed:", error);
-        captureServerException(error, { source: "worker:export" });
     } finally {
         running = false;
     }

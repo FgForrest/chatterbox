@@ -18,8 +18,7 @@
  *     loop instead of re-throwing the raw postgres driver error, which
  *     embeds the full parameterized SQL statement (Stripe customer id,
  *     price id, amount) and would otherwise leak into error tracking as an
- *     unhandled failure (see PostHog issue with fingerprint
- *     fd4b8e92...0cd8c38026b41ef8975754971710a3c3918b05c66578ebb82a6a2623ab77c8e0cc73d428).
+ *     unhandled failure.
  *   - The loop, not a single retry, matters under repeated contention: if
  *     a *second* live subscription lands on the retry attempt, that must
  *     still surface as `SubscriptionUserConflictError` (not escape as a
