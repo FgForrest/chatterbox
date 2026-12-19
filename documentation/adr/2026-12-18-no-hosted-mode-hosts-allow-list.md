@@ -1,7 +1,7 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-19 18:55
+updated: 2026-12-19 19:58
 status: accepted
 kind: refactor
 issues: [576]
@@ -165,7 +165,8 @@ changes are additive.
 - [Provider defaults and no fallback](2026-10-19-provider-defaults-and-no-fallback.md): the managed
   transcription step at the end of its order goes with Mynah.
 - [Agent instructions and decision records](2026-10-22-agent-instructions-and-decision-records.md): the
-  hosted invariants it kept in the agent rules are replaced by rules that hold for every instance.
+  hosted invariants it kept in the agent rules are replaced by rules that hold for every instance, and
+  its pointer to upstream's private `riffado/ops` repository is gone.
 
 ## Timeline
 
