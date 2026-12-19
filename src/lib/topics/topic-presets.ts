@@ -1,6 +1,6 @@
 /**
- * Prompt templates for topic detection. One built-in; users can edit it or
- * add their own, through the same template list as summaries and titles.
+ * Prompt templates for topic detection, with one built-in. A processing
+ * profile may replace its text.
  *
  * The template sets the style -- how many topics, how titles read. The reply
  * format and the rule that starts must be copied from the transcript live in

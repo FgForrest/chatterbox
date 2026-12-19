@@ -4,11 +4,11 @@ import { FileText, GraduationCap, ListTree } from "lucide-react";
 import { useExtracted, useLocale } from "next-intl";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { LegacyTemplateList } from "@/components/settings/legacy-template-list";
 import { ProfileEditor } from "@/components/settings/profile-editor";
 import { ProfilesSettingsLink } from "@/components/settings/profiles-settings-link";
 import { ProviderRoleSelect } from "@/components/settings/provider-role-select";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
-import { LegacyTemplateList } from "@/components/settings/template-list";
 import { Label } from "@/components/ui/label";
 import {
     Select,
@@ -19,9 +19,9 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import {
-    useTitlePresetCopy,
-    useTopicPresetCopy,
-} from "@/hooks/use-preset-copy";
+    useTitlePresetNames,
+    useTopicPresetNames,
+} from "@/hooks/use-preset-names";
 import { useSettings } from "@/hooks/use-settings";
 import {
     normalizeTitlePromptConfig,
@@ -46,8 +46,8 @@ export function TranscriptionSection({
 }) {
     const i18n = useExtracted();
     const locale = useLocale();
-    const titlePresetCopy = useTitlePresetCopy();
-    const topicPresetCopy = useTopicPresetCopy();
+    const titlePresetNames = useTitlePresetNames();
+    const topicPresetNames = useTopicPresetNames();
     const { isLoadingSettings, isSavingSettings, setIsLoadingSettings } =
         useSettings();
     const [defaultTranscriptionLanguage, setDefaultTranscriptionLanguage] =
@@ -140,7 +140,7 @@ export function TranscriptionSection({
                 : null;
             name =
                 template.name ??
-                (builtinId ? titlePresetCopy[builtinId].name : template.id);
+                (builtinId ? titlePresetNames[builtinId] : template.id);
             const uneditedBuiltin =
                 builtinId !== null &&
                 template.name === null &&
@@ -155,7 +155,7 @@ export function TranscriptionSection({
                 : null;
             name =
                 template.name ??
-                (builtinId ? topicPresetCopy[builtinId].name : template.id);
+                (builtinId ? topicPresetNames[builtinId] : template.id);
             const uneditedBuiltin =
                 builtinId !== null &&
                 template.name === null &&
@@ -259,7 +259,7 @@ export function TranscriptionSection({
                 <ProfilesSettingsLink />
                 <LegacyTemplateList
                     kind={TOPIC_TEMPLATE_KIND}
-                    presetCopy={topicPresetCopy}
+                    presetNames={topicPresetNames}
                     config={topicTemplates}
                     heading={i18n("Templates from before profiles")}
                     copyingId={copyingId}
@@ -287,7 +287,7 @@ export function TranscriptionSection({
             <ProfilesSettingsLink />
             <LegacyTemplateList
                 kind={TITLE_TEMPLATE_KIND}
-                presetCopy={titlePresetCopy}
+                presetNames={titlePresetNames}
                 config={titleTemplates}
                 heading={i18n("Templates from before profiles")}
                 copyingId={copyingId}
