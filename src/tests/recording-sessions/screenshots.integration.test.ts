@@ -42,6 +42,7 @@ import {
 import { reapScreenshotsForRecording } from "@/db/queries/retention";
 import {
     claimStorageDeletions,
+    queueAccountScreenshotDeletionsInTx,
     queueStorageDeletionInTx,
     settleStorageDeletion,
 } from "@/db/queries/storage-deletions";
@@ -1521,6 +1522,27 @@ describe.skipIf(!databaseUrl)(
             expect(await storage.exists(earlier.storageKey)).toBe(false);
         });
 
+        it("queues removed objects due at once by the clock the sweep reads", async () => {
+            const capture = await start();
+            expect((await put(capture)).status).toBe(201);
+            const [shot] = await shots(capture);
+            // PostgreSQL's clock is far ahead of the app's here.
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(new Date("2026-01-05T10:00:00.000Z"));
+            await database.db.transaction(async (tx) => {
+                await queueStorageDeletionInTx(tx, {
+                    ownerId: "single",
+                    storageKey: "single/gone",
+                    reason: "test",
+                });
+                await queueAccountScreenshotDeletionsInTx(tx, capture.userId);
+            });
+            const due = await claimStorageDeletions(new Date(), 10, []);
+            expect(due.map(({ storageKey }) => storageKey).sort()).toEqual(
+                ["single/gone", shot.storageKey].sort(),
+            );
+        });
+
         it("backs off indefinitely and fences stale deletion claims after the lease expires", async () => {
             for (const ownerId of ["one", "two"]) {
                 await database.db.transaction((tx) =>
@@ -1531,9 +1553,7 @@ describe.skipIf(!databaseUrl)(
                     }),
                 );
             }
-            // The rows are due at PostgreSQL's microsecond now(), which a
-            // millisecond Date from the same instant can precede.
-            const now = new Date(Date.now() + 1000);
+            const now = new Date();
             const claims = await Promise.all([
                 claimStorageDeletions(now, 1, []),
                 claimStorageDeletions(now, 1, []),
