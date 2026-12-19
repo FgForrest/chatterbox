@@ -17,6 +17,7 @@ import { TranscriptionPanel } from "@/components/dashboard/transcription-panel";
 import { ItemDetailProvider } from "@/components/items/item-detail-store";
 import { useRecordingParts } from "@/components/items/use-recording-parts";
 import { Markdown } from "@/components/markdown";
+import { PlaybackProvider } from "@/components/playback/playback-context";
 import type { ConnectionState } from "@/lib/events/client";
 import type { ClientEvent } from "@/lib/events/types";
 import {
@@ -559,6 +560,82 @@ describe("the recording screenshot gallery", () => {
         expect(image.closest("p")).toBeNull();
         expect(screen.getAllByText("Speaker 1")).toHaveLength(1);
     });
+
+    it("keeps an image with the topic it was taken in, beside corrections and sentences that play", () => {
+        const playback = {
+            play: vi.fn(),
+            pause: vi.fn(),
+            seek: vi.fn(),
+            subscribe: () => () => {},
+        };
+        const image = (ordinal: number, offsetMs: number) => ({
+            ...shots[0],
+            id: `image-${ordinal}`,
+            ordinal,
+            offsetMs,
+        });
+        const open = vi.fn();
+        const { container } = render(
+            <PlaybackProvider playback={playback}>
+                <TranscriptView
+                    text=""
+                    storedTurns={[
+                        {
+                            speaker: "speaker_0",
+                            startMs: 0,
+                            endMs: 200_000,
+                            text: "Costs first. Then Oriown. Now people. And plans.",
+                            sentenceStartsMs: [0, 60_000, 120_000, 160_000],
+                        },
+                    ]}
+                    topics={[
+                        { title: "Budget", fromMs: 0, toMs: 118_000 },
+                        { title: "Hiring", fromMs: 118_000, toMs: 200_000 },
+                    ]}
+                    corrections={{
+                        canUndo: false,
+                        list: [
+                            {
+                                id: "name",
+                                turnIndex: 0,
+                                charStart: 18,
+                                charEnd: 24,
+                                heard: "Oriown",
+                                kind: "correct",
+                                replacement: "Orion",
+                                meaning: "Orion",
+                            },
+                        ],
+                    }}
+                    screenshots={[
+                        image(1, 30_000),
+                        image(2, 100_000),
+                        image(3, 119_000),
+                        image(4, 130_000),
+                        image(5, 190_000),
+                    ]}
+                    renderScreenshots={(items) =>
+                        items.map(({ id, ordinal }) => (
+                            <button key={id} type="button" onClick={open}>
+                                {`[${ordinal}]`}
+                            </button>
+                        ))
+                    }
+                />
+            </PlaybackProvider>,
+        );
+        const read = (container.textContent ?? "").replace(/\d\d:\d\d/g, "");
+        expect(read).toBe(
+            "1.BudgetCosts first. [1]Then Orion. [2]2.Hiring[3]Now people. [4]And plans.[5]",
+        );
+        fireEvent.click(screen.getByRole("button", { name: "[2]" }));
+        expect(open).toHaveBeenCalledOnce();
+        expect(playback.play).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText("Now people."));
+        expect(playback.play).toHaveBeenLastCalledWith(119_700);
+        fireEvent.click(screen.getByText("And plans."));
+        expect(playback.play).toHaveBeenLastCalledWith(159_700);
+    });
 });
 
 describe("screenshot revalidation in recording parts", () => {
@@ -816,6 +893,63 @@ describe("the screenshots of an open recording", () => {
             />
         </ItemDetailProvider>
     );
+
+    it.each([
+        ["missing", []],
+        [
+            "untimed",
+            [
+                {
+                    source: "plaud",
+                    text: "Opening.\nClosing.",
+                    turns: turns.map((turn) => ({
+                        ...turn,
+                        startMs: 0,
+                        endMs: 0,
+                    })),
+                },
+            ],
+        ],
+    ])("shows the images in one strip above a transcript that is %s", async (_, variants) => {
+        const answer = vi.mocked(fetch).getMockImplementation();
+        vi.mocked(fetch).mockImplementation(async (path, init) => {
+            if (String(path).includes("?content=1"))
+                return Response.json({
+                    screenshots: shots,
+                    screenshotsVersion: "one",
+                    canDeleteScreenshots: false,
+                    variants,
+                    cutAt: null,
+                    transcriptReapedAt: null,
+                });
+            return answer?.(path, init) as Promise<Response>;
+        });
+        render(card());
+        await screen.findByRole("button", { name: "2 screenshots" });
+        // Text folds the card into its header; the images are inside.
+        const unfold = screen.queryByRole("button", {
+            name: "Expand transcript",
+        });
+        expect(unfold !== null).toBe(variants.length > 0);
+        if (unfold) fireEvent.click(unfold);
+        const images = screen.getAllByRole("button", {
+            name: /^Open screenshot at/,
+        });
+        expect(images.map(({ textContent }) => textContent)).toEqual([
+            "00:02",
+            "00:03",
+        ]);
+        expect(images[0].parentElement).toBe(images[1].parentElement);
+        const text = screen.queryByText(/Opening\./);
+        expect(text !== null).toBe(variants.length > 0);
+        if (text)
+            expect(
+                images[1].compareDocumentPosition(text) &
+                    Node.DOCUMENT_POSITION_FOLLOWING,
+            ).toBeTruthy();
+        fireEvent.click(images[1]);
+        expect(screen.getByText("2 of 2 · 00:03")).toBeDefined();
+    });
 
     it("brings a screenshot back on Undo without clearing the others or reading again", async () => {
         render(card());
