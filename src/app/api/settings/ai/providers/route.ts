@@ -17,7 +17,6 @@ import { parseProviderRates } from "@/lib/ai/provider-rate-input";
 import { validateAiBaseUrl } from "@/lib/ai/validate-base-url";
 import { requireApiSession } from "@/lib/auth-server";
 import { encrypt } from "@/lib/encryption";
-import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { nudge } from "@/lib/jobs/nudge";
 import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
@@ -141,9 +140,7 @@ export const POST = apiHandler(async (request: Request) => {
         );
     }
 
-    const baseUrlCheck = await validateAiBaseUrl(baseUrl, {
-        isHosted: env.IS_HOSTED,
-    });
+    const baseUrlCheck = await validateAiBaseUrl(baseUrl, provider);
     if (!baseUrlCheck.ok) {
         throw new AppError(ErrorCode.INVALID_INPUT, baseUrlCheck.message, 400, {
             field: "baseUrl",

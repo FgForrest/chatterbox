@@ -1,14 +1,14 @@
 ---
 title: AGENTS.md stays the single source of agent rules, area rules move to path-scoped files, and decisions are recorded as ADRs with a generated, checked index
 date: 2026-10-22
-updated: 2026-10-22 22:30
-status: accepted
+updated: 2026-12-18 16:09
+status: superseded
 kind: process
 issues: []
 prs: [245]
 areas: [AGENTS.md, CLAUDE.md, BRANCHING.md, .claude/rules, .claude/agents/pr-reviewer.md, documentation/adr, scripts/generate-adr-index.mts, src/tests/adr-index.test.ts, .github/workflows/ci.yml, package.json]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-18-no-hosted-mode-hosts-allow-list]
 relates: [2026-10-12-calver-releases-from-dev]
 ---
 
@@ -22,6 +22,9 @@ live in twelve path-scoped files under `.claude/rules/`, each named in an area t
 a thin `CLAUDE.md` imports `AGENTS.md`; ADRs live in `documentation/adr/` with a generated index that
 `scripts/generate-adr-index.mts --check` validates; and the history up to this day was reconstructed
 into records. Merged into `dev` on 2026-10-22 as PR #245.
+
+**Superseded in part:** [No hosted mode](2026-12-18-no-hosted-mode-hosts-allow-list.md) replaces the hosted invariants this record kept in
+the agent rules. The structure of the rules and the conventions for records still hold.
 
 ## Why
 

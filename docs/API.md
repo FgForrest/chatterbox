@@ -567,7 +567,7 @@ requests per minute.
 ## Webhooks
 
 Webhooks are configured from Settings -> Webhooks. Target validation is
-controlled by `WEBHOOKS_REQUIRE_PUBLIC_TARGETS ?? IS_HOSTED`.
+controlled by `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`, which is off by default.
 
 When strict public targets are required, endpoint URLs must use HTTPS, must not
 include credentials, must use public hostnames/IPs, and are delivered with DNS

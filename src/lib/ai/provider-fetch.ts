@@ -7,14 +7,9 @@ import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { requireHttpUrl } from "@/lib/net/http-url";
-import {
-    createPinnedLookup,
-    type PublicAddress,
-    PublicHostnameResolutionError,
-    resolvePublicHostname,
-} from "@/lib/net/public-target";
+import { createPinnedLookup } from "@/lib/net/public-target";
 import { providerMultipartBody, streamChunks } from "./provider-multipart";
-import { HOSTED_LOCAL_BASE_URL_MESSAGE } from "./validate-base-url";
+import { checkProviderHost, checkVendorHost } from "./validate-base-url";
 
 function knownBodyLength(body: RequestInit["body"]): number | null {
     if (typeof body === "string") return Buffer.byteLength(body);
@@ -32,26 +27,20 @@ function inputHref(input: RequestInfo | URL): string {
     return input.url;
 }
 
-async function resolveProviderAddresses(url: URL): Promise<PublicAddress[]> {
-    try {
-        return await resolvePublicHostname(url.hostname);
-    } catch (error) {
-        if (error instanceof PublicHostnameResolutionError) {
-            const failure = new AppError(
-                ErrorCode.SERVICE_UNAVAILABLE,
-                "The AI provider host could not be resolved. Please try again later.",
-                503,
-            );
-            Object.defineProperty(failure, "cause", { value: error });
-            throw failure;
-        }
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            HOSTED_LOCAL_BASE_URL_MESSAGE,
-            400,
-            { field: "baseUrl" },
-        );
-    }
+function providerUrl(input: RequestInfo | URL): URL {
+    return requireHttpUrl(inputHref(input), {
+        field: "baseUrl",
+        allowCredentials: true,
+    });
+}
+
+function isRedirect(status: number): boolean {
+    return status >= 300 && status < 400 && status !== 304;
+}
+
+// Following a redirect would lead around the operator's list of hosts.
+function redirectRefused(): TypeError {
+    return new TypeError("Provider redirects are not allowed");
 }
 
 function responseDecompressor(encoding: string | null): Transform | null {
@@ -130,15 +119,45 @@ export const fetchWithoutIdleTimeout: typeof globalThis.fetch = (
     return globalThis.fetch(input, options);
 };
 
-/** Validate provider request URLs and pin public destinations in hosted mode. */
-export const providerFetch: typeof globalThis.fetch = async (input, init) => {
-    const url = requireHttpUrl(inputHref(input), {
-        field: "baseUrl",
-        allowCredentials: !env.IS_HOSTED,
+async function fetchAllowedHost(
+    input: RequestInfo | URL,
+    checked: URL,
+    init?: RequestInit,
+): Promise<Response> {
+    // The address as it was checked: Bun's fetch parses a string on its own.
+    const target = input instanceof Request ? input : checked.href;
+    const response = await fetchWithoutIdleTimeout(target, {
+        ...init,
+        redirect: "manual",
     });
-    if (!env.IS_HOSTED) return fetchWithoutIdleTimeout(input, init);
+    if (!isRedirect(response.status)) return response;
+    void response.body?.cancel().catch(() => undefined);
+    throw redirectRefused();
+}
 
-    const addresses = await resolveProviderAddresses(url);
+/** Fetch from a vendor host fixed in our code, if the operator allows it. */
+export const vendorFetch: typeof globalThis.fetch = async (input, init) => {
+    if (!env.AI_PROVIDER_ALLOWED_HOSTS) {
+        return fetchWithoutIdleTimeout(input, init);
+    }
+    const url = providerUrl(input);
+    checkVendorHost(url);
+    return fetchAllowedHost(input, url, init);
+};
+
+/**
+ * Fetch from a provider a person configured. With `AI_PROVIDER_ALLOWED_HOSTS`
+ * set, a host it does not cover is refused, redirects are too, and a host
+ * only `public` covers is reached at the addresses just checked.
+ */
+export const providerFetch: typeof globalThis.fetch = async (input, init) => {
+    const url = providerUrl(input);
+    if (!env.AI_PROVIDER_ALLOWED_HOSTS) {
+        return fetchWithoutIdleTimeout(input, init);
+    }
+    const addresses = await checkProviderHost(url);
+    if (!addresses) return fetchAllowedHost(input, url, init);
+
     const callerSignal =
         init?.signal ?? (input instanceof Request ? input.signal : null);
     callerSignal?.throwIfAborted();
@@ -182,9 +201,9 @@ export const providerFetch: typeof globalThis.fetch = async (input, init) => {
             (incoming) => {
                 incomingResponse = incoming;
                 const status = incoming.statusCode ?? 502;
-                if (status >= 300 && status < 400 && status !== 304) {
+                if (isRedirect(status)) {
                     incoming.destroy();
-                    reject(new TypeError("Provider redirects are not allowed"));
+                    reject(redirectRefused());
                     return;
                 }
                 resolve(

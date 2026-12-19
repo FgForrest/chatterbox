@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isValidCalendarDateString } from "./date-validation";
 import { KEYCLOAK_ISSUER_PATH } from "./identity/providers/keycloak/issuer";
+import { parseAllowedHosts } from "./net/allowed-hosts";
 
 const optionalStrictBoolean = z
     .string()
@@ -494,6 +495,26 @@ const baseEnvSchema = z.object({
 
     /** Require public HTTPS webhook targets. Defaults to IS_HOSTED. */
     WEBHOOKS_REQUIRE_PUBLIC_TARGETS: optionalStrictBoolean,
+
+    /**
+     * Comma-separated hosts AI providers may be reached at (`host`,
+     * `host:port`, `*.example.com`, or `public` for the public internet);
+     * unset allows any.
+     */
+    AI_PROVIDER_ALLOWED_HOSTS: z
+        .string()
+        .optional()
+        .transform((val, ctx) => {
+            try {
+                return parseAllowedHosts(val);
+            } catch (error) {
+                ctx.addIssue({
+                    code: "custom",
+                    message: error instanceof Error ? error.message : "",
+                });
+                return z.NEVER;
+            }
+        }),
 
     /** Trust X-Forwarded-For for IP rate limiting; only enable behind a trusted proxy. */
     RATE_LIMIT_TRUST_PROXY_HEADERS: optionalStrictBoolean,
@@ -1680,6 +1701,7 @@ export function readEnvInput(): Record<EnvInputKey, string | undefined> {
         APP_URL: process.env.APP_URL,
         WEBHOOKS_REQUIRE_PUBLIC_TARGETS:
             process.env.WEBHOOKS_REQUIRE_PUBLIC_TARGETS,
+        AI_PROVIDER_ALLOWED_HOSTS: process.env.AI_PROVIDER_ALLOWED_HOSTS,
         RATE_LIMIT_TRUST_PROXY_HEADERS:
             process.env.RATE_LIMIT_TRUST_PROXY_HEADERS,
         RATE_LIMIT_CLIENT_IP_HEADER: process.env.RATE_LIMIT_CLIENT_IP_HEADER,
@@ -1797,6 +1819,15 @@ export function validateEnv(): Env {
             process.env.NEXT_PHASE === "phase-production-build";
 
         if (!isProductionBuildPhase) {
+            for (const name of ["IS_HOSTED", "BILLING_ENABLED"] as const) {
+                if (parsed[name]) {
+                    throw new Error(
+                        `${name}=true is no longer supported: the hosted mode with its billing and included transcription is gone. ` +
+                            `Remove ${name} from the environment to run as self-hosted. ` +
+                            "If people you do not know can sign in, also set AI_PROVIDER_ALLOWED_HOSTS=public, WEBHOOKS_REQUIRE_PUBLIC_TARGETS=true and SELF_HOST_MODE=local.",
+                    );
+                }
+            }
             if (!parsed.DATABASE_URL) {
                 throw new Error(
                     "DATABASE_URL must be set in non-build runtime (dev/prod server)",
@@ -1829,59 +1860,6 @@ export function validateEnv(): Env {
             if (!parsed.APP_URL) {
                 throw new Error(
                     "APP_URL must be set in non-build runtime (dev/prod server)",
-                );
-            }
-
-            if (parsed.BILLING_ENABLED && !parsed.IS_HOSTED) {
-                throw new Error(
-                    "BILLING_ENABLED=true requires IS_HOSTED=true; billing is a hosted-only surface",
-                );
-            }
-            if (parsed.BILLING_ENABLED && !parsed.STRIPE_SECRET_KEY) {
-                throw new Error(
-                    "BILLING_ENABLED=true requires STRIPE_SECRET_KEY to be set",
-                );
-            }
-            if (parsed.BILLING_ENABLED && !parsed.STRIPE_WEBHOOK_SECRET) {
-                throw new Error(
-                    "BILLING_ENABLED=true requires STRIPE_WEBHOOK_SECRET to be set",
-                );
-            }
-            if (
-                parsed.BILLING_ENABLED &&
-                !parsed.STRIPE_STANDARD_PRICE_ID_USD &&
-                !parsed.STRIPE_STANDARD_PRICE_ID_EUR
-            ) {
-                throw new Error(
-                    "BILLING_ENABLED=true requires at least one of STRIPE_STANDARD_PRICE_ID_USD / STRIPE_STANDARD_PRICE_ID_EUR for post-founding monthly checkout",
-                );
-            }
-            if (
-                parsed.BILLING_ENABLED &&
-                !parsed.STRIPE_PRICE_ID_USD &&
-                !parsed.STRIPE_PRICE_ID_EUR
-            ) {
-                throw new Error(
-                    "BILLING_ENABLED=true requires at least one of STRIPE_PRICE_ID_USD / STRIPE_PRICE_ID_EUR for founding monthly checkout",
-                );
-            }
-            if (parsed.BILLING_ENABLED && !parsed.MYNAH_BASE_URL) {
-                throw new Error(
-                    "BILLING_ENABLED=true requires MYNAH_BASE_URL to be set",
-                );
-            }
-            if (parsed.BILLING_ENABLED && !parsed.MYNAH_SERVICE_TOKEN) {
-                throw new Error(
-                    "BILLING_ENABLED=true requires MYNAH_SERVICE_TOKEN to be set",
-                );
-            }
-
-            if (
-                parsed.IS_HOSTED &&
-                parsed.RATE_LIMIT_TRUST_PROXY_HEADERS !== true
-            ) {
-                throw new Error(
-                    "RATE_LIMIT_TRUST_PROXY_HEADERS=true must be set when IS_HOSTED=true so /api/v1/* rate limits use a per-client IP bucket",
                 );
             }
 

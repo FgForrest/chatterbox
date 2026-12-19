@@ -5,6 +5,15 @@ export type TranscriptionStyle =
     | "elevenlabs"
     | "speechmatics";
 
+/** Where a provider without a base URL of its own is reached. */
+export const DEFAULT_ENDPOINTS: Readonly<Record<TranscriptionStyle, string>> = {
+    whisper: "https://api.openai.com/v1",
+    chat: "https://api.openai.com/v1",
+    gemini: "https://generativelanguage.googleapis.com/v1beta",
+    elevenlabs: "https://api.elevenlabs.io",
+    speechmatics: "https://asr.api.speechmatics.com",
+};
+
 export interface ProviderPreset {
     name: string;
     baseUrl: string;
