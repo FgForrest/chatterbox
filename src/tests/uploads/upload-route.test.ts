@@ -16,7 +16,6 @@ import type * as VideoExtractionJobModule from "@/lib/uploads/video-extraction-j
 const { mockEnv, storageDir } = vi.hoisted(() => ({
     mockEnv: {
         VIDEO_UPLOAD_MAX_BYTES: 1024,
-        ADMIN_HOSTNAME: undefined as string | undefined,
     },
     storageDir: { path: "" },
 }));
@@ -92,7 +91,6 @@ interface UploadOptions {
     type?: string;
     /** What the client claims; defaults to the real body length. */
     declaredSize?: number;
-    host?: string;
     folderId?: string;
 }
 
@@ -119,7 +117,7 @@ function trackedBody(bytes: Uint8Array) {
 function uploadRequest(bytes: Uint8Array, options: UploadOptions) {
     const { stream, tracker } = trackedBody(bytes);
     const headers: Record<string, string> = {
-        host: options.host ?? "app.example.test",
+        host: "app.example.test",
         "x-upload-filename": encodeURIComponent(options.filename),
         "x-upload-size": String(options.declaredSize ?? bytes.length),
     };
@@ -152,7 +150,6 @@ const video = new Uint8Array(600).map((_, index) => index % 251);
 beforeEach(async () => {
     storageDir.path = await mkdtemp(path.join(tmpdir(), "riffado-upload-"));
     mockEnv.VIDEO_UPLOAD_MAX_BYTES = 1024;
-    mockEnv.ADMIN_HOSTNAME = undefined;
     vi.mocked(listJobsForUser).mockResolvedValue([]);
     vi.mocked(enqueueVideoExtractionJob).mockReset();
     vi.mocked(enqueueVideoExtractionJob).mockResolvedValue({
@@ -356,20 +353,6 @@ describe("POST /api/recordings/upload", () => {
         const response = await POST(request);
 
         expect(response.status).toBe(411);
-    });
-
-    it("keeps the admin-host gate the proxy no longer applies", async () => {
-        mockEnv.ADMIN_HOSTNAME = "admin.example.test";
-        const { request, tracker } = uploadRequest(video, {
-            filename: "meeting.mp4",
-            type: "video/mp4",
-            host: "admin.example.test",
-        });
-
-        const response = await POST(request);
-
-        expect(response.status).toBe(404);
-        expect(tracker.read).toBe(false);
     });
 });
 

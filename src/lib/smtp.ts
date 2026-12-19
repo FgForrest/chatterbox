@@ -13,3 +13,23 @@ import { env } from "./env";
 export function isSmtpConfigured(): boolean {
     return Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASSWORD);
 }
+
+/**
+ * The `From:` address of outgoing mail: `SMTP_FROM`, else the SMTP user, else
+ * `noreply@` the application host.
+ */
+export function resolveFromAddress(): string {
+    // Not `??`: docker-compose.yml passes an unset value as an empty string.
+    return env.SMTP_FROM || env.SMTP_USER || fallbackFromAddress();
+}
+
+function fallbackFromAddress(): string {
+    if (!env.APP_URL) return "noreply@localhost";
+
+    try {
+        const hostname = new URL(env.APP_URL).hostname;
+        return hostname ? `noreply@${hostname}` : "noreply@localhost";
+    } catch {
+        return "noreply@localhost";
+    }
+}

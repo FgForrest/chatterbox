@@ -10,7 +10,6 @@ import {
     Moon,
     RefreshCw,
     Settings,
-    Shield,
     Sun,
     WandSparkles,
 } from "lucide-react";
@@ -34,7 +33,6 @@ import { formatCompactRelativeTime } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 
 interface UserMenuProps {
-    isAdmin: boolean;
     initialTheme: "light" | "dark" | "system";
     userEmail: string | null;
     onOpenSettings: () => void;
@@ -63,7 +61,6 @@ function emailInitial(email: string | null): string {
 }
 
 export function UserMenu({
-    isAdmin,
     initialTheme,
     userEmail,
     onOpenSettings,
@@ -115,7 +112,7 @@ export function UserMenu({
                             {userEmail || i18n("Signed in")}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                            {isAdmin ? i18n("Admin") : i18n("Signed in")}
+                            {i18n("Signed in")}
                         </p>
                     </div>
                 </div>
@@ -208,14 +205,6 @@ export function UserMenu({
                                     })}
                             </p>
                         </div>
-                    )}
-                    {isAdmin && (
-                        <DropdownMenuItem onSelect={() => push("/admin")}>
-                            <Shield />
-                            <span className="flex-1">
-                                {i18n("Admin dashboard")}
-                            </span>
-                        </DropdownMenuItem>
                     )}
                 </div>
 

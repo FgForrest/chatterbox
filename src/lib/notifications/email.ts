@@ -2,7 +2,6 @@ import nodemailer, { type Transporter } from "nodemailer";
 import React from "react";
 import { claimEmailSend, releaseEmailSend } from "@/db/queries/email-log";
 import { deploymentProductName } from "@/lib/deployment-brand";
-import { resolveFromAddress } from "@/lib/email/transport";
 import { env } from "@/lib/env";
 import {
     type AppLocale,
@@ -11,7 +10,7 @@ import {
 } from "@/lib/i18n/config";
 import { createEmailTranslator } from "@/lib/i18n/email-messages";
 import { userTimeZone } from "@/lib/i18n/user-time-zone";
-import { isSmtpConfigured } from "@/lib/smtp";
+import { isSmtpConfigured, resolveFromAddress } from "@/lib/smtp";
 import { AccountDeletedEmail } from "./email-templates/account-deleted";
 import { EmailChangeConfirmEmail } from "./email-templates/email-change-confirm";
 import { ExportReadyEmail } from "./email-templates/export-ready";
@@ -80,7 +79,7 @@ export async function sendEmail(options: EmailOptions): Promise<boolean> {
             return false;
         }
 
-        const fromEmail = resolveFromAddress("transactional");
+        const fromEmail = resolveFromAddress();
 
         await mailer.sendMail({
             from: fromEmail,
@@ -111,7 +110,7 @@ export async function sendEmailWithError(options: EmailOptions): Promise<void> {
         );
     }
 
-    const fromEmail = resolveFromAddress("transactional");
+    const fromEmail = resolveFromAddress();
 
     try {
         await mailer.sendMail({

@@ -60,15 +60,15 @@ export const users = pgTable(
             .$type<"user" | "org">()
             .notNull()
             .default("user"),
-        // Hosted-mode operator action: when set, the user is suspended.
+        // When set, the user is suspended.
         // - `/api/v1/*` and the web app return a suspension state on next request
         //   (cooperative; existing in-flight requests are not interrupted).
         // - The sync worker skips suspended users on its next claim.
-        // Set/cleared exclusively via the admin dashboard suspend action; the
-        // self-host code path never writes this column because the admin gate
-        // is locked behind IS_HOSTED.
+        // Nothing in the app writes it: the operator sets and clears it in the
+        // database.
         suspendedAt: timestamp("suspended_at"),
         suspendedReason: text("suspended_reason"),
+        // Unused: the marketing mail that read it is gone.
         marketingEmailConsent: boolean("marketing_email_consent")
             .notNull()
             .default(false),
@@ -117,9 +117,8 @@ export const users = pgTable(
     }),
 );
 
-// Admin read-access audit log (hosted-only).
-// Append-only. One row per admin page view or admin API hit. Self-host never
-// writes here because the admin gate trips at IS_HOSTED.
+// Read-access audit log of the former hosted administration (removed; the
+// table stays until a separate decision drops it). Nothing reads or writes it.
 export const adminAuditLog = pgTable(
     "admin_audit_log",
     {
@@ -150,11 +149,10 @@ export const adminAuditLog = pgTable(
     }),
 );
 
-// Admin mutation log. Separate from read audit so mutations
-// are easy to query/review in isolation. before/after JSON captures the
-// minimum diff needed to understand the change without storing PII
-// content (e.g., for softDeleteRecording we store filename hashes/sizes,
-// not transcripts).
+// Log of administrative changes: who changed the Organization's AI providers,
+// and how (`src/lib/profiles/organization-providers.ts`). before/after JSON
+// captures the minimum diff needed to understand the change without storing
+// PII content. Rows with an `ip` come from the former hosted administration.
 export const adminActionLog = pgTable(
     "admin_action_log",
     {
@@ -4328,6 +4326,10 @@ export const installScriptHits = pgTable(
     }),
 );
 
+// `email_suppressions`, `email_campaigns`, `email_deliveries`,
+// `email_validations` and `newsletter_subscriptions` held the campaigns and the
+// newsletter of the former hosted mode (removed; the tables stay until a
+// separate decision drops them). Nothing reads or writes them.
 export const emailSuppressions = pgTable(
     "email_suppressions",
     {

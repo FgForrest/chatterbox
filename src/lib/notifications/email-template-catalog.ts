@@ -105,13 +105,6 @@ export async function extractEmailTemplateMessages(): Promise<void> {
         { count: 1 },
     );
     i18n("View recordings");
-    i18n("Confirm your {name} newsletter subscription", { name: "" });
-    i18n("Confirm your subscription");
-    i18n(
-        "You asked to receive {name} product updates. Click the button below to confirm. If you didn't sign up, ignore this email -- without confirmation we'll never email this address again.",
-        { name: "" },
-    );
-    i18n("Confirm subscription");
     i18n("If the button doesn't work, paste this URL into your browser:");
     i18n(
         "Your {name} account is over the Free storage limit. Sync of new objects is paused until you upgrade or free up space.",
@@ -156,37 +149,6 @@ export async function extractEmailTemplateMessages(): Promise<void> {
     );
     i18n(
         " Your Pro access continues for now; if retries keep failing the account drops to Free.",
-    );
-    i18n("Hey {name},", { name: "" });
-    i18n("Hey,");
-    i18n("OpenPlaud is now {name}. Same code, same team, new name.", {
-        name: "",
-    });
-    i18n("Unsubscribe from product updates");
-    i18n(
-        "Quick note: the project you signed up for as OpenPlaud is now called {name}. Same code, same team, same AGPL license. We changed the name because the roadmap is broader than one recorder, and the old name kept boxing us in. That's it.",
-        { name: "" },
-    );
-    i18n(
-        "Nothing about your account changes. Your recordings, transcripts, summaries, and settings are exactly where you left them. Same prices, same free tier, same self-host install. Your API tokens (the ones starting with",
-    );
-    i18n(
-        ") keep working -- nothing to rotate in n8n, Zapier, or any of your scripts.",
-    );
-    i18n("The main practical change: the URL is");
-    i18n("riffado.com");
-    i18n(
-        "now. The old domain redirects automatically, but update your bookmarks when you get a chance.",
-    );
-    i18n(
-        "Full story (not a buyout, not an acquisition, not a fork) and the details for self-hosters live at",
-    );
-    i18n("riffado.com/rebrand");
-    i18n("If anything broke for you, hit reply. I read this inbox.");
-    i18n("Kacper, from {name}", { name: "" });
-    i18n(
-        "You're receiving this because you have a {name} (formerly OpenPlaud) account. This is a one-time announcement about the rebrand. You'll still receive transactional email: password resets, sync notifications, and the like.",
-        { name: "" },
     );
     i18n("Test email from {name} - Email notifications are working", {
         name: "",

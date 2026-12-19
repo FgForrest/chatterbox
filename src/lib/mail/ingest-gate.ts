@@ -1,6 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
 import { env } from "@/lib/env";
-import { deniedOnAdminHost } from "@/lib/hosted/hostname-gate";
 import { isMailEnabled } from "@/lib/mail/config";
 import { consumeRateLimitBucket, getClientIp } from "@/lib/rate-limit";
 
@@ -24,13 +23,13 @@ function presentedSecretMatches(request: Request): boolean {
 
 /**
  * The gate of `/api/internal/mail/*`, for the mail receiver alone: 404
- * while mail is off or on the admin host, 401 without the ingest secret,
- * 429 after repeated failures. Null when the request may proceed.
+ * while mail is off, 401 without the ingest secret, 429 after repeated
+ * failures. Null when the request may proceed.
  */
 export async function mailIngestGate(
     request: Request,
 ): Promise<Response | null> {
-    if (!isMailEnabled() || deniedOnAdminHost(request, env.ADMIN_HOSTNAME)) {
+    if (!isMailEnabled()) {
         return new Response(null, { status: 404 });
     }
     if (presentedSecretMatches(request)) return null;

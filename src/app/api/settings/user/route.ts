@@ -253,14 +253,12 @@ export const GET = apiHandler(async (request: Request) => {
 
     const [userRow] = await db
         .select({
-            marketingEmailConsent: users.marketingEmailConsent,
             uiLocale: users.uiLocale,
             timeZone: users.timeZone,
         })
         .from(users)
         .where(eq(users.id, session.user.id))
         .limit(1);
-    const marketingEmailConsent = userRow?.marketingEmailConsent ?? false;
     const uiLocale = userRow?.uiLocale ?? null;
     const timeZone = userRow?.timeZone ?? null;
 
@@ -278,7 +276,6 @@ export const GET = apiHandler(async (request: Request) => {
             barkPushUrl: null,
             barkPushUrlSet: false,
             userEmail,
-            marketingEmailConsent,
             uiLocale,
             timeZone,
         });
@@ -309,7 +306,6 @@ export const GET = apiHandler(async (request: Request) => {
     return NextResponse.json({
         ...settingsData,
         userEmail,
-        marketingEmailConsent,
         uiLocale,
         timeZone,
     });
@@ -581,16 +577,6 @@ export const PUT = apiHandler(async (request: Request) => {
         stored: storedSettings,
         actor,
     });
-
-    if (typeof body.marketingEmailConsent === "boolean") {
-        await db
-            .update(users)
-            .set({
-                marketingEmailConsent: body.marketingEmailConsent,
-                updatedAt: new Date(),
-            })
-            .where(eq(users.id, session.user.id));
-    }
 
     if (body.uiLocale === null || isSupportedLocale(body.uiLocale)) {
         await db

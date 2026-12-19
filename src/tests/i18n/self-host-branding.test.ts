@@ -11,12 +11,12 @@ const forbiddenSourceBrand = /Chatterbox|Klepna|Riffado/;
 
 const messageAllowlist = [
     {
-        reason: "hosted Mynah plans and the suspended account page",
-        ids: ["xB0okk", "oEs5w3", "0YQxHr", "88dtBm", "d0psKP"],
+        reason: "hosted Mynah plans",
+        ids: ["oEs5w3", "0YQxHr", "88dtBm", "d0psKP"],
     },
     {
-        reason: "hosted billing and campaign emails",
-        ids: ["AdL9vO", "4VEbO2", "XLg0Vn", "iNHGDh", "4b41j2", "QI1DuW"],
+        reason: "hosted billing emails",
+        ids: ["XLg0Vn", "iNHGDh", "4b41j2", "QI1DuW"],
     },
     {
         reason: "hosted-only transcription fallback in the profile editor",

@@ -3,7 +3,6 @@ import type { AppChromeConfig } from "@/components/app-chrome-provider";
 import { accessManagementAvailable } from "@/lib/access/service";
 import { getSessionActor, requireAuth } from "@/lib/auth-server";
 import { env } from "@/lib/env";
-import { isAdminEmail } from "@/lib/hosted/admin/guard";
 import {
     loadOnboardingCapabilities,
     loadOnboardingReadiness,
@@ -40,7 +39,6 @@ export const appChromeConfig = cache(async (): Promise<AppChromeConfig> => {
           );
     return {
         initialSettings: initialSettingsFromRow(settings),
-        isAdmin: isAdminEmail(session.user.email),
         userEmail: session.user.email ?? null,
         isHosted: env.IS_HOSTED,
         mailEnabled: onboardingCapabilities.mailAvailable,
