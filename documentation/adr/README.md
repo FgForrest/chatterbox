@@ -40,7 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-18 | [The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts](2026-12-18-no-hosted-mode-hosts-allow-list.md) | refactor | partially-implemented | [PR #572](https://github.com/FgForrest/chatterbox/pull/572) |
+| 2026-12-18 | [The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts](2026-12-18-no-hosted-mode-hosts-allow-list.md) | refactor | partially-implemented | [PR #572](https://github.com/FgForrest/chatterbox/pull/572), [PR #573](https://github.com/FgForrest/chatterbox/pull/573) |
 | 2026-12-17 | [Every change of an item reaches the open pages of everybody who can read it, checked again at delivery](2026-12-17-live-updates-outside-the-organization.md) | feature | accepted |  |
 | 2026-12-17 | [An open page checks once after a change that may not concern it, and loads linked pages only on intent](2026-12-17-open-page-asks-only-what-changed.md) | optimization | superseded by [2026-12-17-live-updates-outside-the-organization](2026-12-17-live-updates-outside-the-organization.md) |  |
 | 2026-12-17 | [An open page catches up after a lost connection and reloads itself for a new build, never over unsaved work](2026-12-17-pages-catch-up-and-reload-for-a-new-build.md) | feature | accepted |  |
