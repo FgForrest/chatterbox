@@ -6,7 +6,6 @@ vi.mock("@/lib/env", () => ({ env: {} }));
 // The route says whether automatic Learn is offered here.
 vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvanceInTx: vi.fn().mockResolvedValue(null),
-    requestAdvance: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/lib/settings/organization", () => ({

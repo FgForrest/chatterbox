@@ -88,17 +88,16 @@ import {
     deleteEntity,
     mergeEntities,
 } from "@/lib/knowledge/entities";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-    deleteFact,
-    listFacts,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact, deleteFact } from "@/lib/knowledge/facts";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import {
+    confirmFactFromRecording,
+    shownFacts,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -353,7 +352,7 @@ describeWithDatabase("replacement chains (PostgreSQL)", () => {
 
         expect((await worksFor()).current).toEqual([atGamma]);
         expect(
-            (await listFacts(ALICE, { personId: jan })).map((f) => f.id),
+            (await shownFacts(ALICE, { personId: jan })).map((f) => f.id),
         ).toEqual([atGamma]);
         // The person replaces what they see.
         const delta = (
@@ -446,7 +445,7 @@ describeWithDatabase("replacement chains (PostgreSQL)", () => {
         // And once Gamma goes, Tavesi is current again.
         await deleteFact(ALICE, f3);
         expect(
-            (await listFacts(ALICE, { personId: jan })).map((f) => f.id),
+            (await shownFacts(ALICE, { personId: jan })).map((f) => f.id),
         ).toEqual([f1]);
     });
 
@@ -515,6 +514,6 @@ describeWithDatabase("replacement chains (PostgreSQL)", () => {
                 .select({ status: knowledgeFactEvidence.status })
                 .from(knowledgeFactEvidence),
         ).toEqual([{ status: "supported" }]);
-        expect(await listFacts(ALICE, { personId: jan })).toHaveLength(1);
+        expect(await shownFacts(ALICE, { personId: jan })).toHaveLength(1);
     });
 });

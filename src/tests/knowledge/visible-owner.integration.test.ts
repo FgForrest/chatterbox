@@ -68,7 +68,7 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 import { addAlias, aliasTextsVisibleTo } from "@/lib/knowledge/aliases";
 import { createEntity, listEntities } from "@/lib/knowledge/entities";
-import { confirmManualFact, listFacts } from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
     createPerson,
     findPersonByEmail,
@@ -77,6 +77,7 @@ import {
 } from "@/lib/knowledge/people";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { shownFacts } from "@/tests/helpers/knowledge";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -214,17 +215,13 @@ describeWithDatabase(
                     object: { literal: role },
                 });
             }
-            const said = (facts: Awaited<ReturnType<typeof listFacts>>) =>
-                facts
-                    .map((fact) =>
-                        "literal" in fact.object ? fact.object.literal : "",
-                    )
-                    .sort();
+            const said = (facts: Awaited<ReturnType<typeof shownFacts>>) =>
+                facts.map((fact) => fact.other.text).sort();
             expect(
-                said(await listFacts(ALICE, { personId: orgPerson })),
+                said(await shownFacts(ALICE, { personId: orgPerson })),
             ).toEqual(["CTO", "ředitelka"]);
             expect(
-                said(await listFacts(orgUserId, { personId: orgPerson })),
+                said(await shownFacts(orgUserId, { personId: orgPerson })),
             ).toEqual(["CTO"]);
         });
 

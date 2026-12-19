@@ -4,8 +4,8 @@ import { z } from "zod";
 vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/db", () => ({ db: {} }));
 
+import { MCP_PERMISSIONS } from "@/lib/authz/catalog";
 import type { McpCaller } from "@/lib/mcp/caller";
-import { MCP_ROLES } from "@/lib/mcp/roles";
 import { ALL_TOOLS } from "@/lib/mcp/tools";
 
 const WRITE_TOOLS = new Set([
@@ -25,7 +25,7 @@ const everything: McpCaller = {
     email: "alice@example.test",
     subject: "alice-sub",
     clientId: "claude",
-    roles: new Set(MCP_ROLES),
+    roles: new Set(MCP_PERMISSIONS),
     orgUserId: "user-org",
 };
 
@@ -40,7 +40,7 @@ describe("the MCP tool registry", () => {
         ALL_TOOLS.map((tool) => [tool.name, tool] as const),
     )("%s needs a known role", (_name, tool) => {
         expect(tool.anyOf.length).toBeGreaterThan(0);
-        for (const role of tool.anyOf) expect(MCP_ROLES).toContain(role);
+        for (const role of tool.anyOf) expect(MCP_PERMISSIONS).toContain(role);
     });
 
     it.each(

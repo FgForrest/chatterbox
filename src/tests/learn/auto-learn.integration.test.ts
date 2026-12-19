@@ -112,7 +112,6 @@ import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
 import { recordIntendedPlacementInTx } from "@/lib/pipeline/share-intent";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { updateProfile } from "@/lib/profiles/store";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
@@ -123,6 +122,7 @@ import * as autoSummary from "@/lib/summary/auto-summary";
 import * as topicsQueue from "@/lib/topics/topics-job";
 import { enqueueTopicsJob } from "@/lib/topics/topics-job";
 import { upsertTranscription } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import { seedExistingPersonalProfiles } from "@/tests/integration/profile-fixtures";
 

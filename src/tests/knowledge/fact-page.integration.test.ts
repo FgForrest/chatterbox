@@ -76,13 +76,11 @@ import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addRecordingToFolder } from "@/lib/folders/folders";
 import { createEntity } from "@/lib/knowledge/entities";
 import { factsForPage } from "@/lib/knowledge/fact-page";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { confirmFactFromRecording } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();

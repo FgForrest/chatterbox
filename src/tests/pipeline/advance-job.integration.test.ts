@@ -36,10 +36,7 @@ import * as summaryRefresh from "@/lib/learn/summary-refresh";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
-import {
-    PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
-} from "@/lib/pipeline/trigger";
+import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import {
     resolveDefaultProfile,
     resolveItemProfile,
@@ -126,6 +123,7 @@ import {
     sweepStalledPipelines,
 } from "@/lib/pipeline/sweep";
 import { TRANSCRIPTION_JOB_KIND } from "@/lib/transcription/transcription-job";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;

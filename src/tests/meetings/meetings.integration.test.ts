@@ -185,7 +185,6 @@ import {
 } from "@/lib/meetings/service";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-context";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import {
     createRecordingSession,
     markRecordingSessionCompleting,
@@ -199,6 +198,7 @@ import {
 import { restoreArchivedItemShares } from "@/lib/sharing/restore-shares";
 import { taskViewerById } from "@/lib/tasks/access";
 import { mergeTaskIntoTask, updateTask } from "@/lib/tasks/tasks";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const databaseUrl = getTestDatabaseUrl();
 const suite = databaseUrl ? describe : describe.skip;

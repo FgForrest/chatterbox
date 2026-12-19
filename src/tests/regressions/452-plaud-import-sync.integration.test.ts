@@ -45,7 +45,6 @@ import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import {
     PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
     requestAdvanceInTx,
 } from "@/lib/pipeline/trigger";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
@@ -54,6 +53,7 @@ import { summaryJobHandler } from "@/lib/summary/summary-job-handler";
 import { plaudActionItemsFingerprint } from "@/lib/tasks/plaud-proposals";
 import { taskFingerprint } from "@/lib/tasks/proposals";
 import { upsertEnhancement } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,

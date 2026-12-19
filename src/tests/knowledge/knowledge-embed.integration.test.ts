@@ -88,7 +88,7 @@ import {
 import {
     createEntity,
     deleteEntity,
-    renameEntity,
+    updateEntity,
 } from "@/lib/knowledge/entities";
 import { confirmManualFact, deleteFact } from "@/lib/knowledge/facts";
 import {
@@ -273,7 +273,7 @@ describeWithDatabase("knowledge vectors (PostgreSQL, fake embeddings)", () => {
         expect(await embedScope(ALICE, client())).toMatchObject({
             embedded: 0,
         });
-        await renameEntity(ALICE, orion, "Orion CRM");
+        await updateEntity(ALICE, orion, { name: "Orion CRM" });
         await embedScope(ALICE, client());
         expect(embedded.sort()).toEqual([
             "Jan Novotný leads Orion CRM",

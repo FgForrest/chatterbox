@@ -184,7 +184,6 @@ import {
     quoteFromTurns,
     quoteSimilarity,
 } from "@/lib/knowledge/fact-rules";
-import { listFacts } from "@/lib/knowledge/facts";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { getMeeting } from "@/lib/meetings/service";
 import { agendaSuggestionsJobHandler } from "@/lib/meetings/suggestions-job";
@@ -209,6 +208,7 @@ import {
     renderTurnsAsText,
     type TranscriptTurn,
 } from "@/lib/transcription/turns";
+import { shownFacts } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 import { seededAudioProfileSettings } from "@/tests/profiles/seeded-profile-fixture";
 import { readsFrom } from "@/tests/storage/memory-reads";
@@ -859,7 +859,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
         );
         expect((await db.select().from(knowledgeFacts))[0].id).toBe("fact");
         expect(
-            (await listFacts("owner", { personId: "person" })).map(
+            (await shownFacts("owner", { personId: "person" })).map(
                 (fact) => fact.id,
             ),
         ).toContain("fact");
@@ -1555,12 +1555,12 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             ]),
         );
         expect(
-            (await listFacts("org", { personId: "org-person" })).map(
+            (await shownFacts("org", { personId: "org-person" })).map(
                 (fact) => fact.id,
             ),
         ).toEqual(["org-fact"]);
         expect(
-            (await listFacts("owner", { personId: "private-person" })).map(
+            (await shownFacts("owner", { personId: "private-person" })).map(
                 (fact) => fact.id,
             ),
         ).toContain("private-fact");
@@ -1777,7 +1777,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             [],
         );
         expect(
-            (await listFacts("owner", { personId: "person" })).map(
+            (await shownFacts("owner", { personId: "person" })).map(
                 (fact) => fact.id,
             ),
         ).toContain("overlap-fact");

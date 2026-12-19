@@ -76,25 +76,16 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addAlias, listAliases, removeAlias } from "@/lib/knowledge/aliases";
-import {
-    acceptCorrection,
-    listCorrections,
-    revertCorrection,
-} from "@/lib/knowledge/corrections";
+import { listCorrections, revertCorrection } from "@/lib/knowledge/corrections";
 import {
     createEntity,
     deleteEntity,
-    describeEntity,
     getEntity,
     listEntities,
     mergeEntities,
-    renameEntity,
+    updateEntity,
 } from "@/lib/knowledge/entities";
-import {
-    confirmManualFact,
-    deleteFact,
-    listFacts,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact, deleteFact } from "@/lib/knowledge/facts";
 import {
     findByName,
     knowledgeStore,
@@ -111,6 +102,7 @@ import {
     vocabularyVisibleTo,
 } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { acceptCorrection, shownFacts } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -379,8 +371,8 @@ describeWithDatabase("private knowledge stays private (PostgreSQL)", () => {
                 name: "Orion (Bob)",
             });
             const changes = (id: string) => [
-                () => renameEntity(BOB, id, "x"),
-                () => describeEntity(BOB, id, "x"),
+                () => updateEntity(BOB, id, { name: "x" }),
+                () => updateEntity(BOB, id, { description: "x" }),
                 () => deleteEntity(BOB, id),
                 () => mergeEntities(BOB, bobs.id, id),
                 () => mergeEntities(BOB, id, bobs.id),
@@ -445,8 +437,15 @@ describeWithDatabase("private knowledge stays private (PostgreSQL)", () => {
 
         it("lists none of another account's facts", async () => {
             const { jan } = await aliceWithFact();
+            // Text has no other side whose own visibility would hide it.
+            await confirmManualFact(ALICE, {
+                subject: { personId: jan },
+                relationKey: "has_role",
+                object: { literal: "CTO" },
+            });
+            expect(await shownFacts(ALICE, { personId: jan })).toHaveLength(2);
             for (const viewer of [BOB, orgUserId]) {
-                expect(await listFacts(viewer, { personId: jan })).toEqual([]);
+                expect(await shownFacts(viewer, { personId: jan })).toEqual([]);
             }
         });
 
@@ -474,7 +473,7 @@ describeWithDatabase("private knowledge stays private (PostgreSQL)", () => {
                 await refusal(deleteFact(BOB, factId)),
                 await refusal(deleteFact(BOB, "no-such")),
             );
-            expect(await listFacts(ALICE, { personId: jan })).toHaveLength(1);
+            expect(await shownFacts(ALICE, { personId: jan })).toHaveLength(1);
         });
     });
 
@@ -498,6 +497,11 @@ describeWithDatabase("private knowledge stays private (PostgreSQL)", () => {
                 subject: { personId: orgJan?.id ?? "" },
                 relationKey: "leads",
                 object: { entityId: orion.id },
+            });
+            await confirmManualFact(ALICE, {
+                subject: { personId: orgJan?.id ?? "" },
+                relationKey: "has_role",
+                object: { literal: "Secret agent" },
             });
             return {
                 orgJan: orgJan?.id ?? "",
@@ -533,7 +537,7 @@ describeWithDatabase("private knowledge stays private (PostgreSQL)", () => {
                 expect(view.facts).toEqual([]);
             }
             for (const viewer of [BOB, orgUserId]) {
-                expect(await listFacts(viewer, { personId: orgJan })).toEqual(
+                expect(await shownFacts(viewer, { personId: orgJan })).toEqual(
                     [],
                 );
                 expect(await listAliases(viewer, { personId: orgJan })).toEqual(

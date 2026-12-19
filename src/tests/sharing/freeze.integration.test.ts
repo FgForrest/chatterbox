@@ -487,8 +487,9 @@ describeWithDatabase(
 
         it("lets an organization account's run that outlives the withdrawal write nothing", async () => {
             await share();
-            provider.during = () =>
-                unshareRecording(OWNER, REC, { withdraw: true });
+            provider.during = async () => {
+                await unshareRecording(OWNER, REC, { withdraw: true });
+            };
 
             const error = await runJob(orgUserId, "org", "manual").then(
                 () => null,

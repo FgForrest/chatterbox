@@ -59,7 +59,6 @@ import { planAdvance } from "@/lib/pipeline/plan";
 import {
     PIPELINE_ADVANCE_JOB_KIND,
     type RequestAdvanceInput,
-    requestAdvance,
 } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput, PhaseRecord } from "@/lib/pipeline/types";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
@@ -70,6 +69,7 @@ import { taskFingerprint } from "@/lib/tasks/proposals";
 import { restoreTaskArchive } from "@/lib/tasks/restore";
 import type { RecordingTasks } from "@/lib/tasks/tasks";
 import { upsertTranscription } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { localActor } from "@/tests/helpers/session-actor";
 import { insertRecordings } from "@/tests/integration/items";
 import {

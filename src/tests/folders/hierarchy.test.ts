@@ -6,7 +6,7 @@ import {
     exportPlacementFolderIds,
     organizationForDeployment,
     recordingIdsVisibleInFolder,
-    relativeFolderPath,
+    relativeFolderChain,
 } from "@/lib/folders/hierarchy";
 import type { RecordingFolder } from "@/types/folder";
 
@@ -150,18 +150,18 @@ describe("folder hierarchy", () => {
 
     it("builds placement paths relative to the configured folder", () => {
         expect(
-            relativeFolderPath(
+            relativeFolderChain(
                 [privateRoot, meetings, weekly],
                 "meetings",
                 "weekly",
-            ),
+            )?.map((folder) => folder.name),
         ).toEqual(["Weekly"]);
         expect(
-            relativeFolderPath(
+            relativeFolderChain(
                 [privateRoot, meetings, weekly],
                 "meetings",
                 "meetings",
-            ),
+            )?.map((folder) => folder.name),
         ).toEqual([]);
     });
 

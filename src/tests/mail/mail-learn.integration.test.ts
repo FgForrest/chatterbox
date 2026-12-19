@@ -117,7 +117,6 @@ import {
 import { addAlias } from "@/lib/knowledge/aliases";
 import { createEntity } from "@/lib/knowledge/entities";
 import { factsForPage } from "@/lib/knowledge/fact-page";
-import { listFacts } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import { createPerson } from "@/lib/knowledge/people";
@@ -139,6 +138,7 @@ import { updatePhaseInTx } from "@/lib/pipeline/state";
 import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { updateProfile } from "@/lib/profiles/store";
 import { requireRecordingView } from "@/lib/sharing/access";
+import { shownFacts } from "@/tests/helpers/knowledge";
 import { seedExistingPersonalProfiles } from "@/tests/integration/profile-fixtures";
 import {
     rawMessage,
@@ -642,9 +642,12 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
                 relation.facts.flatMap((fact) => fact.evidence),
             ),
         ).toEqual([expect.objectContaining({ kind: "mail", quoted: true })]);
-        const listed = await listFacts("u-jan", { entityId: acmeId });
+        const listed = await shownFacts("u-jan", { entityId: acmeId });
         expect(listed).toEqual([
-            expect.objectContaining({ origin: "mail", supportedEvidence: 1 }),
+            expect.objectContaining({
+                origin: "mail",
+                evidence: [expect.anything()],
+            }),
         ]);
     });
 

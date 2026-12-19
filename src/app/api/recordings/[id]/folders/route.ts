@@ -10,7 +10,7 @@ import {
     moveRecordingBetweenFolders,
     removeRecordingFromFolder,
     resolveReadableFolder,
-    unshareRecordingWithOutcome,
+    unshareRecording,
 } from "@/lib/folders/folders";
 import { isSummaryStale } from "@/lib/learn/summary-refresh";
 import { requireMeetingAccess } from "@/lib/meetings/access";
@@ -208,13 +208,9 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
         body !== null &&
         (body as { organization?: unknown }).organization === true
     ) {
-        const unshared = await unshareRecordingWithOutcome(
-            session.user.id,
-            id,
-            {
-                withdraw: (body as { withdraw?: unknown }).withdraw === true,
-            },
-        );
+        const unshared = await unshareRecording(session.user.id, id, {
+            withdraw: (body as { withdraw?: unknown }).withdraw === true,
+        });
         if (access.kind === "meeting" && access.ownerUserId === session.user.id)
             await refreshMeetingFolderContext(access.ownerUserId, id);
         return NextResponse.json({

@@ -82,19 +82,22 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addAlias } from "@/lib/knowledge/aliases";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import {
     createEntity,
     deleteEntity,
     mergeEntities,
 } from "@/lib/knowledge/entities";
-import { confirmFactFromRecording, deleteFact } from "@/lib/knowledge/facts";
+import { deleteFact } from "@/lib/knowledge/facts";
 import { lockOrgPeople, lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { deletePerson, mergePeople } from "@/lib/knowledge/people";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import {
+    acceptCorrection,
+    confirmFactFromRecording,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 type Tx = Parameters<

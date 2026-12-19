@@ -12,6 +12,7 @@ import {
     vi,
 } from "vitest";
 import { POST as categorize } from "@/app/api/recordings/[id]/categorize/route";
+import { db as appDb } from "@/db";
 import {
     claimDueJobs,
     completeJob,
@@ -44,7 +45,7 @@ import {
     encryptText,
 } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
-import { unshareRecordingWithOutcome } from "@/lib/folders/folders";
+import { unshareRecording } from "@/lib/folders/folders";
 import type { JobHandler } from "@/lib/jobs/types";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { correctionPassJobHandler } from "@/lib/learn/correction-pass-job";
@@ -56,9 +57,8 @@ import { gatherFacts } from "@/lib/pipeline/facts";
 import { pipelineMayQueue } from "@/lib/pipeline/pending";
 import { planAdvance } from "@/lib/pipeline/plan";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
-import { requestProviderRecovery } from "@/lib/pipeline/provider-recovery";
+import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
 import { sweepAutomaticTranscriptionRetries } from "@/lib/pipeline/sweep";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import type { PhaseRecord, PipelinePhases } from "@/lib/pipeline/types";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
@@ -79,6 +79,7 @@ import {
     TRANSCRIPTION_JOB_KIND,
 } from "@/lib/transcription/transcription-job";
 import { transcriptionJobHandler } from "@/lib/transcription/transcription-job-handler";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -454,7 +455,9 @@ describe.skipIf(!databaseUrl)(
                     itemId,
                 }),
             ).toBe(0);
-            await requestProviderRecovery(owner);
+            await appDb.transaction((tx) =>
+                requestProviderRecoveryInTx(tx, owner),
+            );
             await advance();
             await expectSettled();
             expect(await jobs()).toMatchObject([
@@ -783,7 +786,7 @@ describe.skipIf(!databaseUrl)(
             ]);
 
             expect(
-                await unshareRecordingWithOutcome(owner, itemId, {
+                await unshareRecording(owner, itemId, {
                     withdraw: true,
                 }),
             ).toBe(true);

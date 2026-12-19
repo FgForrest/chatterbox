@@ -89,7 +89,7 @@ import {
 } from "@/lib/meetings/service";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import * as intendedPlacements from "@/lib/pipeline/share-intent";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import { resolveChannelDefaultProfile } from "@/lib/profiles/resolve-for-placement";
 import { ensureProfiles } from "@/lib/profiles/seed";
 import type { ProfileRecord } from "@/lib/profiles/store";
@@ -763,7 +763,7 @@ suite("restricted folders review 2 (PostgreSQL)", () => {
         await changeFolderRestriction("owner", restrictedId, "lift");
         await makeShareable();
         const result = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             async () => {
                 const response = await cancelPlacementDelete(
                     new Request("http://localhost/api/test", {

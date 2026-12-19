@@ -12,10 +12,9 @@
  * Only a person confirms: nothing here is called with a machine's guess.
  */
 
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
-    chatterItems,
     knowledgeEntities,
     knowledgeFactEvidence,
     knowledgeFacts,
@@ -23,14 +22,9 @@ import {
     mailContents,
     mailParticipants,
     transcriptSpeakers,
-    users,
 } from "@/db/schema";
 import type { ContentSegment } from "@/lib/content/types";
-import {
-    decryptJsonField,
-    decryptText,
-    encryptText,
-} from "@/lib/encryption/fields";
+import { decryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
     type KnowledgeTarget,
@@ -52,7 +46,6 @@ import {
     lockOrgPeople,
     lockOrgPeopleShared,
     lockRecordingsNaming,
-    recordingSharedCondition,
     visibleOwnerCondition,
 } from "@/lib/knowledge/org-people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
@@ -82,18 +75,6 @@ export interface FactArgs {
      * item showed the person this value to accept over the current one.
      */
     replaceCurrent?: boolean;
-}
-
-export interface Fact {
-    id: string;
-    scope: "personal" | "org";
-    subject: KnowledgeTarget;
-    relationKey: string;
-    object: FactObject;
-    origin: "recording" | "mail" | "manual";
-    /** Supported evidence, and when the latest recording of it began. */
-    supportedEvidence: number;
-    lastSaidAt: Date | null;
 }
 
 function invalid(message: string, field: string): AppError {
@@ -363,39 +344,15 @@ export interface RecordingFactArgs extends FactArgs {
  * rather than taken from the caller. Under the recording lock and the
  * writer rule, on the revision the person saw; the fact goes into the
  * scope the writer rule chose (the owner's on a private recording, the
- * Organization's on a shared one), the actor its author. Returns the
- * fact's id.
- */
-export async function confirmFactFromRecording(
-    args: RecordingFactArgs,
-): Promise<string> {
-    return db.transaction(async (tx) => {
-        await lockOrgPeopleShared(tx);
-        const { factId, scopeUserId } = await confirmFromRecordingInTx(
-            tx,
-            args,
-        );
-        await bumpScopeInTx(tx, [scopeUserId]);
-        return factId;
-    });
-}
-
-/**
- * `confirmFactFromRecording` inside a caller's transaction, which took the
- * Organization-people lock (shared) first and bumps the actor's scope
- * once, last, with everything else it changed (a finished review).
+ * Organization's on a shared one), the actor its author. The caller took
+ * the Organization-people lock (shared) first, and bumps the actor's scope
+ * once, last, with everything else it changed (a finished review). Returns
+ * the fact's id.
  */
 export async function confirmFactFromRecordingInTx(
     tx: Tx,
     args: RecordingFactArgs,
 ): Promise<string> {
-    return (await confirmFromRecordingInTx(tx, args)).factId;
-}
-
-async function confirmFromRecordingInTx(
-    tx: Tx,
-    args: RecordingFactArgs,
-): Promise<{ factId: string; scopeUserId: string }> {
     if (args.startMs < 0 || args.endMs < args.startMs) {
         throw invalid("The time range is not valid", "startMs");
     }
@@ -464,7 +421,7 @@ async function confirmFromRecordingInTx(
                 confirmedAt: new Date(),
             },
         });
-    return { factId, scopeUserId };
+    return factId;
 }
 
 export interface MailFactArgs extends FactArgs {
@@ -827,100 +784,4 @@ function nodeOf(
     entityId: string | null,
 ): KnowledgeTarget {
     return personId ? { personId } : { entityId: entityId ?? "" };
-}
-
-/**
- * The current facts about a person or an entity that `viewerUserId` may
- * see: their own scope's and the Organization's. A fact from recordings or
- * mail shows while some of its evidence is supported on an item the viewer
- * can open (their own, or a shared one); "last said" is when the latest of
- * those began or was sent.
- */
-export async function listFacts(
-    viewerUserId: string,
-    target: KnowledgeTarget,
-): Promise<Fact[]> {
-    const about =
-        "personId" in target
-            ? or(
-                  eq(knowledgeFacts.subjectPersonId, target.personId),
-                  eq(knowledgeFacts.objectPersonId, target.personId),
-              )
-            : or(
-                  eq(knowledgeFacts.subjectEntityId, target.entityId),
-                  eq(knowledgeFacts.objectEntityId, target.entityId),
-              );
-    const rows = await db
-        .select({
-            id: knowledgeFacts.id,
-            ownerRole: users.role,
-            subjectPersonId: knowledgeFacts.subjectPersonId,
-            subjectEntityId: knowledgeFacts.subjectEntityId,
-            relationKey: knowledgeFacts.relationKey,
-            objectPersonId: knowledgeFacts.objectPersonId,
-            objectEntityId: knowledgeFacts.objectEntityId,
-            objectLiteral: knowledgeFacts.objectLiteral,
-            origin: knowledgeFacts.origin,
-            updatedAt: knowledgeFacts.updatedAt,
-        })
-        .from(knowledgeFacts)
-        .innerJoin(users, eq(users.id, knowledgeFacts.userId))
-        .where(
-            and(
-                about,
-                isNull(knowledgeFacts.replacedByFactId),
-                visibleOwnerCondition(knowledgeFacts.userId, viewerUserId),
-            ),
-        )
-        .orderBy(desc(knowledgeFacts.updatedAt));
-    if (rows.length === 0) return [];
-
-    const support = await db
-        .select({
-            factId: knowledgeFactEvidence.factId,
-            count: sql<number>`count(*)::int`,
-            lastSaidAt: sql<Date | null>`max(${chatterItems.occurredAt})`,
-        })
-        .from(knowledgeFactEvidence)
-        .innerJoin(
-            chatterItems,
-            eq(chatterItems.id, knowledgeFactEvidence.itemId),
-        )
-        .where(
-            and(
-                inArray(
-                    knowledgeFactEvidence.factId,
-                    rows.map((row) => row.id),
-                ),
-                eq(knowledgeFactEvidence.status, "supported"),
-                // On items the viewer can open: their own, or shared.
-                isNull(chatterItems.deletedAt),
-                or(
-                    eq(chatterItems.userId, viewerUserId),
-                    recordingSharedCondition(chatterItems.id),
-                ),
-            ),
-        )
-        .groupBy(knowledgeFactEvidence.factId);
-    const byFact = new Map(support.map((row) => [row.factId, row]));
-
-    return rows.flatMap((row) => {
-        const evidence = byFact.get(row.id);
-        if (row.origin !== "manual" && !evidence) return [];
-        const lastSaidAt = evidence?.lastSaidAt ?? null;
-        return [
-            {
-                id: row.id,
-                scope: row.ownerRole === "org" ? "org" : "personal",
-                subject: nodeOf(row.subjectPersonId, row.subjectEntityId),
-                relationKey: row.relationKey,
-                object: row.objectLiteral
-                    ? { literal: decryptText(row.objectLiteral) }
-                    : nodeOf(row.objectPersonId, row.objectEntityId),
-                origin: row.origin,
-                supportedEvidence: evidence?.count ?? 0,
-                lastSaidAt: lastSaidAt ? new Date(lastSaidAt) : null,
-            } satisfies Fact,
-        ];
-    });
 }

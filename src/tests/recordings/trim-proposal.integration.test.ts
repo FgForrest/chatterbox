@@ -136,7 +136,7 @@ import { collectTrimProposals } from "@/lib/export/trim-proposal";
 import { importTrimProposalInTx } from "@/lib/export/trim-proposal-import";
 import { nudge } from "@/lib/jobs/nudge";
 import * as learnInput from "@/lib/learn/llm-input";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import { requestRecordingCut } from "@/lib/recordings/cut";
@@ -1745,10 +1745,7 @@ ${reply}`,
                     ),
                 );
         }
-        const result = await executeIntendedSharesWithOutcome(
-            "owner",
-            "recording",
-        );
+        const result = await executeIntendedShares("owner", "recording");
         expect(result).toMatchObject({
             waitingForTrim: true,
             shared: false,
@@ -1768,8 +1765,7 @@ ${reply}`,
             ),
         ).toBe(true);
         expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .waitingForTrim,
+            (await executeIntendedShares("owner", "recording")).waitingForTrim,
         ).not.toBe(true);
         expect(
             await db()

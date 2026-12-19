@@ -42,10 +42,7 @@ import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { executePipelineAction } from "@/lib/pipeline/execute";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
-import {
-    PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
-} from "@/lib/pipeline/trigger";
+import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { enqueueSummaryJob } from "@/lib/summary/summary-job";
 import { summaryJobHandler } from "@/lib/summary/summary-job-handler";
@@ -54,6 +51,7 @@ import {
     upsertEnhancement,
     upsertTranscription,
 } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,

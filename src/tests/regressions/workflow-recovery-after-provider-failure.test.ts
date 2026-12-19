@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import { POST } from "@/app/api/recordings/[id]/transcribe/route";
 import { PUT } from "@/app/api/settings/ai/providers/[id]/route";
+import { db as appDb } from "@/db";
 import {
     claimDueJobs,
     completeJob,
@@ -32,9 +33,8 @@ import { setDefaultProvider } from "@/lib/ai/default-provider";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
-import { requestProviderRecovery } from "@/lib/pipeline/provider-recovery";
+import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
 import { sweepAutomaticTranscriptionRetries } from "@/lib/pipeline/sweep";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import type { PipelinePhases } from "@/lib/pipeline/types";
 import {
     createOrganizationProvider,
@@ -44,6 +44,7 @@ import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { enqueueTranscriptionJob } from "@/lib/transcription/transcription-job";
 import { transcriptionJobHandler } from "@/lib/transcription/transcription-job-handler";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { localActor } from "@/tests/helpers/session-actor";
 import { insertRecordings } from "@/tests/integration/items";
 import {
@@ -778,7 +779,11 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
         expect(await active("pipeline.advance")).toHaveLength(2);
         await clearDrivers();
         mockEnv.SELF_HOST_MODE = "local";
-        expect(await requestProviderRecovery("organization")).toBe(0);
+        expect(
+            await appDb.transaction((tx) =>
+                requestProviderRecoveryInTx(tx, "organization"),
+            ),
+        ).toBe(0);
         expect(await active("pipeline.advance")).toHaveLength(0);
     });
 
@@ -805,7 +810,11 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
                 .map((row) => row.userId)
                 .sort(),
         ).toEqual(["member", "other"]);
-        expect(await requestProviderRecovery("member")).toBe(20);
+        expect(
+            await appDb.transaction((tx) =>
+                requestProviderRecoveryInTx(tx, "member"),
+            ),
+        ).toBe(20);
         expect(await active("pipeline.advance")).toHaveLength(20);
     });
 

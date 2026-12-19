@@ -83,7 +83,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
 
 import { encryptText } from "@/lib/encryption/fields";
 import { addAlias } from "@/lib/knowledge/aliases";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import { createEntity } from "@/lib/knowledge/entities";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
@@ -102,6 +101,7 @@ import { KNOWLEDGE_TOOLS } from "@/lib/mcp/tools/knowledge";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
 import {
     insertRecording,
     insertTranscript,

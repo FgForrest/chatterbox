@@ -877,7 +877,9 @@ describeWithDatabase("owner review before first Organization share", () => {
                 }),
             );
         } else {
-            expect(await executeIntendedShares(OWNER, ITEM)).toEqual([]);
+            expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual(
+                [],
+            );
             const orgRun = await learnRun("failed", "org");
             expect((await skip(orgRun, orgUserId, "org")).status).toBe(403);
             expect((await skip(orgRun)).status).toBe(403);
@@ -917,10 +919,12 @@ describeWithDatabase("owner review before first Organization share", () => {
             }),
         );
         expect(blocked.actions).not.toContainEqual({ type: "executeShares" });
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([taskProblem]);
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([
+            taskProblem,
+        ]);
         await acceptReview(await owner(), ITEM);
         expect((await plan()).actions).toEqual([{ type: "executeShares" }]);
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([]);
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([]);
     });
 
     it("ignores failed or ready Learn on a non-preferred transcript", async () => {
@@ -981,7 +985,7 @@ describeWithDatabase("owner review before first Organization share", () => {
         }
         await propose();
         expect(await gate()).toEqual([learnProblem, taskProblem]);
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([
             learnProblem,
             taskProblem,
         ]);
@@ -1022,7 +1026,7 @@ describeWithDatabase("owner review before first Organization share", () => {
         expect((await plan()).actions).toContainEqual({
             type: "executeShares",
         });
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([]);
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([]);
         expect(
             (await listRecordingTasks(viewer, ITEM))?.taskReviewSkipped,
         ).toBe(decision === "skip");

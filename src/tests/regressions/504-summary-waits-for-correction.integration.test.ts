@@ -41,7 +41,7 @@ import { encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
     lockItemForFolderMutation,
-    unshareRecordingWithOutcome,
+    unshareRecording,
 } from "@/lib/folders/folders";
 import {
     JobAbortedError,
@@ -1695,7 +1695,7 @@ const url = getTestDatabaseUrl();
                         }
                     } else {
                         expect(
-                            await unshareRecordingWithOutcome(OWNER, ITEM, {
+                            await unshareRecording(OWNER, ITEM, {
                                 withdraw: true,
                             }),
                         ).toBe(true);

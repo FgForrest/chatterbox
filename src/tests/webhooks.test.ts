@@ -120,6 +120,7 @@ vi.mock("@/lib/v1/serialize", () => ({
     }),
 }));
 
+import { createHmac } from "node:crypto";
 import { db } from "@/db";
 import { recordings, webhookDeliveries, webhookEndpoints } from "@/db/schema";
 import { getV1RecordingDetailForUser } from "@/lib/v1/serialize";
@@ -132,7 +133,6 @@ import {
 import {
     createWebhookSignature,
     formatWebhookSignatureHeader,
-    verifyWebhookSignature,
 } from "@/lib/webhooks/signature";
 import { parseWebhookUrl, resolveWebhookUrl } from "@/lib/webhooks/url";
 import { deliverDueWebhooks, getWebhookBackoffMs } from "@/lib/webhooks/worker";
@@ -427,20 +427,20 @@ describe("webhooks", () => {
         const signature = createWebhookSignature(secret, timestamp, body);
         const header = formatWebhookSignatureHeader(secret, timestamp, body);
 
-        expect(signature).toHaveLength(64);
+        // What a receiver computes, as the webhook guide tells it to.
+        expect(signature).toBe(
+            createHmac("sha256", secret)
+                .update(`${timestamp}.${body}`)
+                .digest("hex"),
+        );
         expect(header).toBe(`t=${timestamp},v1=${signature}`);
         expect(
-            verifyWebhookSignature(secret, header, body, 300, timestamp + 60),
-        ).toBe(true);
-        expect(
-            verifyWebhookSignature(
+            createWebhookSignature(
                 secret,
-                header,
+                timestamp,
                 JSON.stringify({ event: "recording.updated" }),
-                300,
-                timestamp + 60,
             ),
-        ).toBe(false);
+        ).not.toBe(signature);
     });
 
     it("uses the documented retry backoff schedule", () => {

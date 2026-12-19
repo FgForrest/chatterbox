@@ -57,9 +57,9 @@ vi.mock("@/lib/env", () => ({
 
 import {
     PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
     requestAdvanceForViewInTx,
 } from "@/lib/pipeline/trigger";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;

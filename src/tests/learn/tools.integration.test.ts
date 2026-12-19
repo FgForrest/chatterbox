@@ -67,7 +67,7 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 
 import { encryptText } from "@/lib/encryption/fields";
 import { addAlias } from "@/lib/knowledge/aliases";
-import { createEntity, describeEntity } from "@/lib/knowledge/entities";
+import { createEntity, updateEntity } from "@/lib/knowledge/entities";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
@@ -137,7 +137,7 @@ describeWithDatabase("Learn tools (PostgreSQL)", () => {
             await createEntity(BOB, { typeKey: "project", name: "Orion" })
         ).id;
         await addAlias(ALICE, { personId: orgJan }, "Honza");
-        await describeEntity(ALICE, orion, "CRM migration");
+        await updateEntity(ALICE, orion, { description: "CRM migration" });
         await confirmManualFact(ALICE, {
             subject: { personId: orgJan },
             relationKey: "leads",

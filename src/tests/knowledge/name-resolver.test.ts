@@ -11,9 +11,7 @@ vi.mock("../../lib/env", () => ({
 vi.mock("../../db", () => ({ db: {} }));
 
 const { encryptText } = await import("../../lib/encryption/fields");
-const { emptyNameResolver, namesFromRows } = await import(
-    "../../lib/knowledge/attribution"
-);
+const { namesFromRows } = await import("../../lib/knowledge/attribution");
 const { renderTurnsAsText } = await import("../../lib/transcription/turns");
 
 const TURNS = [
@@ -55,13 +53,5 @@ describe("namesFromRows", () => {
         ]);
 
         expect(resolve("speaker_0")).toBe("Jan Novotný");
-    });
-});
-
-describe("emptyNameResolver", () => {
-    it("leaves every label alone", () => {
-        expect(renderTurnsAsText(TURNS, emptyNameResolver())).toBe(
-            renderTurnsAsText(TURNS),
-        );
     });
 });

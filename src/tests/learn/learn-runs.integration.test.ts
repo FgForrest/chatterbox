@@ -243,7 +243,6 @@ import {
     unshareRecording,
 } from "@/lib/folders/folders";
 import { changeFolderRestriction } from "@/lib/folders/restricted-folders";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import { createEntity, deleteEntity } from "@/lib/knowledge/entities";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
@@ -278,7 +277,6 @@ import { newRecordFingerprint } from "@/lib/learn/validate-new-records";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import { BUILTIN_PROMPTS_VERSION } from "@/lib/profiles/prompts";
 import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { deletePersonalProfile, updateProfile } from "@/lib/profiles/store";
@@ -289,6 +287,8 @@ import type { StorageProvider } from "@/lib/storage/types";
 import { generateSummaryForRecording } from "@/lib/summary/generate-summary";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import { seedExistingPersonalProfiles } from "@/tests/integration/profile-fixtures";
 

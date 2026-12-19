@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rolesFromPayload } from "@/lib/mcp/roles";
+import { keycloakClaims } from "@/lib/identity/providers/keycloak/claims";
 
 const AUDIENCE = "riffado-mcp";
 
@@ -12,13 +12,22 @@ function payload(roles: unknown): Record<string, unknown> {
     };
 }
 
-describe("rolesFromPayload", () => {
+/** What a token grants an MCP server whose client is `audience`. */
+function granted(token: Record<string, unknown>, audience: string) {
+    return keycloakClaims({
+        rolesClient: "",
+        permissionsSource: "roles",
+        mcpAudience: audience,
+    }).mcpTokenProfile(token, { serviceClients: [] }).permissions;
+}
+
+describe("the MCP permissions of a Keycloak token", () => {
     it("reads the audience client's roles only", () => {
-        expect([
-            ...rolesFromPayload(payload(["knowledge:read"]), AUDIENCE),
-        ]).toEqual(["knowledge:read"]);
+        expect([...granted(payload(["knowledge:read"]), AUDIENCE)]).toEqual([
+            "knowledge:read",
+        ]);
         expect(
-            rolesFromPayload(
+            granted(
                 { resource_access: { other: { roles: ["tasks:read"] } } },
                 AUDIENCE,
             ).size,
@@ -27,51 +36,39 @@ describe("rolesFromPayload", () => {
 
     it("ignores realm roles", () => {
         expect(
-            rolesFromPayload(
-                { realm_access: { roles: ["knowledge:read"] } },
-                AUDIENCE,
-            ).size,
+            granted({ realm_access: { roles: ["knowledge:read"] } }, AUDIENCE)
+                .size,
         ).toBe(0);
     });
 
     it("ignores unknown roles and junk", () => {
         expect(
-            rolesFromPayload(
-                payload(["admin", 3, null, "transcripts:read"]),
-                AUDIENCE,
-            ),
+            granted(payload(["admin", 3, null, "transcripts:read"]), AUDIENCE),
         ).toEqual(new Set(["transcripts:read"]));
-        expect(rolesFromPayload({}, AUDIENCE).size).toBe(0);
-        expect(rolesFromPayload({ resource_access: "x" }, AUDIENCE).size).toBe(
-            0,
-        );
+        expect(granted({}, AUDIENCE).size).toBe(0);
+        expect(granted({ resource_access: "x" }, AUDIENCE).size).toBe(0);
         expect(
-            rolesFromPayload(
-                { resource_access: { [AUDIENCE]: null } },
-                AUDIENCE,
-            ).size,
+            granted({ resource_access: { [AUDIENCE]: null } }, AUDIENCE).size,
         ).toBe(0);
-        expect(rolesFromPayload(payload("tasks:read"), AUDIENCE).size).toBe(0);
+        expect(granted(payload("tasks:read"), AUDIENCE).size).toBe(0);
     });
 
     it("does not read inherited properties as a client", () => {
-        expect(
-            rolesFromPayload(payload(["knowledge:read"]), "toString").size,
-        ).toBe(0);
+        expect(granted(payload(["knowledge:read"]), "toString").size).toBe(0);
     });
 
     it("implies tasks:read from tasks:write", () => {
-        expect(rolesFromPayload(payload(["tasks:write"]), AUDIENCE)).toEqual(
+        expect(granted(payload(["tasks:write"]), AUDIENCE)).toEqual(
             new Set(["tasks:read", "tasks:write"]),
         );
         expect(
-            rolesFromPayload(payload(["tasks:write", "tasks:read"]), AUDIENCE),
+            granted(payload(["tasks:write", "tasks:read"]), AUDIENCE),
         ).toEqual(new Set(["tasks:read", "tasks:write"]));
     });
 
     it("grants every known role", () => {
         expect(
-            rolesFromPayload(
+            granted(
                 payload([
                     "knowledge:read",
                     "transcripts:read",

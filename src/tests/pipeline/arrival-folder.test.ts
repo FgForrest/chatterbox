@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
     recordIntent,
-    requestAdvance,
+    requestAdvanceInTx,
     attachArriving,
     lockFolder,
     lockTree,
@@ -13,7 +13,7 @@ const {
     mockEnv: { SELF_HOST_MODE: "shared" },
     attachArriving: vi.fn(async () => {}),
     recordIntent: vi.fn(async () => {}),
-    requestAdvance: vi.fn(async () => null),
+    requestAdvanceInTx: vi.fn(async () => null),
 }));
 
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
@@ -31,7 +31,7 @@ vi.mock("@/lib/pipeline/share-intent", () => ({
     recordIntendedPlacementInTx: recordIntent,
 }));
 vi.mock("@/lib/pipeline/trigger", () => ({
-    requestAdvanceInTx: requestAdvance,
+    requestAdvanceInTx,
 }));
 vi.mock("@/lib/pipeline/state", () => ({
     updatePhaseInTx: vi.fn(),
@@ -59,7 +59,7 @@ describe("folder-known-at-arrival", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockEnv.SELF_HOST_MODE = "shared";
-        requestAdvance.mockResolvedValue(null);
+        requestAdvanceInTx.mockResolvedValue(null);
     });
 
     it("creates a personal assignment before requesting processing", async () => {
@@ -104,9 +104,9 @@ describe("folder-known-at-arrival", () => {
             attachArriving.mock.invocationCallOrder[0] ?? 0,
         );
         expect(attachArriving.mock.invocationCallOrder[0]).toBeLessThan(
-            requestAdvance.mock.invocationCallOrder[0] ?? 0,
+            requestAdvanceInTx.mock.invocationCallOrder[0] ?? 0,
         );
-        expect(requestAdvance).toHaveBeenCalledWith(tx, {
+        expect(requestAdvanceInTx).toHaveBeenCalledWith(tx, {
             itemId: "recording",
             userId: "owner",
             view: "private",
@@ -134,7 +134,7 @@ describe("folder-known-at-arrival", () => {
             canCurate: false,
         });
         expect(tx.insert).not.toHaveBeenCalled();
-        expect(requestAdvance).toHaveBeenCalledOnce();
+        expect(requestAdvanceInTx).toHaveBeenCalledOnce();
     });
 
     it("leaves placement empty when the client chooses File later", async () => {
@@ -146,7 +146,7 @@ describe("folder-known-at-arrival", () => {
 
         expect(tx.insert).not.toHaveBeenCalled();
         expect(recordIntent).not.toHaveBeenCalled();
-        expect(requestAdvance).toHaveBeenCalledOnce();
+        expect(requestAdvanceInTx).toHaveBeenCalledOnce();
     });
     it("does not serialize arrivals on the Organization lock in local mode", async () => {
         mockEnv.SELF_HOST_MODE = "local";
@@ -156,6 +156,6 @@ describe("folder-known-at-arrival", () => {
             userId: "owner",
         });
         expect(lockTree).not.toHaveBeenCalled();
-        expect(requestAdvance).toHaveBeenCalledOnce();
+        expect(requestAdvanceInTx).toHaveBeenCalledOnce();
     });
 });

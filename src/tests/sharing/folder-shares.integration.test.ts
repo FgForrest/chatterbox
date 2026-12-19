@@ -75,7 +75,7 @@ import { ErrorCode } from "@/lib/errors";
 import { archivedItemCondition } from "@/lib/export/archive-scope";
 import { collectArchivedFolderShares } from "@/lib/export/folder-shares";
 import { collectArchivedMeetings } from "@/lib/export/meetings";
-import { folderCondition } from "@/lib/folders/condition";
+import { folderRecordingCondition } from "@/lib/folders/condition";
 import {
     addRecordingToFolder,
     assertCategorizableFolder,
@@ -379,6 +379,17 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
     const context = (id = "source") => ({ params: Promise.resolve({ id }) });
     const invite = async () =>
         (await inviteToFolder("owner", "source", ["receiver"]))[0];
+    /** SQL over items: those in a folder the receiver sees, or below it. */
+    const inReceiverFolder = async (folderId: string) => {
+        const condition = folderRecordingCondition(
+            await listFolderOrganization("receiver"),
+            "receiver",
+            folderId,
+            { id: chatterItems.id, userId: chatterItems.userId },
+        );
+        if (!condition) throw new Error("the receiver does not see the folder");
+        return condition;
+    };
     const accept = async () => {
         const share = await invite();
         await changeFolderShare("receiver", share.id, {
@@ -1887,10 +1898,7 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         const [node] = await database.db
             .select()
             .from(receivedFolderAttachments);
-        const where = await folderCondition("receiver", node.id, {
-            id: chatterItems.id,
-            userId: chatterItems.userId,
-        });
+        const where = await inReceiverFolder(node.id);
         expect(
             await database.db
                 .select({ id: chatterItems.id })
@@ -2645,10 +2653,7 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         const [node] = await database.db
             .select()
             .from(receivedFolderAttachments);
-        const where = await folderCondition("receiver", node.id, {
-            id: chatterItems.id,
-            userId: chatterItems.userId,
-        });
+        const where = await inReceiverFolder(node.id);
         expect(
             (
                 await database.db
@@ -2999,10 +3004,7 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         ).toEqual([{ recordingId: id, folderId: "source" }]);
         const [node] = (await listReceivedFolderOrganization("receiver"))
             .folders;
-        const condition = await folderCondition("receiver", node.id, {
-            id: chatterItems.id,
-            userId: chatterItems.userId,
-        });
+        const condition = await inReceiverFolder(node.id);
         expect(
             await database.db
                 .select({ id: chatterItems.id })

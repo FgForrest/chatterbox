@@ -116,13 +116,10 @@ import { addAlias } from "@/lib/knowledge/aliases";
 import {
     createEntity,
     deleteEntity,
-    describeEntity,
     mergeEntities,
+    updateEntity,
 } from "@/lib/knowledge/entities";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
     addPersonNotes,
     deletePerson,
@@ -139,6 +136,7 @@ import { ensureOrgAccount } from "@/lib/org/account";
 import { eraseLocalArtifact } from "@/lib/recordings/erase";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { confirmFactFromRecording } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -337,7 +335,7 @@ describeWithDatabase("scope generations (PostgreSQL)", () => {
             typeKey: "project",
             name: "Orion (mine)",
         });
-        await describeEntity(BOB, shared.id, "Late again");
+        await updateEntity(BOB, shared.id, { description: "Late again" });
         expect(
             await moved(() => mergeEntities(ALICE, shared.id, mine.id)),
         ).toEqual(sorted(orgUserId, ALICE, BOB));

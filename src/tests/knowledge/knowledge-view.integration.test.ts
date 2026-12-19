@@ -70,8 +70,7 @@ import { addAlias } from "@/lib/knowledge/aliases";
 import {
     createEntity,
     deleteEntity,
-    describeEntity,
-    renameEntity,
+    updateEntity,
 } from "@/lib/knowledge/entities";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
@@ -141,7 +140,7 @@ describeWithDatabase("the knowledge view (PostgreSQL)", () => {
             await createEntity(ALICE, { typeKey: "project", name: "Orion" })
         ).id;
         await addAlias(ALICE, { personId: orgJan }, "Honza");
-        await describeEntity(ALICE, orion, "CRM migration");
+        await updateEntity(ALICE, orion, { description: "CRM migration" });
         await confirmManualFact(ALICE, {
             subject: { personId: orgJan },
             relationKey: "leads",
@@ -184,7 +183,7 @@ describeWithDatabase("the knowledge view (PostgreSQL)", () => {
 
     it("shows a change on the next read, and forgets what was erased", async () => {
         await knowledgeView(pages(ALICE));
-        await renameEntity(ALICE, orion, "Orion CRM");
+        await updateEntity(ALICE, orion, { name: "Orion CRM" });
         expect(
             (await knowledgeView(pages(ALICE))).items
                 .map((item) => item.name)
