@@ -503,6 +503,11 @@ describeWithDatabase("private knowledge stays private (PostgreSQL)", () => {
                 relationKey: "has_role",
                 object: { literal: "Secret agent" },
             });
+            expect(
+                (await shownFacts(ALICE, { personId: orgJan?.id ?? "" })).map(
+                    (fact) => fact.other.text,
+                ),
+            ).toEqual(expect.arrayContaining(["Orion Secret", "Secret agent"]));
             return {
                 orgJan: orgJan?.id ?? "",
                 alicesPavel: alicesPavel?.id ?? "",
@@ -530,6 +535,7 @@ describeWithDatabase("private knowledge stays private (PostgreSQL)", () => {
                     "Pavel Tajný",
                     "Orion Secret",
                     "Honzíček",
+                    "Secret agent",
                 ]) {
                     expect(text).not.toContain(secret);
                     expect(findByName(view, secret)).toEqual([]);
