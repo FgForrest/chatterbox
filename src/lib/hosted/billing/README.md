@@ -99,10 +99,7 @@ from the original worker.
 
 Failures retry with exponential backoff (one minute through one hour) for five
 attempts. A terminal failure remains as `failed`, with its error and attempts
-preserved. An elevated admin can POST `{ eventId, reason }` to
-`/api/admin/actions/replay-stripe-webhook` to requeue only a failed event; this
-resets its attempts without deleting its durable or audit row. Replaying an
-already-pending, processing, or completed event is a logged no-op.
+preserved.
 
 Reconciliation remains the drift safety net, and is still the preferred repair
 for subscription state that can be reconstructed from Stripe. The inbox also
@@ -123,8 +120,6 @@ state to Stripe's without depending on webhook delivery.
 in both Node and Edge), then writes the verified event to the inbox. It returns
 200 only after durable storage succeeds; a persistence failure returns 500 so
 Stripe retries. Guards: `env.IS_HOSTED` (404 on self-host) and configured keys (503).
-The hostname gate allows `/api/stripe/*` on both the customer host and the admin
-host (`ADMIN_HOST_SHARED_PREFIXES`).
 
 ## Plan catalog
 

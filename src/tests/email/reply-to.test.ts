@@ -1,10 +1,10 @@
 /**
  * SMTP_REPLY_TO: lets the From: address stay a no-reply/branded sender
  * while replies land in a monitored inbox (e.g. support@riffado.com).
- * Distinct from SMTP_FROM/SMTP_MARKETING_FROM.
+ * Distinct from SMTP_FROM.
  */
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 type EnvSchema = typeof import("@/lib/env")["envSchema"];
 let envSchema: EnvSchema;
@@ -48,32 +48,5 @@ describe("SMTP_REPLY_TO schema", () => {
         expect(() =>
             envSchema.parse({ SMTP_REPLY_TO: "not-an-email" }),
         ).toThrow();
-    });
-});
-
-describe("resolveReplyToAddress", () => {
-    afterAll(() => {
-        vi.doUnmock("@/lib/env");
-        vi.resetModules();
-    });
-
-    it("returns SMTP_REPLY_TO when set", async () => {
-        vi.resetModules();
-        vi.doMock("@/lib/env", () => ({
-            env: { SMTP_REPLY_TO: "support@riffado.com" },
-        }));
-        vi.doMock("@/lib/smtp", () => ({ isSmtpConfigured: () => true }));
-
-        const { resolveReplyToAddress } = await import("@/lib/email/transport");
-        expect(resolveReplyToAddress()).toBe("support@riffado.com");
-    });
-
-    it("returns undefined when unset (no Reply-To header added)", async () => {
-        vi.resetModules();
-        vi.doMock("@/lib/env", () => ({ env: {} }));
-        vi.doMock("@/lib/smtp", () => ({ isSmtpConfigured: () => true }));
-
-        const { resolveReplyToAddress } = await import("@/lib/email/transport");
-        expect(resolveReplyToAddress()).toBeUndefined();
     });
 });

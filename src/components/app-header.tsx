@@ -109,7 +109,6 @@ export function AppHeader({ upload }: { upload?: WorkstationUpload }) {
                         <AppUploadButton buttonRef={chrome.uploadButtonRef} />
                     )}
                     <UserMenu
-                        isAdmin={chrome.isAdmin}
                         userEmail={chrome.userEmail}
                         initialTheme={chrome.initialSettings.theme}
                         onOpenSettings={() => chrome.setSettingsOpen(true)}

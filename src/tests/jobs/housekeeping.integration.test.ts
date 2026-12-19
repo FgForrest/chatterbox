@@ -18,7 +18,6 @@ import {
     vi,
 } from "vitest";
 import {
-    adminAuditLog,
     apiRateLimitBuckets,
     asyncJobs,
     mailDeliveryLog,
@@ -102,7 +101,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
         await db().delete(stripeWebhookEvents);
         await db().delete(apiRateLimitBuckets);
         await db().delete(verifications);
-        await db().delete(adminAuditLog);
         await db().delete(users);
         await db()
             .insert(users)
@@ -232,19 +230,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
                     new Date(Date.now() + MINUTE),
                 ),
             ]);
-        const audit = (id: string, createdAt: Date) => ({
-            id,
-            createdAt,
-            adminUserEmail: "admin@example.test",
-            route: "/admin",
-            method: "GET",
-        });
-        await db()
-            .insert(adminAuditLog)
-            .values([
-                audit("audit-old", ago(91 * DAY)),
-                audit("audit-recent", ago(89 * DAY)),
-            ]);
         await db()
             .insert(mcpAccessLog)
             .values([
@@ -277,7 +262,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
             stripe_webhook_events: 1,
             sessions: 1,
             verifications: 1,
-            admin_audit_log: 1,
             mcp_access_log: 1,
             mail_delivery_log: 1,
         });
@@ -329,11 +313,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
                 db().select({ id: verifications.id }).from(verifications),
             ),
         ).toEqual(["verification-live"]);
-        expect(
-            await ids(
-                db().select({ id: adminAuditLog.id }).from(adminAuditLog),
-            ),
-        ).toEqual(["audit-recent"]);
         expect(
             await ids(db().select({ id: mcpAccessLog.id }).from(mcpAccessLog)),
         ).toEqual(["mcp-recent"]);

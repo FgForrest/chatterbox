@@ -1,7 +1,6 @@
 import { and, eq, getTableColumns } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { db } from "@/db";
-import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import { lockOrgTree } from "@/db/queries/organization-tree";
 import { chatterItems, itemShares, recordings } from "@/db/schema";
 import { nudge } from "@/lib/jobs/nudge";
@@ -145,27 +144,6 @@ export async function insertAudioItem(
     const result = await (executor as typeof db).transaction(insert);
     if (result.advance) nudge();
     return { id: result.id };
-}
-
-/**
- * Tombstones a recording and its item at `at`, releasing any Learn hold.
- * Scoped to the owner.
- */
-export async function markRecordingDeleted(
-    executor: Executor,
-    input: { id: string; userId: string; at: Date },
-): Promise<void> {
-    await executor
-        .update(recordings)
-        .set({ deletedAt: input.at, trimProposal: null, updatedAt: input.at })
-        .where(
-            and(
-                eq(recordings.id, input.id),
-                eq(recordings.userId, input.userId),
-            ),
-        );
-    await deleteRecordingAgendaInTx(executor, input);
-    await markItemDeleted(executor, input);
 }
 
 /** Tombstones an item at `at`, releasing any Learn hold. */

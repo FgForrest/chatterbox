@@ -25,7 +25,6 @@ import {
     GET as getStatus,
 } from "@/app/api/v1/recording-sessions/[id]/route";
 import { PUT as putScreenshot } from "@/app/api/v1/recording-sessions/[id]/screenshots/[shotId]/route";
-import { getUserDetail } from "@/db/queries/admin";
 import { claimDueJobs } from "@/db/queries/async-jobs";
 import { deleteUser, getUserStorageBytes } from "@/db/queries/billing";
 import { listDashboardRecordingRows } from "@/db/queries/dashboard-recordings";
@@ -49,7 +48,6 @@ import {
 } from "@/db/queries/storage-deletions";
 import { writeStorageSnapshots } from "@/db/queries/storage-snapshots";
 import {
-    adminActionLog,
     apiKeys,
     asyncJobs,
     chatterItems,
@@ -80,7 +78,6 @@ import {
     encryptJsonField,
     encryptText,
 } from "@/lib/encryption/fields";
-import { softDeleteRecording } from "@/lib/hosted/admin/actions";
 import { runStorageDeletionSweep } from "@/lib/jobs/storage-deletion-sweep";
 import * as vocabulary from "@/lib/knowledge/vocabulary";
 import * as finalizeJob from "@/lib/recording-sessions/finalize-job";
@@ -220,12 +217,6 @@ const hasFfmpeg = ["ffmpeg", "ffprobe"].every((program) => {
         return false;
     }
 });
-const adminContext = {
-    adminUserId: null,
-    adminUserEmail: "admin@example.test",
-    ip: null,
-    reason: "Test cleanup",
-};
 const finalizeKind = finalizeJob.RECORDING_SESSION_FINALIZE_JOB_KIND;
 type Capture = {
     userId: string;
@@ -2939,33 +2930,23 @@ describe.skipIf(!databaseUrl)(
                 .select()
                 .from(recordingScreenshots)
                 .where(eq(recordingScreenshots.recordingId, recordingId));
-            const audioKey = `test/${recordingId}.ogg`;
-            await storage.uploadFile(
-                audioKey,
-                Buffer.from("audio"),
-                "audio/ogg",
-            );
-            const deletion = await Promise.allSettled([
-                softDeleteRecording(adminContext, recordingId),
-                softDeleteRecording(adminContext, recordingId),
-            ]);
-            expect(deletion.map(({ status }) => status).sort()).toEqual([
-                "fulfilled",
-                "rejected",
-            ]);
-            expect(await storage.exists(audioKey)).toBe(true);
+            state.viewer = capture.userId;
             expect(
-                await database.db
-                    .select()
-                    .from(adminActionLog)
-                    .where(eq(adminActionLog.targetResourceId, recordingId)),
-            ).toMatchObject([{ action: "soft_delete_recording" }]);
+                (
+                    await deleteRecording(
+                        new Request("https://example.test/recording", {
+                            method: "DELETE",
+                        }),
+                        { params: Promise.resolve({ id: recordingId }) },
+                    )
+                ).status,
+            ).toBe(200);
             expect(
                 await database.db.select().from(storageDeletions),
             ).toMatchObject([
                 {
                     storageKey: attachment.storageKey,
-                    reason: "admin-recording-deleted",
+                    reason: "recording-deleted",
                 },
             ]);
             await database.db
@@ -3038,7 +3019,7 @@ describe.skipIf(!databaseUrl)(
                 ).rejects.toMatchObject({ statusCode: 409 });
         });
 
-        it("agrees across Billing, Settings and admin with multiple images, foreign owners and surviving tombstone attachments", async () => {
+        it("agrees across Billing and Settings with multiple images, foreign owners and surviving tombstone attachments", async () => {
             const owner = await start();
             const foreign = await start("other");
             const id = await addRecording(
@@ -3074,10 +3055,6 @@ describe.skipIf(!databaseUrl)(
                 recordingCount: 1,
                 largest: [{ id, filesize: 900, mediaBytes: expected }],
             });
-            expect(await getUserDetail(owner.userId)).toMatchObject({
-                metrics: { storageBytes: expected, recordingCount: 1 },
-                recentRecordings: [{ id, filesize: 900 }],
-            });
             const visibility = eq(recordings.id, id);
             expect(
                 await listDashboardRecordingRows(
@@ -3101,9 +3078,6 @@ describe.skipIf(!databaseUrl)(
                 .where(visibility);
             expect(await getUserStorageBytes(owner.userId)).toBe(0);
             expect(await (await size()).json()).toMatchObject({ usedBytes: 0 });
-            expect(await getUserDetail(owner.userId)).toMatchObject({
-                metrics: { storageBytes: 0 },
-            });
             expect(
                 await database.db
                     .select()

@@ -83,7 +83,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { markRecordingDeleted } from "@/db/items";
 import { deleteTranscriptsForRecording } from "@/db/queries/retention";
 import { encryptText } from "@/lib/encryption/fields";
 import { createEntity } from "@/lib/knowledge/entities";
@@ -107,6 +106,7 @@ import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { insertRecordings } from "@/tests/integration/items";
+import { tombstoneRecording } from "@/tests/integration/tombstone-recording";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -448,10 +448,9 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
             await confirmFrom(MARCH);
             await recording(JUNE, "2026-06-14T09:00:00Z");
             await confirmFrom(JUNE);
-            await markRecordingDeleted(db(), {
+            await tombstoneRecording(db(), {
                 id: JUNE,
                 userId: ALICE,
-                at: new Date(),
             });
             expect(await listFacts(ALICE, { personId: jan })).toEqual([
                 expect.objectContaining({

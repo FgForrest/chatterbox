@@ -827,102 +827,10 @@ const baseEnvSchema = z.object({
         ),
 
     /**
-     * Hosted-only admin dashboard config. Inert when IS_HOSTED is unset.
-     * `ADMIN_EMAILS`: comma-separated allowlist of operator emails (source of
-     * truth for admin identity, kept out of the DB).
-     */
-    ADMIN_EMAILS: z
-        .string()
-        .optional()
-        .transform((val) =>
-            (val ?? "").split(",").flatMap((s) => {
-                const trimmed = s.trim().toLowerCase();
-                return trimmed ? [trimmed] : [];
-            }),
-        ),
-
-    /** Optional CIDR allowlist for /admin/*. Empty/unset disables the check. */
-    ADMIN_IP_ALLOWLIST: z
-        .string()
-        .optional()
-        .transform((val) =>
-            (val ?? "").split(",").flatMap((s) => {
-                const trimmed = s.trim();
-                return trimmed ? [trimmed] : [];
-            }),
-        ),
-
-    /** Admin reauth cookie TTL (minutes). Default 30, max 1440. */
-    ADMIN_REAUTH_TTL_MINUTES: z
-        .string()
-        .regex(/^\d+$/, "ADMIN_REAUTH_TTL_MINUTES must be a positive integer")
-        .optional()
-        .transform((val) => (val ? Number(val) : 30))
-        .pipe(
-            z
-                .number()
-                .int()
-                .positive()
-                .max(24 * 60),
-        ),
-    /** Tighter TTL required for admin mutations (minutes). Default 10, max 60. */
-    ADMIN_MUTATION_TTL_MINUTES: z
-        .string()
-        .regex(/^\d+$/, "ADMIN_MUTATION_TTL_MINUTES must be a positive integer")
-        .optional()
-        .transform((val) => (val ? Number(val) : 10))
-        .pipe(z.number().int().positive().max(60)),
-
-    ADMIN_HOSTNAME: z
-        .string()
-        .optional()
-        .transform((val) => {
-            const trimmed = val?.trim().toLowerCase();
-            return trimmed ? trimmed : undefined;
-        })
-        .refine(
-            (val) =>
-                val === undefined ||
-                /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
-                    val,
-                ),
-            {
-                message:
-                    "ADMIN_HOSTNAME must be a bare hostname (e.g., admin.example.com) -- no scheme, port, or path",
-            },
-        ),
-
-    REACHER_API_URL: z
-        .string()
-        .url("REACHER_API_URL must be a valid URL")
-        .optional()
-        .default("https://check-if-email-exists.stacked.rest/v0/check_email"),
-    REACHER_API_KEY: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    SMTP_MARKETING_FROM: z
-        .string()
-        .optional()
-        .refine(
-            (val) => {
-                if (!val) return true;
-                const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-                const nameEmailRegex = /^.+ <[^\s@]+@[^\s@]+\.[^\s@]+>$/;
-                return emailRegex.test(val) || nameEmailRegex.test(val);
-            },
-            {
-                message:
-                    'SMTP_MARKETING_FROM must be an email address (e.g., "user@example.com") or formatted as "Name <user@example.com>"',
-            },
-        ),
-
-    /**
-     * Reply-To address applied to every outbound email (transactional,
-     * marketing, and announcement). Distinct from SMTP_FROM/SMTP_MARKETING_FROM
-     * -- lets the From: address stay a no-reply/branded sender while replies
-     * land in a monitored inbox. Unset means no Reply-To header is added.
+     * Reply-To address applied to every outbound email. Distinct from
+     * SMTP_FROM -- lets the From: address stay a no-reply/branded sender
+     * while replies land in a monitored inbox. Unset means no Reply-To header
+     * is added.
      */
     SMTP_REPLY_TO: z
         .string()
@@ -939,13 +847,6 @@ const baseEnvSchema = z.object({
                     'SMTP_REPLY_TO must be an email address (e.g., "user@example.com") or formatted as "Name <user@example.com>"',
             },
         ),
-
-    EMAIL_SEND_RATE_PER_SECOND: z
-        .string()
-        .regex(/^\d+$/, "EMAIL_SEND_RATE_PER_SECOND must be a positive integer")
-        .optional()
-        .transform((val) => (val ? Number(val) : 5))
-        .pipe(z.number().int().positive().max(100)),
 
     STRIPE_SECRET_KEY: z
         .string()
@@ -1732,16 +1633,7 @@ export function readEnvInput(): Record<EnvInputKey, string | undefined> {
         SMTP_USER: process.env.SMTP_USER,
         SMTP_PASSWORD: process.env.SMTP_PASSWORD,
         SMTP_FROM: process.env.SMTP_FROM,
-        ADMIN_EMAILS: process.env.ADMIN_EMAILS,
-        ADMIN_IP_ALLOWLIST: process.env.ADMIN_IP_ALLOWLIST,
-        ADMIN_REAUTH_TTL_MINUTES: process.env.ADMIN_REAUTH_TTL_MINUTES,
-        ADMIN_MUTATION_TTL_MINUTES: process.env.ADMIN_MUTATION_TTL_MINUTES,
-        ADMIN_HOSTNAME: process.env.ADMIN_HOSTNAME,
-        REACHER_API_URL: process.env.REACHER_API_URL,
-        REACHER_API_KEY: process.env.REACHER_API_KEY,
-        SMTP_MARKETING_FROM: process.env.SMTP_MARKETING_FROM,
         SMTP_REPLY_TO: process.env.SMTP_REPLY_TO,
-        EMAIL_SEND_RATE_PER_SECOND: process.env.EMAIL_SEND_RATE_PER_SECOND,
         STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
         STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
         STRIPE_PRICE_ID_USD: process.env.STRIPE_PRICE_ID_USD,
@@ -1829,7 +1721,7 @@ export function validateEnv(): Env {
             ) {
                 throw new Error(
                     "BETTER_AUTH_SECRET is a placeholder. Generate a new value with `openssl rand -hex 32` and restart the app.\n" +
-                        "Rotation signs users out, interrupts in-progress SSO and invalidates admin elevation cookies and outstanding email verification, email change and unsubscribe links.\n" +
+                        "Rotation signs users out, interrupts in-progress SSO and invalidates outstanding email verification and email change links.\n" +
                         "If API_TOKEN_HASH_SECRET was unset, this also invalidates API keys, recorder keys, stored lookup hashes and Learn tokens and fingerprints, and resets rate-limit buckets.\n" +
                         "To preserve the hashes and other HMAC values, pass the old secret as API_TOKEN_HASH_SECRET.",
                 );
@@ -1844,22 +1736,6 @@ export function validateEnv(): Env {
                 throw new Error(
                     "APP_URL must be set in non-build runtime (dev/prod server)",
                 );
-            }
-
-            if (parsed.ADMIN_HOSTNAME && parsed.APP_URL) {
-                let appHost: string;
-                try {
-                    appHost = new URL(parsed.APP_URL).hostname.toLowerCase();
-                } catch {
-                    throw new Error(
-                        "APP_URL must be a valid URL when ADMIN_HOSTNAME is set",
-                    );
-                }
-                if (appHost === parsed.ADMIN_HOSTNAME) {
-                    throw new Error(
-                        `ADMIN_HOSTNAME (${parsed.ADMIN_HOSTNAME}) must differ from APP_URL host (${appHost}). Configure a dedicated subdomain such as admin.${appHost}.`,
-                    );
-                }
             }
 
             const key = parsed.ENCRYPTION_KEY;

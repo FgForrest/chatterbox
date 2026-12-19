@@ -24,8 +24,8 @@ on production secrets.
 
 Generate `BETTER_AUTH_SECRET` with `openssl rand -hex 32`. The app refuses to
 start with a shipped placeholder. Rotation signs everyone out, interrupts
-in-progress SSO and invalidates admin elevation cookies and outstanding
-email verification, email-change and unsubscribe links.
+in-progress SSO and invalidates outstanding email verification and
+email-change links.
 
 To keep API keys, recorder keys and stored lookup hashes working, keep the same
 effective HMAC secret. If `API_TOKEN_HASH_SECRET` was unset, pass the previous
@@ -50,7 +50,7 @@ tokens and fingerprints.
 | `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`   | `false`                            | When `true`, webhook URLs must be HTTPS and resolve to public IPs. Useful when your instance is exposed to others.  |
 | `AI_PROVIDER_ALLOWED_HOSTS`         | unset (any address)                | Comma-separated hosts AI requests may go to: `host`, `host:port`, `*.example.com`, or `public` for the public internet. See [Limiting where AI requests go](../guides/ai-providers#limiting-where-ai-requests-go). |
 | `RATE_LIMIT_TRUST_PROXY_HEADERS`    | `false`                            | When `true`, trust `X-Forwarded-For` for rate-limit buckets. Only safe behind a reverse proxy that overwrites the header. |
-| `RATE_LIMIT_CLIENT_IP_HEADER` | unset | Read only this header for IP rate limits (requires `RATE_LIMIT_TRUST_PROXY_HEADERS=true`) and the admin IP allowlist. For `x-forwarded-for`, use the last entry. No fallback to another header. |
+| `RATE_LIMIT_CLIENT_IP_HEADER` | unset | Read only this header for IP rate limits (requires `RATE_LIMIT_TRUST_PROXY_HEADERS=true`). For `x-forwarded-for`, use the last entry. No fallback to another header. |
 | `API_TOKEN_HASH_SECRET`             | falls back to `BETTER_AUTH_SECRET` | HMAC key of at least 32 chars for API and recorder keys and stored lookup hashes. To use it with the bundled Compose file, add it to the app service's `environment:`. |
 
 Setting `RATE_LIMIT_TRUST_PROXY_HEADERS=true` without a proxy that

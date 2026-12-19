@@ -51,13 +51,16 @@ A new kind of request to an address a person enters gets the same: resolve, chec
 
 The multi-tenant service upstream Riffado operates (`IS_HOSTED=true`, billing, administration,
 campaigns, Mynah) is no longer supported here: an instance that turns it on refuses to start
-(`validateEnv()` in `src/lib/env.ts`). Its public pages and analytics are already gone. Why, and what
-replaces it: `documentation/adr/2026-12-18-no-hosted-mode-hosts-allow-list.md`.
+(`validateEnv()` in `src/lib/env.ts`). Its public pages, analytics, administration, campaigns and
+newsletter are already gone. Why, and what replaces it:
+`documentation/adr/2026-12-18-no-hosted-mode-hosts-allow-list.md`.
 
 - The code behind `IS_HOSTED` cannot run any more. It goes in separate pull requests; removing it is
   no regression. Do not extend it, fix it, or add a new branch on the switch.
 - When a shared file loses the switch, keep what self-host does today (`IS_HOSTED` is `false`).
-- The database tables stay until a separate decision (`.claude/rules/database.md`).
+- The database tables stay until a separate decision (`.claude/rules/database.md`). `admin_action_log`
+  is not one of them: every change of the Organization's AI providers writes to it.
 - Protections that look hosted-only but serve every instance stay: the caller check on every query,
-  fair queues, rate limits, `DISABLE_REGISTRATION`, and the `suspendedAt` checks.
+  fair queues, rate limits, `DISABLE_REGISTRATION`, and the `suspendedAt` checks (set in the database
+  by the operator; nothing in the app writes the column any more).
 - **Never claim compliance we don't own** (`AGENTS.md`, Product invariants).

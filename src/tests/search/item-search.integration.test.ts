@@ -82,7 +82,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { markRecordingDeleted } from "@/db/items";
 import { deleteTranscriptsForRecording } from "@/db/queries/retention";
 import * as fields from "@/lib/encryption/fields";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
@@ -108,6 +107,7 @@ import {
     type TranscriptTurn,
 } from "@/lib/transcription/turns";
 import { insertRecordings } from "@/tests/integration/items";
+import { tombstoneRecording } from "@/tests/integration/tombstone-recording";
 import {
     rawMessage,
     signMessage,
@@ -566,10 +566,9 @@ describeWithDatabase("searching the pile (PostgreSQL)", () => {
         expect(await ids("u-jan", "juniper")).toEqual([original]);
         expect(await ids("u-jan", "juniper", "org")).toEqual([original]);
         expect(await ids("u-eva", "juniper", "org")).toEqual([original]);
-        await markRecordingDeleted(db(), {
+        await tombstoneRecording(db(), {
             id: original,
             userId: "u-jan",
-            at: new Date(),
         });
         expect(await ids("u-jan", "juniper")).toEqual([reply]);
         expect(await ids("u-eva", "juniper", "org")).toEqual([reply]);
@@ -746,10 +745,9 @@ describeWithDatabase("searching the pile (PostgreSQL)", () => {
     });
 
     it("leaves deleted items out", async () => {
-        await markRecordingDeleted(db(), {
+        await tombstoneRecording(db(), {
             id: "rec-jan",
             userId: "u-jan",
-            at: new Date(),
         });
         expect(await ids("u-jan", "zeppelin")).toEqual([]);
     });

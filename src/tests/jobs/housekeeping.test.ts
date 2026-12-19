@@ -4,7 +4,6 @@ const { prunes } = vi.hoisted(() => ({
     prunes: {
         holdOverdueMeetings: vi.fn(),
         pruneRecorderRoomPresence: vi.fn(),
-        pruneAdminAuditLog: vi.fn(),
         pruneFinishedJobs: vi.fn(),
         pruneExpiredSessions: vi.fn(),
         pruneExpiredVerifications: vi.fn(),
@@ -25,9 +24,6 @@ vi.mock("@/db/queries/meetings", () => ({
 }));
 vi.mock("@/db/queries/storage-snapshots", () => ({
     writeStorageSnapshots: vi.fn().mockResolvedValue(0),
-}));
-vi.mock("@/db/queries/admin", () => ({
-    pruneAdminAuditLog: prunes.pruneAdminAuditLog,
 }));
 vi.mock("@/db/queries/async-jobs", () => ({
     pruneFinishedJobs: prunes.pruneFinishedJobs,
@@ -117,7 +113,6 @@ describe("runHousekeeping", () => {
             stripe_webhook_events: 0,
             sessions: 4,
             verifications: 0,
-            admin_audit_log: 0,
             mcp_access_log: 0,
             mail_delivery_log: 0,
         });

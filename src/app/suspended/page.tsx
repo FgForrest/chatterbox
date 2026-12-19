@@ -6,7 +6,6 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getSession } from "@/lib/auth-server";
 import { deploymentProductName } from "@/lib/deployment-brand";
-import { env } from "@/lib/env";
 
 export async function generateMetadata(): Promise<Metadata> {
     const [i18n, locale] = await Promise.all([getExtracted(), getLocale()]);
@@ -23,7 +22,7 @@ export async function generateMetadata(): Promise<Metadata> {
  * suspended (rather than serve a generic maintenance page) -- silently
  * pretending the app is broken is dishonest and creates a worse support
  * experience. The reason text from `users.suspendedReason` is NOT displayed
- * because admins write it for internal audit, not for the user.
+ * because it is an internal note, not written for the user.
  */
 export default async function SuspendedPage() {
     const i18n = await getExtracted();
@@ -36,7 +35,7 @@ export default async function SuspendedPage() {
         .where(eq(users.id, session.user.id))
         .limit(1);
 
-    // If they're not actually suspended (admin unsuspended them mid-session),
+    // If they're not actually suspended (the flag was cleared mid-session),
     // bounce back to the dashboard so they're not stuck.
     if (!u?.suspendedAt) redirect("/dashboard");
 
@@ -47,30 +46,13 @@ export default async function SuspendedPage() {
                     {i18n("Your account is suspended")}
                 </h1>
                 <p className="text-sm text-muted-foreground mb-4">
-                    {env.IS_HOSTED
-                        ? i18n(
-                              "Access to recordings, sync, and transcription is paused while we review your account.",
-                          )
-                        : i18n(
-                              "Access to recordings, sync, and transcription was paused by your instance administrator.",
-                          )}
+                    {i18n(
+                        "Access to recordings, sync, and transcription was paused by your instance administrator.",
+                    )}
                 </p>
                 <p className="text-sm text-muted-foreground">
-                    {env.IS_HOSTED ? (
-                        <>
-                            {i18n("Reach out at")}{" "}
-                            <a
-                                href="mailto:support@riffado.com"
-                                className="underline"
-                            >
-                                {i18n("support@riffado.com")}
-                            </a>{" "}
-                            {i18n("if you think this is a mistake.")}
-                        </>
-                    ) : (
-                        i18n(
-                            "Contact your instance administrator if you think this is a mistake.",
-                        )
+                    {i18n(
+                        "Contact your instance administrator if you think this is a mistake.",
                     )}
                 </p>
                 <form

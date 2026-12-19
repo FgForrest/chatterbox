@@ -39,7 +39,6 @@ function renderMenu(
 ) {
     render(
         <UserMenu
-            isAdmin={false}
             initialTheme="system"
             userEmail="person@example.com"
             onOpenSettings={vi.fn()}

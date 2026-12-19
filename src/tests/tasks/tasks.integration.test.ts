@@ -102,7 +102,6 @@ vi.mock("@/lib/storage/factory", () => {
     };
 });
 
-import { markRecordingDeleted } from "@/db/items";
 import { deleteSummaryForRecording } from "@/db/queries/retention";
 import { recordAccessState } from "@/lib/authz/access-state";
 import type { ActorContext } from "@/lib/authz/model";
@@ -159,6 +158,7 @@ import {
 } from "@/lib/transcription/persist";
 import { storeBrowserTranscription } from "@/lib/transcription/transcribe-recording";
 import { insertRecordings } from "@/tests/integration/items";
+import { tombstoneRecording } from "@/tests/integration/tombstone-recording";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -3542,10 +3542,9 @@ describeWithDatabase("tasks (PostgreSQL)", () => {
         await followUp(closed.id, LATER);
         await addRecording("rec-gone", "2026-10-09T10:00:00Z");
         await propose("rec-gone", "Gone with its recording");
-        await markRecordingDeleted(db(), {
+        await tombstoneRecording(db(), {
             id: "rec-gone",
             userId: ALICE,
-            at: new Date(),
         });
 
         expect(await recordingsAwaitingTaskReview(alice)).toEqual([

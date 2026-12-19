@@ -25,11 +25,9 @@ import { GraceLastDayEmail } from "@/lib/notifications/email-templates/grace-las
 import { GraceReminderEmail } from "@/lib/notifications/email-templates/grace-reminder";
 import { GraceStartedEmail } from "@/lib/notifications/email-templates/grace-started";
 import { NewRecordingEmail } from "@/lib/notifications/email-templates/new-recording-email";
-import { NewsletterConfirmEmail } from "@/lib/notifications/email-templates/newsletter-confirm-email";
 import { OverCapEmail } from "@/lib/notifications/email-templates/over-cap";
 import { PasswordResetEmail } from "@/lib/notifications/email-templates/password-reset-email";
 import { PaymentFailedEmail } from "@/lib/notifications/email-templates/payment-failed";
-import { RebrandAnnouncementEmail } from "@/lib/notifications/email-templates/rebrand-announcement-email";
 import { TestEmail } from "@/lib/notifications/email-templates/test-email";
 import { TransitionEndedEmail } from "@/lib/notifications/email-templates/transition-ended";
 import { TransitionReminderEmail } from "@/lib/notifications/email-templates/transition-reminder";
@@ -51,7 +49,6 @@ function brandedSubjects(locale: "en" | "cs-CZ", name: string): string[] {
         t("graceReminder", { name, days: 3 }),
         t("graceStartedPaid", { name, days: 30 }),
         t("graceStartedTrial", { name, days: 7 }),
-        t("newsletterConfirm", { name }),
         t("overCap", { name }),
         t("passwordReset", { name }),
         t("paymentFailed", { name }),
@@ -101,9 +98,6 @@ const templates: Record<string, React.ReactElement> = {
         dashboardUrl: `${app}/dashboard`,
         settingsUrl: `${app}/settings`,
     }),
-    "newsletter-confirm": React.createElement(NewsletterConfirmEmail, {
-        confirmUrl: `${app}/newsletter/confirm?t=1`,
-    }),
     "over-cap": React.createElement(OverCapEmail, {
         billingUrl: `${app}/settings#billing`,
         settingsUrl: `${app}/settings`,
@@ -117,12 +111,6 @@ const templates: Record<string, React.ReactElement> = {
         billingUrl: `${app}/settings#billing`,
         nextRetryAt: at,
         accessUntil: new Date("2026-09-10T12:00:00Z"),
-    }),
-    "rebrand-announcement": React.createElement(RebrandAnnouncementEmail, {
-        recipientName: "Eva",
-        rebrandUrl: `${app}/rebrand`,
-        loginUrl: `${app}/login`,
-        unsubscribeUrl: `${app}/unsubscribe?t=1`,
     }),
     test: React.createElement(TestEmail, {
         dashboardUrl: `${app}/dashboard`,
@@ -207,9 +195,9 @@ describe("email templates' HTML", () => {
     ])("uses only the deployment brand in $label emails", async (mode) => {
         mockEnv.IS_HOSTED = mode.isHosted;
         const rendered = await Promise.all(
-            Object.entries(templates)
-                .filter(([name]) => name !== "rebrand-announcement")
-                .map(([, element]) => renderEmailHtml(element, mode.locale)),
+            Object.values(templates).map((element) =>
+                renderEmailHtml(element, mode.locale),
+            ),
         );
         const subjects = brandedSubjects(mode.locale, mode.expected);
 
@@ -219,37 +207,6 @@ describe("email templates' HTML", () => {
                 expect(value).not.toContain(unexpected);
             }
         }
-    });
-
-    it.each([
-        [
-            "en",
-            false,
-            "OpenPlaud is now Riffado. Same code, same team, new name.",
-        ],
-        [
-            "cs-CZ",
-            false,
-            "OpenPlaud je nyní Riffado. Stejný kód, stejný tým, nové jméno.",
-        ],
-        [
-            "en",
-            true,
-            "OpenPlaud is now Riffado. Same code, same team, new name.",
-        ],
-        [
-            "cs-CZ",
-            true,
-            "OpenPlaud je nyní Riffado. Stejný kód, stejný tým, nové jméno.",
-        ],
-    ] as const)("names Riffado in the historical rebrand announcement (%s, hosted=%s)", async (locale, isHosted, expected) => {
-        mockEnv.IS_HOSTED = isHosted;
-        const html = await renderEmailHtml(
-            templates["rebrand-announcement"] as React.ReactElement,
-            locale,
-        );
-
-        expect(html).toContain(expected);
     });
 
     for (const [name, element] of Object.entries(templates)) {

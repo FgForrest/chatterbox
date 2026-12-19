@@ -209,13 +209,6 @@ function post(
     });
 }
 
-function bare(method: string, host = "localhost"): Request {
-    return new Request(`http://${host}/api/mcp`, {
-        method,
-        headers: { host },
-    });
-}
-
 const call = (
     id: number,
     name: string,
@@ -282,34 +275,9 @@ describeWithDatabase("POST /api/mcp (PostgreSQL)", () => {
     it("is not there while MCP is off", async () => {
         mockEnv.MCP_AUDIENCE = undefined;
         expect((await POST(post({}))).status).toBe(404);
-        expect((await GET(bare("GET"))).status).toBe(404);
-        expect((await DELETE(bare("DELETE"))).status).toBe(404);
+        expect((await GET()).status).toBe(404);
+        expect((await DELETE()).status).toBe(404);
         expect(verify).not.toHaveBeenCalled();
-    });
-
-    it("is not there on the admin hostname", async () => {
-        mockEnv.ADMIN_HOSTNAME = "admin.example.test";
-        const response = await POST(
-            post(
-                { jsonrpc: "2.0", id: 1, method: "tools/list" },
-                { headers: { host: "admin.example.test" } },
-            ),
-        );
-        expect(response.status).toBe(404);
-        expect(verify).not.toHaveBeenCalled();
-        for (const method of ["GET", "DELETE"] as const) {
-            const handler = method === "GET" ? GET : DELETE;
-            expect(
-                (await handler(bare(method, "admin.example.test"))).status,
-            ).toBe(404);
-        }
-        const elsewhere = await POST(
-            post(
-                { jsonrpc: "2.0", id: 1, method: "tools/list" },
-                { headers: { host: "riffado.example.com" } },
-            ),
-        );
-        expect(elsewhere.status).toBe(200);
     });
 
     it("answers 401 with the metadata pointer and scope without a token", async () => {
@@ -755,10 +723,7 @@ describeWithDatabase("POST /api/mcp (PostgreSQL)", () => {
     });
 
     it("rejects GET and DELETE", async () => {
-        for (const response of [
-            await GET(bare("GET")),
-            await DELETE(bare("DELETE")),
-        ]) {
+        for (const response of [await GET(), await DELETE()]) {
             expect(response.status).toBe(405);
             expect(response.headers.get("Allow")).toBe("POST");
         }

@@ -67,12 +67,6 @@ function InstanceFooter() {
                 >
                     {i18n("GitHub")}
                 </Link>
-                <span aria-hidden className="text-muted-foreground/40">
-                    ·
-                </span>
-                <Link href="/discord" className="hover:text-foreground">
-                    {i18n("Discord")}
-                </Link>
             </div>
         </div>
     );
