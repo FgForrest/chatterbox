@@ -124,6 +124,7 @@ import {
     publishProcessingInTx,
 } from "@/db/queries/events";
 import { completeProcessingGenerationInTx } from "@/db/queries/pipeline";
+import { publishScreenshotChangeInTx } from "@/db/queries/screenshot-events";
 import { EVENT_ORIGIN_HEADER } from "@/lib/events/origin";
 import { notifyLibraryChanged } from "@/lib/events/personal";
 import {
@@ -245,13 +246,34 @@ describe.skipIf(!url)("events of items outside the Organization", () => {
         };
     }
 
-    const shareItem = () =>
+    const shareItem = (
+        state: "accepted" | "pending" | "declined" = "accepted",
+    ) =>
         database.db.insert(itemShares).values({
             userId: "owner",
             receiverUserId: "receiver",
             itemId: "item",
+            state,
+        });
+
+    /** Files the item in a private folder that `receiverUserId` reads. */
+    async function shareFolder(receiverUserId: string) {
+        const folderId = await privateFolder("Interviews");
+        await database.db.insert(folderShares).values({
+            userId: "owner",
+            receiverUserId,
+            folderId,
             state: "accepted",
         });
+        await database.db
+            .insert(recordingFolderAssignments)
+            .values({ userId: "owner", itemId: "item", folderId });
+    }
+
+    const changeScreenshots = () =>
+        database.db.transaction((tx) =>
+            publishScreenshotChangeInTx(tx, "owner", "item"),
+        );
 
     /** Creates a folder under the owner's Private root. */
     async function privateFolder(name: string, origin?: string) {
@@ -305,16 +327,7 @@ describe.skipIf(!url)("events of items outside the Organization", () => {
 
     it("tells the owner and every reader of a private item, and nobody else", async () => {
         await shareItem();
-        const folderId = await privateFolder("Interviews");
-        await database.db.insert(folderShares).values({
-            userId: "owner",
-            receiverUserId: "folder-receiver",
-            folderId,
-            state: "accepted",
-        });
-        await database.db
-            .insert(recordingFolderAssignments)
-            .values({ userId: "owner", itemId: "item", folderId });
+        await shareFolder("folder-receiver");
         await fileInOrganization(true);
         const settle = await watch(...PEOPLE);
         await notifyItemChanged("item", "tab-a");
@@ -377,6 +390,98 @@ describe.skipIf(!url)("events of items outside the Organization", () => {
             recordingId: "item",
         });
         expect(await settle()).toEqual({ [person]: [] });
+    });
+
+    it.each([
+        "pending",
+        "declined",
+    ] as const)("tells nothing to somebody whose share is %s", async (state) => {
+        await shareItem(state);
+        const settle = await watch("receiver");
+        await notifyItemChanged("item");
+        await changeScreenshots();
+        await publishEvent(PERSONAL_CHANNEL, {
+            type: "item",
+            userId: "receiver",
+            recordingId: "item",
+        });
+        expect(await settle()).toEqual({ receiver: [] });
+    });
+
+    it("tells a reader with two grants once, and stops only when the last one ends", async () => {
+        await shareItem();
+        await shareFolder("receiver");
+        const settle = await watch("receiver", "outsider");
+        const named = { type: "recording", recordingId: "item" };
+        const seen = async () => {
+            const { receiver, outsider } = await settle();
+            expect(outsider).toEqual([]);
+            return {
+                refreshes: receiver.filter(
+                    (frame) =>
+                        JSON.stringify(frame) ===
+                        JSON.stringify({ type: "share" }),
+                ).length,
+                named: receiver.filter(
+                    (frame) =>
+                        JSON.stringify(frame) ===
+                        JSON.stringify({ ...named, screenshots: true }),
+                ).length,
+                all: receiver.length,
+            };
+        };
+        await changeScreenshots();
+        expect(await seen()).toEqual({ refreshes: 1, named: 1, all: 2 });
+        await database.db.delete(itemShares);
+        await changeScreenshots();
+        expect(await seen()).toEqual({ refreshes: 2, named: 2, all: 4 });
+        await database.db.delete(folderShares);
+        await changeScreenshots();
+        expect(await seen()).toEqual({ refreshes: 2, named: 2, all: 4 });
+    });
+
+    it("stops naming a recording to readers its folder no longer lets in", async () => {
+        await fileInOrganization(false);
+        const settle = await watch("member", "outsider");
+        await changeScreenshots();
+        const event = {
+            type: "recording",
+            recordingId: "item",
+            screenshots: true,
+        };
+        expect(await settle()).toEqual({ member: [event], outsider: [event] });
+        await database.db
+            .update(recordingFolders)
+            .set({ restrictedAt: new Date() })
+            .where(eq(recordingFolders.id, "org-false"));
+        await database.db
+            .insert(restrictedFolderMembers)
+            .values({ folderId: "org-false", userId: "member" });
+        await database.db
+            .update(recordingFolderAssignments)
+            .set({ withheld: true });
+        await changeScreenshots();
+        const after = await settle();
+        expect(after.member).toContainEqual(event);
+        expect(after.member.length).toBeGreaterThan(1);
+        expect(after.outsider).toEqual([event]);
+    });
+
+    it("tells nobody about a change that was rolled back", async () => {
+        await shareItem();
+        const settle = await watch("owner", "receiver");
+        await expect(
+            database.db.transaction(async (tx) => {
+                await publishScreenshotChangeInTx(tx, "owner", "item");
+                await publishProcessingInTx(tx, "owner", "item");
+                throw new Error("the change failed");
+            }),
+        ).rejects.toThrow("the change failed");
+        expect(await settle()).toEqual({ owner: [], receiver: [] });
+        await changeScreenshots();
+        const { owner, receiver } = await settle();
+        expect(owner).toEqual([{ type: "screenshots", recordingId: "item" }]);
+        expect(receiver).toHaveLength(2);
     });
 
     it("keeps an owner up to date on an instance without an Organization and mail", async () => {

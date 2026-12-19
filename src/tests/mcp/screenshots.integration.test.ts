@@ -14,11 +14,13 @@ import { z } from "zod";
 import {
     aiEnhancements,
     chatterItems,
+    folderShares,
     itemShares,
     mcpAccessLog,
     recordingFolderAssignments,
     recordingFolders,
     recordingScreenshots,
+    restrictedFolderMembers,
     transcriptions,
     users,
 } from "@/db/schema";
@@ -28,7 +30,9 @@ import { mcpScreenshotSchema } from "@/lib/mcp/data/screenshots";
 import { buildMcpServer } from "@/lib/mcp/registry";
 import type { McpRole } from "@/lib/mcp/roles";
 import { ALL_TOOLS } from "@/lib/mcp/tools";
+import { MAX_SCREENSHOT_BYTES } from "@/lib/recording-sessions/screenshot-config";
 import { requireRecordingView } from "@/lib/sharing/access";
+import { StorageObjectMissingError } from "@/lib/storage/errors";
 import { editSummary } from "@/lib/summary/edits";
 import { insertAttachedScreenshot } from "@/tests/helpers/attached-screenshots";
 import {
@@ -269,6 +273,183 @@ describe.skipIf(!url)("MCP meeting screenshots", () => {
             }
         });
         expect(mocks.openRead).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        "private folder",
+        "restricted folder",
+    ])("gives the image to a reader of a shared %s until the access ends", async (place) => {
+        const id = place.replace(" ", "-");
+        const shot = await setup(id);
+        const restricted = place === "restricted folder";
+        const folderId = restricted ? "restricted" : "owner-folder";
+        if (restricted)
+            await database.db
+                .insert(restrictedFolderMembers)
+                .values({ folderId, userId: receiver });
+        else {
+            await database.db.insert(recordingFolders).values({
+                id: folderId,
+                userId: owner,
+                name: "Interviews",
+                nameHash: "e".repeat(64),
+                kind: "custom",
+            });
+            await database.db.insert(folderShares).values({
+                folderId,
+                userId: owner,
+                receiverUserId: receiver,
+                state: "accepted",
+            });
+        }
+        await database.db.insert(recordingFolderAssignments).values({
+            itemId: id,
+            userId: owner,
+            folderId,
+            withheld: restricted,
+        });
+        const notFound = {
+            isError: true,
+            content: [{ text: '{"error":"Not found"}' }],
+        };
+        await withClient(serviceCaller("org", roles), async (client) => {
+            expect(await getImage(client, id, shot.id)).toMatchObject(notFound);
+        });
+        await withClient(caller(receiver), async (client) => {
+            expect(
+                (await getImage(client, id, "#screenshot-3")).structuredContent,
+            ).toMatchObject({ id: shot.id });
+            if (restricted) await database.db.delete(restrictedFolderMembers);
+            else await database.db.delete(folderShares);
+            expect(await getImage(client, id, shot.id)).toMatchObject(notFound);
+        });
+        expect(mocks.openRead).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps equal numbers of two recordings apart", async () => {
+        const first = await setup("same-number-first");
+        const second = await setup("same-number-second");
+        await withClient(caller(), async (client) => {
+            for (const [recording, shot] of [
+                ["same-number-first", first],
+                ["same-number-second", second],
+            ] as const) {
+                mocks.openRead.mockImplementation(async (key: string) => {
+                    expect(key).toBe(shot.storageKey);
+                    return original(shot.ciphertext);
+                });
+                expect(
+                    (await getImage(client, recording, "#screenshot-3"))
+                        .structuredContent,
+                ).toMatchObject({ recording_id: recording, id: shot.id });
+            }
+            expect(
+                (await getImage(client, "same-number-first", second.id))
+                    .isError,
+            ).toBe(true);
+        });
+        expect(mocks.openRead).toHaveBeenCalledTimes(2);
+    });
+
+    it("serves the hundredth image, and nothing of a recording in the trash", async () => {
+        const id = "hundredth";
+        await setup(id);
+        const last = await insertAttachedScreenshot(
+            database.db,
+            id,
+            owner,
+            100,
+            9000,
+        );
+        await database.db
+            .update(recordingScreenshots)
+            .set({ mimeType: "image/webp" })
+            .where(eq(recordingScreenshots.id, last.id));
+        mocks.openRead.mockImplementation(async () =>
+            original(last.ciphertext),
+        );
+        await withClient(caller(), async (client) => {
+            expect(await getImage(client, id, "#screenshot-100")).toMatchObject(
+                {
+                    structuredContent: {
+                        id: last.id,
+                        number: 100,
+                        mime_type: "image/webp",
+                    },
+                    content: [{ type: "text" }, { mimeType: "image/webp" }],
+                },
+            );
+            await database.db
+                .update(chatterItems)
+                .set({ deletedAt: new Date() })
+                .where(eq(chatterItems.id, id));
+            for (const name of ["#screenshot-100", last.id])
+                expect((await getImage(client, id, name)).isError).toBe(true);
+        });
+        expect(mocks.openRead).toHaveBeenCalledTimes(1);
+    });
+
+    it("returns no image, and says no more than it must, when the stored original is unusable", async () => {
+        const id = "unusable";
+        const shot = await setup(id);
+        const other = await insertAttachedScreenshot(
+            database.db,
+            id,
+            owner,
+            4,
+            5000,
+        );
+        const damaged = Buffer.from(shot.ciphertext);
+        damaged[damaged.length - 1] ^= 1;
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const reads = [
+            [
+                "Not found",
+                () => Promise.reject(new StorageObjectMissingError()),
+            ],
+            ["Internal error", () => Promise.reject(new Error("bucket down"))],
+            ["Internal error", async () => original(damaged)],
+            ["Internal error", async () => original(other.ciphertext)],
+            [
+                "Internal error",
+                async () => original(shot.ciphertext.subarray(0, -1)),
+            ],
+            [
+                "Internal error",
+                async () => ({
+                    ...original(
+                        Buffer.concat([shot.ciphertext, Buffer.from([0])]),
+                    ),
+                    totalSize: null,
+                }),
+            ],
+        ] as const;
+        await withClient(caller(), async (client) => {
+            for (const [error, read] of reads) {
+                mocks.openRead.mockImplementationOnce(read);
+                const result = await getImage(client, id, shot.id);
+                expect(result.isError).toBe(true);
+                expect(result.content).toEqual([
+                    { type: "text", text: JSON.stringify({ error }) },
+                ]);
+            }
+            await database.db
+                .update(recordingScreenshots)
+                .set({ byteSize: MAX_SCREENSHOT_BYTES + 1 })
+                .where(eq(recordingScreenshots.id, shot.id));
+            expect((await getImage(client, id, shot.id)).isError).toBe(true);
+        });
+        expect(mocks.openRead).toHaveBeenCalledTimes(reads.length);
+        warn.mockRestore();
+        const logged = await database.db
+            .select({
+                outcome: mcpAccessLog.outcome,
+                targets: mcpAccessLog.targetIds,
+            })
+            .from(mcpAccessLog);
+        expect(logged).toHaveLength(reads.length + 1);
+        expect(logged.every(({ targets }) => targets?.length === 0)).toBe(true);
+        expect(logged.some(({ outcome }) => outcome === "ok")).toBe(false);
     });
 
     it("does not list or run the image tool without a transcript or summary permission", async () => {
