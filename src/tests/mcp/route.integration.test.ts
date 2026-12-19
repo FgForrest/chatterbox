@@ -54,7 +54,6 @@ const { dbProxy, dbRef, mockEnv, baseEnv, verify, fakeTools } = vi.hoisted(
             },
         );
         const base = {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",

@@ -69,7 +69,7 @@ export function isDocumentFormat(value: unknown): value is DocumentFormat {
 
 export function exportProvidersAvailability(): ExportProvidersAvailability {
     return {
-        filesystem: !env.IS_HOSTED && Boolean(env.FILESYSTEM_EXPORT_ROOT),
+        filesystem: Boolean(env.FILESYSTEM_EXPORT_ROOT),
         googleDrive: isGoogleIntegrationAvailable(),
         mail: isMailEnabled(),
     };

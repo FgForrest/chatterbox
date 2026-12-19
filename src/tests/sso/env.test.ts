@@ -137,7 +137,7 @@ describe("organization account password under SSO", () => {
     const PAIR_MESSAGE =
         "ORG_ACCOUNT_EMAIL and ORG_ACCOUNT_PASSWORD must be set together";
 
-    it("is optional on a self-host instance with SSO", () => {
+    it("is optional with SSO", () => {
         expect(
             issuesOf({ ...OIDC, ORG_ACCOUNT_EMAIL: "org@example.com" }),
         ).toEqual([]);
@@ -147,16 +147,6 @@ describe("organization account password under SSO", () => {
         expect(issuesOf({ ORG_ACCOUNT_EMAIL: "org@example.com" })).toContain(
             PAIR_MESSAGE,
         );
-    });
-
-    it("is still required on hosted, which ignores SSO", () => {
-        expect(
-            issuesOf({
-                ...OIDC,
-                IS_HOSTED: "true",
-                ORG_ACCOUNT_EMAIL: "org@example.com",
-            }),
-        ).toContain(PAIR_MESSAGE);
     });
 
     it("never stands without the email", () => {

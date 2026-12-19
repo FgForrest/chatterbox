@@ -47,7 +47,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as const,
             ORG_ACCOUNT_EMAIL: "org@example.com",
             ORG_ACCOUNT_PASSWORD: undefined,

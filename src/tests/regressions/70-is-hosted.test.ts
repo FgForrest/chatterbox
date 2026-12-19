@@ -1,7 +1,7 @@
 /**
  * Regression test for issue #70, "Add IS_HOSTED flag to gate marketing
  * surfaces on self-host": self-host is the default. The hosted mode itself
- * is being removed, so an instance that still turns it on refuses to start.
+ * has been removed, so an instance that still turns it on refuses to start.
  *
  * NEXT_PHASE is set so importing env.ts does not run the runtime validation
  * (DATABASE_URL etc) -- most tests only need the schema. Restored in

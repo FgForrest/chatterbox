@@ -45,7 +45,6 @@ const { ref, sqlRef, mockEnv, curator } = vi.hoisted(() => ({
     sqlRef: { current: null as postgres.Sql | null },
     curator: vi.fn(async (id: string) => id === "org" || id === "curator"),
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",

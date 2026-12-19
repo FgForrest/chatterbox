@@ -107,7 +107,6 @@ const mocks = vi.hoisted(() => {
             },
         ),
         env: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local",
             AUTHZ_VERIFICATION_MAX_AGE: 600,

@@ -5,7 +5,7 @@ vi.mock("@/lib/pipeline/provider-recovery", () => ({
     requestProviderRecoveryInTx: vi.fn().mockResolvedValue(0),
 }));
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn().mockResolvedValue({ user: { id: "user-1" } }),
 }));

@@ -6,7 +6,6 @@ import { auth } from "@/lib/auth";
 const mockEnv = vi.hoisted(() => ({
     APP_URL: "https://example.com",
     BETTER_AUTH_SECRET: "test-auth-limiter-secret-for-regression",
-    IS_HOSTED: false,
     RATE_LIMIT_CLIENT_IP_HEADER: "x-real-ip",
     RATE_LIMIT_TRUST_PROXY_HEADERS: true,
 }));

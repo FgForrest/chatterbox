@@ -10,7 +10,6 @@ const { dbMock, envMock, syncMock } = vi.hoisted(() => ({
         select: vi.fn(),
     },
     envMock: {
-        IS_HOSTED: true,
         BACKGROUND_SYNC_ENABLED: true,
         BACKGROUND_SYNC_INTERVAL_MS: 5 * 60 * 1000,
     },
@@ -71,7 +70,6 @@ describe("startBackgroundSyncWorker", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.useFakeTimers();
-        envMock.IS_HOSTED = false;
         envMock.BACKGROUND_SYNC_ENABLED = true;
         envMock.BACKGROUND_SYNC_INTERVAL_MS = 5 * 60 * 1000;
         stubClaimQuery([]);

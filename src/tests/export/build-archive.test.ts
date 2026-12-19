@@ -25,7 +25,7 @@ const { dbMock, archivedTasks, archivedMeetings, archivedReviews } = vi.hoisted(
 );
 
 vi.mock("@/db", () => ({ db: dbMock }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/export/meet-identities", () => ({
     collectMeetIdentityArchive: vi.fn().mockResolvedValue(null),
 }));

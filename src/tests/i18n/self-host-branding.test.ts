@@ -53,10 +53,6 @@ const sourceExclusions = [
         reason: "product name constants and locale mapping",
         files: /^src\/lib\/brand\.ts$/,
     },
-    {
-        reason: "server deployment mapping",
-        files: /^src\/lib\/deployment-brand\.ts$/,
-    },
 ] as const;
 
 const sourceAllowlist = [

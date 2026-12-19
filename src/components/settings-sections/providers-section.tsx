@@ -24,7 +24,6 @@ import {
 
 interface ProvidersSectionProps {
     initialProviders?: ProviderCardItem[];
-    isHosted?: boolean;
 }
 
 interface DialogState {
@@ -56,7 +55,6 @@ function providerEndpoint(scope: ProviderScope, id: string): string {
 /** AI provider settings for personal and Organization credentials. */
 export function ProvidersSection({
     initialProviders = [],
-    isHosted = false,
 }: ProvidersSectionProps) {
     const i18n = useExtracted();
     const locale = useLocale();
@@ -458,7 +456,6 @@ export function ProvidersSection({
                     mode={dialog.mode}
                     provider={dialog.provider}
                     open
-                    isHosted={isHosted}
                     onOpenChange={(open) => {
                         if (!open) setDialog(null);
                     }}

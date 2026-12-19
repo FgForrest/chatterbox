@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
     provider: "Speechmatics",
     model: "enhanced",
     transport: vi.fn(),
-    env: { IS_HOSTED: false, WHISPER_REQUEST_TIMEOUT_MS: 60_000 },
+    env: { WHISPER_REQUEST_TIMEOUT_MS: 60_000 },
 }));
 vi.mock("@/db", () => ({ db: { select: mocks.select }, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mocks.env }));

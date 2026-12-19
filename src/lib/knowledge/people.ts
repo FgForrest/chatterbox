@@ -22,7 +22,6 @@ import {
     users,
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
 import { type Entity, getEntity } from "@/lib/knowledge/entities";
@@ -564,17 +563,15 @@ async function mergeInTx(
             .where(inArray(transcriptSpeakers.id, plan.repointLoserIds));
     }
 
-    if (!env.IS_HOSTED) {
-        const [from] = await tx
-            .select({ id: people.id, userId: people.userId })
-            .from(people)
-            .where(eq(people.id, loserId));
-        const [to] = await tx
-            .select({ id: people.id, userId: people.userId })
-            .from(people)
-            .where(eq(people.id, winnerId));
-        if (from && to) await mergeMeetPersonInTx(tx, from, to);
-    }
+    const [from] = await tx
+        .select({ id: people.id, userId: people.userId })
+        .from(people)
+        .where(eq(people.id, loserId));
+    const [to] = await tx
+        .select({ id: people.id, userId: people.userId })
+        .from(people)
+        .where(eq(people.id, winnerId));
+    if (from && to) await mergeMeetPersonInTx(tx, from, to);
 
     // "Not this person" said about the loser is said about the same human.
     const loserRejections = await tx
@@ -964,13 +961,11 @@ export async function deletePersonInTx(
     const scopes = await scopesNamingInTx(tx, {
         personIds: doomed.map((person) => person.id),
     });
-    if (!env.IS_HOSTED) {
-        await eraseMeetPersonInTx(
-            tx,
-            { userId: row.userId, organization: row.ownerRole === "org" },
-            personId,
-        );
-    }
+    await eraseMeetPersonInTx(
+        tx,
+        { userId: row.userId, organization: row.ownerRole === "org" },
+        personId,
+    );
     if (row.ownerRole === "org") {
         await tx
             .update(transcriptSpeakers)
@@ -1181,7 +1176,6 @@ export async function personMeetAccountStatus(
     actorId: string,
     personId: string,
 ) {
-    if (env.IS_HOSTED) return null;
     const row = await requireManageable(db, actorId, personId);
     if (row.mergedIntoId) return null;
     return meetAccountStatus(
@@ -1197,7 +1191,6 @@ export async function changePersonMeetAccount(
     personId: string,
     action: { action: "unlink" } | { action: "undo"; id: string },
 ) {
-    if (env.IS_HOSTED) throw personNotFound();
     return db.transaction(async (tx) => {
         await lockOrgPeople(tx);
         const row = await requireManageable(tx, actorId, personId);

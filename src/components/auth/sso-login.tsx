@@ -4,7 +4,7 @@ import { useExtracted } from "next-intl";
 import { useState } from "react";
 import { toast } from "sonner";
 import { MetalButton } from "@/components/metal-button";
-import { useProductName } from "@/components/product-name-provider";
+import { useProductName } from "@/hooks/use-product-name";
 import {
     loginReturnPathWithFragment,
     recalledSsoReturnPath,

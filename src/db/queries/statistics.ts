@@ -61,8 +61,8 @@ export async function statisticsScopes(): Promise<StatisticsScope[]> {
 }
 
 /**
- * Aggregate-only statistics for an authenticated caller. Shared self-host members may
- * read Everyone, including private rows as numbers; hosted and local mode refuse it.
+ * Aggregate-only statistics for an authenticated caller. Members of a shared
+ * instance may read Everyone, including private rows as numbers; local mode refuses it.
  * Task history uses transitions, falling back to the last known state for legacy
  * tasks without rows. Promotion moves people/entities in place or leaves merged
  * tombstones; aliases across scopes share a target and keyed identity. Everyone

@@ -139,7 +139,6 @@ it("keeps developer navigation neutral while another section is open", () => {
             activeSection="providers"
             keyboardSelectedIndex={0}
             onSectionChange={vi.fn()}
-            isHosted={false}
         />,
     );
     const nav = screen.getByRole("button", {

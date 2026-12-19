@@ -10,7 +10,6 @@ import { describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
     APP_URL: "https://app.example.test",
-    IS_HOSTED: true,
 }));
 
 vi.mock("@/lib/env", () => ({
@@ -18,12 +17,10 @@ vi.mock("@/lib/env", () => ({
 }));
 
 import { createEmailTranslator } from "@/lib/i18n/email-messages";
-import { EmailChangeConfirmEmail } from "@/lib/notifications/email-templates/email-change-confirm";
 import { ExportReadyEmail } from "@/lib/notifications/email-templates/export-ready";
 import { NewRecordingEmail } from "@/lib/notifications/email-templates/new-recording-email";
 import { PasswordResetEmail } from "@/lib/notifications/email-templates/password-reset-email";
 import { TestEmail } from "@/lib/notifications/email-templates/test-email";
-import { VerifyEmailEmail } from "@/lib/notifications/email-templates/verify-email";
 import { renderEmailHtml } from "@/lib/notifications/render-email";
 
 const app = "https://app.example.test";
@@ -31,20 +28,13 @@ const app = "https://app.example.test";
 function brandedSubjects(locale: "en" | "cs-CZ", name: string): string[] {
     const t = createEmailTranslator(locale);
     return [
-        t("emailChange", { name }),
         t("exportReady", { name }),
         t("passwordReset", { name }),
         t("test", { name }),
-        t("verify", { name }),
     ];
 }
 
 const templates: Record<string, React.ReactElement> = {
-    "email-change-confirm": React.createElement(EmailChangeConfirmEmail, {
-        confirmUrl: `${app}/confirm?t=1`,
-        newEmail: "new@example.test",
-        expiresInHours: 24,
-    }),
     "export-ready": React.createElement(ExportReadyEmail, {
         downloadUrl: `${app}/export/1`,
     }),
@@ -61,44 +51,23 @@ const templates: Record<string, React.ReactElement> = {
         dashboardUrl: `${app}/dashboard`,
         settingsUrl: `${app}/settings`,
     }),
-    "verify-email": React.createElement(VerifyEmailEmail, {
-        verificationUrl: `${app}/verify?t=1`,
-        expiresInHours: 24,
-    }),
 };
 
 describe("email templates' HTML", () => {
     it.each([
         {
-            label: "hosted English",
-            isHosted: true,
-            locale: "en" as const,
-            expected: "Riffado",
-            unexpected: ["Chatterbox", "Klepna"],
-        },
-        {
-            label: "hosted Czech",
-            isHosted: true,
-            locale: "cs-CZ" as const,
-            expected: "Riffado",
-            unexpected: ["Chatterbox", "Klepna"],
-        },
-        {
-            label: "self-hosted English",
-            isHosted: false,
+            label: "English",
             locale: "en" as const,
             expected: "Chatterbox",
             unexpected: ["Riffado", "Klepna"],
         },
         {
-            label: "self-hosted Czech",
-            isHosted: false,
+            label: "Czech",
             locale: "cs-CZ" as const,
             expected: "Klepna",
             unexpected: ["Riffado", "Chatterbox"],
         },
-    ])("uses only the deployment brand in $label emails", async (mode) => {
-        mockEnv.IS_HOSTED = mode.isHosted;
+    ])("uses only the product name of the language in $label emails", async (mode) => {
         const rendered = await Promise.all(
             Object.values(templates).map((element) =>
                 renderEmailHtml(element, mode.locale),
@@ -117,7 +86,6 @@ describe("email templates' HTML", () => {
     for (const [name, element] of Object.entries(templates)) {
         for (const locale of ["en", "cs-CZ"] as const) {
             it(`${name} (${locale})`, async () => {
-                mockEnv.IS_HOSTED = true;
                 const html = await renderEmailHtml(element, locale);
                 await expect(html).toMatchFileSnapshot(
                     path.join(

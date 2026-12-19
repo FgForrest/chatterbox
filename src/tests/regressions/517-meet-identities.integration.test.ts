@@ -88,7 +88,6 @@ const mocks = vi.hoisted(() => {
             },
         ),
         env: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "organization@example.test",
             ORG_ACCOUNT_PASSWORD: "test-password",
@@ -1294,18 +1293,12 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
         await publish("org-erase-0");
         expect(await rows()).toHaveLength(0);
     });
-    it("hosted direct attribution with no membership and balanced versus skewed room", async () => {
-        mocks.env.IS_HOSTED = true;
-        try {
-            await answer(await add("hosted", null), {
-                kind: "name",
-                personId: "jitka",
-            });
-            expect(await evidence("hosted")).toHaveLength(0);
-            expect(await personMeetAccountStatus(OWNER, "jitka")).toBeNull();
-        } finally {
-            mocks.env.IS_HOSTED = false;
-        }
+    it("direct attribution with no membership and balanced versus skewed room", async () => {
+        await answer(await add("no-roster", null), {
+            kind: "name",
+            personId: "jitka",
+        });
+        expect(await evidence("no-roster")).toHaveLength(0);
         await votes(5, "jitka", ["users/room"], "a");
         await votes(5, "pat", ["users/room"], "b");
         expect(await links("users/room")).toEqual([]);

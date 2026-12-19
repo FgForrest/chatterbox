@@ -22,9 +22,9 @@ import {
     OnboardingStepWelcome,
     type OnboardingSummaryItem,
 } from "@/components/onboarding-steps";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { useDashboardRefresh } from "@/hooks/use-dashboard-refresh";
+import { useProductName } from "@/hooks/use-product-name";
 import type {
     OnboardingCapabilities,
     OnboardingReadiness,

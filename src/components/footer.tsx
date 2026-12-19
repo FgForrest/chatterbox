@@ -6,8 +6,7 @@ import { WaveformLogo } from "@/components/icons/waveform-logo";
 import { IntentLink } from "@/components/intent-link";
 import { ReportBugButton } from "@/components/report-bug-dialog";
 import { UpdateBadge } from "@/components/update-badge";
-import { deploymentProductName } from "@/lib/deployment-brand";
-import { env } from "@/lib/env";
+import { productName } from "@/lib/brand";
 import { APP_RELEASE_URL, APP_REPOSITORY, APP_VERSION } from "@/lib/version";
 
 /**
@@ -15,15 +14,11 @@ import { APP_RELEASE_URL, APP_REPOSITORY, APP_VERSION } from "@/lib/version";
  * `src/app/(app)/layout.tsx`. Kept deliberately minimal -- this is
  * chrome that ships under every workstation, dashboard, and settings
  * pane, so weight here is paid for on every view.
- *
- * Server component so it can read `env.IS_HOSTED` directly -- hosted
- * gets a support link, self-host gets the update badge. Neither side
- * sees both. PR #124 already dropped the original `"use client"`.
  */
 export function Footer() {
     const i18n = useExtracted();
     const locale = useLocale();
-    const name = deploymentProductName(locale);
+    const name = productName(locale);
     const currentYear = useFormatter().dateTime(useNow(), { year: "numeric" });
 
     return (
@@ -47,12 +42,9 @@ export function Footer() {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-center gap-3">
-                        {/* Self-host-only update notice. Suspended with a
-                            null fallback so a cold GitHub-API cache
-                            doesn't block the rest of the footer from
-                            streaming. UpdateBadge already no-ops on
-                            hosted -- the Suspense is for the network
-                            fetch, not the gate. */}
+                        {/* Update notice. Suspended with a null fallback
+                            so a cold GitHub-API cache doesn't block the
+                            rest of the footer from streaming. */}
                         <Suspense fallback={null}>
                             <UpdateBadge />
                         </Suspense>
@@ -80,18 +72,7 @@ export function Footer() {
                         >
                             {i18n("Docs")}
                         </IntentLink>
-                        {/* Single bug-report entry point for both modes.
-                            Self-host → GitHub-only dialog. Hosted →
-                            GitHub + mailto. Replaces the old
-                            hosted-only "Support" mailto link — hosted
-                            users now get the same dialog with the
-                            mailto button included inside it, and self-
-                            hosters get a proper reporting path that
-                            previously didn't exist. */}
-                        <ReportBugButton
-                            isHosted={env.IS_HOSTED}
-                            className="hover:text-foreground transition-colors"
-                        />
+                        <ReportBugButton className="hover:text-foreground transition-colors" />
                         <Link
                             href={`https://github.com/${APP_REPOSITORY}`}
                             target="_blank"

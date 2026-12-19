@@ -79,7 +79,6 @@ vi.mock("@/lib/audio/ingest-waveform", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "solo",
         DEFAULT_STORAGE_TYPE: "local",
         PLAUD_SYNC_RATE_LIMIT_PER_MINUTE: 10,

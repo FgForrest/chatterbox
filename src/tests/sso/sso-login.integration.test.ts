@@ -77,12 +77,10 @@ const { dbProxy, dbRef, mockEnv, idpRef } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             AUTHZ_MODE: "local" as "local" | "idp",
             IDENTITY_PROVIDER: "keycloak",
             AUTHZ_VERIFICATION_MAX_AGE: 1800,
             MCP_SERVICE_CLIENTS: [] as string[],
-            BILLING_ENABLED: undefined as boolean | undefined,
             SELF_HOST_MODE: "shared" as "shared" | "local",
             ORG_ACCOUNT_EMAIL: "org@example.test" as string | undefined,
             ORG_ACCOUNT_PASSWORD: undefined as string | undefined,
@@ -131,9 +129,7 @@ vi.mock("@/lib/sso/almanac", async (importOriginal) => {
     };
 });
 vi.mock("@/lib/notifications/email", () => ({
-    sendEmailChangeConfirm: vi.fn(),
     sendPasswordResetEmail: vi.fn(),
-    sendVerifyEmail: vi.fn(),
 }));
 
 import { GET as authRouteGet } from "@/app/api/auth/[...all]/route";

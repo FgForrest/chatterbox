@@ -133,7 +133,6 @@ const state = vi.hoisted(() => ({
     env: {
         AUTHZ_MODE: "local",
         IDENTITY_PROVIDER: "local",
-        IS_HOSTED: false,
         BETTER_AUTH_SECRET: "example-lookup-secret",
         ENCRYPTION_KEY: "01".repeat(32),
         DEFAULT_STORAGE_TYPE: "local",
@@ -251,7 +250,6 @@ describe.skipIf(!databaseUrl)(
             state.local = storage;
             state.enabled = true;
             state.org = null;
-            state.env.IS_HOSTED = false;
         });
 
         afterEach(() => {

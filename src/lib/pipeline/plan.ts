@@ -512,7 +512,7 @@ function planMail(
 function learnSkipReason(
     facts: PipelineFacts,
     content: NonNullable<PipelineFacts["content"]>,
-): "profile_off" | "hosted" | "no_provider" | "no_timings" | null {
+): "profile_off" | "no_provider" | "no_timings" | null {
     if (facts.item.kind === "audio" && !content.timed) return "no_timings";
     const automatic =
         facts.profile?.learn?.automatic ??

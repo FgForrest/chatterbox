@@ -81,7 +81,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         ),
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -339,7 +338,6 @@ describeWithDatabase("pipeline.advance (PostgreSQL)", () => {
     beforeEach(async () => {
         vi.restoreAllMocks();
         vi.clearAllMocks();
-        mockEnv.IS_HOSTED = false;
         mocks.autoLearnMail.mockResolvedValue({ status: "started" });
         mocks.queueAutoSummary.mockResolvedValue(undefined);
         mocks.queueAutoTopics.mockResolvedValue(undefined);
@@ -384,29 +382,6 @@ describeWithDatabase("pipeline.advance (PostgreSQL)", () => {
                     kind: "custom",
                 },
             ]);
-    });
-
-    it("skips Learn as hosted and still queues Summary", async () => {
-        mockEnv.IS_HOSTED = true;
-        await db()
-            .update(userSettings)
-            .set({ autoLearn: true })
-            .where(eq(userSettings.userId, USER_ID));
-        await seedAudio();
-        await requestAdvance({
-            itemId: ITEM_ID,
-            userId: USER_ID,
-            view: "private",
-            reason: "transcript",
-        });
-
-        await pipelineAdvanceJobHandler.run(jobContext());
-
-        expect((await processing())?.phases.learn).toMatchObject({
-            state: "skipped",
-            reason: "hosted",
-        });
-        expect(mocks.queueAutoSummary).toHaveBeenCalledOnce();
     });
 
     it("loops when a trigger arrives after the generation read", async () => {

@@ -30,7 +30,7 @@ function rateLimitSecret(): string {
 
 /**
  * HMAC the raw bucket key (user id, IP, token id, etc.) before it touches
- * the DB. The hosted DB is a multi-tenant blast surface: an exfil should
+ * the DB. Many people share one database: a leaked copy should
  * not let an attacker enumerate which users/IPs were rate-limited or
  * correlate buckets back to identities. HMAC keyed off
  * `API_TOKEN_HASH_SECRET` (falling back to `BETTER_AUTH_SECRET`) makes

@@ -487,10 +487,6 @@ let started = false;
 
 /**
  * Start the generic job worker. Safe to call more than once.
- *
- * Runs on hosted and self-host alike: unattended work that vanishes on
- * restart is worse for a self-hosted single container -- which is restarted
- * by hand, often -- than for a managed fleet.
  */
 export function startJobWorker(): void {
     if (started) return;

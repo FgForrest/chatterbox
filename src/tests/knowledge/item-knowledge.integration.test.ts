@@ -63,7 +63,6 @@ const mocks = vi.hoisted(() => ({
     current: null as Record<PropertyKey, unknown> | null,
     viewer: "owner",
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "org@example.test",

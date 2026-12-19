@@ -26,8 +26,7 @@ nezávisel na produkčních tajemstvích.
 
 Hodnotu `BETTER_AUTH_SECRET` vygenerujte příkazem `openssl rand -hex 32`.
 Se zástupnou hodnotou z šablony se aplikace nespustí. Změna klíče odhlásí
-všechny uživatele, přeruší rozpracované jednotné přihlášení a zneplatní
-dosud platné odkazy k ověření či změně e-mailu.
+všechny uživatele a přeruší rozpracované jednotné přihlášení.
 
 Aby dál fungovaly API klíče, klíče pro nahrávání a uložené vyhledávací hashe,
 ponechte stejnou hodnotu klíče HMAC. Pokud `API_TOKEN_HASH_SECRET` nebyl
@@ -69,8 +68,7 @@ poslední položku, kterou musí důvěryhodná proxy připojit nebo přepsat.
 Chybějící či prázdné zvolené záhlaví znamená neznámou IP adresu; jiné záhlaví
 se nezkouší. Bez této volby limity zachovávají původní pořadí:
 `CF-Connecting-IP`, `X-Real-IP`, potom první neprázdnou položku
-`X-Forwarded-For`. Administrace bez této volby zachovává své původní pořadí
-s XFF na prvním místě.
+`X-Forwarded-For`.
 U `x-forwarded-for` je poslední položka klientem pouze tehdy, když je důvěryhodná proxy jediným prostředníkem před aplikací; při více proxy zvolte záhlaví, které nastavuje poslední proxy, například `x-real-ip`.
 Stávající instalace nevyžadují žádnou změnu.
 Pro zapnutí předejte novou proměnnou v `environment:` služby aplikace

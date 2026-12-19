@@ -50,7 +50,6 @@ vi.mock("@/lib/env", () => ({
     env: {
         AUTHZ_MODE: "local",
         IDENTITY_PROVIDER: "local",
-        IS_HOSTED: false,
         BETTER_AUTH_SECRET: "example-lookup-secret",
         ENCRYPTION_KEY: "01".repeat(32),
         DEFAULT_STORAGE_TYPE: "local",

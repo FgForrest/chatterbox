@@ -101,7 +101,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef, clientOptions } =
             driveRef: { current: null as unknown },
             clientOptions: [] as FetchDriveClientOptions[],
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 ORG_ACCOUNT_EMAIL: "org@example.test",
                 ORG_ACCOUNT_PASSWORD: "test-password",

@@ -74,7 +74,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: mocks.db, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "local",
         DATABASE_URL: "postgres://unused",
         ENCRYPTION_KEY:

@@ -4,7 +4,6 @@ vi.mock("@/db", () => ({ db: {} }));
 
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         EMBEDDING_BASE_URL: "http://embeddings:8080/v1",
         EMBEDDING_MODEL: "configured-model",
         EMBEDDING_API_KEY: undefined,

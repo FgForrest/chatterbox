@@ -281,7 +281,7 @@ let listening = false;
  * every ten minutes while it holds anything.
  */
 export function startKnowledgeListener(): void {
-    if (listening || !sqlClient || env.IS_HOSTED) return;
+    if (listening || !sqlClient) return;
     listening = true;
     let connected = false;
     void sqlClient

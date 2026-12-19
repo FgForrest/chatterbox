@@ -14,7 +14,7 @@ export async function requestProviderRecoveryInTx(
     userId: string,
 ): Promise<number> {
     const [organization] =
-        !env.IS_HOSTED && env.SELF_HOST_MODE === "shared"
+        env.SELF_HOST_MODE === "shared"
             ? await tx
                   .select({ id: users.id })
                   .from(users)

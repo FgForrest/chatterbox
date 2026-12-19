@@ -100,7 +100,6 @@ const { dbRef, dbProxy, createCompletion, mockEnv } = vi.hoisted(() => {
         ),
         createCompletion: vi.fn(),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",

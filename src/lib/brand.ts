@@ -1,6 +1,3 @@
-/** The upstream project name: the hosted product and its historical notices. */
-export const UPSTREAM_PRODUCT_NAME = "Riffado";
-
 export type ProductNameCase =
     | "nominative"
     | "accusative"

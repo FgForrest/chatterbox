@@ -6,11 +6,9 @@ import type {
 
 export function organizationForDeployment(
     organization: FolderOrganization,
-    options: { isHosted: boolean; selfHostMode: "local" | "shared" },
+    selfHostMode: "local" | "shared",
 ): FolderOrganization {
-    if (options.isHosted || options.selfHostMode === "shared") {
-        return organization;
-    }
+    if (selfHostMode === "shared") return organization;
     const publicRoot = organization.folders.find(
         (folder) => folder.kind === "public",
     );

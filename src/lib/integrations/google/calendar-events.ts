@@ -1,4 +1,4 @@
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { extractCalendarRoom } from "./calendar-room";
 import {
@@ -389,8 +389,8 @@ export function replaceAgendaDescription(
 ): string {
     const block =
         locale === "cs-CZ"
-            ? `--- Agenda z ${deploymentProductName(locale, "genitive")} ---\n${markdown}\n--- konec agendy ---`
-            : `--- Agenda from ${deploymentProductName(locale)} ---\n${markdown}\n--- end of agenda ---`;
+            ? `--- Agenda z ${productName(locale, "genitive")} ---\n${markdown}\n--- konec agendy ---`
+            : `--- Agenda from ${productName(locale)} ---\n${markdown}\n--- end of agenda ---`;
     const marked =
         /--- Agenda (?:from|z) [^\n]{1,80}? ---[\s\S]*?--- (?:end of agenda|konec agendy) ---/gu;
     let replaced = false;

@@ -43,7 +43,6 @@ const { authState, dbProxy, dbRef, mockEnv, nudge } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as const,
             ORG_ACCOUNT_EMAIL: "intent-route-org@example.test",
             ORG_ACCOUNT_PASSWORD: "password",

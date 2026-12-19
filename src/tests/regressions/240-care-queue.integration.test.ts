@@ -111,7 +111,6 @@ const { dbRef, dbProxy, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: undefined,
@@ -171,7 +170,6 @@ withDatabase("Care queue with Organization provenance", () => {
         await database?.dispose();
     }, 30000);
     beforeEach(async () => {
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "shared";
         mockEnv.AUTHZ_MODE = "idp";
         await db().delete(users);
@@ -1817,9 +1815,6 @@ withDatabase("Care queue with Organization provenance", () => {
         expect((await call(handler, "org", body, query)).status).toBe(
             admittedStatus,
         );
-        mockEnv.IS_HOSTED = true;
-        expect((await call(handler, "curator", body, query)).status).toBe(404);
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "local";
         expect((await call(handler, "curator", body, query)).status).toBe(404);
     });

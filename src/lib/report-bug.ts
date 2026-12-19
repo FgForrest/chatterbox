@@ -1,15 +1,12 @@
 import { APP_REPOSITORY, APP_VERSION } from "@/lib/version";
 
-export const SUPPORT_EMAIL = "support@riffado.com";
-
 const GITHUB_NEW_ISSUE_URL = `https://github.com/${APP_REPOSITORY}/issues/new`;
 
 export interface ReportBugOptions {
     errorId?: string;
     errorContext?: string;
     page?: string;
-    isHosted?: boolean;
-    /** Product name as this deployment shows it, for the subject line. */
+    /** Product name in the interface language, for the subject line. */
     name: string;
 }
 
@@ -20,12 +17,6 @@ export function buildReportBugUrl(opts: ReportBugOptions): string {
         body: buildBody(opts),
     });
     return `${GITHUB_NEW_ISSUE_URL}?${params.toString()}`;
-}
-
-export function buildReportBugMailto(opts: ReportBugOptions): string {
-    const qs = `subject=${encodeURIComponent(buildSubject(opts))}&body=${encodeURIComponent(buildBody(opts))}`;
-    const recipient = opts.isHosted ? SUPPORT_EMAIL : "";
-    return `mailto:${recipient}?${qs}`;
 }
 
 export function buildReportBugBodyPreview(opts: ReportBugOptions): string {
@@ -65,10 +56,5 @@ function buildAdditional(opts: ReportBugOptions): string {
         lines.push(`Page: \`${opts.page}\``);
     }
     lines.push(`Version: ${APP_VERSION}`);
-    if (opts.isHosted !== undefined) {
-        lines.push(
-            `Mode: ${opts.isHosted ? "Hosted (riffado.com)" : "Self-hosted"}`,
-        );
-    }
     return lines.join("\n");
 }

@@ -28,7 +28,7 @@ export interface DeprecatedColumn extends DeprecatedTable {
 }
 
 // Kept for one release, so that an installation can go back to the previous one.
-const HOSTED_MODE = { dropAfter: "2027-01-31", issue: null } as const;
+const HOSTED_MODE = { dropAfter: "2027-01-31", issue: 576 } as const;
 
 /**
  * Every deprecated column. Dropping one: remove it from `schema.ts`, run

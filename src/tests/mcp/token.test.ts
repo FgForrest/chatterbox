@@ -10,7 +10,6 @@ import {
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
-    IS_HOSTED: false,
     APP_URL: "https://riffado.example.com",
     MCP_AUDIENCE: undefined as string | undefined,
     MCP_RESOURCE_AUDIENCE: undefined as boolean | undefined,
@@ -301,22 +300,11 @@ describe("verifyMcpToken with the configured realm", () => {
     });
 
     beforeEach(() => {
-        mockEnv.IS_HOSTED = false;
         mockEnv.MCP_RESOURCE_AUDIENCE = undefined;
     });
 
     it("finds every token invalid while the server is off", async () => {
         mockEnv.MCP_AUDIENCE = undefined;
-        mockEnv.OIDC_ISSUER_URL = INTERNAL;
-        expect(await verifyMcpToken(await token())).toEqual({
-            kind: "invalid",
-        });
-        expect(fetchSpy).not.toHaveBeenCalled();
-    });
-
-    it("finds every token invalid on hosted, which ignores single sign-on", async () => {
-        mockEnv.IS_HOSTED = true;
-        mockEnv.MCP_AUDIENCE = AUDIENCE;
         mockEnv.OIDC_ISSUER_URL = INTERNAL;
         expect(await verifyMcpToken(await token())).toEqual({
             kind: "invalid",

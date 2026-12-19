@@ -106,7 +106,6 @@ describe("next recorder meeting", () => {
     it.each([
         "not_connected",
         "no_calendar_scope",
-        "hosted",
     ])("returns a reason when Calendar is unavailable: %s", async (reason) => {
         mocks.reason.mockResolvedValue(reason);
         expect(await nextRecorderMeeting("viewer", at)).toEqual({

@@ -11,7 +11,10 @@ import { AppError, ErrorCode } from "@/lib/errors";
 const { dnsLookup, env, limit, requireApiSession, set, values, where } =
     vi.hoisted(() => ({
         dnsLookup: vi.fn(),
-        env: { ENCRYPTION_KEY: "ab".repeat(32), IS_HOSTED: true },
+        env: {
+            ENCRYPTION_KEY: "ab".repeat(32),
+            WEBHOOKS_REQUIRE_PUBLIC_TARGETS: true,
+        },
         limit: vi.fn(),
         requireApiSession: vi.fn(),
         set: vi.fn(),
@@ -36,7 +39,6 @@ vi.mock("@/lib/auth-server", () => ({
 }));
 vi.mock("@/lib/knowledge/availability", () => ({
     isAutoLearnOffered: () => false,
-    isLearnDeploymentAvailable: () => false,
 }));
 vi.mock("@/lib/profiles/legacy-settings", () => ({
     readLegacySettingsFromProfiles: async () => ({}),
@@ -61,7 +63,7 @@ function save(barkPushUrl: unknown) {
 describe("Bark settings", () => {
     beforeEach(() => {
         vi.resetAllMocks();
-        env.IS_HOSTED = true;
+        env.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = true;
         limit.mockResolvedValue([]);
         where.mockReturnValue({ limit });
         set.mockReturnValue({ where });
@@ -103,7 +105,7 @@ describe("Bark settings", () => {
     });
 
     it("returns legacy plaintext and encrypts the URL when the owner saves it again", async () => {
-        env.IS_HOSTED = false;
+        env.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = false;
         const privateUrl = "http://bark.internal:8080/test-device-key/push";
         limit.mockResolvedValueOnce([{ barkPushUrl: privateUrl }]);
         const response = await GET(new Request(settingsUrl));

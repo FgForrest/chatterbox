@@ -222,7 +222,6 @@ const { ref, mockEnv, authority } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
@@ -341,7 +340,6 @@ suite("restricted Organization folders (PostgreSQL)", () => {
     beforeEach(async () => {
         authority.curator = true;
         mockEnv.SELF_HOST_MODE = "shared";
-        mockEnv.IS_HOSTED = false;
         mockEnv.AUTHZ_MODE = "local";
         vi.mocked(sendPersonShareInvitation).mockClear();
         await db.delete(mailAddresses);
@@ -1618,12 +1616,8 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         ).toEqual([]);
         expect(await listMyRestrictedAccessInvitations("member")).toEqual([]);
     });
-    it.each([
-        "local",
-        "hosted",
-    ])("refuses access requests in %s deployment mode", async (mode) => {
-        if (mode === "local") mockEnv.SELF_HOST_MODE = "local";
-        else mockEnv.IS_HOSTED = true;
+    it("refuses access requests in local deployment mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         expect(
             (await call(accessRequestPost, restrictedId, "other", {}, "POST"))
                 .status,

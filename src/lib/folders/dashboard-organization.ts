@@ -33,10 +33,7 @@ export function dashboardFolderOrganization(
         filingFolderId: string | null;
     }>,
 ): FolderOrganization {
-    const visible = organizationForDeployment(organization, {
-        isHosted: env.IS_HOSTED,
-        selfHostMode: env.SELF_HOST_MODE,
-    });
+    const visible = organizationForDeployment(organization, env.SELF_HOST_MODE);
     return {
         ...visible,
         assignments: [

@@ -7,8 +7,8 @@ import { useCallback, useEffect, useRef } from "react";
 import { WaveformLogo } from "@/components/icons/waveform-logo";
 import { IntentLink } from "@/components/intent-link";
 import { usePendingReviews } from "@/components/learn/review-events";
-import { useProductName } from "@/components/product-name-provider";
 import { usePendingTasks } from "@/components/tasks/use-pending-tasks";
+import { useProductName } from "@/hooks/use-product-name";
 import { cn } from "@/lib/utils";
 
 /**

@@ -3,13 +3,13 @@
 import { useExtracted } from "next-intl";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import {
     currentLocation,
     type GoogleConnectionState,
     googleConnectUrl,
 } from "@/hooks/use-google-connection";
+import { useProductName } from "@/hooks/use-product-name";
 import { getApiErrorMessage } from "@/lib/api-errors";
 
 interface GoogleConnectionPanelProps {

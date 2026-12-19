@@ -64,7 +64,6 @@ const { dbRef, dbProxy, chat, generateTitle, mockEnv, actorId } = vi.hoisted(
             generateTitle: vi.fn(),
             actorId: { value: "invented-owner" },
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 AUTHZ_MODE: "local",
                 ORG_ACCOUNT_EMAIL: "invented-org@example.test",

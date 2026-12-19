@@ -118,7 +118,6 @@ it.each([
                 recordingCount={1234}
                 totalDurationMs={0}
                 diskFreeBytes={null}
-                quotaBytes={null}
             />
         </NextIntlClientProvider>
     );

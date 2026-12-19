@@ -4,7 +4,6 @@ import { RefreshCw } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { ToggleRow } from "@/components/settings/toggle-row";
@@ -16,6 +15,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
+import { useProductName } from "@/hooks/use-product-name";
 import { useSettings } from "@/hooks/use-settings";
 
 const syncIntervalPresets = [

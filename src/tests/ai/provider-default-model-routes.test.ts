@@ -42,7 +42,7 @@ vi.mock("@/lib/encryption", () => ({
 }));
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false },
+    env: {},
 }));
 
 vi.mock("@/lib/profiles/organization-providers", () => ({

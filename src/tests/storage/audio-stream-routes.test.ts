@@ -15,7 +15,7 @@ vi.mock("@/lib/v1/rate-limit", () => ({
     enforceV1IpRateLimit: vi.fn().mockResolvedValue(null),
     enforceV1AuthenticatedRateLimit: vi.fn().mockResolvedValue(null),
 }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/storage/factory", () => ({
     createMediaStorage: vi.fn(() => state.media),
     createPlainStorage: vi.fn(() => {

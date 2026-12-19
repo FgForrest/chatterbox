@@ -29,7 +29,7 @@ import { buildAndUploadExportArchive } from "./build-archive";
 const TICK_MS = 30 * 1000;
 // Archive builds are CPU/memory/IO heavier than a sync tick -- cap how
 // many run per process per tick so one user's large export doesn't
-// starve sync/transcription work on the same instance (hosted fairness).
+// starve sync/transcription work on the same instance.
 const MAX_JOBS_PER_TICK = 2;
 const MAX_CLEANUP_PER_TICK = 20;
 // How often to look for users whose scheduled backup is due, and how
@@ -389,10 +389,7 @@ export async function tick(): Promise<void> {
 }
 
 /**
- * Start the full-data export archive worker. Runs on both hosted and
- * self-host (unlike the Plaud sync worker, this isn't hosted-only --
- * self-host users benefit from the same async, non-blocking archive
- * build). Safe to call more than once.
+ * Start the full-data export archive worker. Safe to call more than once.
  */
 export function startExportWorker(): void {
     if (started) return;

@@ -194,7 +194,9 @@ describe("WorkflowStrip", () => {
                         id: index === 0 ? "record" : "summary",
                         state,
                         current: state === "review",
-                        ...(state === "skipped" ? { reason: "hosted" } : {}),
+                        ...(state === "skipped"
+                            ? { reason: "no_provider" }
+                            : {}),
                     })),
                     status: {
                         actor: "yours",

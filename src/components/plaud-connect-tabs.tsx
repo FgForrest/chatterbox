@@ -3,11 +3,11 @@
 import { useExtracted } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { useProductName } from "@/hooks/use-product-name";
 import { toastApiError } from "@/lib/api-errors";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import {

@@ -191,35 +191,8 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     },
 ] as const;
 
-// Presets whose base URL is a private address the hosted app cannot
-// reach: loopback for LM Studio / Ollama, a compose service name for the
-// agent bridge. Hidden from the hosted provider picker. Only the loopback
-// ones are also rejected server-side by `validateAiBaseUrl` -- a compose
-// service name is a syntactically ordinary host, so the bridge presets
-// rely on this list alone. That is cosmetic, not a control: on hosted
-// the name simply does not resolve.
-export const LOCAL_PRESET_NAMES: ReadonlySet<string> = new Set([
-    "LM Studio",
-    "Ollama",
-    "Claude Code",
-    "Codex",
-]);
-
-export function getVisiblePresets({
-    isHosted,
-}: {
-    isHosted: boolean;
-}): readonly ProviderPreset[] {
-    if (!isHosted) return PROVIDER_PRESETS;
-    return PROVIDER_PRESETS.filter((p) => !LOCAL_PRESET_NAMES.has(p.name));
-}
-
 export function findPreset(name: string): ProviderPreset | undefined {
     return PROVIDER_PRESETS.find((p) => p.name === name);
-}
-
-export function isLocalPreset(name: string): boolean {
-    return LOCAL_PRESET_NAMES.has(name);
 }
 
 export function getTranscriptionStyle(

@@ -75,7 +75,6 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ENCRYPTION_KEY:

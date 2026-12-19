@@ -8,7 +8,7 @@ import { OpenAI } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, WHISPER_REQUEST_TIMEOUT_MS: 3_600_000 },
+    env: { WHISPER_REQUEST_TIMEOUT_MS: 3_600_000 },
 }));
 
 import { providerFetch } from "@/lib/ai/provider-fetch";

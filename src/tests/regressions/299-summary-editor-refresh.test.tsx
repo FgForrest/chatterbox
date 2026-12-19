@@ -23,7 +23,7 @@ vi.mock("next-intl", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/help/help-button", () => ({ HelpLink: () => null }));
-vi.mock("@/components/product-name-provider", () => ({
+vi.mock("@/hooks/use-product-name", () => ({
     useProductName: () => "Chatterbox",
 }));
 vi.mock("@/components/dashboard/markdown-actions", () => ({

@@ -94,12 +94,6 @@ describe("AUTHZ_MODE", () => {
         ).toBeGreaterThan(0);
     });
 
-    it("is self-host only", () => {
-        expect(issuesOf({ ...IDP, IS_HOSTED: "true" })).toContain(
-            "AUTHZ_MODE=idp is self-host only",
-        );
-    });
-
     it("needs a Keycloak realm issuer for the Keycloak adapter", () => {
         expect(
             issuesOf({

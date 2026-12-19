@@ -84,7 +84,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, downloads } = vi.hoisted(
             sqlRef,
             downloads: { count: 0 },
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "local",
                 FILESYSTEM_EXPORT_ROOT: "",
                 ENCRYPTION_KEY:

@@ -66,7 +66,6 @@ const { dbProxy, dbRef, embeddingClientMock } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         EMBEDDING_BASE_URL: undefined,
         EMBEDDING_MODEL: "test-embedding",
         ENCRYPTION_KEY:

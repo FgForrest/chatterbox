@@ -78,6 +78,7 @@ const baseSettingsNavGroups: { label: string; items: NavItem[] }[] = [
             { name: "Meeting Recorder", id: "recorder", icon: Video },
             { name: "API Keys", id: "api-keys", icon: KeyRound },
             { name: "Webhooks", id: "webhooks", icon: Webhook },
+            { name: "Google Account", id: "google-account", icon: Cloud },
         ],
     },
     ...(process.env.NODE_ENV !== "production"
@@ -98,7 +99,6 @@ const baseSettingsNavGroups: { label: string; items: NavItem[] }[] = [
 
 /** What the deployment offers the viewer, deciding which sections exist. */
 export interface SettingsNavOptions {
-    isHosted: boolean;
     isOrgAccount?: boolean;
     /** The instance receives mail and the viewer may have addresses. */
     mailEnabled?: boolean;
@@ -114,8 +114,8 @@ export function isPersonalSettingsSection(section: SettingsSection): boolean {
 }
 
 /**
- * Build the settings nav. `isHosted` drops the Google account, which exists
- * only on self-host; `mailEnabled` adds Mail; `accessManagement` adds Access.
+ * Build the settings nav. `mailEnabled` adds Mail; `accessManagement` adds
+ * Access.
  */
 export function buildSettingsNavGroups(
     opts: SettingsNavOptions,
@@ -135,15 +135,6 @@ export function buildSettingsNavGroups(
                             ]
                           : []),
                       ...group.items,
-                      ...(opts.isHosted
-                          ? []
-                          : [
-                                {
-                                    name: "Google Account",
-                                    id: "google-account" as SettingsSection,
-                                    icon: Cloud,
-                                },
-                            ]),
                   ],
               }
             : group,
@@ -177,7 +168,7 @@ export function buildSettingsNavGroups(
 }
 
 /**
- * Flat list keyed by `isHosted`. Keep this the single source of truth
+ * Flat list of the same sections. Keep this the single source of truth
  * for keyboard nav / hash routing / localStorage. Changing the group
  * structure must not break index-based iteration.
  */

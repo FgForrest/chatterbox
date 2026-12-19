@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 // The route says whether automatic Learn is offered here.
 vi.mock("@/lib/settings/organization", () => ({
@@ -9,7 +9,6 @@ vi.mock("@/lib/settings/organization", () => ({
 
 vi.mock("@/lib/knowledge/availability", () => ({
     isAutoLearnOffered: async () => false,
-    isLearnDeploymentAvailable: () => true,
 }));
 
 vi.mock("@/lib/profiles/legacy-settings", () => ({

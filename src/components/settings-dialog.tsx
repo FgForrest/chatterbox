@@ -30,7 +30,6 @@ interface SettingsDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     initialProviders?: Provider[];
-    isHosted?: boolean;
     isOrgAccount?: boolean;
     organizationBackupView?: boolean;
     /** The instance receives mail and the viewer may have addresses. */
@@ -48,7 +47,6 @@ export function SettingsDialog({
     open,
     onOpenChange,
     initialProviders = EMPTY_PROVIDERS,
-    isHosted = false,
     isOrgAccount = false,
     organizationBackupView = false,
     mailEnabled = false,
@@ -62,7 +60,6 @@ export function SettingsDialog({
         useSettingsNav(
             open,
             onClose,
-            isHosted,
             mailEnabled,
             accessManagement,
             isOrgAccount,
@@ -101,7 +98,6 @@ export function SettingsDialog({
                         activeSection={activeSection}
                         keyboardSelectedIndex={keyboardSelectedIndex}
                         onSectionChange={handleSectionChange}
-                        isHosted={isHosted}
                         isOrgAccount={isOrgAccount}
                         mailEnabled={mailEnabled}
                         accessManagement={accessManagement}
@@ -123,7 +119,6 @@ export function SettingsDialog({
                             <SettingsNavMobile
                                 activeSection={activeSection}
                                 onSectionChange={handleSectionChange}
-                                isHosted={isHosted}
                                 isOrgAccount={isOrgAccount}
                                 mailEnabled={mailEnabled}
                                 accessManagement={accessManagement}
@@ -140,7 +135,6 @@ export function SettingsDialog({
                                 <SettingsContent
                                     activeSection={activeSection}
                                     initialProviders={initialProviders}
-                                    isHosted={isHosted}
                                     isOrgAccount={isOrgAccount}
                                     organizationBackupView={
                                         organizationBackupView

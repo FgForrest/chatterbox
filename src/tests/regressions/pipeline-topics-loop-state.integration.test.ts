@@ -79,7 +79,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 3,
         BETTER_AUTH_SECRET: "topics-loop-test-secret",
     },

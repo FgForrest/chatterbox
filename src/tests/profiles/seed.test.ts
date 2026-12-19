@@ -17,7 +17,6 @@ vi.mock("@/lib/env", () => ({
     env: {
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
     },
 }));

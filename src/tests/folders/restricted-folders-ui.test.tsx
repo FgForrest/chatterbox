@@ -257,7 +257,6 @@ describe("public locked node", () => {
         );
     });
     it.each([
-        "hosted",
         "local-only",
         "read-only",
     ])("hides request entry points in %s mode", () => {

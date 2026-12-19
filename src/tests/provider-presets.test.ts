@@ -2,36 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
     findPreset,
     getDefaultTranscriptionModel,
-    getVisiblePresets,
     isEnhancementOnlyProvider,
-    isLocalPreset,
     isTranscriptionOnlyProvider,
-    LOCAL_PRESET_NAMES,
     PROVIDER_PRESETS,
 } from "@/lib/ai/provider-presets";
 
 describe("provider-presets", () => {
-    describe("visibility", () => {
-        it("shows all presets on self-host and only non-local presets on hosted", () => {
-            expect(getVisiblePresets({ isHosted: false })).toEqual(
-                PROVIDER_PRESETS,
-            );
-            expect(getVisiblePresets({ isHosted: true })).toEqual(
-                PROVIDER_PRESETS.filter((p) => !LOCAL_PRESET_NAMES.has(p.name)),
-            );
-        });
-    });
-
-    describe("isLocalPreset", () => {
-        it("matches LOCAL_PRESET_NAMES", () => {
-            for (const preset of PROVIDER_PRESETS) {
-                expect(isLocalPreset(preset.name)).toBe(
-                    LOCAL_PRESET_NAMES.has(preset.name),
-                );
-            }
-        });
-    });
-
     describe("findPreset", () => {
         it("returns the preset by name", () => {
             expect(findPreset("OpenAI")?.defaultModel).toBe("whisper-1");
@@ -171,16 +147,6 @@ describe("provider-presets", () => {
             expect(findPreset("Codex")?.baseUrl).toBe(
                 "http://agent-bridge:8787/v1",
             );
-        });
-
-        it("are hidden on hosted, where the bridge is unreachable", () => {
-            const hostedNames = getVisiblePresets({ isHosted: true }).map(
-                (p) => p.name,
-            );
-            expect(hostedNames).not.toContain("Claude Code");
-            expect(hostedNames).not.toContain("Codex");
-            expect(isLocalPreset("Claude Code")).toBe(true);
-            expect(isLocalPreset("Codex")).toBe(true);
         });
 
         it("carry a default model that survives the summarizer's whisper rewrite", () => {

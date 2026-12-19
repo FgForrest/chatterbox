@@ -10,10 +10,8 @@ import {
 } from "@/lib/version";
 
 /**
- * Self-host-only "update available" indicator. Renders nothing on the
- * hosted instance (operators control deploys there -- a badge would be
- * noise + leak of internal state) and nothing when the operator opts
- * out via `DISABLE_UPDATE_CHECK=true`.
+ * "Update available" indicator. Renders nothing when the operator opts out
+ * via `DISABLE_UPDATE_CHECK=true`.
  *
  * Compares against the latest release of this build's own repository.
  * Failure modes degrade silently to "no badge":
@@ -26,13 +24,11 @@ import {
  * The fetch is cached 5 minutes (Next `revalidate: 300`) so this runs
  * at most ~12 times/hour per server, regardless of traffic.
  *
- * Server component on purpose: `env.IS_HOSTED` and `env.DISABLE_UPDATE_CHECK`
- * are server-only, and we don't want the badge to hydrate / flash on
- * the client.
+ * Server component on purpose: `env.DISABLE_UPDATE_CHECK` is server-only,
+ * and we don't want the badge to hydrate / flash on the client.
  */
 export async function UpdateBadge() {
     const i18n = await getExtracted();
-    if (env.IS_HOSTED) return null;
     if (env.DISABLE_UPDATE_CHECK) return null;
 
     const latest = await fetchLatestReleaseVersion();

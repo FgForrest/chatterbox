@@ -10,7 +10,7 @@ const {
 } = vi.hoisted(() => ({
     lockFolder: vi.fn(async () => {}),
     lockTree: vi.fn(async () => {}),
-    mockEnv: { IS_HOSTED: false, SELF_HOST_MODE: "shared" },
+    mockEnv: { SELF_HOST_MODE: "shared" },
     attachArriving: vi.fn(async () => {}),
     recordIntent: vi.fn(async () => {}),
     requestAdvance: vi.fn(async () => null),
@@ -58,7 +58,7 @@ describe("folder-known-at-arrival", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
-        mockEnv.IS_HOSTED = false;
+        mockEnv.SELF_HOST_MODE = "shared";
         requestAdvance.mockResolvedValue(null);
     });
 
@@ -148,8 +148,8 @@ describe("folder-known-at-arrival", () => {
         expect(recordIntent).not.toHaveBeenCalled();
         expect(requestAdvance).toHaveBeenCalledOnce();
     });
-    it("does not serialize hosted arrivals on a global Organization lock", async () => {
-        mockEnv.IS_HOSTED = true;
+    it("does not serialize arrivals on the Organization lock in local mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         await requestArrivalInTx(tx as never, {
             canCurate: false,
             itemId: "recording",

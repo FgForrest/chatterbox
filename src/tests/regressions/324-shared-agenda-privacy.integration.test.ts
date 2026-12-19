@@ -55,7 +55,6 @@ vi.mock("@/lib/env", () => ({
         BETTER_AUTH_SECRET: "agenda-viewer-privacy-test",
         APP_URL: "http://localhost:3000",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
     },
 }));

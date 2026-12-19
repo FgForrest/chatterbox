@@ -1,12 +1,11 @@
 "use client";
 
-import { AlertTriangle, Shield } from "lucide-react";
+import { Shield } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { type FormEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { MetalButton } from "@/components/metal-button";
 import { Panel } from "@/components/panel";
-import { useProductName } from "@/components/product-name-provider";
 import type {
     ProviderCardItem,
     ProviderScope,
@@ -35,11 +34,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import {
-    findPreset,
-    getVisiblePresets,
-    isLocalPreset,
-} from "@/lib/ai/provider-presets";
+import { findPreset, PROVIDER_PRESETS } from "@/lib/ai/provider-presets";
 
 export type ProviderFormMode = "add" | "edit" | "duplicate";
 
@@ -48,7 +43,6 @@ interface ProviderFormDialogProps {
     mode: ProviderFormMode;
     provider: ProviderCardItem | null;
     open: boolean;
-    isHosted: boolean;
     onOpenChange: (open: boolean) => void;
     onSuccess: () => void;
 }
@@ -88,13 +82,10 @@ export function ProviderFormDialog({
     mode,
     provider: source,
     open,
-    isHosted,
     onOpenChange,
     onSuccess,
 }: ProviderFormDialogProps) {
     const i18n = useExtracted();
-    const name = useProductName();
-    const presets = getVisiblePresets({ isHosted });
     const editing = mode === "edit";
     const duplicating = mode === "duplicate";
     const personal = scope === "personal";
@@ -155,10 +146,6 @@ export function ProviderFormDialog({
     const selectedPreset = findPreset(provider);
     const transcriptionOnly = selectedPreset?.transcriptionOnly === true;
     const enhancementOnly = selectedPreset?.enhancementOnly === true;
-    const legacyLocalProvider =
-        isHosted && source && isLocalPreset(source.provider)
-            ? source.provider
-            : null;
 
     const changeProvider = (value: string) => {
         setProvider(value);
@@ -349,7 +336,7 @@ export function ProviderFormDialog({
                                 />
                             </SelectTrigger>
                             <SelectContent>
-                                {presets.map((preset) => (
+                                {PROVIDER_PRESETS.map((preset) => (
                                     <SelectItem
                                         key={preset.name}
                                         value={preset.name}
@@ -357,28 +344,8 @@ export function ProviderFormDialog({
                                         {preset.name}
                                     </SelectItem>
                                 ))}
-                                {legacyLocalProvider && (
-                                    <SelectItem
-                                        value={legacyLocalProvider}
-                                        disabled
-                                    >
-                                        {legacyLocalProvider}{" "}
-                                        {i18n("(not available on hosted)")}
-                                    </SelectItem>
-                                )}
                             </SelectContent>
                         </Select>
-                        {legacyLocalProvider && (
-                            <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300">
-                                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                                <span>
-                                    {i18n(
-                                        "This local provider is not reachable from the hosted app. Use a public endpoint or self-host {name}.",
-                                        { name },
-                                    )}
-                                </span>
-                            </div>
-                        )}
                     </div>
                     <div className="space-y-2">
                         <Label htmlFor={`${scope}-provider-key`}>
@@ -421,13 +388,6 @@ export function ProviderFormDialog({
                             className="font-mono text-sm"
                             onChange={(event) => setBaseUrl(event.target.value)}
                         />
-                        {isHosted && (
-                            <p className="text-xs text-muted-foreground">
-                                {i18n(
-                                    "Private and localhost addresses are not reachable from the hosted app.",
-                                )}
-                            </p>
-                        )}
                     </div>
                     <TranscriptionModelPicker
                         preset={selectedPreset}

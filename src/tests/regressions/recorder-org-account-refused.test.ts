@@ -56,7 +56,7 @@ const { ref, dbProxy, mint, reserve } = vi.hoisted(() => {
 });
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, SELF_HOST_MODE: "shared" },
+    env: { SELF_HOST_MODE: "shared" },
 }));
 vi.mock("@/lib/sso/config", () => ({ isSsoEnabled: () => false }));
 vi.mock("@/lib/auth-server", () => ({

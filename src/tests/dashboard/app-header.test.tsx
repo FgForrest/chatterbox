@@ -63,7 +63,7 @@ vi.mock("@/components/learn/review-events", () => ({
 vi.mock("@/components/tasks/use-pending-tasks", () => ({
     usePendingTasks: () => mocks.pendingTasks,
 }));
-vi.mock("@/components/product-name-provider", () => ({
+vi.mock("@/hooks/use-product-name", () => ({
     useProductName: () => "Chatterbox",
 }));
 vi.mock("@/components/almanac/almanac-tabs", () => ({
@@ -148,7 +148,6 @@ const config: AppChromeConfig = {
     },
     isOrgAccount: false,
     userEmail: "alice@example.com",
-    isHosted: false,
     mailEnabled: false,
     accessManagement: false,
     onboardingCapabilities: {

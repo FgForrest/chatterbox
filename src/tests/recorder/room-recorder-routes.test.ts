@@ -9,7 +9,6 @@ import type * as rateLimit from "@/lib/rate-limit";
 const mocks = vi.hoisted(() => ({
     env: {
         SELF_HOST_MODE: "shared",
-        IS_HOSTED: false,
         BETTER_AUTH_SECRET: "room-recorder-secret",
         RATE_LIMIT_TRUST_PROXY_HEADERS: true,
     },
@@ -64,7 +63,6 @@ function request(path: string, body: unknown) {
 
 beforeEach(() => {
     vi.resetAllMocks();
-    mocks.env.IS_HOSTED = false;
     mocks.env.SELF_HOST_MODE = "shared";
     mocks.env.RATE_LIMIT_TRUST_PROXY_HEADERS = true;
     mocks.gate.mockResolvedValue({
@@ -85,15 +83,8 @@ beforeEach(() => {
     }));
 });
 
-it.each([
-    { hosted: true, mode: "shared" },
-    { hosted: false, mode: "local" },
-])("hides the lookup and lease endpoints in $mode mode (hosted=$hosted)", async ({
-    hosted,
-    mode,
-}) => {
-    mocks.env.IS_HOSTED = hosted;
-    mocks.env.SELF_HOST_MODE = mode;
+it("hides the lookup and lease endpoints in local mode", async () => {
+    mocks.env.SELF_HOST_MODE = "local";
     for (const response of [
         await lookup(request(lookupPath, { room })),
         await renew(request(leasePath, { room, revision: 0 }), context),
@@ -128,16 +119,12 @@ it("keeps the offline config in all modes and binds its identity to the account 
     expect(local.offlineKey).toEqual(first.offlineKey);
     expect(local.features).toHaveProperty("offlineRecording", 1);
     expect(local.features).not.toHaveProperty("roomRecorders");
-    mocks.env.IS_HOSTED = true;
-    mocks.env.SELF_HOST_MODE = "shared";
     mocks.gate.mockResolvedValue({
         authn: { user: { id: "another-user" }, apiKeyId: "other-key" },
     });
-    const hosted = await getConfig();
-    expect(hosted.account).not.toEqual(first.account);
-    expect(hosted.offlineKey.kid).toBe("another-user-kid");
-    expect(hosted.features).not.toHaveProperty("roomRecorders");
-    expect(hosted.features).toHaveProperty("offlineRecording", 1);
+    const other = await getConfig();
+    expect(other.account).not.toEqual(first.account);
+    expect(other.offlineKey.kid).toBe("another-user-kid");
 });
 
 it("returns the recorder config without offline capability when key provisioning fails", async () => {

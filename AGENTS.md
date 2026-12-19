@@ -120,13 +120,13 @@ git pull --rebase && git push                # 4. pull --rebase if needed, NEVER
 
 ## Don't break existing deployments
 
-Chatterbox ships in one mode: **self-host** (AGPL, `docker compose up`, owned by the user). The hosted mode inherited from upstream Riffado (`IS_HOSTED`) is being removed: an instance that turns it on refuses to start, its features are gone, and the switch itself goes last (`documentation/adr/2026-12-18-no-hosted-mode-hosts-allow-list.md`, `.claude/rules/hosted.md`). The **deploy surface** (DB schema, env vars, `docker-compose.yml` structure, the release assets `docker-compose.yml` and `env.example`) is a contract with every installation. The **public API** (`/api/v1/*`, webhook payloads, token format, and API behavior under load) is a contract with people's automations and the recorder extension. Internal code is not a contract.
+Chatterbox ships in one mode: **self-host** (AGPL, `docker compose up`, owned by the user). The hosted mode of upstream Riffado is gone, and an instance that still turns it on (`IS_HOSTED=true`) refuses to start (`documentation/adr/2026-12-18-no-hosted-mode-hosts-allow-list.md`, `.claude/rules/public-api.md`). The **deploy surface** (DB schema, env vars, `docker-compose.yml` structure, the release assets `docker-compose.yml` and `env.example`) is a contract with every installation. The **public API** (`/api/v1/*`, webhook payloads, token format, and API behavior under load) is a contract with people's automations and the recorder extension. Internal code is not a contract.
 
 - **Schema changes are additive by default.** Dropping columns or tables requires a user-impact assessment and a migration plan (`.claude/rules/database.md`).
 - **Env var renames need deprecation**, and **`docker-compose.yml` is a user contract**: breaking structural changes need a migration note in the PR description (`.claude/rules/deploy-surface.md`).
 - A PR that changes `docker-compose.yml`, env vars or deploy steps has an **Upgrading an existing installation** section, saying "none required" when that is so.
 - **Breaking changes ship with loud logging and a migration note in the release.** Never silently.
-- **No deployment-mode switch.** Never add code behind `IS_HOSTED` or replace it with another mode. What an instance open to strangers needs is a separate setting, off by default and useful alone (`AI_PROVIDER_ALLOWED_HOSTS`, `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`).
+- **No deployment-mode switch.** Never bring `IS_HOSTED` back or add another mode in its place. What an instance open to strangers needs is a separate setting, off by default and useful alone (`AI_PROVIDER_ALLOWED_HOSTS`, `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`).
 
 Ask: *"If this goes wrong, how many users notice, and how fast can they recover?"*
 
@@ -182,7 +182,7 @@ Before you edit files matching a pattern below, read the rule file. Claude Code 
 | `src/db/**`, `drizzle.config.ts` | `.claude/rules/database.md` | migrations, schema additivity, raw SQL |
 | `src/lib/plaud/**`, `src/lib/sync/**`, `src/app/api/plaud/**` | `.claude/rules/plaud-and-sync.md` | Plaud API gotchas, real-account sync testing |
 | `src/lib/env.ts`, `.env.example`, `docker-compose*.yml`, `Dockerfile`, `mail-receiver/**`, `agent-bridge/**`, `content/docs/self-hosting/**` | `.claude/rules/deploy-surface.md` | adding env vars, renames, upgrade notes, runtimes |
-| `src/app/api/v1/**`, `src/lib/v1/**`, `src/lib/webhooks/**`, API tokens, rate limiting | `.claude/rules/hosted.md` | the public API contract, API tokens, egress, the hosted mode being removed |
+| `src/app/api/v1/**`, `src/lib/v1/**`, `src/lib/webhooks/**`, API tokens, rate limiting | `.claude/rules/public-api.md` | the public API contract, API tokens, egress, no hosted mode |
 | `src/lib/ai/**`, `src/lib/transcription/**` | `.claude/rules/ai-providers.md` | provider defaults, selection precedence, adding a provider |
 | `src/lib/storage/**` | `.claude/rules/storage.md` | adding a storage adapter |
 | `src/lib/notifications/**` | `.claude/rules/notifications.md` | adding a notification backend |

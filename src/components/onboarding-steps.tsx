@@ -18,9 +18,9 @@ import { useCallback, useState } from "react";
 import { ConnectedLine } from "@/components/connected-line";
 import { MeetingRecorderSetup } from "@/components/meeting-recorder-setup";
 import { PlaudConnectTabs } from "@/components/plaud-connect-tabs";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useProductName } from "@/hooks/use-product-name";
 import type {
     OnboardingCapabilities,
     OnboardingReadiness,

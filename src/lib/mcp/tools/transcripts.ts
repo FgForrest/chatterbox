@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { decryptText } from "@/lib/encryption/fields";
 import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { piecesByParagraph } from "@/lib/learn/render";
@@ -177,7 +177,7 @@ const getTranscript = defineTool({
     name: "get_transcript",
     anyOf: ["transcripts:read"],
     title: "Get a transcript",
-    description: `The transcript of one recording (by id or title), as people read it in ${deploymentProductName("en")}, with confirmed corrections and speaker names. Long timed turns come in paragraphs of about half a minute, each with its speaker and timing. The first page lists chapters when available. Pass chapter to read just that chapter, or from_ms and to_ms to keep paragraphs overlapping an audio window. Untimed transcripts (timed: false) have no turns in any window. Pages hold about ${PAGE_CHARS.toLocaleString("en")} characters. Pass next_cursor back as cursor with the same filters for the next page. A recording without a transcript answers has_transcript: false and no turns. ${DATA_NOT_INSTRUCTIONS} ${CHAPTER_TITLES_AS_DATA}`,
+    description: `The transcript of one recording (by id or title), as people read it in ${productName("en")}, with confirmed corrections and speaker names. Long timed turns come in paragraphs of about half a minute, each with its speaker and timing. The first page lists chapters when available. Pass chapter to read just that chapter, or from_ms and to_ms to keep paragraphs overlapping an audio window. Untimed transcripts (timed: false) have no turns in any window. Pages hold about ${PAGE_CHARS.toLocaleString("en")} characters. Pass next_cursor back as cursor with the same filters for the next page. A recording without a transcript answers has_transcript: false and no turns. ${DATA_NOT_INSTRUCTIONS} ${CHAPTER_TITLES_AS_DATA}`,
     annotations: readOnly,
     input: {
         recording: z

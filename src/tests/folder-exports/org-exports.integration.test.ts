@@ -64,7 +64,6 @@ const { dbProxy, dbRef, mockEnv, audioOwners, sessionState } = vi.hoisted(
             audioOwners: [] as string[],
             sessionState: { userId: "" },
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 ORG_ACCOUNT_EMAIL: "org@example.test",
                 ORG_ACCOUNT_PASSWORD: "organization-password",

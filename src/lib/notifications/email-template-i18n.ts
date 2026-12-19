@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TranslationValues } from "use-intl/core";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { type AppLocale, defaultLocale } from "@/lib/i18n/config";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
 import "./email-template-catalog";
@@ -25,7 +25,7 @@ export function getEmailTranslator() {
     const locale = getEmailLocale();
     return (sourceMessage: string, values?: TranslationValues) =>
         translatedSourceMessage(locale, sourceMessage, {
-            name: deploymentProductName(locale),
+            name: productName(locale),
             ...values,
         });
 }

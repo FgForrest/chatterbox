@@ -5,7 +5,6 @@ import { useExtracted } from "next-intl";
 import { type ReactNode, useState } from "react";
 import { IntentLink } from "@/components/intent-link";
 import { LearnOutcomeLine } from "@/components/learn/review-parts";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -15,6 +14,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
+import { useProductName } from "@/hooks/use-product-name";
 
 /** An item of a finished run, as the review answer gives it. */
 export interface LearnResultItem {

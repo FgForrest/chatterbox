@@ -70,7 +70,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef, plain } =
             driveRef: { current: null as unknown },
             plain: { openRead: vi.fn() },
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 FILESYSTEM_EXPORT_ROOT: "",
                 APP_URL: "https://riffado.example",

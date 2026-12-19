@@ -104,10 +104,9 @@ report unless asked to post it.
 - **Multi-process safety.** Background work claims rows in the database
   (`FOR UPDATE SKIP LOCKED`); in-memory flags are advisory only. Jobs are
   idempotent and retry-safe; one user's backlog cannot starve others.
-- **One deployment mode.** The hosted mode (`IS_HOSTED`) is refused at
-  startup and being removed (`.claude/rules/hosted.md`). Removing
-  its code is no regression; new code behind the switch is a finding, and so
-  is a removal that changes what self-host does today.
+- **One deployment mode.** There is no hosted mode: `IS_HOSTED=true` only
+  stops the start (`.claude/rules/public-api.md`). New code behind it, or
+  another mode switch, is a finding.
 - **Deploy surface.** New env vars validated in `src/lib/env.ts`, listed in
   `.env.example`, passed through `docker-compose.yml`; renames keep the old
   name for a release. Compose structure changes are flagged, and the PR

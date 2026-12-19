@@ -3,7 +3,7 @@ title: Sharing with people
 description: Invite a colleague to read a private recording or email without publishing it to the Organization.
 ---
 
-On a self-hosted instance showing the Organization, you can share a private recording or email with individual colleagues. This is unavailable on hosted instances and installations without the Organization scope. The organization account cannot receive invitations.
+On an instance showing the Organization, you can share a private recording or email with individual colleagues. This is unavailable on installations without the Organization scope. The organization account cannot receive invitations.
 
 ## Invite a colleague
 

@@ -13,7 +13,7 @@ import { mergeMeetingTerms } from "@/lib/transcription/meeting-terms";
 import { validateLearnProposals } from "@/tests/helpers/learn-proposals";
 
 vi.mock("@/db", () => ({ db: {} }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 const frame: LearnRunFrame = {
     revision: 0,

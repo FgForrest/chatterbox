@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
     createExportJob: vi.fn(),
     getActiveExportJobForUser: vi.fn(),
     getExportJobForUser: vi.fn(),
-    getRecentCompletedExportJobForUser: vi.fn(),
     listExportJobsForUser: vi.fn(),
     getOrgUserId: vi.fn(),
     isOrgAccount: vi.fn(),
@@ -17,7 +16,7 @@ const mocks = vi.hoisted(() => ({
     backupStorageType: vi.fn(),
     downloadStream: vi.fn(),
     getSignedUrl: vi.fn(),
-    env: { IS_HOSTED: false },
+    env: {},
 }));
 
 vi.mock("@/lib/auth-server", () => ({
@@ -26,12 +25,9 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSessionActor: mocks.requireApiSessionActor,
 }));
 vi.mock("@/db/queries/export-jobs", () => ({
-    EXPORT_COOLDOWN_MS: 86_400_000,
     createExportJob: mocks.createExportJob,
     getActiveExportJobForUser: mocks.getActiveExportJobForUser,
     getExportJobForUser: mocks.getExportJobForUser,
-    getRecentCompletedExportJobForUser:
-        mocks.getRecentCompletedExportJobForUser,
     listExportJobsForUser: mocks.listExportJobsForUser,
 }));
 vi.mock("@/lib/org/config", () => ({
@@ -94,7 +90,6 @@ function signIn(id: string, capabilities: string[]) {
 describe("Organization backups", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mocks.env.IS_HOSTED = false;
         mocks.isOrgScopeEnabled.mockReturnValue(true);
         mocks.isOrgScopeVisible.mockReturnValue(true);
         mocks.getOrgUserId.mockResolvedValue("org");
@@ -320,25 +315,6 @@ describe("Organization backups", () => {
         expect(mocks.createExportJob).toHaveBeenCalledTimes(
             source === "active lookup" ? 0 : 1,
         );
-    });
-
-    it("looks up the hosted cooldown under the Organization even when a different curator requests a backup", async () => {
-        mocks.env.IS_HOSTED = true;
-        mocks.getRecentCompletedExportJobForUser.mockResolvedValueOnce(
-            completedJob(),
-        );
-        signIn("second-curator", ["use", "org.curate"]);
-
-        const response = await POST(new Request(ORG_URL, { method: "POST" }));
-
-        expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({
-            job: { id: "completed", status: "completed" },
-        });
-        expect(mocks.getRecentCompletedExportJobForUser).toHaveBeenCalledWith(
-            "org",
-        );
-        expect(mocks.createExportJob).not.toHaveBeenCalled();
     });
 
     it("retains the 409 when the Organization is hidden", async () => {

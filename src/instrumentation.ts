@@ -63,7 +63,6 @@ type RecordingSessionSweeperModule = {
 
 type EnvModule = {
     env: {
-        IS_HOSTED: boolean;
         RATE_LIMIT_TRUST_PROXY_HEADERS?: boolean;
         DATABASE_URL?: string;
     };
@@ -108,9 +107,9 @@ export async function register() {
         );
     }
 
-    if (!env.IS_HOSTED && env.RATE_LIMIT_TRUST_PROXY_HEADERS !== true) {
+    if (env.RATE_LIMIT_TRUST_PROXY_HEADERS !== true) {
         console.warn(
-            "[rate-limit] Per-IP auth limits are inactive. Email sign-in, password reset requests, and verification email resends still have per-email limits. To enable per-IP limits, use a trusted reverse proxy that sets the client IP header and set RATE_LIMIT_TRUST_PROXY_HEADERS=true.",
+            "[rate-limit] Per-IP auth limits are inactive. Email sign-in and password reset requests still have per-email limits. To enable per-IP limits, use a trusted reverse proxy that sets the client IP header and set RATE_LIMIT_TRUST_PROXY_HEADERS=true.",
         );
     }
 

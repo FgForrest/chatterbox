@@ -1,8 +1,6 @@
 {
-  "emailChange": "Confirm your new {name} email",
   "exportReady": "Your {name} export is ready",
   "newRecording": "{count, plural, one {New recording synced} other {# new recordings synced}}",
   "passwordReset": "Reset your {name} password",
-  "test": "Test email from {name}",
-  "verify": "Confirm your {name} email"
+  "test": "Test email from {name}"
 }

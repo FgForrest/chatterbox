@@ -2,15 +2,14 @@ import { redirect } from "next/navigation";
 import { getExtracted, getLocale } from "next-intl/server";
 import { AuthChrome } from "@/components/auth/auth-chrome";
 import { RegisterForm } from "@/components/auth/register-form";
-import { emailVerificationRequired } from "@/lib/auth";
 import { redirectIfAuthenticated } from "@/lib/auth-server";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { env } from "@/lib/env";
 import { isSsoEnabled } from "@/lib/sso/config";
 
 export default async function RegisterPage() {
     const [i18n, locale] = await Promise.all([getExtracted(), getLocale()]);
-    const name = deploymentProductName(locale);
+    const name = productName(locale);
     await redirectIfAuthenticated();
 
     // Per product decision: when registration is disabled, redirect to
@@ -29,9 +28,7 @@ export default async function RegisterPage() {
                 { name },
             )}
         >
-            <RegisterForm
-                requireEmailVerification={emailVerificationRequired}
-            />
+            <RegisterForm />
         </AuthChrome>
     );
 }

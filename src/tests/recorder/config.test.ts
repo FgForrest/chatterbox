@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/deployment-brand", () => ({
-    deploymentProductName: () => "Example Recorder",
-}));
-
 vi.mock("@/lib/env", () => ({
     env: {
         APP_URL: "https://riffado.example.com",
@@ -15,7 +11,7 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { env } from "@/lib/env";
 import { defaultLocale } from "@/lib/i18n/config";
 import {
@@ -64,7 +60,7 @@ describe("getRecorderServerConfig", () => {
         ]);
         expect(config.defaults.autoStopQuietSeconds).toBe(240);
         expect(config.defaults.noticeText).toBe(
-            `Meetings I record with ${deploymentProductName(defaultLocale)} are transcribed and summarized and may include screenshots. I will inform the other participants before recording.`,
+            `Meetings I record with ${productName(defaultLocale)} are transcribed and summarized and may include screenshots. I will inform the other participants before recording.`,
         );
         expect(config.defaults.noticeTextIsDefault).toBe(true);
         expect(config.defaults.lockDefaults).toBe(true);

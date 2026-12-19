@@ -6,7 +6,6 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { HelpLink } from "@/components/help/help-button";
 import { GoogleConnectionPanel } from "@/components/integrations/google-connection-panel";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -31,6 +30,7 @@ import { useFolderExportLabel } from "@/hooks/use-folder-export-label";
 import { useFolderLabel } from "@/hooks/use-folder-label";
 import { useFolderRefusal } from "@/hooks/use-folder-refusal";
 import { useGoogleConnection } from "@/hooks/use-google-connection";
+import { useProductName } from "@/hooks/use-product-name";
 import { getApiErrorMessage, parseApiError } from "@/lib/api-errors";
 import {
     type DocumentFormat,

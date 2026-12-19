@@ -65,7 +65,6 @@ vi.mock("@/lib/org/config", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         AUTHZ_MODE: "local",
         APP_URL: "https://app.example.test",
         ENCRYPTION_KEY:

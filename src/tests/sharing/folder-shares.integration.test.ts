@@ -170,7 +170,6 @@ const { ref, mockEnv, events, email } = vi.hoisted(() => ({
     events: vi.fn().mockResolvedValue(undefined),
     email: vi.fn().mockResolvedValue(undefined),
     mockEnv: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "organization@example.com",
         ORG_ACCOUNT_PASSWORD: "demo-password",
@@ -260,7 +259,6 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         await database?.dispose();
     });
     beforeEach(async () => {
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "shared";
         mockEnv.AUTHZ_MODE = "local";
         events.mockClear();
@@ -2595,12 +2593,8 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
             ).status,
         ).toBe(403);
     });
-    it.each([
-        "hosted",
-        "local",
-    ])("gates every folder sharing route on %s deployments", async (mode) => {
-        if (mode === "hosted") mockEnv.IS_HOSTED = true;
-        else mockEnv.SELF_HOST_MODE = "local";
+    it("gates every folder sharing route in local mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         const results = [
             await inviteRoute(
                 request(
@@ -3657,32 +3651,5 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         await expect(
             getMeeting("owner", result.restored[0].id),
         ).rejects.toMatchObject({ statusCode: 404 });
-    });
-    it("preserves filing in the hosted legacy Public root", async () => {
-        mockEnv.IS_HOSTED = true;
-        await database.db.insert(recordingFolders).values({
-            id: "legacy-public",
-            userId: "owner",
-            name: encryptText("Public"),
-            nameHash: "public",
-            kind: "public",
-        });
-        await addRecordingToFolder({
-            userId: "owner",
-            recordingId: "later",
-            folderId: "legacy-public",
-        });
-        expect(
-            await database.db
-                .select()
-                .from(recordingFolderAssignments)
-                .where(eq(recordingFolderAssignments.itemId, "later")),
-        ).toEqual([
-            expect.objectContaining({
-                userId: "owner",
-                folderId: "legacy-public",
-            }),
-        ]);
-        expect(await isItemReceived("receiver", "later")).toBe(false);
     });
 });
