@@ -1,11 +1,11 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-19 16:46
+updated: 2026-12-19 16:52
 status: partially-implemented
 kind: refactor
 issues: []
-prs: [572, 573, 574]
+prs: [572, 573, 574, 575]
 areas: [src/lib/env.ts, src/lib/net/allowed-hosts.ts, src/lib/ai/provider-fetch.ts, src/lib/ai/validate-base-url.ts, src/lib/profiles/providers.ts, src/db/deprecated-columns.ts, src/db/queries/account-deletion.ts, docker-compose.yml, .env.example, AGENTS.md, .claude/rules/hosted.md]
 supersedes: [2026-10-18-per-deployment-product-name, 2026-10-19-provider-defaults-and-no-fallback, 2026-10-22-agent-instructions-and-decision-records, 2026-10-22-security-assessment-hardening]
 superseded-by: []
