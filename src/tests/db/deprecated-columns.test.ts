@@ -3,7 +3,7 @@ import path from "node:path";
 import { getTableColumns, is } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
-import { DEPRECATED_COLUMNS } from "@/db/deprecated-columns";
+import { DEPRECATED_COLUMNS, DEPRECATED_TABLES } from "@/db/deprecated-columns";
 import * as schema from "@/db/schema";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -31,6 +31,14 @@ function schemaColumns(): SchemaColumn[] {
     return columns;
 }
 
+function schemaTables(): { table: string; property: string }[] {
+    return Object.entries(schema).flatMap(([property, value]) =>
+        is(value, PgTable)
+            ? [{ table: getTableConfig(value).name, property }]
+            : [],
+    );
+}
+
 function sourceFiles(dir: string): string[] {
     let entries: string[];
     try {
@@ -51,7 +59,7 @@ function sourceFiles(dir: string): string[] {
     return files;
 }
 
-describe("deprecated columns", () => {
+describe("deprecated columns and tables", () => {
     const columns = schemaColumns();
 
     it("registers every deprecated schema property", () => {
@@ -94,14 +102,36 @@ describe("deprecated columns", () => {
         expect(overdue).toEqual([]);
     });
 
+    it("registers the deprecated* tables of the schema, and only those", () => {
+        const deprecated = schemaTables()
+            .filter((t) => t.property.startsWith("deprecated"))
+            .map((t) => t.table);
+        expect(deprecated.toSorted()).toEqual(
+            DEPRECATED_TABLES.map((d) => d.table).toSorted(),
+        );
+    });
+
+    it("drops every registered table by its dropAfter date", () => {
+        const today = new Date().toISOString().slice(0, 10);
+        const overdue = DEPRECATED_TABLES.filter(
+            (d) =>
+                d.dropAfter < today &&
+                schemaTables().some((t) => t.table === d.table),
+        ).map(
+            (d) =>
+                `${d.table}: dropAfter ${d.dropAfter} passed; drop it (see src/db/deprecated-columns.ts)`,
+        );
+        expect(overdue).toEqual([]);
+    });
+
     it("keeps dropAfter a valid date", () => {
-        for (const d of DEPRECATED_COLUMNS) {
+        for (const d of [...DEPRECATED_COLUMNS, ...DEPRECATED_TABLES]) {
             expect(d.dropAfter).toMatch(/^\d{4}-\d{2}-\d{2}$/);
             expect(Number.isNaN(Date.parse(d.dropAfter))).toBe(false);
         }
     });
 
-    it("uses no deprecated* property outside src/db/", () => {
+    it("uses no deprecated* property or table outside src/db/", () => {
         const dbDir = path.join(REPO_ROOT, "src", "db") + path.sep;
         const self = path.resolve(__filename);
         const uses: string[] = [];

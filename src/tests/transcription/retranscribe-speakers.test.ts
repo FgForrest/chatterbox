@@ -28,10 +28,6 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@/lib/storage/factory", () => {
     const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
@@ -68,11 +64,6 @@ vi.mock("openai", () => ({
             },
         };
     }),
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/plaud/client-factory", () => ({

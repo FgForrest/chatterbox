@@ -262,7 +262,6 @@ describe.skipIf(!admin)("durable private trim proposals", () => {
             profile: { id: "profile", ownerUserId: "owner" },
         });
         mocks.provider.mockResolvedValue({
-            kind: "credential",
             credential: {
                 id: "chat",
                 provider: "Custom",
@@ -424,7 +423,6 @@ ${reply}`,
             )
             .returning();
         mocks.provider.mockResolvedValueOnce({
-            kind: "credential",
             credential,
             payerUserId: "owner",
             reserveCall: vi.fn(),

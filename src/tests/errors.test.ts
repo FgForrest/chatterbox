@@ -3,8 +3,6 @@
  *
  * Pins:
  *   - `AppError.toJSON` shape (with / without details)
- *   - `errorResponse` returns the right body + status for AppError, plain
- *     Error (mapped via patterns), and unknown values
  *   - `mapErrorToAppError` covers each known pattern and the
  *     no-internal-message-leak fallback
  *   - `apiHandler` happy path passes through, error path returns the
@@ -18,7 +16,6 @@ import {
     apiHandler,
     createErrorResponse,
     ErrorCode,
-    errorResponse,
     mapErrorToAppError,
 } from "@/lib/errors";
 
@@ -171,46 +168,6 @@ describe("mapErrorToAppError", () => {
     });
 });
 
-describe("errorResponse", () => {
-    it("returns NextResponse with AppError's status + body", async () => {
-        const res = errorResponse(
-            new AppError(ErrorCode.PLAUD_OTP_INVALID, "Invalid code", 400, {
-                plaudStatus: -1,
-            }),
-        );
-        expect(res.status).toBe(400);
-        expect(await res.json()).toEqual({
-            error: "Invalid code",
-            code: ErrorCode.PLAUD_OTP_INVALID,
-            details: { plaudStatus: -1 },
-        });
-    });
-
-    it("falls back to 500 INTERNAL_ERROR for unknown thrown values", async () => {
-        // Silence the expected 5xx log line so the test output stays
-        // clean; the log itself is asserted in the dedicated errorId test.
-        const consoleErrorSpy = vi
-            .spyOn(console, "error")
-            .mockImplementation(() => {});
-        try {
-            const res = errorResponse({ weird: "shape" });
-            expect(res.status).toBe(500);
-            const body = (await res.json()) as {
-                error: string;
-                code: string;
-                details?: { errorId?: string };
-            };
-            expect(body.error).toBe("An unexpected error occurred");
-            expect(body.code).toBe(ErrorCode.INTERNAL_ERROR);
-            // 5xx responses carry a correlation id; format checked in the
-            // dedicated errorId describe block below.
-            expect(body.details?.errorId).toMatch(/^err_[0-9a-f]{8}$/);
-        } finally {
-            consoleErrorSpy.mockRestore();
-        }
-    });
-});
-
 describe("createErrorResponse (legacy shape)", () => {
     it("returns { body, status } and shares the mapping path", () => {
         const r = createErrorResponse(
@@ -311,6 +268,18 @@ describe("apiHandler", () => {
         expect(JSON.stringify(body)).not.toContain("hunter2");
         expect(consoleErrorSpy).toHaveBeenCalled();
     });
+
+    it("falls back to 500 INTERNAL_ERROR for unknown thrown values", async () => {
+        const handler = apiHandler(async () => {
+            throw { weird: "shape" };
+        });
+        const res = await handler(new Request("http://x"), undefined);
+        expect(res.status).toBe(500);
+        const body = await res.json();
+        expect(body.error).toBe("An unexpected error occurred");
+        expect(body.code).toBe(ErrorCode.INTERNAL_ERROR);
+        expect(body.details?.errorId).toMatch(/^err_[0-9a-f]{8}$/);
+    });
 });
 
 describe("errorId correlation", () => {
@@ -377,14 +346,6 @@ describe("errorId correlation", () => {
         expect(firstArg).toMatch(
             /^\[api\] \[err_[0-9a-f]{8}\] GET \/api\/thing$/,
         );
-    });
-
-    it("errorResponse also attaches errorId on >=500", async () => {
-        const res = errorResponse(new Error("boom"));
-        const body = (await res.json()) as {
-            details?: { errorId?: string };
-        };
-        expect(body.details?.errorId).toMatch(/^err_[0-9a-f]{8}$/);
     });
 });
 

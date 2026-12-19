@@ -67,7 +67,7 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { deleteUser } from "@/db/queries/billing";
+import { deleteUser } from "@/db/queries/account-deletion";
 import { decryptText } from "@/lib/encryption/fields";
 import {
     createFolder,

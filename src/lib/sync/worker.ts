@@ -13,13 +13,9 @@ const INVALIDATED_RETRY_MS = 60 * 60 * 1000;
 /**
  * Claim users due for a server-side sync tick.
  *
- * On hosted, only `hosted_pro` users are eligible -- background sync is a
- * paid-plan perk there, and `hosted_free`/lapsed accounts are read-only
- * (enforced separately by `isHostedLockedOut` inside `syncRecordingsForUser`).
- * On self-host, `users.plan` is always NULL (there's no billing concept), so
- * every user with a Plaud connection is eligible -- self-host has no tiers
- * to gate on, and unattended background sync is the whole point of running
- * the container without a browser open (#159).
+ * Every user with a Plaud connection who is not suspended is eligible:
+ * unattended background sync is the whole point of running the container
+ * without a browser open (#159).
  *
  * Never-synced connections come first, then the longest unsynced. A
  * connection Plaud rejected (`invalidatedAt`) keeps its old `lastSync`, so
@@ -44,9 +40,6 @@ export async function claimUsersForSync(): Promise<string[]> {
             lt(plaudConnections.invalidatedAt, invalidatedRetryThreshold),
         ),
     ];
-    if (env.IS_HOSTED) {
-        conditions.push(eq(users.plan, "hosted_pro"));
-    }
 
     const rows = await db
         .select({ userId: plaudConnections.userId })
@@ -111,12 +104,11 @@ let started = false;
 let running = false;
 
 /**
- * Start the server-side background sync worker. Runs on both hosted (Pro
- * users only) and self-host (all users), syncing recordings independently of
- * any open browser tab or the client-side `useAutoSync` polling. Tick
- * interval is configurable via `BACKGROUND_SYNC_INTERVAL_MS` (default 5
- * min); the whole worker can be disabled via `BACKGROUND_SYNC_ENABLED=false`.
- * Safe to call more than once.
+ * Start the server-side background sync worker. It syncs recordings
+ * independently of any open browser tab or the client-side `useAutoSync`
+ * polling. Tick interval is configurable via `BACKGROUND_SYNC_INTERVAL_MS`
+ * (default 5 min); the whole worker can be disabled via
+ * `BACKGROUND_SYNC_ENABLED=false`. Safe to call more than once.
  */
 export function startBackgroundSyncWorker(): void {
     if (started) return;

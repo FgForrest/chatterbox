@@ -6,7 +6,7 @@ import {
     sanitizeDatabaseError,
     sanitizeDatabaseLogArgument,
 } from "@/lib/database-error";
-import { apiHandler, ErrorCode, errorResponse } from "@/lib/errors";
+import { apiHandler, ErrorCode } from "@/lib/errors";
 
 const secret = "private-bound-value";
 const literal = "private-inline-value";
@@ -72,18 +72,12 @@ describe("database error diagnostics", () => {
         ).toBe("[worker] ordinary diagnostic");
     });
 
-    it.each([
-        "handler",
-        "response",
-    ])("keeps the normal API envelope and sanitizes %s logs", async (path) => {
+    it("keeps the normal API envelope and sanitizes the logs", async () => {
         const log = vi.spyOn(console, "error").mockImplementation(() => {});
         const error = queryError();
-        const response =
-            path === "response"
-                ? errorResponse(error)
-                : await apiHandler(() => {
-                      throw error;
-                  })(new Request("https://example.com/api/items"));
+        const response = await apiHandler(() => {
+            throw error;
+        })(new Request("https://example.com/api/items"));
 
         expect(response.status).toBe(500);
         expect(await response.json()).toMatchObject({
@@ -98,7 +92,9 @@ describe("database error diagnostics", () => {
     });
 
     it("preserves unique violation responses", async () => {
-        const response = errorResponse(queryError("23505"));
+        const response = await apiHandler(() => {
+            throw queryError("23505");
+        })(new Request("https://example.com/api/items"));
 
         expect(response.status).toBe(409);
         expect(await response.json()).toEqual({

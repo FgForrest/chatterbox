@@ -82,8 +82,6 @@ export function SettingsNavMobile({
                 return i18n("Meeting Recorder");
             case "webhooks":
                 return i18n("Webhooks");
-            case "billing":
-                return i18n("Billing");
             case "google-account":
                 return i18n("Google Account");
             case "mail":

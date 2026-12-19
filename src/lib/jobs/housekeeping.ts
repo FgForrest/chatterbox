@@ -3,7 +3,6 @@ import {
     pruneExpiredSessions,
     pruneExpiredVerifications,
 } from "@/db/queries/auth-sessions";
-import { pruneCompletedStripeWebhookEvents } from "@/db/queries/billing";
 import {
     MAIL_DELIVERY_LOG_RETENTION_DAYS,
     pruneMailDeliveryLog,
@@ -53,9 +52,8 @@ export async function pruneInBatches(
 /**
  * Delete expired bookkeeping rows: finished jobs after a day, settled
  * webhook deliveries after 30 days, closed rate-limit windows after a day,
- * completed Stripe events after 90 days, expired sessions after a day,
- * expired verification values, and MCP access-log rows after
- * MCP_AUDIT_RETENTION_DAYS.
+ * expired sessions after a day, expired verification values, and MCP
+ * access-log rows after MCP_AUDIT_RETENTION_DAYS.
  *
  * Each table is pruned on its own, so one failing does not stop the rest.
  * Safe to run in several processes at once. Returns the rows deleted per
@@ -89,14 +87,6 @@ export async function runHousekeeping(
             "api_rate_limit_buckets",
             (limit) =>
                 pruneExpiredRateLimitBuckets(new Date(now - DAY_MS), limit),
-        ],
-        [
-            "stripe_webhook_events",
-            (limit) =>
-                pruneCompletedStripeWebhookEvents(
-                    new Date(now - 90 * DAY_MS),
-                    limit,
-                ),
         ],
         [
             "sessions",

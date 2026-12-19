@@ -9,7 +9,7 @@
  * Equivalent-option calls for the same (userId, recordingId, force)
  * share one in-flight promise. Force is partitioned from non-force so
  * Retry cannot inherit an auto-transcribe idempotent skip.
- * Multi-process hosted correctness is out of scope.
+ * Multi-process correctness is out of scope.
  */
 
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
@@ -73,21 +73,12 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@/lib/env", () => ({
     env: {
         WHISPER_MAX_BYTES: 24 * 1024 * 1024,
         WHISPER_COMPRESS_BITRATE_KBPS: 12,
         WHISPER_REQUEST_TIMEOUT_MS: 60 * 60 * 1000,
     },
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/generate-title", () => ({
@@ -100,7 +91,6 @@ vi.mock("@/lib/plaud/client-factory", () => ({
 
 import { OpenAI } from "openai";
 import { db } from "@/db";
-import { isHostedLockedOut } from "@/lib/entitlements";
 import { transcribeRecording } from "@/lib/transcription/transcribe-recording";
 
 const USER_ID = "user-dedup";
@@ -149,9 +139,8 @@ function installSelectStub(opts: { existingText?: string } = {}) {
 
     // A recording is read joined to its item; everything else from one
     // table.
-    const where = vi.fn().mockReturnValue({
-        limit: vi.fn().mockResolvedValue([row]),
-    });
+    const limit = vi.fn().mockResolvedValue([row]);
+    const where = vi.fn().mockReturnValue({ limit });
     (db.select as Mock).mockReturnValue({
         from: vi.fn().mockReturnValue({
             innerJoin: vi.fn().mockReturnValue({ where }),
@@ -187,6 +176,7 @@ function installSelectStub(opts: { existingText?: string } = {}) {
     (db.delete as Mock).mockReturnValue({
         where: vi.fn().mockResolvedValue(undefined),
     });
+    return { limit, row };
 }
 
 describe("transcribeRecording — in-flight dedup", () => {
@@ -194,8 +184,6 @@ describe("transcribeRecording — in-flight dedup", () => {
         (db.select as Mock).mockReset();
         (db.transaction as Mock).mockReset();
         (db.delete as Mock).mockReset();
-        (isHostedLockedOut as Mock).mockReset();
-        (isHostedLockedOut as Mock).mockResolvedValue(false);
         audioCreate.mockReset();
         chatCreate.mockReset();
         // biome-ignore lint/complexity/useArrowFunction: mock must be constructable
@@ -230,15 +218,15 @@ describe("transcribeRecording — in-flight dedup", () => {
     });
 
     it("does not let a force Retry inherit an in-flight auto-transcribe skip", async () => {
-        const lockout = createDeferred<boolean>();
-        (isHostedLockedOut as Mock)
-            .mockImplementationOnce(() => lockout.promise)
-            .mockResolvedValue(false);
         audioCreate.mockResolvedValue({
             text: "forced retranscription",
             language: "en",
         });
-        installSelectStub({ existingText: "already transcribed" });
+        const { limit, row } = installSelectStub({
+            existingText: "already transcribed",
+        });
+        const firstRead = createDeferred<unknown[]>();
+        limit.mockReturnValueOnce(firstRead.promise);
 
         const auto = transcribeRecording(USER_ID, "rec-skip", {
             trigger: "sync",
@@ -251,7 +239,7 @@ describe("transcribeRecording — in-flight dedup", () => {
         });
         await vi.waitFor(() => expect(audioCreate).toHaveBeenCalledTimes(1));
 
-        lockout.resolve(false);
+        firstRead.resolve([row]);
         const [autoRes, retryRes] = await Promise.all([auto, retry]);
 
         expect(autoRes.success).toBe(true);

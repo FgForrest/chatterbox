@@ -108,10 +108,7 @@ function providerResponse(
  * transcription, is bounded by the caller's signal alone. Node ignores the
  * option.
  */
-export const fetchWithoutIdleTimeout: typeof globalThis.fetch = (
-    input,
-    init,
-) => {
+const fetchWithoutIdleTimeout: typeof globalThis.fetch = (input, init) => {
     const options: RequestInit & { timeout: false } = {
         ...init,
         timeout: false,

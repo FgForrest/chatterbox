@@ -234,7 +234,6 @@ function dashboard(recording: Recording, shared = recording.view === "org") {
                     autoSyncEnabled: false,
                 }}
                 plaudNeedsReconnect={false}
-                isHosted={false}
                 exportProviders={{
                     filesystem: false,
                     googleDrive: false,

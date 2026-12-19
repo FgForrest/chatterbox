@@ -7,7 +7,6 @@ const { prunes } = vi.hoisted(() => ({
         pruneFinishedJobs: vi.fn(),
         pruneExpiredSessions: vi.fn(),
         pruneExpiredVerifications: vi.fn(),
-        pruneCompletedStripeWebhookEvents: vi.fn(),
         pruneExpiredRateLimitBuckets: vi.fn(),
         pruneMcpAccessLog: vi.fn(),
         pruneMailDeliveryLog: vi.fn(),
@@ -31,9 +30,6 @@ vi.mock("@/db/queries/async-jobs", () => ({
 vi.mock("@/db/queries/auth-sessions", () => ({
     pruneExpiredSessions: prunes.pruneExpiredSessions,
     pruneExpiredVerifications: prunes.pruneExpiredVerifications,
-}));
-vi.mock("@/db/queries/billing", () => ({
-    pruneCompletedStripeWebhookEvents: prunes.pruneCompletedStripeWebhookEvents,
 }));
 vi.mock("@/db/queries/mail", () => ({
     MAIL_DELIVERY_LOG_RETENTION_DAYS: 30,
@@ -110,7 +106,6 @@ describe("runHousekeeping", () => {
             recorder_room_presence: 0,
             webhook_deliveries: 0,
             api_rate_limit_buckets: 0,
-            stripe_webhook_events: 0,
             sessions: 4,
             verifications: 0,
             mcp_access_log: 0,

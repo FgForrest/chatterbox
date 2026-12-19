@@ -34,7 +34,6 @@ interface DefaultProviderCredential {
     provider: string;
     disabledAt?: Date | string | null;
     createdAt: Date | string;
-    managed?: boolean;
 }
 
 /** Read default pointers from provider cards when no pointer payload is available. */
@@ -72,7 +71,6 @@ export function oldestSuitableProvider<T extends DefaultProviderCredential>(
         .filter(
             (credential) =>
                 credential.disabledAt == null &&
-                credential.managed !== true &&
                 (step === "transcription"
                     ? !isEnhancementOnlyProvider(credential.provider)
                     : !isTranscriptionOnlyProvider(credential.provider)),
@@ -85,7 +83,7 @@ export function oldestSuitableProvider<T extends DefaultProviderCredential>(
         })[0];
 }
 
-/** Build the provider-pointer resolution order before managed fallback. */
+/** Build the provider-pointer resolution order. */
 export function defaultProviderCandidates(
     step: ResolutionStep,
     member: DefaultProviderPointers,

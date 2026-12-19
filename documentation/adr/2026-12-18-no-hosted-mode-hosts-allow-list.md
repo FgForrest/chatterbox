@@ -1,12 +1,12 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-19 14:03
+updated: 2026-12-19 16:52
 status: partially-implemented
 kind: refactor
 issues: []
-prs: [572, 573, 574]
-areas: [src/lib/env.ts, src/lib/net/allowed-hosts.ts, src/lib/ai/provider-fetch.ts, src/lib/ai/validate-base-url.ts, src/lib/hosted, src/app/(hosted), docker-compose.yml, .env.example, AGENTS.md, .claude/rules/hosted.md]
+prs: [572, 573, 574, 575]
+areas: [src/lib/env.ts, src/lib/net/allowed-hosts.ts, src/lib/ai/provider-fetch.ts, src/lib/ai/validate-base-url.ts, src/lib/profiles/providers.ts, src/db/deprecated-columns.ts, src/db/queries/account-deletion.ts, docker-compose.yml, .env.example, AGENTS.md, .claude/rules/hosted.md]
 supersedes: [2026-10-18-per-deployment-product-name, 2026-10-19-provider-defaults-and-no-fallback, 2026-10-22-agent-instructions-and-decision-records, 2026-10-22-security-assessment-hardening]
 superseded-by: []
 relates: []
@@ -120,8 +120,19 @@ changes are additive.
   to remove and which settings replace the protections. Nothing changes for any other instance until the
   list is filled in.
 - The removal follows in separate pull requests: public pages and analytics (done); administration,
-  campaigns and newsletter (done); billing and Mynah; then the switch itself with the two product names.
-  This record becomes `accepted` with the last one.
+  campaigns and newsletter (done); billing and Mynah (done); then the switch itself with the two product
+  names. This record becomes `accepted` with the last one.
+- **The tables and columns are dropped later, in one migration.** Eleven tables and nine columns of
+  `users` have no reader and no writer. `src/db/deprecated-columns.ts` lists them with the date by which
+  they must go, so that an installation can still go back one release; a test fails after that date.
+- **A setting may still name the included transcription.** Its id was `riffado-included`, never a
+  credential. As a default or a profile pin it now fails like any provider that no longer exists, with
+  no other provider tried.
+- **Nothing deletes an account any more.** Only the billing did. `deleteUser`
+  (`src/db/queries/account-deletion.ts`) is kept with its tests, because it knows what a deletion must
+  settle (addresses, task sources, screenshots); see the open point in the Learn record.
+- `STORAGE_QUOTA_EXCEEDED` stays a known error code although nothing returns it: released recorder
+  extensions handle it.
 - **`admin_action_log` is in use although it came with the administration.** Every change of the
   Organization's AI providers writes a row (`src/lib/profiles/organization-providers.ts`), so a later
   drop of the hosted tables must keep it.
@@ -155,4 +166,4 @@ changes are additive.
 - **2026-12-18**: removal decided; the allow-list proposed by the maintainer instead of a switch; list
   and refusal to start implemented.
 - **2026-12-19**: public pages, PostHog and Rybbit removed; then the administration, campaigns and
-  newsletter.
+  newsletter; then billing and Mynah.

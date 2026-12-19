@@ -46,7 +46,6 @@ function selectRows(rows: unknown[]) {
 
 function mockTitleProvider(baseUrl: string | null) {
     mocks.resolveStepProvider.mockResolvedValue({
-        kind: "credential",
         credential: {
             id: "credential-1",
             provider: "OpenAI",
@@ -190,7 +189,6 @@ describe("profile-backed title generation", () => {
         selectRows([{ source: "riffado", detectedLanguage: "en" }]);
         selectRows([{ uiLocale: "en" }]);
         mocks.resolveStepProvider.mockResolvedValueOnce({
-            kind: "credential",
             credential: {
                 id: "credential-without-model",
                 provider: "Custom",

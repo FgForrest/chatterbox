@@ -335,10 +335,7 @@ export const trimJobHandler: JobHandler<TrimPayload> = {
                     : "provider_unavailable",
             );
         }
-        if (
-            resolved.kind !== "credential" ||
-            !resolved.credential.defaultModel?.trim()
-        )
+        if (!resolved.credential.defaultModel?.trim())
             return skip("provider_unavailable");
         const rate = await consumeRateLimitBucket(`auto-trim:user:${userId}`, {
             limit: env.AUTO_SUMMARY_RATE_LIMIT_PER_HOUR,

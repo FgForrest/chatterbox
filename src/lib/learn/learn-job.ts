@@ -164,13 +164,6 @@ export async function startLearnRun(input: {
         pin: learnSettings.provider,
         actorUserId,
     });
-    if (provider.kind !== "credential") {
-        throw new AppError(
-            ErrorCode.AI_PROVIDER_NOT_CONFIGURED,
-            "Learn needs a chat provider. Add an OpenAI-compatible provider to run it.",
-            400,
-        );
-    }
     await settleDeadLearnRuns(access.recordingId);
     // The run, under the lock sharing, withdrawal, rewrites and erasure
     // take, with the transcript read and the writer rule checked there: a

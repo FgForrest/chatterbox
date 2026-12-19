@@ -27,8 +27,8 @@ paths:
   choice wins.
 - **Selection precedence** (`src/lib/transcription/transcribe-recording.ts`): explicit
   `opts.providerId` → stored pointer → `NO_TRANSCRIPTION_PROVIDER`. An explicit credential id that
-  doesn't resolve **must fail loudly**. The managed provider (Mynah) still in the code belongs to the
-  hosted mode being removed (`.claude/rules/hosted.md`).
+  doesn't resolve **must fail loudly**, and so must a pointer or a profile pin left on a credential
+  that is gone.
 
 ## Where requests may go
 

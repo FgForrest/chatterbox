@@ -6,7 +6,6 @@ import {
     buildDemoRecordings,
     DEMO_INITIAL_SETTINGS,
 } from "@/lib/demo/fixtures";
-import { env } from "@/lib/env";
 
 /**
  * Dev-only screenshot route.
@@ -43,7 +42,6 @@ export default async function DemoDashboardPage() {
             userId={session.user.id}
             initialSettings={DEMO_INITIAL_SETTINGS}
             plaudNeedsReconnect={false}
-            isHosted={env.IS_HOSTED}
             exportProviders={{
                 filesystem: false,
                 googleDrive: false,

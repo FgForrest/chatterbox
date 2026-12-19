@@ -31,7 +31,6 @@ const SETTINGS_TOPICS: Record<SettingsSection, HelpTarget> = {
         page: "administrators",
         anchor: "access-from-the-identity-provider",
     },
-    billing: { page: "settings", anchor: "the-other-sections" },
     "plaud-account": { page: "settings", anchor: "the-other-sections" },
     sync: { page: "settings", anchor: "the-other-sections" },
     playback: { page: "settings", anchor: "the-other-sections" },

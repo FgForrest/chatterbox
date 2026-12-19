@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { isValidCalendarDateString } from "./date-validation";
 import { KEYCLOAK_ISSUER_PATH } from "./identity/providers/keycloak/issuer";
 import { parseAllowedHosts } from "./net/allowed-hosts";
 
@@ -716,8 +715,7 @@ const baseEnvSchema = z.object({
     /**
      * Tick interval (ms) for the server-side background sync worker, which
      * polls Plaud and processes new recordings independently of any open
-     * browser tab (#159). Default 5 min, range 1..60 min. Runs for all users
-     * on self-host; hosted restricts eligibility to `hosted_pro`. Note the
+     * browser tab (#159). Default 5 min, range 1..60 min. Note the
      * worker also skips any user synced in the last 4 minutes (regardless of
      * this interval), so setting this below 4 min doesn't sync any given
      * user more often -- it only makes the worker tick (and query the
@@ -848,295 +846,11 @@ const baseEnvSchema = z.object({
             },
         ),
 
-    STRIPE_SECRET_KEY: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val))
-        .refine(
-            (val) =>
-                val === undefined ||
-                val.startsWith("sk_test_") ||
-                val.startsWith("sk_live_") ||
-                val.startsWith("rk_test_") ||
-                val.startsWith("rk_live_"),
-            {
-                message:
-                    "STRIPE_SECRET_KEY must start with 'sk_'/'rk_' and 'test_'/'live_'",
-            },
-        ),
-
-    /** Stripe webhook signing secret (whsec_...). Required iff BILLING_ENABLED. */
-    STRIPE_WEBHOOK_SECRET: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Stripe Price id (price_...) for the monthly USD Pro plan. */
-    STRIPE_PRICE_ID_USD: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Stripe Price id (price_...) for the monthly EUR Pro plan. */
-    STRIPE_PRICE_ID_EUR: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Stripe Price id (price_...) for the standard monthly USD Pro plan after founding capacity is gone. */
-    STRIPE_STANDARD_PRICE_ID_USD: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Stripe Price id (price_...) for the standard monthly EUR Pro plan after founding capacity is gone. */
-    STRIPE_STANDARD_PRICE_ID_EUR: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Stripe Price id (price_...) for the annual USD Pro plan. */
-    STRIPE_PRICE_ID_USD_ANNUAL: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Stripe Price id (price_...) for the annual EUR Pro plan. */
-    STRIPE_PRICE_ID_EUR_ANNUAL: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Historical Stripe Price ids that grant Pro but are not used for Checkout. */
-    STRIPE_LEGACY_PRO_PRICE_IDS: z
-        .string()
-        .optional()
-        .transform((val) =>
-            (val ?? "").split(",").flatMap((entry) => {
-                const trimmed = entry.trim();
-                return trimmed ? [trimmed] : [];
-            }),
-        ),
-
     /**
-     * Stripe Customer Portal configuration id (bpc_...). Optional -- when
-     * unset the portal falls back to the account's default configuration.
-     * Set it to pin the exact features (update card, invoices, cancel at
-     * period end) regardless of the dashboard default.
-     */
-    STRIPE_PORTAL_CONFIGURATION_ID: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /**
-     * Trusted edge header carrying the buyer's ISO-3166-1 alpha-2 country,
-     * used only to pick presentment currency (EU/EEA -> EUR, else default).
-     * The edge must strip client-supplied values before injecting it. When
-     * unset, checkout uses BILLING_DEFAULT_CURRENCY.
-     */
-    GEO_COUNTRY_HEADER: z
-        .string()
-        .optional()
-        .transform((val) =>
-            val && val.trim() !== "" ? val.trim().toLowerCase() : undefined,
-        ),
-
-    /**
-     * Master gate for the hosted billing surface. When false (default),
-     * billing routes 404, checkout UI hides, cycle-close worker no-ops.
-     * Self-host always leaves this unset.
+     * Only read to refuse to start: `true` asks for the removed hosted mode
+     * (`validateEnv`).
      */
     BILLING_ENABLED: optionalStrictBoolean,
-
-    /** Mynah transcription proxy base URL. Required iff BILLING_ENABLED. */
-    MYNAH_BASE_URL: z
-        .string()
-        .url("MYNAH_BASE_URL must be a valid URL")
-        .optional()
-        .transform((val) =>
-            val && val.trim() !== ""
-                ? val.trim().replace(/\/+$/, "")
-                : undefined,
-        ),
-
-    /** Shared service token for Mynah. Required iff BILLING_ENABLED. */
-    MYNAH_SERVICE_TOKEN: z
-        .string()
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Mynah-seconds budget per cycle for hosted_pro. Default 54000 (15hr). */
-    BILLING_PRO_INCLUDED_SECONDS: z
-        .string()
-        .regex(
-            /^\d+$/,
-            "BILLING_PRO_INCLUDED_SECONDS must be a non-negative integer",
-        )
-        .optional()
-        .transform((val) => (val ? Number(val) : 54_000))
-        .pipe(z.number().int().nonnegative()),
-
-    /** Mynah-seconds budget per cycle for hosted_free. Default 0; set to 1800 for the OD-1 free 30min allotment. */
-    BILLING_FREE_INCLUDED_SECONDS: z
-        .string()
-        .regex(
-            /^\d+$/,
-            "BILLING_FREE_INCLUDED_SECONDS must be a non-negative integer",
-        )
-        .optional()
-        .transform((val) => (val ? Number(val) : 1800))
-        .pipe(z.number().int().nonnegative()),
-
-    /** Maximum number of users who can ever claim founding monthly pricing. */
-    BILLING_FOUNDING_MEMBER_CAPACITY: z
-        .string()
-        .regex(
-            /^\d+$/,
-            "BILLING_FOUNDING_MEMBER_CAPACITY must be a positive integer",
-        )
-        .optional()
-        .transform((val) => (val ? Number(val) : 100))
-        .pipe(z.number().int().positive().max(100000)),
-
-    /** Display price for the founding monthly USD Pro plan (decimal string). Keep in sync with STRIPE_PRICE_ID_USD. */
-    BILLING_PRICE_USD: z
-        .string()
-        .regex(
-            /^\d+\.\d{2}$/,
-            "BILLING_PRICE_USD must be a decimal string with two digits after the point (e.g. '5.00')",
-        )
-        .optional()
-        .default("5.00"),
-
-    /** Display price for the founding monthly EUR Pro plan (decimal string). Keep in sync with STRIPE_PRICE_ID_EUR. */
-    BILLING_PRICE_EUR: z
-        .string()
-        .regex(
-            /^\d+\.\d{2}$/,
-            "BILLING_PRICE_EUR must be a decimal string with two digits after the point (e.g. '5.00')",
-        )
-        .optional()
-        .default("5.00"),
-
-    /** Display price for the standard monthly USD Pro plan. */
-    BILLING_STANDARD_PRICE_USD: z
-        .string()
-        .regex(
-            /^\d+\.\d{2}$/,
-            "BILLING_STANDARD_PRICE_USD must be a decimal string with two digits after the point (e.g. '9.00')",
-        )
-        .optional()
-        .default("9.00"),
-
-    /** Display price for the standard monthly EUR Pro plan. */
-    BILLING_STANDARD_PRICE_EUR: z
-        .string()
-        .regex(
-            /^\d+\.\d{2}$/,
-            "BILLING_STANDARD_PRICE_EUR must be a decimal string with two digits after the point (e.g. '9.00')",
-        )
-        .optional()
-        .default("9.00"),
-
-    /** Optional display price for the annual USD Pro plan. */
-    BILLING_PRICE_USD_ANNUAL: z
-        .string()
-        .regex(
-            /^\d+\.\d{2}$/,
-            "BILLING_PRICE_USD_ANNUAL must be a decimal string with two digits after the point (e.g. '60.00')",
-        )
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Optional display price for the annual EUR Pro plan. */
-    BILLING_PRICE_EUR_ANNUAL: z
-        .string()
-        .regex(
-            /^\d+\.\d{2}$/,
-            "BILLING_PRICE_EUR_ANNUAL must be a decimal string with two digits after the point (e.g. '60.00')",
-        )
-        .optional()
-        .transform((val) => (val === "" ? undefined : val)),
-
-    /** Fallback currency when geo is unknown (worker emails, no-geo checkout). */
-    BILLING_DEFAULT_CURRENCY: z.enum(["usd", "eur"]).optional().default("usd"),
-
-    /** Display billing interval for the Pro plan (e.g. '1 month'). The Stripe Price is authoritative. */
-    BILLING_PRO_INTERVAL: z
-        .string()
-        .regex(
-            /^\d+\s+(day|week|month|year)s?$/i,
-            "BILLING_PRO_INTERVAL must look like 'N day|week|month|year(s)'",
-        )
-        .optional()
-        .default("1 month"),
-
-    /** Local display description for the Pro plan. */
-    BILLING_PRO_DESCRIPTION: z
-        .string()
-        .min(1)
-        .max(255)
-        .optional()
-        .default("Riffado Hosted Pro"),
-
-    /**
-     * Trial length in days for new hosted sign-ups. All hosted accounts
-     * start as Pro for this window. After it, accounts with a
-     * card-on-file get charged automatically; accounts without one drop
-     * into the trial-grace state.
-     */
-    BILLING_TRIAL_DAYS: z
-        .string()
-        .regex(/^\d+$/, "BILLING_TRIAL_DAYS must be a non-negative integer")
-        .optional()
-        .transform((val) => (val ? Number(val) : 14)),
-
-    /**
-     * Grace period in days for accounts that never converted from trial
-     * to paid. After this window, the account is hard-deleted.
-     */
-    BILLING_TRIAL_GRACE_DAYS: z
-        .string()
-        .regex(
-            /^\d+$/,
-            "BILLING_TRIAL_GRACE_DAYS must be a non-negative integer",
-        )
-        .optional()
-        .transform((val) => (val ? Number(val) : 7)),
-
-    /**
-     * Grace period in days for accounts that were paying customers and
-     * later lapsed (canceled / payment-failed-out). Strictly larger
-     * window than the trial grace since these users built a real
-     * relationship and may want to come back.
-     */
-    BILLING_PAID_GRACE_DAYS: z
-        .string()
-        .regex(
-            /^\d+$/,
-            "BILLING_PAID_GRACE_DAYS must be a non-negative integer",
-        )
-        .optional()
-        .transform((val) => (val ? Number(val) : 30)),
-
-    /**
-     * Hosted billing launch date (ISO `YYYY-MM-DD`). Users whose
-     * `createdAt` predates this are grandfathered as Path B (paid)
-     * grace policy regardless of payment history. Also used to gate
-     * the founding-member window.
-     */
-    BILLING_LAUNCH_DATE: z
-        .string()
-        .regex(
-            /^\d{4}-\d{2}-\d{2}$/,
-            "BILLING_LAUNCH_DATE must be an ISO date (YYYY-MM-DD)",
-        )
-        .refine(isValidCalendarDateString, {
-            message:
-                "BILLING_LAUNCH_DATE must be a real calendar date (YYYY-MM-DD)",
-        })
-        .optional(),
 
     /**
      * Meeting Recorder extension defaults pushed to paired extensions.
@@ -1312,60 +1026,6 @@ function validateAuthorization(
 }
 
 export const envSchema = baseEnvSchema.superRefine((parsed, ctx) => {
-    const annualConfigPresent = Boolean(
-        parsed.STRIPE_PRICE_ID_USD_ANNUAL ||
-            parsed.STRIPE_PRICE_ID_EUR_ANNUAL ||
-            parsed.BILLING_PRICE_USD_ANNUAL ||
-            parsed.BILLING_PRICE_EUR_ANNUAL,
-    );
-    if (annualConfigPresent) {
-        const currencies = [
-            {
-                monthlyId: parsed.STRIPE_PRICE_ID_USD,
-                annualId: parsed.STRIPE_PRICE_ID_USD_ANNUAL,
-                annualAmount: parsed.BILLING_PRICE_USD_ANNUAL,
-                idField: "STRIPE_PRICE_ID_USD_ANNUAL",
-                amountField: "BILLING_PRICE_USD_ANNUAL",
-                label: "USD",
-            },
-            {
-                monthlyId: parsed.STRIPE_PRICE_ID_EUR,
-                annualId: parsed.STRIPE_PRICE_ID_EUR_ANNUAL,
-                annualAmount: parsed.BILLING_PRICE_EUR_ANNUAL,
-                idField: "STRIPE_PRICE_ID_EUR_ANNUAL",
-                amountField: "BILLING_PRICE_EUR_ANNUAL",
-                label: "EUR",
-            },
-        ] as const;
-
-        for (const currency of currencies) {
-            if (
-                !currency.monthlyId &&
-                (currency.annualId || currency.annualAmount)
-            ) {
-                ctx.addIssue({
-                    code: "custom",
-                    path: [currency.idField],
-                    message: `Annual ${currency.label} billing requires the monthly ${currency.label} Price`,
-                });
-            }
-            if (currency.monthlyId && !currency.annualId) {
-                ctx.addIssue({
-                    code: "custom",
-                    path: [currency.idField],
-                    message: `Annual billing requires an annual Price for every supported monthly currency (${currency.label} missing)`,
-                });
-            }
-            if (currency.monthlyId && !currency.annualAmount) {
-                ctx.addIssue({
-                    code: "custom",
-                    path: [currency.amountField],
-                    message: `Annual billing requires a display amount for every supported monthly currency (${currency.label} missing)`,
-                });
-            }
-        }
-    }
-
     const oidcFields = [
         parsed.OIDC_ISSUER_URL,
         parsed.OIDC_CLIENT_ID,
@@ -1504,27 +1164,6 @@ export const envSchema = baseEnvSchema.superRefine((parsed, ctx) => {
                 "ORG_ACCOUNT_EMAIL and ORG_ACCOUNT_PASSWORD must be set together",
         });
     }
-
-    const currentPriceIds = [
-        parsed.STRIPE_PRICE_ID_USD,
-        parsed.STRIPE_PRICE_ID_EUR,
-        parsed.STRIPE_STANDARD_PRICE_ID_USD,
-        parsed.STRIPE_STANDARD_PRICE_ID_EUR,
-        parsed.STRIPE_PRICE_ID_USD_ANNUAL,
-        parsed.STRIPE_PRICE_ID_EUR_ANNUAL,
-    ].flatMap((priceId) => (priceId ? [priceId] : []));
-    if (
-        parsed.STRIPE_LEGACY_PRO_PRICE_IDS.some((priceId) =>
-            currentPriceIds.includes(priceId),
-        )
-    ) {
-        ctx.addIssue({
-            code: "custom",
-            path: ["STRIPE_LEGACY_PRO_PRICE_IDS"],
-            message:
-                "STRIPE_LEGACY_PRO_PRICE_IDS must not include current Stripe Price ids",
-        });
-    }
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -1634,39 +1273,7 @@ export function readEnvInput(): Record<EnvInputKey, string | undefined> {
         SMTP_PASSWORD: process.env.SMTP_PASSWORD,
         SMTP_FROM: process.env.SMTP_FROM,
         SMTP_REPLY_TO: process.env.SMTP_REPLY_TO,
-        STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
-        STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
-        STRIPE_PRICE_ID_USD: process.env.STRIPE_PRICE_ID_USD,
-        STRIPE_PRICE_ID_EUR: process.env.STRIPE_PRICE_ID_EUR,
-        STRIPE_STANDARD_PRICE_ID_USD: process.env.STRIPE_STANDARD_PRICE_ID_USD,
-        STRIPE_STANDARD_PRICE_ID_EUR: process.env.STRIPE_STANDARD_PRICE_ID_EUR,
-        STRIPE_PRICE_ID_USD_ANNUAL: process.env.STRIPE_PRICE_ID_USD_ANNUAL,
-        STRIPE_PRICE_ID_EUR_ANNUAL: process.env.STRIPE_PRICE_ID_EUR_ANNUAL,
-        STRIPE_LEGACY_PRO_PRICE_IDS: process.env.STRIPE_LEGACY_PRO_PRICE_IDS,
-        STRIPE_PORTAL_CONFIGURATION_ID:
-            process.env.STRIPE_PORTAL_CONFIGURATION_ID,
-        GEO_COUNTRY_HEADER: process.env.GEO_COUNTRY_HEADER,
         BILLING_ENABLED: process.env.BILLING_ENABLED,
-        MYNAH_BASE_URL: process.env.MYNAH_BASE_URL,
-        MYNAH_SERVICE_TOKEN: process.env.MYNAH_SERVICE_TOKEN,
-        BILLING_PRO_INCLUDED_SECONDS: process.env.BILLING_PRO_INCLUDED_SECONDS,
-        BILLING_FREE_INCLUDED_SECONDS:
-            process.env.BILLING_FREE_INCLUDED_SECONDS,
-        BILLING_FOUNDING_MEMBER_CAPACITY:
-            process.env.BILLING_FOUNDING_MEMBER_CAPACITY,
-        BILLING_PRICE_USD: process.env.BILLING_PRICE_USD,
-        BILLING_PRICE_EUR: process.env.BILLING_PRICE_EUR,
-        BILLING_STANDARD_PRICE_USD: process.env.BILLING_STANDARD_PRICE_USD,
-        BILLING_STANDARD_PRICE_EUR: process.env.BILLING_STANDARD_PRICE_EUR,
-        BILLING_PRICE_USD_ANNUAL: process.env.BILLING_PRICE_USD_ANNUAL,
-        BILLING_PRICE_EUR_ANNUAL: process.env.BILLING_PRICE_EUR_ANNUAL,
-        BILLING_DEFAULT_CURRENCY: process.env.BILLING_DEFAULT_CURRENCY,
-        BILLING_PRO_INTERVAL: process.env.BILLING_PRO_INTERVAL,
-        BILLING_PRO_DESCRIPTION: process.env.BILLING_PRO_DESCRIPTION,
-        BILLING_TRIAL_DAYS: process.env.BILLING_TRIAL_DAYS,
-        BILLING_TRIAL_GRACE_DAYS: process.env.BILLING_TRIAL_GRACE_DAYS,
-        BILLING_PAID_GRACE_DAYS: process.env.BILLING_PAID_GRACE_DAYS,
-        BILLING_LAUNCH_DATE: process.env.BILLING_LAUNCH_DATE,
         RECORDER_AUTO_RECORD_PLATFORMS:
             process.env.RECORDER_AUTO_RECORD_PLATFORMS,
         RECORDER_AUTO_STOP_QUIET_SECONDS:

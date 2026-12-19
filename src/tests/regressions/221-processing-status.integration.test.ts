@@ -83,7 +83,6 @@ vi.mock("@/lib/auth-server", () => ({
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProvider: async () => ({
-        kind: "credential",
         payerUserId: mocks.viewer,
     }),
 }));

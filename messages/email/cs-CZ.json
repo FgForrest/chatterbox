@@ -1,19 +1,8 @@
 {
-  "accountDeleted": "Účet {name} byl smazán",
   "emailChange": "Potvrďte novou e-mailovou adresu k účtu {name}",
   "exportReady": "Export aplikace {name} je připraven",
-  "graceLastDay": "{name}: poslední možnost exportu (účet bude smazán do 24 hodin)",
-  "graceReminder": "{name}: na export zbývá {days, plural, one {# den} few {# dny} other {# dní}}",
-  "graceStartedPaid": "Předplatné {name} skončilo: na export máte {days, plural, one {# den} few {# dny} other {# dní}}",
-  "graceStartedTrial": "Zkušební období {name} skončilo: na export máte {days, plural, one {# den} few {# dny} other {# dní}}",
   "newRecording": "{count, plural, one {Nová nahrávka byla synchronizována} few {Byly synchronizovány # nové nahrávky} other {Bylo synchronizováno # nových nahrávek}}",
-  "overCap": "{name}: překročen limit úložiště tarifu Free",
   "passwordReset": "Obnovte si heslo k účtu {name}",
-  "paymentFailed": "{name}: platba se nezdařila",
   "test": "Testovací e-mail aplikace {name}",
-  "transitionEnded": "Váš hostovaný účet {name} je nyní jen pro čtení",
-  "transitionReminder": "{name}: zbývá {days, plural, one {# den} few {# dny} other {# dní}} bezplatného Hosted Pro",
-  "transitionStart": "Proč zavádíme {name} Hosted Pro",
-  "verify": "Potvrďte svůj e-mail k účtu {name}",
-  "welcomeHostedPro": "Používáte {name} Hosted Pro"
+  "verify": "Potvrďte svůj e-mail k účtu {name}"
 }

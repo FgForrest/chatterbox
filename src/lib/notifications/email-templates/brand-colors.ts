@@ -12,7 +12,4 @@ export const brandColors = {
     // Border colors
     borderLight: "#ede9de", // Light border/divider
     borderDark: "#dad9d4", // Darker border
-
-    // Status colors
-    statusGreen: "#4ade80", // Green for active status indicators
 } as const;

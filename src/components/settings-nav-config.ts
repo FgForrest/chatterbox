@@ -3,7 +3,6 @@ import {
     Bot,
     CalendarDays,
     Cloud,
-    CreditCard,
     Download,
     FileText,
     GraduationCap,
@@ -115,9 +114,8 @@ export function isPersonalSettingsSection(section: SettingsSection): boolean {
 }
 
 /**
- * Build the settings nav. `isHosted` toggles the Billing group, which
- * is meaningless on self-host, and the Google account, which exists
- * only there; `mailEnabled` adds Mail; `accessManagement` adds Access.
+ * Build the settings nav. `isHosted` drops the Google account, which exists
+ * only on self-host; `mailEnabled` adds Mail; `accessManagement` adds Access.
  */
 export function buildSettingsNavGroups(
     opts: SettingsNavOptions,
@@ -160,20 +158,6 @@ export function buildSettingsNavGroups(
                               name: "Access",
                               id: "access" as SettingsSection,
                               icon: ShieldCheck,
-                          },
-                      ],
-                  },
-              ]
-            : []),
-        ...(opts.isHosted
-            ? [
-                  {
-                      label: "Account",
-                      items: [
-                          {
-                              name: "Billing",
-                              id: "billing" as SettingsSection,
-                              icon: CreditCard,
                           },
                       ],
                   },

@@ -53,10 +53,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordAiUsage: vi.fn().mockResolvedValue(undefined),
 }));
@@ -67,11 +63,6 @@ vi.mock("@/lib/env", () => ({
         WHISPER_COMPRESS_BITRATE_KBPS: 12,
         WHISPER_REQUEST_TIMEOUT_MS: 60 * 60 * 1000,
     },
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/generate-title", () => ({
@@ -121,12 +112,7 @@ import { db } from "@/db";
 import { chatterItems, recordings } from "@/db/schema";
 import { generateTitleFromTranscription } from "@/lib/ai/generate-title";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
-import { isHostedLockedOut } from "@/lib/entitlements";
 import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
-import {
-    isMynahConfigured,
-    transcribeViaMynah,
-} from "@/lib/hosted/transcription/mynah";
 import { transcriptRewrittenInTx } from "@/lib/knowledge/transcript-rewrite";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
 import {
@@ -265,7 +251,7 @@ describe("Transcription", () => {
             );
         });
 
-        it("returns the same no-provider failure for a Mynah pointer when Mynah is not configured", async () => {
+        it("returns the same no-provider failure for a default that no longer exists", async () => {
             (db.select as Mock)
                 .mockReturnValueOnce(
                     recordingLookup([
@@ -301,7 +287,8 @@ describe("Transcription", () => {
                             ]),
                         }),
                     }),
-                });
+                })
+                .mockReturnValue(recordingLookup([]));
 
             const result = await transcribeRecording(
                 mockUserId,
@@ -313,75 +300,9 @@ describe("Transcription", () => {
                 error: "No transcription API configured",
                 errorCode: "NO_TRANSCRIPTION_PROVIDER",
             });
-            expect(transcribeViaMynah).not.toHaveBeenCalled();
         });
 
-        it("emits the included-budget failure for an exhausted Mynah pointer", async () => {
-            (isMynahConfigured as Mock).mockReturnValue(true);
-            const budgetError = new Error(
-                "Mynah transcription budget exhausted for this cycle",
-            );
-            budgetError.name = "MynahBudgetExhaustedError";
-            (transcribeViaMynah as Mock).mockRejectedValue(budgetError);
-
-            (db.select as Mock)
-                .mockReturnValueOnce(
-                    recordingLookup([
-                        {
-                            id: mockRecordingId,
-                            title: "test.mp3",
-                            storagePath: "test.mp3",
-                            duration: 1_000,
-                        },
-                    ]),
-                )
-                .mockReturnValueOnce({
-                    from: vi.fn().mockReturnValue({
-                        where: vi.fn().mockReturnValue({
-                            limit: vi.fn().mockResolvedValue([]),
-                        }),
-                    }),
-                })
-                .mockReturnValueOnce({
-                    from: vi.fn().mockReturnValue({
-                        where: vi.fn().mockReturnValue({
-                            limit: vi.fn().mockResolvedValue([]),
-                        }),
-                    }),
-                })
-                .mockReturnValueOnce({
-                    from: vi.fn().mockReturnValue({
-                        where: vi.fn().mockReturnValue({
-                            limit: vi.fn().mockResolvedValue([
-                                {
-                                    defaultTranscriptionProviderId:
-                                        "riffado-included",
-                                },
-                            ]),
-                        }),
-                    }),
-                });
-
-            const result = await transcribeRecording(
-                mockUserId,
-                mockRecordingId,
-            );
-
-            expect(result).toMatchObject({
-                success: false,
-                errorCode: "MYNAH_BUDGET_EXHAUSTED",
-            });
-            expect(emitEvent).toHaveBeenCalledWith(
-                "transcription.failed",
-                mockUserId,
-                mockRecordingId,
-                { error: "included_transcription_budget_exhausted" },
-            );
-        });
-
-        it("fails fast (does not fall back to Mynah) when an explicit providerId override doesn't resolve", async () => {
-            (isMynahConfigured as Mock).mockReturnValueOnce(true);
-
+        it("fails fast when an explicit providerId override doesn't resolve", async () => {
             (db.select as Mock)
                 .mockReturnValueOnce(
                     recordingLookup([
@@ -416,7 +337,6 @@ describe("Transcription", () => {
 
             expect(result.success).toBe(false);
             expect(result.errorCode).toBe("NO_TRANSCRIPTION_PROVIDER");
-            expect(transcribeViaMynah).not.toHaveBeenCalled();
         });
 
         it("should return error when API call fails", async () => {
@@ -907,20 +827,6 @@ describe("Transcription", () => {
             );
             return { tx, txInsert, txInsertValues, txUpdate, txUpdateSet };
         }
-
-        it("returns HOSTED_LOCKED_OUT (not TRANSCRIPTION_FAILED) when the account is lapsed", async () => {
-            (isHostedLockedOut as Mock).mockResolvedValueOnce(true);
-            const result = await storeBrowserTranscription({
-                userId: mockUserId,
-                recordingId: mockRecordingId,
-                text: "hello world",
-                detectedLanguage: "en",
-                model: "whisper-base",
-            });
-            expect(result.success).toBe(false);
-            expect(result.errorCode).toBe("HOSTED_LOCKED_OUT");
-            expect(emitEvent).not.toHaveBeenCalled();
-        });
 
         it("returns RECORDING_NOT_FOUND when recording does not exist or is tombstoned", async () => {
             mockOwnershipLookup([]);

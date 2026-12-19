@@ -4,12 +4,10 @@ import { NextResponse } from "next/server";
 import { listJobsForUser } from "@/db/queries/async-jobs";
 import { requireApiSession } from "@/lib/auth-server";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { isHostedLockedOut } from "@/lib/entitlements";
 import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { readEventOrigin } from "@/lib/events/origin";
 import { assertCategorizableFolderInput } from "@/lib/folders/folders";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import { createMediaStorage } from "@/lib/storage/factory";
@@ -93,14 +91,6 @@ export const POST = apiHandler(async (request: Request) => {
     const session = await requireApiSession(request);
     await assertNotOrgAccount(session.user.id);
 
-    if (await isHostedLockedOut(session.user.id)) {
-        throw new AppError(
-            ErrorCode.ACCOUNT_LOCKED,
-            "Your hosted plan has lapsed. Subscribe to resume uploads, or export your data.",
-            403,
-        );
-    }
-
     const folderId = request.headers.get("x-upload-folder-id")?.trim() || null;
     if (folderId) {
         await assertCategorizableFolderInput(session.user.id, folderId);
@@ -134,20 +124,6 @@ export const POST = apiHandler(async (request: Request) => {
         : AUDIO_UPLOAD_MAX_BYTES;
     if (upload.size > maxBytes) {
         throw fileTooLarge(maxBytes);
-    }
-
-    // Storage cap: block the upload before reading the body when it would
-    // push the user over their plan's storage limit. No-op on self-host.
-    const cap = await enforceStorageCap({
-        userId: session.user.id,
-        additionalBytes: upload.size,
-    });
-    if (!cap.allowed) {
-        throw new AppError(
-            ErrorCode.STORAGE_QUOTA_EXCEEDED,
-            "This upload would exceed your plan's storage limit. Upgrade or free up space to continue.",
-            413,
-        );
     }
 
     // readUploadMetadata rejected a request without a body.

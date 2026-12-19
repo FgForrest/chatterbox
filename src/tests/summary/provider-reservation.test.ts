@@ -144,7 +144,6 @@ describe("summary provider call reservations", () => {
             updatedAt: new Date(),
         } satisfies typeof apiCredentials.$inferSelect;
         vi.mocked(resolveStepProvider).mockResolvedValueOnce({
-            kind: "credential",
             credential,
             payerUserId: "org-user",
             reserveCall,

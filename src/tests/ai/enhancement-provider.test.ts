@@ -46,7 +46,6 @@ function credential(defaultModel: string | null) {
 
 function resolved(defaultModel: string | null) {
     return {
-        kind: "credential" as const,
         credential: credential(defaultModel),
         payerUserId: "user-1",
         reserveCall: vi.fn().mockResolvedValue(undefined),

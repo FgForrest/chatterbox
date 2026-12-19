@@ -68,39 +68,31 @@ export const users = pgTable(
         // database.
         suspendedAt: timestamp("suspended_at"),
         suspendedReason: text("suspended_reason"),
-        // Unused: the marketing mail that read it is gone.
-        marketingEmailConsent: boolean("marketing_email_consent")
+        // The billing, included transcription and marketing mail of the former
+        // hosted mode; see `src/db/deprecated-columns.ts`.
+        deprecatedMarketingEmailConsent: boolean("marketing_email_consent")
             .notNull()
             .default(false),
-        // Hosted billing plan. NULL on self-host and for hosted users created
-        // before the billing rollout (backfilled by scripts/billing-backfill.ts).
-        plan: userPlanEnum("plan"),
-        // Set by the billing rollout backfill to (launch_date + 30 days) for
-        // every pre-launch hosted user. While > now(), enforcement skips caps.
-        planTransitionUntil: timestamp("plan_transition_until"),
-        // Per-cycle Mynah transcription budget in seconds. Reset by cycle-close.
-        monthlyMynahSecondsRemaining: integer("monthly_mynah_seconds_remaining")
+        deprecatedPlan: userPlanEnum("plan"),
+        deprecatedPlanTransitionUntil: timestamp("plan_transition_until"),
+        deprecatedMonthlyMynahSecondsRemaining: integer(
+            "monthly_mynah_seconds_remaining",
+        )
             .notNull()
             .default(0),
-        // Next time cycle-close should refresh the Mynah counter. NULL = never.
-        monthlyMynahGrantResetAt: timestamp("monthly_mynah_grant_reset_at"),
-        // True while the user currently retains founding monthly pricing. Cleared
-        // when they cancel/lapse; the separate claimed timestamp is never cleared
-        // so the first-100 capacity does not reopen.
-        foundingMember: boolean("founding_member").notNull().default(false),
-        foundingMemberClaimedAt: timestamp("founding_member_claimed_at"),
-        // First time the user was successfully charged. NULL = never paid.
-        // Used to branch the grace-period policy on lapse:
-        //  - NULL (trial non-convert) -> BILLING_TRIAL_GRACE_DAYS (7)
-        //  - set (former paying user)  -> BILLING_PAID_GRACE_DAYS (30)
-        // Grandfather: pre-launch users are treated as Path B (paid) by checking
-        // `createdAt < BILLING_LAUNCH_DATE` at deletion-scheduling time, so this
-        // column staying NULL for grandfathered users is intentional.
-        everPaidAt: timestamp("ever_paid_at"),
-        // When the user enters a lapsed state (trial ended w/o payment, sub
-        // canceled/failed-out, etc.) this is set to now() + grace_days. The
-        // billing worker deletes the account at that time. Cleared on reactivate.
-        accountDeletionScheduledAt: timestamp("account_deletion_scheduled_at"),
+        deprecatedMonthlyMynahGrantResetAt: timestamp(
+            "monthly_mynah_grant_reset_at",
+        ),
+        deprecatedFoundingMember: boolean("founding_member")
+            .notNull()
+            .default(false),
+        deprecatedFoundingMemberClaimedAt: timestamp(
+            "founding_member_claimed_at",
+        ),
+        deprecatedEverPaidAt: timestamp("ever_paid_at"),
+        deprecatedAccountDeletionScheduledAt: timestamp(
+            "account_deletion_scheduled_at",
+        ),
         // The last single sign-on, which keeps the user's mail addresses
         // receiving (MAIL_INACTIVE_DAYS). Null: never, or not since this
         // column came (backfilled from sessions); reads as inactive.
@@ -117,9 +109,8 @@ export const users = pgTable(
     }),
 );
 
-// Read-access audit log of the former hosted administration (removed; the
-// table stays until a separate decision drops it). Nothing reads or writes it.
-export const adminAuditLog = pgTable(
+// Read-access audit log of the former hosted administration.
+export const deprecatedAdminAuditLog = pgTable(
     "admin_audit_log",
     {
         id: text("id")
@@ -3902,9 +3893,8 @@ export const userSettings = pgTable("user_settings", {
     })
         .notNull()
         .default("plaud"), // 'plaud' | 'riffado'
-    // Authoritative default transcription provider: an api_credentials id,
-    // the managed "riffado-included" sentinel, or null (no explicit choice
-    // -> hosted managed fallback). Supersedes the per-row
+    // Authoritative default transcription provider: an api_credentials id, or
+    // null (no explicit choice). Supersedes the per-row
     // api_credentials.is_default_transcription boolean for selection.
     defaultTranscriptionProviderId: text("default_transcription_provider_id"),
     defaultAudioProfileId: text("default_audio_profile_id").references(
@@ -4174,8 +4164,7 @@ export const exportJobs = pgTable(
         status: exportJobStatusEnum("status").notNull().default("pending"),
         storageKey: text("storage_key"),
         // bigint, not integer: a full-library archive (audio for every
-        // recording, uncompressed) can exceed 2^31-1 bytes (~2GB) well
-        // within the hosted_pro 50GB storage cap.
+        // recording, uncompressed) can exceed 2^31-1 bytes (~2GB).
         fileSize: bigint("file_size", { mode: "number" }),
         recordingCount: integer("recording_count"),
         errorMessage: text("error_message"),
@@ -4300,20 +4289,10 @@ export const mcpAccessLog = pgTable(
 );
 
 /**
- * Aggregate hit counter of the former install.sh routes (removed; the
- * table stays so no migration has to drop it). It counted every fetch of
- * `/install.sh` and `/{version}/install.sh` on the hosted instance.
- *
- * Privacy: no IP, no User-Agent, no identifier of any kind. Just (day,
- * version) -> count. This is first-party traffic on our own webserver,
- * not user-device storage. Self-host instances do NOT write to this
- * table -- writes are gated on env.IS_HOSTED.
- *
- * Not an instance count. One operator re-running `install.sh` five times
- * is five hits. CI pipelines count every run. Read as a directional
- * trend, not absolute deployments.
+ * Aggregate hit counter of the former install.sh routes: (day, version) ->
+ * count, with no identifier of any kind.
  */
-export const installScriptHits = pgTable(
+export const deprecatedInstallScriptHits = pgTable(
     "install_script_hits",
     {
         day: date("day").notNull(),
@@ -4326,11 +4305,9 @@ export const installScriptHits = pgTable(
     }),
 );
 
-// `email_suppressions`, `email_campaigns`, `email_deliveries`,
-// `email_validations` and `newsletter_subscriptions` held the campaigns and the
-// newsletter of the former hosted mode (removed; the tables stay until a
-// separate decision drops them). Nothing reads or writes them.
-export const emailSuppressions = pgTable(
+// The tables from here to `stripe_webhook_events` held the campaigns, the
+// newsletter and the billing of the former hosted mode.
+export const deprecatedEmailSuppressions = pgTable(
     "email_suppressions",
     {
         email: text("email").primaryKey(),
@@ -4345,7 +4322,7 @@ export const emailSuppressions = pgTable(
     }),
 );
 
-export const emailCampaigns = pgTable("email_campaigns", {
+export const deprecatedEmailCampaigns = pgTable("email_campaigns", {
     id: text("id")
         .primaryKey()
         .$defaultFn(() => nanoid()),
@@ -4355,7 +4332,7 @@ export const emailCampaigns = pgTable("email_campaigns", {
     createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-export const emailDeliveries = pgTable(
+export const deprecatedEmailDeliveries = pgTable(
     "email_deliveries",
     {
         id: text("id")
@@ -4363,12 +4340,14 @@ export const emailDeliveries = pgTable(
             .$defaultFn(() => nanoid()),
         campaignId: text("campaign_id")
             .notNull()
-            .references(() => emailCampaigns.id, { onDelete: "cascade" }),
+            .references(() => deprecatedEmailCampaigns.id, {
+                onDelete: "cascade",
+            }),
         userId: text("user_id").references(() => users.id, {
             onDelete: "set null",
         }),
         subscriberId: text("subscriber_id").references(
-            () => newsletterSubscriptions.id,
+            () => deprecatedNewsletterSubscriptions.id,
             { onDelete: "set null" },
         ),
         email: text("email").notNull(),
@@ -4394,7 +4373,7 @@ export const emailDeliveries = pgTable(
     }),
 );
 
-export const emailValidations = pgTable(
+export const deprecatedEmailValidations = pgTable(
     "email_validations",
     {
         email: text("email").primaryKey(),
@@ -4417,7 +4396,7 @@ export const emailValidations = pgTable(
     }),
 );
 
-export const newsletterSubscriptions = pgTable(
+export const deprecatedNewsletterSubscriptions = pgTable(
     "newsletter_subscriptions",
     {
         id: text("id")
@@ -4439,7 +4418,7 @@ export const newsletterSubscriptions = pgTable(
     }),
 );
 
-export const billingCustomers = pgTable("billing_customers", {
+export const deprecatedBillingCustomers = pgTable("billing_customers", {
     userId: text("user_id")
         .primaryKey()
         .references(() => users.id, { onDelete: "cascade" }),
@@ -4448,7 +4427,7 @@ export const billingCustomers = pgTable("billing_customers", {
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-export const foundingMemberReservations = pgTable(
+export const deprecatedFoundingMemberReservations = pgTable(
     "founding_member_reservations",
     {
         id: text("id")
@@ -4485,7 +4464,7 @@ export const foundingMemberReservations = pgTable(
     }),
 );
 
-export const subscriptions = pgTable(
+export const deprecatedSubscriptions = pgTable(
     "subscriptions",
     {
         id: text("id").primaryKey(),
@@ -4520,7 +4499,7 @@ export const subscriptions = pgTable(
     }),
 );
 
-export const stripeWebhookEvents = pgTable(
+export const deprecatedStripeWebhookEvents = pgTable(
     "stripe_webhook_events",
     {
         eventId: text("event_id").primaryKey(),

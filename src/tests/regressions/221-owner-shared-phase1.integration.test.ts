@@ -143,7 +143,6 @@ vi.mock("@/lib/ai/usage-cost", () => ({
 vi.mock("@/lib/profiles/providers", () => ({
     validateProfileProviderPins: vi.fn(),
     resolveStepProvider: vi.fn().mockResolvedValue({
-        kind: "credential",
         credential: {
             id: "test-credential",
             provider: "OpenAI",
@@ -153,9 +152,7 @@ vi.mock("@/lib/profiles/providers", () => ({
         payerUserId: "owner-zava",
         reserveCall: vi.fn().mockResolvedValue(undefined),
     }),
-    resolveStepProviderSelection: vi
-        .fn()
-        .mockResolvedValue({ kind: "credential" }),
+    resolveStepProviderSelection: vi.fn().mockResolvedValue({}),
 }));
 
 const databaseUrl = getTestDatabaseUrl();

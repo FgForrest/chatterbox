@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { eq, sum } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
     afterAll,
     afterEach,
@@ -26,7 +26,6 @@ import {
 import { encrypt } from "@/lib/encryption";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { ErrorCode } from "@/lib/errors";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { PLAUD_SERVERS } from "@/lib/plaud/servers";
 import { mapPlaudV4Item } from "@/lib/plaud/v4";
 import { reapRecording } from "@/lib/retention/reap";
@@ -88,9 +87,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     },
 }));
-vi.mock("@/lib/hosted/billing/storage-cap", () => ({
-    enforceStorageCap: vi.fn(),
-}));
 vi.mock("@/lib/storage/factory", () => ({
     createMediaStorage: () => mocks.storage,
     createPlainStorage: () => mocks.storage,
@@ -102,7 +98,6 @@ const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
 const USER = "test-owner";
 const API = PLAUD_SERVERS.eu.apiBase;
 const WORKSPACE = "ws_test";
-const CAP = 100;
 const AUDIO_URL = "https://audio.example.com/recording.mp3";
 const AUDIO = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(57)]);
 const AUDIO_MD5 = createHash("md5").update(AUDIO).digest("hex");
@@ -260,9 +255,8 @@ function mockPlaud(input: {
     return { detailIds, paths };
 }
 
-describeWithDatabase("#428 Plaud 4.0 sync and storage cap (PostgreSQL)", () => {
+describeWithDatabase("#428 Plaud 4.0 sync (PostgreSQL)", () => {
     let database: TestPostgresDatabase;
-    const capCheck = vi.mocked(enforceStorageCap);
 
     beforeAll(async () => {
         if (!testDatabaseUrl) throw new Error("Test database URL is missing");
@@ -294,20 +288,6 @@ describeWithDatabase("#428 Plaud 4.0 sync and storage cap (PostgreSQL)", () => {
         });
         mocks.storage.uploadFile.mockReset().mockResolvedValue(undefined);
         mocks.storage.deleteFile.mockReset().mockResolvedValue(undefined);
-        capCheck
-            .mockReset()
-            .mockImplementation(async ({ userId, additionalBytes }) => {
-                const [row] = await database.db
-                    .select({ bytes: sum(recordings.filesize) })
-                    .from(recordings)
-                    .where(eq(recordings.userId, userId));
-                const currentBytes = Number(row?.bytes ?? 0);
-                return {
-                    allowed: currentBytes + additionalBytes <= CAP,
-                    currentBytes,
-                    limitBytes: CAP,
-                };
-            });
     });
 
     afterEach(() => vi.unstubAllGlobals());
@@ -414,105 +394,13 @@ describeWithDatabase("#428 Plaud 4.0 sync and storage cap (PostgreSQL)", () => {
         });
     });
 
-    it("checks an unknown download's byte length before uploading", async () => {
-        const { paths } = mockPlaud({
-            pages: [[v4Item("f_large", 1)]],
-            audio: Buffer.alloc(CAP + 1),
-        });
-        expect(await syncRecordingsForUser(USER)).toMatchObject({
-            newRecordings: 0,
-        });
-        expect(paths).toContain("/recording.mp3");
-        expect(
-            capCheck.mock.calls.map(([request]) => request.additionalBytes),
-        ).toEqual([CAP + 1]);
-        expect(mocks.storage.uploadFile).not.toHaveBeenCalled();
-    });
-
-    it("checks the unreserved bytes when the v4 download is larger than advertised", async () => {
-        mockPlaud({
-            pages: [[v4Item("f_large", 1)]],
-            size: 10,
-            audio: Buffer.alloc(CAP + 1),
-        });
-        expect(await syncRecordingsForUser(USER)).toMatchObject({
-            newRecordings: 0,
-        });
-        expect(
-            capCheck.mock.calls.map(([request]) => request.additionalBytes),
-        ).toEqual([10, CAP + 1]);
-        expect(mocks.storage.uploadFile).not.toHaveBeenCalled();
-    });
-
-    it("persistently accounts for the actual v4 download size", async () => {
+    it("stores the size of the v4 download, not the advertised one", async () => {
         mockPlaud({ pages: [[v4Item("f_new", 1)]], size: 90 });
         expect(await syncRecordingsForUser(USER)).toMatchObject({
             newRecordings: 1,
         });
         const [recording] = await database.db.select().from(recordings);
         expect(recording.filesize).toBe(AUDIO.length);
-        expect(capCheck).toHaveBeenCalledExactlyOnceWith({
-            userId: USER,
-            additionalBytes: 90,
-        });
-    });
-
-    it("checks a known oversize recording before downloading", async () => {
-        const { paths } = mockPlaud({
-            pages: [[v4Item("f_large", 1)]],
-            size: CAP + 1,
-        });
-        expect(await syncRecordingsForUser(USER)).toMatchObject({
-            newRecordings: 0,
-        });
-        expect(capCheck).toHaveBeenCalledExactlyOnceWith({
-            userId: USER,
-            additionalBytes: CAP + 1,
-        });
-        expect(paths).not.toContain("/recording.mp3");
-    });
-
-    it("includes pending bytes when concurrent downloads are admitted", async () => {
-        mockPlaud({ pages: [[v4Item("f_one", 2), v4Item("f_two", 1)]] });
-        const upload = Promise.withResolvers<void>();
-        mocks.storage.uploadFile.mockReturnValue(upload.promise);
-        const sync = syncRecordingsForUser(USER);
-        try {
-            await vi.waitFor(() => expect(capCheck).toHaveBeenCalledTimes(2));
-        } finally {
-            upload.resolve();
-        }
-        const result = await sync;
-        expect(result.newRecordings).toBe(1);
-        expect(result.errors).toEqual([
-            expect.stringContaining("Storage limit reached"),
-        ]);
-        expect(
-            capCheck.mock.calls.map(([request]) => request.additionalBytes),
-        ).toEqual([60, 120]);
-        expect(mocks.storage.uploadFile).toHaveBeenCalledOnce();
-    });
-
-    it("releases reservations after persistence and after a rejected cap query", async () => {
-        const small = AUDIO.subarray(0, 10);
-        mockPlaud({
-            pages: [Array.from({ length: 6 }, (_, i) => v4Item(`f_${i}`, i))],
-            size: small.length,
-            audio: small,
-        });
-        capCheck.mockRejectedValueOnce(
-            new Error("Temporary quota lookup failure"),
-        );
-        const result = await syncRecordingsForUser(USER);
-        expect(result.newRecordings).toBe(5);
-        expect(result.errors).toEqual([
-            "Failed to sync Draft review: An unexpected error occurred",
-        ]);
-        expect(capCheck.mock.calls[0][0].additionalBytes).toBe(small.length);
-        expect(capCheck.mock.calls[1][0].additionalBytes).toBe(small.length);
-        expect(capCheck.mock.calls.at(-1)?.[0].additionalBytes).toBe(
-            small.length,
-        );
     });
 
     it("returns a reconnect result when v4 detail rejects the token", async () => {

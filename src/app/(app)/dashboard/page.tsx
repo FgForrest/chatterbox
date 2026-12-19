@@ -15,7 +15,6 @@ import {
 } from "@/lib/authz/curator";
 import { DashboardRenderTiming } from "@/lib/dashboard/render-timing";
 import { decryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
 import { exportProvidersAvailability } from "@/lib/folder-exports/configurations";
 import { listMyRestrictedAccessInvitations } from "@/lib/folders/access-requests";
 import {
@@ -314,7 +313,6 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                 connectionRow?.sessionExpiresAt?.toISOString() ?? null,
             plaudConnectionUpdatedAt:
                 connectionRow?.updatedAt?.toISOString() ?? null,
-            isHosted: env.IS_HOSTED,
             mailEnabled: isMailEnabled() && !viewerIsOrgAccount,
             canCurate,
             exportProviders: exportProvidersAvailability(),

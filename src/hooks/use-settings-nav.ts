@@ -68,9 +68,8 @@ export function useSettingsNav(
     );
 
     // Initial section resolution: prefer URL hash, fall back to
-    // localStorage. Re-runs on hashchange so in-app hash writes (e.g.
-    // the grace-state banner "Export my data" button) navigate the
-    // settings dialog without a full reload.
+    // localStorage. Re-runs on hashchange so in-app hash writes navigate
+    // the settings dialog without a full reload.
     useEffect(() => {
         if (!open || typeof window === "undefined") return;
 

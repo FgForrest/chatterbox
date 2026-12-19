@@ -104,8 +104,8 @@ report unless asked to post it.
 - **Multi-process safety.** Background work claims rows in the database
   (`FOR UPDATE SKIP LOCKED`); in-memory flags are advisory only. Jobs are
   idempotent and retry-safe; one user's backlog cannot starve others.
-- **One deployment mode.** The hosted mode (`IS_HOSTED`, billing, Mynah) is
-  refused at startup and being removed (`.claude/rules/hosted.md`). Removing
+- **One deployment mode.** The hosted mode (`IS_HOSTED`) is refused at
+  startup and being removed (`.claude/rules/hosted.md`). Removing
   its code is no regression; new code behind the switch is a finding, and so
   is a removal that changes what self-host does today.
 - **Deploy surface.** New env vars validated in `src/lib/env.ts`, listed in

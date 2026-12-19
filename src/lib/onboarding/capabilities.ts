@@ -22,7 +22,7 @@ export type OnboardingStatus =
     | "skipped";
 
 export interface ProviderReadiness {
-    source: "own" | "organization" | "managed" | "none";
+    source: "own" | "organization" | "none";
     name: string | null;
     status: "ready" | "not-connected" | "error";
 }

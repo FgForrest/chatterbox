@@ -33,7 +33,6 @@ import {
     RecordingList,
     type RecordingListHandle,
 } from "@/components/dashboard/recording-list";
-import { TrialBanner } from "@/components/dashboard/trial-banner";
 import {
     UploadDialog,
     uploadFolderOptions,
@@ -168,7 +167,6 @@ interface WorkstationProps {
     plaudNeedsReconnect: boolean;
     plaudSessionExpiresAt?: string | null;
     plaudConnectionUpdatedAt?: string | null;
-    isHosted: boolean;
     /** The instance receives mail and the viewer may have addresses. */
     mailEnabled?: boolean;
     exportProviders: ExportProvidersAvailability;
@@ -191,7 +189,6 @@ export function Workstation({
     plaudNeedsReconnect,
     plaudSessionExpiresAt = null,
     plaudConnectionUpdatedAt = null,
-    isHosted,
     mailEnabled = false,
     exportProviders,
     initialFolderOrganization,
@@ -2516,7 +2513,6 @@ export function Workstation({
         <LibraryPreferencesContext.Provider value={libraryPreferences}>
             <div className="bg-background">
                 <AppPage>
-                    <TrialBanner isHosted={isHosted} />
                     <AppHeader
                         upload={{
                             isUploading,

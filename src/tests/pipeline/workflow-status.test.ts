@@ -307,7 +307,6 @@ describe("server-provided workflow states", () => {
         ["PROVIDER_FAILED", "failureProvider"],
         ["AI_PROVIDER_API_ERROR", "failureProvider"],
         ["PROVIDER_TIMEOUT", "failureTimeout"],
-        ["MYNAH_BUDGET_EXHAUSTED", "failureBudget"],
         ["AI_RATE_LIMITED", "failureRateLimited"],
         ["RATE_LIMITED", "failureRateLimited"],
         ["PLAUD_RATE_LIMITED", "failureRateLimited"],

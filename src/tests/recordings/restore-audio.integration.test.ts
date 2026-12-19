@@ -96,12 +96,10 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { GET as readHandoff } from "@/app/api/audio/handoff/[token]/route";
 import { encrypt } from "@/lib/encryption";
 import { encryptText } from "@/lib/encryption/fields";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { PLAUD_SERVERS } from "@/lib/plaud/servers";
-import { audioHandoffUrl } from "@/lib/recordings/audio-handoff";
 import { restoreAudioFromPlaud } from "@/lib/recordings/erase";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import { insertRecordings } from "@/tests/integration/items";
@@ -323,36 +321,6 @@ describeWithDatabase("restoring audio from Plaud (PostgreSQL)", () => {
             plaudVersion: "5",
             audioReapedAt: null,
             name: "suggested",
-        });
-    });
-
-    it("ends an audio link issued before the audio changed", async () => {
-        await seedErased(md5(OLD_AUDIO));
-        const link = new URL(
-            audioHandoffUrl(
-                "mynah",
-                {
-                    recordingId: REC,
-                    ownerUserId: OWNER,
-                    fileMd5: md5(OLD_AUDIO),
-                    cutAt: null,
-                },
-                3600,
-            ),
-        );
-        mocks.downloadRecording.mockResolvedValue(NEW_AUDIO);
-        plaudLists(listed({ source: "v4", version_ms: 6 }));
-
-        await restoreAudioFromPlaud(OWNER, REC);
-
-        const response = await readHandoff(new Request(link), {
-            params: Promise.resolve({
-                token: link.pathname.split("/").at(-1) ?? "",
-            }),
-        });
-        expect(response.status).toBe(410);
-        expect(await response.json()).toMatchObject({
-            code: "RECORDING_AUDIO_CHANGED",
         });
     });
 

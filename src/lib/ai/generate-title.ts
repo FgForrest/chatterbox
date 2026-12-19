@@ -94,10 +94,6 @@ export async function generateTitleFromTranscription(
         console.error("Error resolving title provider:", error);
         return null;
     }
-    if (resolved.kind !== "credential") {
-        console.warn("No AI provider found for title generation");
-        return null;
-    }
     const credentials = resolved.credential;
     const baseURL = providerBaseUrl(credentials.baseUrl);
     try {

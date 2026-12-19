@@ -241,13 +241,6 @@ export async function generateTopicsForTranscript(
         pin: settings.steps.topics.provider,
         actorUserId: ctx.actorUserId,
     });
-    if (resolved.kind !== "credential") {
-        throw new AppError(
-            ErrorCode.AI_PROVIDER_NOT_CONFIGURED,
-            "No AI provider configured",
-            400,
-        );
-    }
     const credentials = resolved.credential;
     const model = enhancementChatModel(credentials);
     const recipe: TopicsRecipe = {

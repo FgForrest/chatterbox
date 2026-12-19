@@ -70,7 +70,6 @@ export type WorkflowMessageCode =
     | "failureNoProvider"
     | "failureProvider"
     | "failureTimeout"
-    | "failureBudget"
     | "failureRateLimited"
     | "failureUnavailable"
     | "failureContextTooLong"
@@ -166,7 +165,6 @@ function failureMessage(reasonCode: string): WorkflowMessageCode {
     ) {
         return "failureNoProvider";
     }
-    if (code.includes("BUDGET")) return "failureBudget";
     if (code.includes("TIMEOUT")) return "failureTimeout";
     if (code.includes("RATE_LIMIT")) return "failureRateLimited";
     if (code === "AI_CONTEXT_LENGTH_EXCEEDED") {

@@ -23,7 +23,7 @@ vi.mock("sonner", () => ({
     toast: { error: vi.fn(), success: vi.fn() },
 }));
 
-describe("profile editor transcription fallback", () => {
+describe("profile editor transcription default", () => {
     beforeEach(() => {
         vi.stubGlobal(
             "fetch",
@@ -60,18 +60,9 @@ describe("profile editor transcription fallback", () => {
         vi.unstubAllGlobals();
     });
 
-    it.each([
-        [
-            true,
-            "Default uses your default transcription provider, then Mynah when available.",
-        ],
-        [
-            false,
-            "Default uses your default transcription provider, then the Organization default, then its oldest enabled transcription provider.",
-        ],
-    ])("hosted=%s explains the default as %s", async (isHosted, expected) => {
+    it("explains which provider Default uses", async () => {
         render(
-            <ProductNameProvider isHosted={isHosted}>
+            <ProductNameProvider isHosted={false}>
                 <ProfileEditor
                     profileId="audio-profile"
                     open
@@ -81,7 +72,10 @@ describe("profile editor transcription fallback", () => {
             </ProductNameProvider>,
         );
 
-        expect(await screen.findByText(expected)).toBeTruthy();
-        expect(document.body.textContent?.includes("Mynah")).toBe(isHosted);
+        expect(
+            await screen.findByText(
+                "Default uses your default transcription provider, then the Organization default, then its oldest enabled transcription provider.",
+            ),
+        ).toBeTruthy();
     });
 });

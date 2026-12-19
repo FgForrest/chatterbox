@@ -17,7 +17,6 @@ import { localActor } from "@/tests/helpers/session-actor";
 
 const providers = vi.hoisted(() => ({
     resolve: vi.fn(async () => ({
-        kind: "credential",
         credential: { id: "mock" },
     })),
 }));

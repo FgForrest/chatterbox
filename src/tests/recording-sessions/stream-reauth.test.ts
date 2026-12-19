@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
     token: vi.fn(),
     scope: vi.fn(),
     org: vi.fn(),
-    locked: vi.fn(),
 }));
 vi.mock("@/lib/auth-request", () => ({
     authenticateRequest: mocks.authenticate,
@@ -17,7 +16,6 @@ vi.mock("@/lib/v1/rate-limit", () => ({
     enforceV1AuthenticatedRateLimit: mocks.token,
 }));
 vi.mock("@/lib/org/config", () => ({ assertNotOrgAccount: mocks.org }));
-vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: mocks.locked }));
 
 import { gateRecordingSessionRequest } from "@/lib/recording-sessions/route-gate";
 
@@ -31,7 +29,6 @@ beforeEach(() => {
     });
     mocks.ip.mockResolvedValue(Response.json({}, { status: 429 }));
     mocks.token.mockResolvedValue(Response.json({}, { status: 429 }));
-    mocks.locked.mockResolvedValue(false);
 });
 const request = () =>
     new Request("https://example.com/api/v1/recorder/agendas/agenda/events");
@@ -48,13 +45,11 @@ it("does not call either limiter while reauthenticating an open stream", async (
         "recordings:write",
     );
     expect(mocks.org).toHaveBeenCalledOnce();
-    expect(mocks.locked).toHaveBeenCalledOnce();
 });
 it.each([
     "revoked",
     "scope",
     "organization",
-    "hosted",
     "session",
 ])("still refuses %s credentials without rate limiting", async (reason) => {
     if (reason === "revoked") mocks.authenticate.mockResolvedValue(null);
@@ -64,7 +59,6 @@ it.each([
         });
     if (reason === "organization")
         mocks.org.mockRejectedValue(new Error("organization refused"));
-    if (reason === "hosted") mocks.locked.mockResolvedValue(true);
     if (reason === "session")
         mocks.authenticate.mockResolvedValue({
             user: { id: "viewer" },

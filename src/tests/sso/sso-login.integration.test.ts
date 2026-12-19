@@ -130,9 +130,6 @@ vi.mock("@/lib/sso/almanac", async (importOriginal) => {
         recordSsoUserInAlmanac: vi.fn(original.recordSsoUserInAlmanac),
     };
 });
-vi.mock("@/lib/hosted/billing/cycle-close", () => ({
-    closeCycleForUser: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("@/lib/notifications/email", () => ({
     sendEmailChangeConfirm: vi.fn(),
     sendPasswordResetEmail: vi.fn(),

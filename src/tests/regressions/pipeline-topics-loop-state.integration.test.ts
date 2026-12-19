@@ -90,7 +90,6 @@ vi.mock("@/lib/profiles/resolve", () => ({
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProviderSelection: async () => ({}),
     resolveStepProvider: async () => ({
-        kind: "credential",
         credential: {
             id: "provider",
             provider: "test",

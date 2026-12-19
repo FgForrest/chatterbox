@@ -7,15 +7,12 @@ import {
 import { PassThrough, Writable } from "node:stream";
 import { OpenAI } from "openai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchWithoutIdleTimeout } from "@/lib/ai/provider-fetch";
 import {
     createUsageAttemptFetch,
-    createUsageFetch,
     withUsageFailure,
 } from "@/lib/ai/usage-attempt";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
 import { env } from "@/lib/env";
-import { transcribeViaMynah } from "@/lib/hosted/transcription/mynah";
 import { parseAllowedHosts } from "@/lib/net/allowed-hosts";
 import { chatTranscribe } from "@/lib/transcription/chat-transcribe";
 import { elevenLabsTranscribe } from "@/lib/transcription/elevenlabs-transcribe";
@@ -33,25 +30,11 @@ vi.mock("@/lib/env", () => ({
     env: {
         IS_HOSTED: false,
         WHISPER_REQUEST_TIMEOUT_MS: 120_000,
-        MYNAH_BASE_URL: "https://mynah.example.com",
-        MYNAH_SERVICE_TOKEN: "test",
-        APP_URL: "https://chatterbox.example.com",
-        BETTER_AUTH_SECRET: "test-secret-at-least-32-characters-long",
     },
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordAiUsage: vi.fn(),
 }));
-vi.mock("@/lib/hosted/billing/enforcement", () => ({
-    reserveMynah: vi.fn(async () => ({
-        reserved: true,
-        userId: "actor",
-        seconds: 60,
-    })),
-    commitMynahReservation: vi.fn(),
-    releaseMynahReservation: vi.fn(),
-}));
-
 const url = "https://provider.example.com/transcribe";
 const post = { method: "POST", body: "audio" };
 const file = new File(["audio"], "sample.wav", { type: "audio/wav" });
@@ -147,7 +130,6 @@ function close(server: Server): Promise<void> {
 }
 
 beforeEach(() => {
-    env.IS_HOSTED = false;
     env.AI_PROVIDER_ALLOWED_HOSTS = undefined;
     env.WHISPER_REQUEST_TIMEOUT_MS = 120_000;
     lookup.mockReset();
@@ -709,38 +691,5 @@ describe("transcription adapters and usage tracking", () => {
         expect(
             fetch.mock.calls.map(([, init]) => init?.method ?? "GET"),
         ).toEqual(["POST", "POST", "GET", "GET", "DELETE"]);
-    });
-
-    it("keeps Mynah on its existing gateway retry and ledger path", async () => {
-        env.IS_HOSTED = true;
-        vi.useFakeTimers();
-        vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        vi.spyOn(console, "error").mockImplementation(() => undefined);
-        const fetch = stubFetch(
-            new Response("gateway error", { status: 502 }),
-            rateLimited("0"),
-        );
-        const result = expect(
-            transcribeViaMynah({
-                userId: "actor",
-                audio: {
-                    recordingId: "recording",
-                    ownerUserId: "owner",
-                    fileMd5: "md5",
-                    cutAt: null,
-                },
-                durationMs: 60_000,
-                fetch: createUsageFetch(usage, fetchWithoutIdleTimeout),
-            }),
-        ).rejects.toThrow("Mynah transcription failed (429)");
-        await vi.runAllTimersAsync();
-        await result;
-        expect(fetch).toHaveBeenCalledTimes(2);
-        const idempotencyKeys = fetch.mock.calls.map(([, init]) =>
-            new Headers(init?.headers).get("idempotency-key"),
-        );
-        expect(idempotencyKeys[0]).toBeTruthy();
-        expect(idempotencyKeys[1]).toBe(idempotencyKeys[0]);
-        expect(recordAiUsage).toHaveBeenCalledTimes(2);
     });
 });

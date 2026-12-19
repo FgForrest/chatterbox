@@ -72,9 +72,6 @@ vi.mock("@/components/app-chrome-provider", () => ({
     }),
 }));
 vi.mock("@/components/app-header", () => ({ AppHeader: () => null }));
-vi.mock("@/components/dashboard/trial-banner", () => ({
-    TrialBanner: () => null,
-}));
 vi.mock("@/components/dashboard/plaud-reconnect-banner", () => ({
     PlaudReconnectBanner: () => null,
 }));
@@ -167,7 +164,6 @@ const props: ComponentProps<typeof Workstation> = {
         onboardingCompleted: true,
     },
     plaudNeedsReconnect: false,
-    isHosted: false,
     exportProviders: { filesystem: false, googleDrive: false, mail: false },
     initialFolderOrganization: { folders: [root, folder], assignments: [] },
     organizationLibrary: {

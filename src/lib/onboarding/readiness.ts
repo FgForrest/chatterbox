@@ -30,7 +30,6 @@ import { resolveStepProviderSelection } from "@/lib/profiles/providers";
 import type { ProfileChannel, ProviderPin } from "@/lib/profiles/settings";
 import { getDefaultProfileState } from "@/lib/profiles/store";
 import { RECORDER_EXTENSION_STORE_URL } from "@/lib/recorder-extension/extension-id";
-import { getManagedTranscriptionProvider } from "@/lib/transcription/included-provider";
 
 /** Read deployment and audience capabilities for an authenticated actor. */
 export async function loadOnboardingCapabilities(
@@ -69,17 +68,6 @@ async function providerReadiness(
             readOnlyAccess,
             organizationDefaultsOnly,
         });
-        if (selected.kind === "managed") {
-            const managed = await getManagedTranscriptionProvider(
-                userId,
-                false,
-            );
-            return {
-                source: "managed",
-                name: selected.provider,
-                status: managed?.available === true ? "ready" : "not-connected",
-            };
-        }
         return {
             source:
                 selected.organizationCredential ||

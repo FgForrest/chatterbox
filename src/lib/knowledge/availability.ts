@@ -26,12 +26,12 @@ export async function isLearnAvailableFor(
 ): Promise<boolean> {
     if (!isLearnDeploymentAvailable()) return false;
     try {
-        const resolved = await resolveStepProviderSelection({
+        await resolveStepProviderSelection({
             step: "learn",
             pin,
             actorUserId: userId,
         });
-        return resolved.kind === "credential";
+        return true;
     } catch {
         return false;
     }

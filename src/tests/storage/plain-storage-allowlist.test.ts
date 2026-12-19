@@ -59,7 +59,6 @@ const MEDIA_STORAGE_USES: Record<string, number> = {
     "src/app/api/v1/recording-sessions/[id]/chunks/[index]/route.ts": 1,
     "src/lib/export/worker.ts": 1,
     "src/lib/folder-exports/execution.ts": 1,
-    "src/lib/hosted/billing/deletion.ts": 1,
     "src/lib/recording-sessions/finalize-job-handler.ts": 2,
     "src/lib/recordings/audio-stream.ts": 1,
     "src/lib/recordings/cut-job-handler.ts": 1,
