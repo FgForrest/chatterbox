@@ -25,7 +25,6 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        ADMIN_HOSTNAME: "admin.example.test",
         APP_URL: "https://example.test",
     },
 }));
@@ -188,20 +187,5 @@ describe("recorder streaming requests through the Next Node adapter", () => {
         expect(finish.status).toBe(413);
         expect(JSON.parse(finish.body).code).toBe("FILE_TOO_LARGE");
         expect(state.load).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        ["PUT", screenshotPath],
-        ["POST", completePath],
-    ])("preserves the admin-host 404 on %s", async (method, endpoint) => {
-        expect(
-            (
-                await sendPartial(method, endpoint, 1, {
-                    Host: "admin.example.test",
-                })
-            ).status,
-        ).toBe(404);
-        expect(seen[0].bodyUsed).toBe(false);
-        expect(state.gate).not.toHaveBeenCalled();
     });
 });

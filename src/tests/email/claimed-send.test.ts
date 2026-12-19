@@ -9,7 +9,10 @@ const { emailLogMock, renderMock, smtpMock, nodemailerMock } = vi.hoisted(
         renderMock: {
             renderEmailHtml: vi.fn().mockResolvedValue("<html></html>"),
         },
-        smtpMock: { isSmtpConfigured: vi.fn().mockReturnValue(false) },
+        smtpMock: {
+            isSmtpConfigured: vi.fn().mockReturnValue(false),
+            resolveFromAddress: () => "noreply@example.com",
+        },
         nodemailerMock: {
             sendMail: vi.fn().mockResolvedValue({ messageId: "m1" }),
         },

@@ -148,12 +148,12 @@ import { DELETE as deleteRecording } from "@/app/api/recordings/[id]/route";
 import { POST as completeSession } from "@/app/api/v1/recording-sessions/[id]/complete/route";
 import { GET as meetingLink } from "@/app/meetings/[id]/route";
 import { db } from "@/db";
-import { markRecordingDeleted } from "@/db/items";
 import { folderKnowledgeContext } from "@/db/queries/folder-knowledge";
 import {
     isItemReceived,
     receivedItemCondition,
 } from "@/db/queries/item-shares";
+import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import { holdOverdueMeetings } from "@/db/queries/meetings";
 import { readItemContent } from "@/lib/content/read-item-content";
 import { collectArchivedMeetings } from "@/lib/export/meetings";
@@ -1127,7 +1127,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         await addPoint("owner", meeting.id, { text: "Discussion" });
         await recording("rec", "owner-folder");
         await attachAgenda("owner", meeting.id, "rec");
-        await markRecordingDeleted(db, {
+        await deleteRecordingAgendaInTx(db, {
             id: "rec",
             userId: "stranger",
             at: new Date(),
@@ -1135,7 +1135,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(
             (await requireMeetingAccess("owner", meeting.id)).agenda.id,
         ).toBe(meeting.id);
-        await markRecordingDeleted(db, {
+        await deleteRecordingAgendaInTx(db, {
             id: "rec",
             userId: "owner",
             at: new Date(),

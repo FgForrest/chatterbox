@@ -1,7 +1,7 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-19 02:00
+updated: 2026-12-19 13:50
 status: partially-implemented
 kind: refactor
 issues: []
@@ -99,8 +99,8 @@ changes are additive.
 - With any list set, redirects are refused: they would lead around it.
 - A refusal is `INVALID_INPUT`/400 that names the host and the setting. It is not retried, and no other
   provider is tried instead.
-- The embedding service, Reacher, the identity provider and the other addresses only the operator sets
-  stay outside the list.
+- The embedding service, the identity provider and the other addresses only the operator sets stay
+  outside the list.
 
 ## Verification
 
@@ -120,13 +120,21 @@ changes are additive.
   to remove and which settings replace the protections. Nothing changes for any other instance until the
   list is filled in.
 - The removal follows in separate pull requests: public pages and analytics (done); administration,
-  campaigns and newsletter; billing and Mynah; then the switch itself with the two product names. This
-  record becomes `accepted` with the last one.
+  campaigns and newsletter (done); billing and Mynah; then the switch itself with the two product names.
+  This record becomes `accepted` with the last one.
+- **`admin_action_log` is in use although it came with the administration.** Every change of the
+  Organization's AI providers writes a row (`src/lib/profiles/organization-providers.ts`), so a later
+  drop of the hosted tables must keep it.
+- **The administration was the only screen that suspends an account**, and it never worked outside the
+  hosted mode. The operator sets `users.suspended_at` in the database; sign-in, the API, sync and sharing
+  go on checking it.
 - **The log is the only place an error is reported.** Nothing is sent to an analytics or error service
   any more, so a background job that catches an error has to write it to the log itself. Three did not
   (two in the recording session sweep, one in the deletion of stored files) and now do.
 - Records that say a feature is hidden or ignored in hosted mode (Drive export, single sign-on, MCP)
-  keep their rules; the condition has only lost its subject.
+  keep their rules; the condition has only lost its subject. The same holds for the records that have a
+  route outside the proxy check the administration's own hostname (uploads, MCP, incoming mail): those
+  routes stay outside the proxy, and `ADMIN_HOSTNAME` is gone.
 
 ## Related work
 
@@ -145,4 +153,5 @@ changes are additive.
 
 - **2026-12-18**: removal decided; the allow-list proposed by the maintainer instead of a switch; list
   and refusal to start implemented.
-- **2026-12-19**: public pages, PostHog and Rybbit removed.
+- **2026-12-19**: public pages, PostHog and Rybbit removed; then the administration, campaigns and
+  newsletter.

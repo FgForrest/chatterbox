@@ -10,7 +10,6 @@ import {
 import type { TranslationValues } from "use-intl";
 import { useNow } from "use-intl/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import AdminBillingPage from "@/app/(hosted)/admin/(gated)/billing/page";
 import { HelpDrawer } from "@/components/help/help-drawer";
 import { KnownFacts, OtherNames } from "@/components/people/known-facts";
 import { PersonDetail } from "@/components/people/person-detail";
@@ -34,28 +33,9 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("@/lib/auth-client", () => ({ signIn: { social: vi.fn() } }));
-vi.mock("@/lib/hosted/admin/guard", () => ({
-    requireAdminPage: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("@/components/confirm-dialog", () => ({ useConfirm: () => vi.fn() }));
 vi.mock("@/components/plaud-connect-tabs", () => ({
     PlaudConnectTabs: () => null,
-}));
-vi.mock("@/db/queries/admin-billing", () => ({
-    billingOverview: async () => ({
-        counts: {},
-        activeMrrByCurrency: [],
-        unknownLivePriceGroups: [],
-    }),
-    listGraceUsers: async () => [
-        {
-            userId: "user",
-            email: "robin@example.com",
-            plan: "free",
-            deletionAt: new Date().toISOString(),
-        },
-    ],
-    listSubscriptions: async () => ({ total: 2, rows: [] }),
 }));
 
 beforeEach(() => {
@@ -71,21 +51,6 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
-});
-
-it("uses the shared block count for billing sections", async () => {
-    render(await AdminBillingPage({ searchParams: Promise.resolve({}) }));
-    for (const [title, count] of [
-        ["Accounts in grace", "1"],
-        ["Subscriptions", "2"],
-    ]) {
-        const heading = screen.getByRole("heading", {
-            name: new RegExp(title),
-        });
-        const badge = heading.querySelector('[data-slot="heading-count"]');
-        expect(badge?.textContent).toBe(count);
-        expect(heading.textContent).not.toContain("(");
-    }
 });
 
 it("uses the shared block count for a person's recordings", () => {

@@ -146,7 +146,6 @@ const config: AppChromeConfig = {
         onboardingCompleted: true,
         autoSyncEnabled: false,
     },
-    isAdmin: false,
     isOrgAccount: false,
     userEmail: "alice@example.com",
     isHosted: false,
@@ -443,10 +442,9 @@ describe.each(pages)("shared header on $pathname", ({
             screen.getByRole("dialog", { name: "Command palette" }),
         ).toBeTruthy();
     });
-    it("preserves applicable administrator and Organization settings", async () => {
-        renderPage(pathname, { isAdmin: true, accessManagement: true });
+    it("keeps the Organization access settings for who manages them", async () => {
+        renderPage(pathname, { accessManagement: true });
         openMenu();
-        expect(screen.getByText("Admin dashboard")).toBeTruthy();
         fireEvent.click(screen.getByText("Settings"));
         expect(await screen.findByText("Organization access")).toBeTruthy();
     });
@@ -833,12 +831,6 @@ describe("shared settings and mobile badges", () => {
             expect(badge).toBeTruthy();
             expect(badge?.className).not.toMatch(/hidden/);
         }
-    });
-    it("hides administrator items on the demo screenshot route", () => {
-        renderPage("/dev/demo-dashboard", { isAdmin: true });
-        openMenu();
-        expect(screen.getByText("Settings")).toBeTruthy();
-        expect(screen.queryByText("Admin dashboard")).toBeNull();
     });
     it("announces a scope switch to screen readers", () => {
         renderPage("/almanac/things");

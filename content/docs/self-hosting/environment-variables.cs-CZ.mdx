@@ -27,8 +27,7 @@ nezávisel na produkčních tajemstvích.
 Hodnotu `BETTER_AUTH_SECRET` vygenerujte příkazem `openssl rand -hex 32`.
 Se zástupnou hodnotou z šablony se aplikace nespustí. Změna klíče odhlásí
 všechny uživatele, přeruší rozpracované jednotné přihlášení a zneplatní
-potvrzení přístupu ke správě i dosud platné odkazy k ověření či změně
-e-mailu a k odhlášení z odběru.
+dosud platné odkazy k ověření či změně e-mailu.
 
 Aby dál fungovaly API klíče, klíče pro nahrávání a uložené vyhledávací hashe,
 ponechte stejnou hodnotu klíče HMAC. Pokud `API_TOKEN_HASH_SECRET` nebyl
@@ -55,7 +54,7 @@ a zneplatní tokeny a otisky vstupů Učení.
 | `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`   | `false`                            | Při `true` musí být webhook URL v HTTPS a řešit na veřejné IP adresy. Užitečné, když Vaše instance je přístupná ostatním. |
 | `AI_PROVIDER_ALLOWED_HOSTS`         | nenastaveno (libovolná adresa)     | Servery, kam smějí odcházet požadavky na AI, oddělené čárkou: `server`, `server:port`, `*.example.com` nebo `public` pro veřejný internet. Viz [Omezení adres pro požadavky na AI](../guides/ai-providers#limiting-where-ai-requests-go). |
 | `RATE_LIMIT_TRUST_PROXY_HEADERS`    | `false`                            | Při hodnotě `true` věřit `X-Forwarded-For` pro rozdělování limitů počtu požadavků. Bezpečné jen za reverzní proxy, která záhlaví přepisuje. |
-| `RATE_LIMIT_CLIENT_IP_HEADER` | nenastaveno | Pro limity podle IP (vyžaduje `RATE_LIMIT_TRUST_PROXY_HEADERS=true`) a seznam povolených IP administrace čte pouze toto záhlaví. U `x-forwarded-for` bere poslední položku. Jiné záhlaví jako náhradu nezkouší. |
+| `RATE_LIMIT_CLIENT_IP_HEADER` | nenastaveno | Pro limity podle IP (vyžaduje `RATE_LIMIT_TRUST_PROXY_HEADERS=true`) čte pouze toto záhlaví. U `x-forwarded-for` bere poslední položku. Jiné záhlaví jako náhradu nezkouší. |
 | `API_TOKEN_HASH_SECRET`             | pokud není, použije `BETTER_AUTH_SECRET` | Klíč HMAC o délce alespoň 32 znaků pro API klíče, klíče pro nahrávání a uložené vyhledávací hashe. V přiloženém souboru Compose jej přidejte do `environment:` služby aplikace. |
 
 Nastavení `RATE_LIMIT_TRUST_PROXY_HEADERS=true` bez proxy,

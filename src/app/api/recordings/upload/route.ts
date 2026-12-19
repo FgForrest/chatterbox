@@ -10,7 +10,6 @@ import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { readEventOrigin } from "@/lib/events/origin";
 import { assertCategorizableFolderInput } from "@/lib/folders/folders";
 import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
-import { deniedOnAdminHost } from "@/lib/hosted/hostname-gate";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import { createMediaStorage } from "@/lib/storage/factory";
@@ -35,16 +34,6 @@ import {
     VIDEO_EXTRACTION_JOB_KIND,
 } from "@/lib/uploads/video-extraction-job";
 
-/**
- * `src/proxy.ts` skips this route so it cannot buffer the request body in
- * memory, and with it the admin-host gate. Apply that gate here instead.
- */
-function assertNotOnAdminHost(request: Request): void {
-    if (deniedOnAdminHost(request, env.ADMIN_HOSTNAME)) {
-        throw new AppError(ErrorCode.NOT_FOUND, "Not found", 404);
-    }
-}
-
 function anotherVideoConverting(): AppError {
     return new AppError(
         ErrorCode.RATE_LIMITED,
@@ -67,7 +56,6 @@ async function deleteSource(
 }
 
 export const GET = apiHandler(async (request: Request) => {
-    assertNotOnAdminHost(request);
     const session = await requireApiSession(request);
     const jobs = await listJobsForUser(session.user.id, {
         kind: VIDEO_EXTRACTION_JOB_KIND,
@@ -102,7 +90,6 @@ export const GET = apiHandler(async (request: Request) => {
 });
 
 export const POST = apiHandler(async (request: Request) => {
-    assertNotOnAdminHost(request);
     const session = await requireApiSession(request);
     await assertNotOrgAccount(session.user.id);
 

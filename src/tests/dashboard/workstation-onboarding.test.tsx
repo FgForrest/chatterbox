@@ -159,7 +159,6 @@ function renderChrome(
                 syncNotifications: notifications,
                 browserNotifications: notifications,
             }}
-            isAdmin={false}
             isOrgAccount={organization}
             userEmail="person@example.com"
             isHosted={false}
