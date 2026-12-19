@@ -43,4 +43,11 @@ describe("sender address resolution", () => {
 
         expect(resolveFromAddress()).toBe("Instance Mail <mail@example.test>");
     });
+
+    it("treats an empty SMTP_FROM as unset, as Compose passes it", () => {
+        mockEnv.SMTP_FROM = "";
+        mockEnv.SMTP_USER = "relay@example.test";
+
+        expect(resolveFromAddress()).toBe("relay@example.test");
+    });
 });

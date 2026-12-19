@@ -19,7 +19,8 @@ export function isSmtpConfigured(): boolean {
  * `noreply@` the application host.
  */
 export function resolveFromAddress(): string {
-    return env.SMTP_FROM ?? env.SMTP_USER ?? fallbackFromAddress();
+    // Not `??`: docker-compose.yml passes an unset value as an empty string.
+    return env.SMTP_FROM || env.SMTP_USER || fallbackFromAddress();
 }
 
 function fallbackFromAddress(): string {
