@@ -467,14 +467,14 @@ it("keeps a credential-lock revocation at 401 for a session that belongs to the 
 
 it("runs the regular recorder gate before accepting a sealed request", async () => {
     const error = new AppError(
-        ErrorCode.ACCOUNT_LOCKED,
-        "Plan has lapsed",
+        ErrorCode.FORBIDDEN,
+        "This key may not record",
         403,
     );
     mocks.gate.mockRejectedValueOnce(error);
     const response = await create(request(input));
     expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ code: "ACCOUNT_LOCKED" });
+    expect(await response.json()).toMatchObject({ code: "FORBIDDEN" });
     expect(mocks.db.transaction).not.toHaveBeenCalled();
 });
 

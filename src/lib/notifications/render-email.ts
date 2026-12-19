@@ -13,7 +13,7 @@ import { runWithEmailLocale } from "@/lib/notifications/email-template-i18n";
  * output tracer externalizes those into a second `.next/node_modules`
  * directory that a Docker image copying only `.next/standalone` and
  * `.next/static` never includes, which crashed every server-side worker
- * that sends email (billing, background sync, export) at startup.
+ * that sends email (background sync, export) at startup.
  *
  * This module is reachable from Server Components (via
  * `src/lib/auth.ts`'s email hooks), and Next.js's build statically

@@ -30,12 +30,6 @@ vi.mock("@/lib/meetings/access", () => ({
 vi.mock("@/lib/org/config", () => ({
     assertNotOrgAccount: async () => {},
 }));
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: async () => false,
-}));
-vi.mock("@/lib/hosted/billing/storage-cap", () => ({
-    enforceStorageCap: vi.fn(async () => ({ allowed: true })),
-}));
 vi.mock("@/lib/encryption/fields", () => ({
     encryptText: (value: string) => `enc:${value}`,
     decryptText: (value: string) => value.replace(/^enc:/, ""),
@@ -81,7 +75,6 @@ vi.mock("@/lib/storage/factory", async () => {
 
 import { GET, POST } from "@/app/api/recordings/upload/route";
 import { listJobsForUser } from "@/db/queries/async-jobs";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { saveUploadedAudio } from "@/lib/uploads/save-uploaded-audio";
 import { enqueueVideoExtractionJob } from "@/lib/uploads/video-extraction-job";
@@ -157,7 +150,6 @@ beforeEach(async () => {
         job: { id: "job-1" },
     } as Awaited<ReturnType<typeof enqueueVideoExtractionJob>>);
     vi.mocked(saveUploadedAudio).mockClear();
-    vi.mocked(enforceStorageCap).mockClear();
 });
 
 afterEach(async () => {
@@ -194,10 +186,6 @@ describe("POST /api/recordings/upload", () => {
                 userId: "user-1",
             }),
         );
-        expect(enforceStorageCap).toHaveBeenCalledWith({
-            userId: "user-1",
-            additionalBytes: video.length,
-        });
     });
 
     it("refuses a video over the configured limit without reading it", async () => {

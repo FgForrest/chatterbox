@@ -7,7 +7,6 @@ import { WebhooksSection } from "./settings/webhooks-section";
 import { isPersonalSettingsSection } from "./settings-nav-config";
 import { AccessSection } from "./settings-sections/access-section";
 import { AgendaSettingsSection } from "./settings-sections/agenda-section";
-import { BillingSection } from "./settings-sections/billing-section";
 import { DevSection } from "./settings-sections/dev-section";
 import { DisplaySection } from "./settings-sections/display-section";
 import { ExportSection } from "./settings-sections/export-section";
@@ -103,9 +102,6 @@ export function SettingsContent({
             );
         case "storage":
             return <StorageSection isHosted={isHosted} />;
-        case "billing":
-            if (!isHosted) return null;
-            return <BillingSection />;
         case "google-account":
             if (isHosted) return null;
             return <GoogleAccountSection />;

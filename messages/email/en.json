@@ -1,19 +1,8 @@
 {
-  "accountDeleted": "Your {name} account has been deleted",
   "emailChange": "Confirm your new {name} email",
   "exportReady": "Your {name} export is ready",
-  "graceLastDay": "{name}: last chance to export (account deleted in 24h)",
-  "graceReminder": "{name}: {days, plural, one {# day} other {# days}} left to export",
-  "graceStartedPaid": "Your {name} subscription ended: {days, plural, one {# day} other {# days}} to export",
-  "graceStartedTrial": "Your {name} trial ended: {days, plural, one {# day} other {# days}} to export",
   "newRecording": "{count, plural, one {New recording synced} other {# new recordings synced}}",
-  "overCap": "{name}: storage over the Free cap",
   "passwordReset": "Reset your {name} password",
-  "paymentFailed": "{name}: payment failed",
   "test": "Test email from {name}",
-  "transitionEnded": "Your {name} hosted account is now read-only",
-  "transitionReminder": "{name}: {days, plural, one {# day} other {# days}} of free Hosted Pro left",
-  "transitionStart": "Why {name} Hosted Pro is happening",
-  "verify": "Confirm your {name} email",
-  "welcomeHostedPro": "You're on {name} Hosted Pro"
+  "verify": "Confirm your {name} email"
 }

@@ -1,7 +1,6 @@
 /**
- * `deleteUser` guarded by the scheduled deletion, against a real PostgreSQL:
- * a reactivated user is kept, and of two workers deleting the same user
- * exactly one reports the deletion.
+ * `deleteUser` against a real PostgreSQL: of two callers deleting the same
+ * user exactly one reports the deletion.
  *
  * Skipped unless `TEST_DATABASE_URL` points at a PostgreSQL the harness may
  * create scratch databases on.
@@ -51,14 +50,12 @@ vi.mock("@/lib/env", () => ({
     env: { IS_HOSTED: false, SELF_HOST_MODE: "local" },
 }));
 
-import { deleteUser } from "@/db/queries/billing";
+import { deleteUser } from "@/db/queries/account-deletion";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
 
-const HOUR = 60 * 60 * 1000;
-
-describeWithDatabase("deleteUser when the deletion is due (PostgreSQL)", () => {
+describeWithDatabase("deleteUser (PostgreSQL)", () => {
     let database: TestPostgresDatabase | null = null;
 
     function db() {
@@ -83,14 +80,10 @@ describeWithDatabase("deleteUser when the deletion is due (PostgreSQL)", () => {
         await db().delete(users);
     });
 
-    async function user(id: string, accountDeletionScheduledAt: Date | null) {
+    async function user(id: string) {
         await db()
             .insert(users)
-            .values({
-                id,
-                email: `${id}@example.test`,
-                accountDeletionScheduledAt,
-            });
+            .values({ id, email: `${id}@example.test` });
     }
 
     async function exists(id: string): Promise<boolean> {
@@ -101,43 +94,28 @@ describeWithDatabase("deleteUser when the deletion is due (PostgreSQL)", () => {
         return rows.length > 0;
     }
 
-    it("deletes a user whose deletion is due", async () => {
-        await user("due", new Date(Date.now() - HOUR));
+    it("deletes the user and nobody else", async () => {
+        await user("leaving");
+        await user("staying");
 
-        expect(await deleteUser("due", { onlyIfDeletionDue: true })).toBe(true);
-        expect(await exists("due")).toBe(false);
+        expect(await deleteUser("leaving")).toBe(true);
+        expect(await exists("leaving")).toBe(false);
+        expect(await exists("staying")).toBe(true);
     });
 
-    it("keeps a user whose deletion was cleared or pushed out", async () => {
-        await user("reactivated", null);
-        await user("later", new Date(Date.now() + HOUR));
-
-        expect(
-            await deleteUser("reactivated", { onlyIfDeletionDue: true }),
-        ).toBe(false);
-        expect(await deleteUser("later", { onlyIfDeletionDue: true })).toBe(
-            false,
-        );
-        expect(await exists("reactivated")).toBe(true);
-        expect(await exists("later")).toBe(true);
+    it("reports no deletion for a user who does not exist", async () => {
+        expect(await deleteUser("missing")).toBe(false);
     });
 
-    it("reports one deletion when two workers delete the same user", async () => {
-        await user("raced", new Date(Date.now() - HOUR));
+    it("reports one deletion when two callers delete the same user", async () => {
+        await user("raced");
 
         const results = await Promise.all([
-            deleteUser("raced", { onlyIfDeletionDue: true }),
-            deleteUser("raced", { onlyIfDeletionDue: true }),
+            deleteUser("raced"),
+            deleteUser("raced"),
         ]);
 
         expect(results.filter(Boolean)).toHaveLength(1);
         expect(await exists("raced")).toBe(false);
-    });
-
-    it("deletes regardless of the schedule without the guard", async () => {
-        await user("unscheduled", null);
-
-        expect(await deleteUser("unscheduled")).toBe(true);
-        expect(await exists("unscheduled")).toBe(false);
     });
 });

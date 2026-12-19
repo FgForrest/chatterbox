@@ -4,7 +4,6 @@ import {
     authenticateRequest,
     requireApiScope,
 } from "@/lib/auth-request";
-import { isHostedLockedOut } from "@/lib/entitlements";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import {
@@ -21,7 +20,7 @@ export type RecordingSessionGate =
 
 /**
  * The checks every recording-session route runs before touching data:
- * rate limits, authentication, the write scope, and the hosted lockout.
+ * rate limits, authentication and the write scope.
  *
  * Rate-limit helpers hand back a ready response rather than throwing, so
  * this returns either a response to send or the authenticated principal.
@@ -60,14 +59,6 @@ export async function gateRecordingSessionRequest(
         throw new AppError(
             ErrorCode.FORBIDDEN,
             "A recorder API key is required",
-            403,
-        );
-    }
-
-    if (await isHostedLockedOut(authn.user.id)) {
-        throw new AppError(
-            ErrorCode.ACCOUNT_LOCKED,
-            "Your hosted plan has lapsed. Subscribe to resume uploads, or export your data.",
             403,
         );
     }

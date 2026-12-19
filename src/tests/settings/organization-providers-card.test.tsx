@@ -495,34 +495,16 @@ describe.each([
         });
     });
 
-    it("shows Disabled and gives a managed row no actions", async () => {
+    it("shows Disabled on a disabled provider", async () => {
         const disabled = {
             ...providerFor(scope),
             disabledAt: new Date().toISOString(),
         };
-        const managed = {
-            ...providerFor(scope),
-            id: `${scope}-managed`,
-            provider: "Mynah",
-            defaultModel: null,
-            managed: true,
-        };
-        if (scope === "personal") personal = [disabled, managed];
-        else organization = [disabled, managed];
+        if (scope === "personal") personal = [disabled];
+        else organization = [disabled];
         renderSection();
         const card = await cardFor(scope);
         expect(within(card).getByText("Disabled")).toBeTruthy();
-        expect(
-            within(card).queryByRole("button", {
-                name: /Duplicate Mynah/,
-            }),
-        ).toBeNull();
-        expect(
-            within(card).queryByRole("button", { name: /Edit Mynah/ }),
-        ).toBeNull();
-        expect(
-            within(card).queryByRole("button", { name: /Delete Mynah/ }),
-        ).toBeNull();
     });
 
     it.each([

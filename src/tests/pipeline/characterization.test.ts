@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
     parseTranscriptionResponse: vi.fn(),
     resolveRunContext: vi.fn(),
     contentWriterRefusalNow: vi.fn(),
-    isHostedLockedOut: vi.fn(),
     isOrgScopeEnabled: vi.fn(),
     upsertTranscription: vi.fn(),
     applyGeneratedTitle: vi.fn(),
@@ -77,10 +76,6 @@ vi.mock("@/lib/encryption/fields", () => ({
     encryptText: vi.fn((value: string) => value),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: mocks.isHostedLockedOut,
-}));
-
 vi.mock("@/lib/env", () => ({
     env: {
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 60,
@@ -91,11 +86,6 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn().mockResolvedValue(undefined),
     removeRecordingSidecar: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
@@ -254,10 +244,6 @@ vi.mock("@/lib/transcription/format", () => ({
 
 vi.mock("@/lib/transcription/gemini-transcribe", () => ({
     geminiTranscribe: vi.fn(),
-}));
-
-vi.mock("@/lib/transcription/included-provider", () => ({
-    isRiffadoIncludedProviderId: vi.fn().mockReturnValue(false),
 }));
 
 vi.mock("@/lib/transcription/persist", () => ({
@@ -674,7 +660,6 @@ beforeEach(() => {
         }),
     );
     mocks.contentWriterRefusalNow.mockResolvedValue(null);
-    mocks.isHostedLockedOut.mockResolvedValue(false);
     mocks.isOrgScopeEnabled.mockReturnValue(true);
     mocks.openAiCreate.mockResolvedValue({ text: "unused" });
     mocks.upsertTranscription.mockResolvedValue({ committed: true });

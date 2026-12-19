@@ -17,14 +17,9 @@ import { type HolderAccess, holderAccess } from "@/lib/authz/access-state";
 import { decrypt } from "@/lib/encryption";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { isMynahConfigured } from "@/lib/hosted/transcription/mynah";
 import { isIdpAuthorization } from "@/lib/identity/factory";
 import { getOrgUserId, isOrgScopeEnabled } from "@/lib/org/config";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
-import {
-    isRiffadoIncludedProviderId,
-    RIFFADO_INCLUDED_PROVIDER_LABEL,
-} from "@/lib/transcription/included-provider";
 import type { ProfileScope, ProfileSettings, ProviderPin } from "./settings";
 
 export type ProcessingStep =
@@ -48,27 +43,13 @@ interface ResolvedProviderBase {
     actorSettings?: typeof userSettings.$inferSelect;
 }
 
-export type ResolvedStepProvider =
-    | (ResolvedProviderBase & {
-          kind: "credential";
-          credential: DecryptedCredential;
-      })
-    | (ResolvedProviderBase & {
-          kind: "managed";
-          credential: null;
-          provider: typeof RIFFADO_INCLUDED_PROVIDER_LABEL;
-      });
+export interface ResolvedStepProvider extends ResolvedProviderBase {
+    credential: DecryptedCredential;
+}
 
-export type ResolvedStepProviderSelection =
-    | (ResolvedProviderBase & {
-          kind: "credential";
-          credential: CredentialRow;
-      })
-    | (ResolvedProviderBase & {
-          kind: "managed";
-          credential: null;
-          provider: typeof RIFFADO_INCLUDED_PROVIDER_LABEL;
-      });
+export interface ResolvedStepProviderSelection extends ResolvedProviderBase {
+    credential: CredentialRow;
+}
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
@@ -95,7 +76,6 @@ function resolvedCredentialSelection(
     organizationCredential = false,
 ): ResolvedStepProviderSelection {
     return {
-        kind: "credential",
         credential,
         payerUserId,
         reserveCall,
@@ -103,23 +83,9 @@ function resolvedCredentialSelection(
     };
 }
 
-async function managedProvider(
-    actorUserId: string,
-): Promise<ResolvedStepProviderSelection> {
-    return {
-        kind: "managed",
-        credential: null,
-        provider: RIFFADO_INCLUDED_PROVIDER_LABEL,
-        payerUserId: actorUserId,
-        reserveCall: noReservation,
-        organizationCredential: false,
-    };
-}
-
 function decryptResolvedProvider(
     selection: ResolvedStepProviderSelection,
 ): ResolvedStepProvider {
-    if (selection.kind === "managed") return selection;
     return {
         ...selection,
         credential: {
@@ -200,7 +166,6 @@ function candidateChoice(
 
 interface SubmittedPin {
     path: string[];
-    step: string;
     pin: ProviderPin;
 }
 
@@ -210,7 +175,6 @@ function submittedPins(settings: ProfileSettings): SubmittedPin[] {
         if (!("provider" in value) || value.provider === null) continue;
         pins.push({
             path: ["settings", "steps", stepName, "provider"],
-            step: stepName,
             pin: value.provider,
         });
     }
@@ -231,7 +195,7 @@ export async function validateProfileProviderPins(input: {
     profileScope: ProfileScope;
     settings: ProfileSettings;
 }): Promise<void> {
-    for (const { path, pin, step } of submittedPins(input.settings)) {
+    for (const { path, pin } of submittedPins(input.settings)) {
         if (pin.scope === "personal") {
             if (input.profileScope !== "personal") {
                 throw invalidPin(
@@ -244,21 +208,6 @@ export async function validateProfileProviderPins(input: {
                     "A personal profile may only pin its owner's providers",
                     path,
                 );
-            }
-            if (isRiffadoIncludedProviderId(pin.credentialId)) {
-                if (step !== "transcribe") {
-                    throw invalidPin(
-                        `${RIFFADO_INCLUDED_PROVIDER_LABEL} can only be pinned for transcription`,
-                        path,
-                    );
-                }
-                if (!isMynahConfigured()) {
-                    throw invalidPin(
-                        `${RIFFADO_INCLUDED_PROVIDER_LABEL} is not available on this instance`,
-                        path,
-                    );
-                }
-                continue;
             }
             const credential = await credentialByOwner(
                 pin.credentialId,
@@ -295,24 +244,6 @@ async function resolvePinnedPersonal(input: {
     pin: ProviderPin;
     actorUserId: string;
 }): Promise<ResolvedStepProviderSelection> {
-    if (isRiffadoIncludedProviderId(input.pin.credentialId)) {
-        if (input.step !== "transcription") {
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                `${RIFFADO_INCLUDED_PROVIDER_LABEL} can only be pinned for transcription`,
-                400,
-            );
-        }
-        if (!isMynahConfigured()) {
-            throw new AppError(
-                ErrorCode.NOT_FOUND,
-                `${RIFFADO_INCLUDED_PROVIDER_LABEL} is no longer available on this instance. Choose another provider in the profile.`,
-                404,
-            );
-        }
-        return managedProvider(input.actorUserId);
-    }
-
     const credential = await credentialByOwner(
         input.pin.credentialId,
         input.actorUserId,
@@ -464,21 +395,6 @@ async function resolvePointer(input: {
     readOnly?: boolean;
     readOnlyAccess?: () => Promise<HolderAccess>;
 }): Promise<ResolvedStepProviderSelection> {
-    if (isRiffadoIncludedProviderId(input.pointer)) {
-        if (input.step === "transcription" && !isMynahConfigured()) {
-            throw new AppError(
-                ErrorCode.NO_TRANSCRIPTION_PROVIDER,
-                `${RIFFADO_INCLUDED_PROVIDER_LABEL} is no longer available on this instance. Choose another provider in Settings.`,
-                400,
-            );
-        }
-        if (input.step !== "transcription") {
-            throw missingProvider(
-                `${RIFFADO_INCLUDED_PROVIDER_LABEL} is no longer available for ${input.step}. Choose another provider in Settings.`,
-            );
-        }
-        return managedProvider(input.actorUserId);
-    }
     const personal = await credentialByOwner(input.pointer, input.actorUserId);
     if (personal) {
         assertEnabled(personal, input.choice);
@@ -683,12 +599,6 @@ async function resolveUnpinned(
             readOnlyAccess,
         });
         return { ...resolved, actorSettings: actorState.settings };
-    }
-    if (step === "transcription" && isMynahConfigured()) {
-        return {
-            ...(await managedProvider(actorUserId)),
-            actorSettings: actorState.settings,
-        };
     }
     if (step === "transcription") {
         throw new AppError(

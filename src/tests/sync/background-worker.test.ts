@@ -52,7 +52,6 @@ function stubClaimQuery(rows: { userId: string }[]) {
 describe("claimUsersForSync", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        envMock.IS_HOSTED = true;
     });
 
     it("returns user IDs from the query", async () => {
@@ -65,21 +64,6 @@ describe("claimUsersForSync", () => {
         stubClaimQuery([]);
         const result = await claimUsersForSync();
         expect(result).toEqual([]);
-    });
-
-    it("filters on hosted_pro when IS_HOSTED is true", async () => {
-        envMock.IS_HOSTED = true;
-        const where = stubClaimQuery([]);
-        await claimUsersForSync();
-        // 3 conditions: suspendedAt, lastSync staleness, plan === hosted_pro
-        expect(where).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not filter on plan when IS_HOSTED is false (self-host)", async () => {
-        envMock.IS_HOSTED = false;
-        stubClaimQuery([{ userId: "self-host-user" }]);
-        const result = await claimUsersForSync();
-        expect(result).toEqual(["self-host-user"]);
     });
 });
 

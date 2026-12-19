@@ -1,7 +1,7 @@
 ---
 title: Learn proposes knowledge from transcripts for a person to confirm; knowledge stays encrypted and is searched in memory
 date: 2026-09-30
-updated: 2026-12-08 03:28
+updated: 2026-12-19 16:46
 status: superseded
 kind: feature
 issues: []
@@ -242,11 +242,12 @@ share would bring it back; the refusal lifts when the Organization has a type of
 - The last commit of PR #69 fixed the final review round and was not reviewed again; the maintainer
   chose not to.
 - `LEARN_AUTO` (the operator flag in PR #69) was removed a day later; see the Almanac record.
-- **Account deletion prunes no knowledge.** The only code that deletes a user is hosted billing's
-  `deleteUser` (`src/db/queries/billing.ts`), and hosted has no Learn, so its cascade from the user
-  through transcripts to fact evidence runs without `pruneUnsupportedFactsInTx` and without a
-  scope-generation bump. Turning Learn on for hosted, or giving self-host a way to delete accounts,
-  must add both; otherwise Organization facts whose only evidence sat on that account's transcripts
+- **Account deletion prunes no knowledge.** The only code that deletes a user is `deleteUser`
+  (`src/db/queries/account-deletion.ts`). It served the hosted billing, which is gone
+  ([No hosted mode](../2026-12-18-no-hosted-mode-hosts-allow-list.md)), and nothing calls it now. Its
+  cascade from the user through transcripts to fact evidence runs without `pruneUnsupportedFactsInTx`
+  and without a scope-generation bump. Giving self-host a way to delete accounts must add both;
+  otherwise Organization facts whose only evidence sat on that account's transcripts
   stay with no evidence, and other processes keep serving them from memory until their cache
   reloads (inferred from the code; noted in the implementation plan).
 

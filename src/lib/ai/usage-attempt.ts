@@ -82,19 +82,6 @@ export function createUsageAttemptFetch(
 /** SDK transport that records each failed HTTP attempt, including SDK retries. */
 export const usageAttemptFetch = createUsageAttemptFetch(providerFetch);
 
-/** Track HTTP attempts through a caller's existing transport without changing its routing policy. */
-export function createUsageFetch(
-    context: AiUsageContext,
-    transport: typeof globalThis.fetch,
-): typeof globalThis.fetch {
-    return (input, init) =>
-        withUsageFailure(
-            context,
-            () => fetchAttempt(transport, input, init),
-            init?.signal ?? undefined,
-        );
-}
-
 /** Preserve the provider's original rejection and record failures outside the SDK transport too. */
 export async function withUsageFailure<T>(
     context: AiUsageContext,

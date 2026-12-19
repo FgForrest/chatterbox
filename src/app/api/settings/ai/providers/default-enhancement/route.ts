@@ -4,10 +4,6 @@ import { setDefaultProvider } from "@/lib/ai/default-provider";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { validateDefaultProviderSelection } from "@/lib/profiles/providers";
-import {
-    isRiffadoIncludedProviderId,
-    RIFFADO_INCLUDED_PROVIDER_LABEL,
-} from "@/lib/transcription/included-provider";
 
 const bodySchema = z.object({
     providerId: z.string().min(1),
@@ -29,17 +25,6 @@ export const PUT = apiHandler(async (request: Request) => {
     }
 
     const { providerId } = parsed.data;
-
-    // The managed transcription entry is not a credential row and holds
-    // no key that could reach a chat/completions endpoint.
-    if (isRiffadoIncludedProviderId(providerId)) {
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            `${RIFFADO_INCLUDED_PROVIDER_LABEL} transcribes only. Pick another provider for summaries.`,
-            400,
-            { field: "providerId" },
-        );
-    }
 
     await validateDefaultProviderSelection({
         actorUserId: session.user.id,

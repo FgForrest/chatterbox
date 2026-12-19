@@ -3,7 +3,6 @@
 import { useExtracted, useLocale } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { useHostedDeployment } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -474,13 +473,13 @@ export function ProfileEditor({
                     label: provider.defaultModel
                         ? `${provider.provider} · ${provider.defaultModel}`
                         : provider.provider,
-                    transcriptionOnly:
-                        provider.managed === true ||
-                        isTranscriptionOnlyProvider(provider.provider),
+                    transcriptionOnly: isTranscriptionOnlyProvider(
+                        provider.provider,
+                    ),
                     enhancementOnly: isEnhancementOnlyProvider(
                         provider.provider,
                     ),
-                    available: provider.available !== false,
+                    available: true,
                 })),
                 ...organization.map((provider) => ({
                     id: provider.id,
@@ -847,7 +846,6 @@ function BasicEditor({
     updateSettings: (change: (next: ProfileSettings) => void) => void;
 }) {
     const i18n = useExtracted();
-    const isHosted = useHostedDeployment();
     const stepLabels = useStepLabels();
     const settings = profile.settings;
     const textSteps: CommonStepName[] = [
@@ -900,13 +898,9 @@ function BasicEditor({
                         }
                     />
                     <p className="text-xs text-muted-foreground">
-                        {isHosted
-                            ? i18n(
-                                  "Default uses your default transcription provider, then Mynah when available.",
-                              )
-                            : i18n(
-                                  "Default uses your default transcription provider, then the Organization default, then its oldest enabled transcription provider.",
-                              )}
+                        {i18n(
+                            "Default uses your default transcription provider, then the Organization default, then its oldest enabled transcription provider.",
+                        )}
                     </p>
                 </div>
             )}

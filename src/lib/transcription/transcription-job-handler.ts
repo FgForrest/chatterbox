@@ -44,23 +44,11 @@ function failedResultError(
                     : "No transcription provider is configured",
                 400,
             );
-        case "HOSTED_LOCKED_OUT":
-            return new CompletedTranscriptionFailure(
-                ErrorCode.FORBIDDEN,
-                "The hosted account cannot transcribe recordings",
-                403,
-            );
         case "RECORDING_SHARED":
             return new CompletedTranscriptionFailure(
                 ErrorCode.RECORDING_SHARED,
                 message ?? "The recording is shared with the Organization",
                 409,
-            );
-        case "MYNAH_BUDGET_EXHAUSTED":
-            return new CompletedTranscriptionFailure(
-                ErrorCode.MYNAH_BUDGET_EXHAUSTED,
-                "The included Mynah transcription allowance is exhausted",
-                402,
             );
         default:
             return new CompletedTranscriptionFailure(

@@ -63,7 +63,7 @@ const { dbProxy, dbRef, mockEnv, state, transcribe, persist } = vi.hoisted(
                 ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60,
                 BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
             },
-            state: { mayUse: true, idp: false, mynahConfigured: false },
+            state: { mayUse: true, idp: false },
             transcribe: vi.fn(),
             persist: vi.fn(),
         };
@@ -84,10 +84,6 @@ vi.mock("@/lib/authz/access-state", () => ({
                   verifiedAt: new Date(),
               }
             : { ok: false, reason: "not-granted" },
-}));
-vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: async () => false }));
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: () => state.mynahConfigured,
 }));
 vi.mock("@/lib/storage/factory", () => {
     const createStorage = () => ({
@@ -191,9 +187,7 @@ withDatabase(
 
         beforeEach(async () => {
             mockEnv.ORG_ACCOUNT_PASSWORD = "password";
-            mockEnv.IS_HOSTED = false;
             state.idp = false;
-            state.mynahConfigured = false;
             state.mayUse = true;
             transcribe.mockReset().mockResolvedValue({
                 text: "A meeting",
@@ -394,22 +388,6 @@ withDatabase(
                     actorUserId: ORG,
                 }),
             ).rejects.toMatchObject({ code: "NO_TRANSCRIPTION_PROVIDER" });
-        });
-
-        it("keeps hosted Mynah fallback ahead of inaccessible Organization credentials", async () => {
-            mockEnv.IS_HOSTED = true;
-            state.mynahConfigured = true;
-            expect(
-                await resolveStepProviderSelection({
-                    step: "transcription",
-                    pin: null,
-                    actorUserId: MEMBER,
-                }),
-            ).toMatchObject({
-                kind: "managed",
-                payerUserId: MEMBER,
-                organizationCredential: false,
-            });
         });
 
         it("prefers the member's own implicit chat credential", async () => {

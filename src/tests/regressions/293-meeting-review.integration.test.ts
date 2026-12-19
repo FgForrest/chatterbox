@@ -44,7 +44,6 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 const providers = vi.hoisted(() => ({
     resolve: vi.fn(async () => ({
-        kind: "credential",
         credential: { id: "mock" },
     })),
 }));

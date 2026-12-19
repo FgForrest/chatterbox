@@ -4,10 +4,6 @@ import { apiCredentials } from "@/db/schema";
 import { loadDefaultProviderPointers } from "@/lib/ai/default-provider";
 import { type AiRate, hasRate, storedRate } from "@/lib/ai/published-rates";
 import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
-import {
-    getManagedTranscriptionProvider,
-    isRiffadoIncludedProviderId,
-} from "@/lib/transcription/included-provider";
 
 export interface ProviderListItem {
     id: string;
@@ -29,12 +25,6 @@ export interface ProviderListItem {
     /** The price the user set on this card; null leaves the catalog's. */
     rate?: AiRate | null;
     createdAt: Date;
-    /** Present and true only for the instance-managed included provider. */
-    managed?: boolean;
-    /** Managed only: headline monthly capacity in seconds. */
-    includedSeconds?: number;
-    /** Managed only: whether the current plan can use it right now. */
-    available?: boolean;
     disabledAt?: Date | null;
 }
 
@@ -46,12 +36,11 @@ interface ListUserProvidersOptions {
  * List a user's available transcription/enhancement providers.
  *
  * The authoritative transcription default is
- * `userSettings.defaultTranscriptionProviderId` (a credential id, the
- * managed sentinel, or null) — the per-row `isDefaultTranscription`
- * boolean is derived from it here so the UI has a single source of truth.
- * When the instance offers managed transcription, it is prepended as a
- * first-class entry. Disabled credentials are excluded unless the settings
- * card explicitly requests them so the user can enable them again.
+ * `userSettings.defaultTranscriptionProviderId` (a credential id or null):
+ * the per-row `isDefaultTranscription` boolean is derived from it here so the
+ * UI has a single source of truth. Disabled credentials are excluded unless
+ * the settings card explicitly requests them so the user can enable them
+ * again.
  */
 export async function listUserProviders(
     userId: string,
@@ -89,7 +78,7 @@ export async function listUserProviders(
         .orderBy(apiCredentials.createdAt, apiCredentials.id);
 
     const learn = isLearnDeploymentAvailable();
-    const credentials: ProviderListItem[] = rows.map(
+    return rows.map(
         ({
             inputUsdPerMillion,
             outputUsdPerMillion,
@@ -114,11 +103,4 @@ export async function listUserProviders(
             };
         },
     );
-
-    const managed = await getManagedTranscriptionProvider(
-        userId,
-        isRiffadoIncludedProviderId(pointers.transcription),
-    );
-
-    return managed ? [managed, ...credentials] : credentials;
 }

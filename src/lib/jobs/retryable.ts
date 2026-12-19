@@ -122,7 +122,6 @@ const STATUS_BY_CODE: Partial<Record<ErrorCode, number>> = {
     [ErrorCode.AI_CONTEXT_LENGTH_EXCEEDED]: 400,
     [ErrorCode.AI_RATE_LIMITED]: 429,
     [ErrorCode.RATE_LIMITED]: 429,
-    [ErrorCode.MYNAH_BUDGET_EXHAUSTED]: 402,
     [ErrorCode.UPSTREAM_BAD_RESPONSE]: 502,
     [ErrorCode.SERVICE_UNAVAILABLE]: 503,
 };

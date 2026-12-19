@@ -888,7 +888,7 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
             status: "resolved",
             profile: { settings },
         });
-        provider.mockResolvedValue({ kind: "credential", credential: {} });
+        provider.mockResolvedValue({ credential: {} });
         await agendaSuggestionsProvider("receiver", plan.id);
         expect(profile).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -1318,7 +1318,7 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
             status: "resolved",
             profile: { settings },
         });
-        provider.mockResolvedValue({ kind: "credential", credential: {} });
+        provider.mockResolvedValue({ credential: {} });
         await agendaSuggestionsProvider("receiver", plan.id);
         expect(profile).toHaveBeenLastCalledWith(
             expect.objectContaining({

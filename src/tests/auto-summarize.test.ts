@@ -71,10 +71,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@/db/queries/pipeline", () => ({
     completeProcessingGenerationInTx:
         pipelineMocks.completeProcessingGenerationInTx,
@@ -102,11 +98,6 @@ vi.mock("@/lib/env", () => ({
         WHISPER_REQUEST_TIMEOUT_MS: 60 * 60 * 1000,
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 60,
     },
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/generate-title", () => ({

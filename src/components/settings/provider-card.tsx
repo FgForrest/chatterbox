@@ -94,26 +94,6 @@ function RoleChip({
     );
 }
 
-function ManagedProviderDetails({ provider }: { provider: ProviderCardItem }) {
-    const i18n = useExtracted();
-    let description = i18n("Included with your subscription");
-    if (provider.available === false) {
-        description = i18n("Not in your current plan. Resubscribe to use it.");
-    } else if (provider.includedSeconds) {
-        description = i18n("Up to {hours}h of transcription per month", {
-            hours: String(Math.round(provider.includedSeconds / 3600)),
-        });
-    }
-    return (
-        <>
-            <span className="text-xs text-muted-foreground">{description}</span>
-            <span className="inline-flex items-center rounded-full border bg-muted/60 px-2 py-0.5 text-xs text-foreground">
-                {i18n("Included with your plan")}
-            </span>
-        </>
-    );
-}
-
 function ProviderRow({
     scope,
     provider,
@@ -138,7 +118,6 @@ function ProviderRow({
     const i18n = useExtracted();
     const label = providerLabel(provider);
     const disabled = provider.disabledAt != null;
-    const managed = provider.managed === true;
     const organizationDefault =
         scope === "organization" &&
         (provider.isDefaultTranscription === true ||
@@ -172,21 +151,18 @@ function ProviderRow({
                             {i18n("Disabled Organization default")}
                         </span>
                     )}
-                    {managed && <ManagedProviderDetails provider={provider} />}
                 </div>
                 {provider.baseUrl && (
                     <p className="truncate font-mono text-xs text-muted-foreground">
                         {provider.baseUrl}
                     </p>
                 )}
-                {!managed && (
-                    <ProviderPriceLine
-                        provider={provider.provider}
-                        model={provider.defaultModel}
-                        baseUrl={provider.baseUrl}
-                        rate={provider.rate}
-                    />
-                )}
+                <ProviderPriceLine
+                    provider={provider.provider}
+                    model={provider.defaultModel}
+                    baseUrl={provider.baseUrl}
+                    rate={provider.rate}
+                />
                 <div className="flex flex-wrap gap-1.5">
                     {scope === "organization" &&
                         !canManage &&
@@ -227,7 +203,7 @@ function ProviderRow({
                     )}
                 </div>
             </div>
-            {canManage && !managed && (
+            {canManage && (
                 <div className="flex shrink-0 items-center gap-1 self-end sm:self-start">
                     <Button
                         type="button"

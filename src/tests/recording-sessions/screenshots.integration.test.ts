@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createCipheriv, createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,15 +18,14 @@ import { DELETE as deleteRecording } from "@/app/api/recordings/[id]/route";
 import { GET as readImage } from "@/app/api/recordings/[id]/screenshots/[screenshotId]/route";
 import { POST as rebindRoute } from "@/app/api/settings/recorder/rebind/route";
 import { GET as storageUsage } from "@/app/api/settings/storage/route";
-import { PUT as putChunk } from "@/app/api/v1/recording-sessions/[id]/chunks/[index]/route";
 import { POST as completeRoute } from "@/app/api/v1/recording-sessions/[id]/complete/route";
 import {
     DELETE as abortRoute,
     GET as getStatus,
 } from "@/app/api/v1/recording-sessions/[id]/route";
 import { PUT as putScreenshot } from "@/app/api/v1/recording-sessions/[id]/screenshots/[shotId]/route";
+import { deleteUser } from "@/db/queries/account-deletion";
 import { claimDueJobs } from "@/db/queries/async-jobs";
-import { deleteUser, getUserStorageBytes } from "@/db/queries/billing";
 import { listDashboardRecordingRows } from "@/db/queries/dashboard-recordings";
 import {
     authorizeScreenshotDispatch,
@@ -271,8 +270,15 @@ describe.skipIf(!databaseUrl)(
                 id: userId,
                 email: `${userId}@example.test`,
                 role,
-                plan: "hosted_pro",
             });
+        }
+
+        async function storageOf(userId: string) {
+            state.viewer = userId;
+            const response = await storageUsage(
+                new Request("https://example.test/api/settings/storage"),
+            );
+            return response.json();
         }
 
         async function addCredential(userId: string, apiKeyId: string) {
@@ -379,39 +385,6 @@ describe.skipIf(!databaseUrl)(
             });
         }
 
-        function uploadAudio(capture: Capture, index: number, audio: Buffer) {
-            const nonce = Buffer.alloc(12);
-            const cipher = createCipheriv("aes-256-gcm", capture.key, nonce);
-            cipher.setAAD(
-                Buffer.from(
-                    `chatterbox-recorder-v1:${capture.session.clientRecordingId}:${index}`,
-                ),
-            );
-            const envelope = Buffer.concat([
-                Buffer.from([1]),
-                nonce,
-                cipher.update(audio),
-                cipher.final(),
-                cipher.getAuthTag(),
-            ]);
-            return putChunk(
-                request(capture, `/chunks/${index}`, {
-                    method: "PUT",
-                    body: new Uint8Array(envelope),
-                    headers: {
-                        "X-Chunk-SHA256": createHash("sha256")
-                            .update(envelope)
-                            .digest("hex"),
-                    },
-                }),
-                {
-                    params: Promise.resolve({
-                        id: capture.session.id,
-                        index: String(index),
-                    }),
-                },
-            );
-        }
         async function addChunk(
             capture: Capture,
             index = 0,
@@ -938,8 +911,7 @@ describe.skipIf(!databaseUrl)(
             expect(await storage.exists(key)).toBe(false);
         });
 
-        it("queues every screenshot state before hosted account deletion and drains the surviving ledger", async () => {
-            state.env.IS_HOSTED = true;
+        it("queues every screenshot state before account deletion and drains the surviving ledger", async () => {
             const owner = await start();
             const acceptedCapture = await start(owner.userId, owner);
             const other = await start("other");
@@ -1006,19 +978,6 @@ describe.skipIf(!databaseUrl)(
 
             expect((await put(other)).status).toBe(201);
             const [otherShot] = await shots(other);
-            const guards = await database.db
-                .select()
-                .from(storageDeletions)
-                .orderBy(storageDeletions.storageKey);
-            expect(
-                await deleteUser(owner.userId, { onlyIfDeletionDue: true }),
-            ).toBe(false);
-            expect(
-                await database.db
-                    .select()
-                    .from(storageDeletions)
-                    .orderBy(storageDeletions.storageKey),
-            ).toEqual(guards);
             for (const shot of [staged, accepted, attached, writing.shot])
                 expect(await storage.exists(shot.storageKey)).toBe(true);
             expect(await storage.exists(reserved.shot.storageKey)).toBe(false);
@@ -1028,15 +987,7 @@ describe.skipIf(!databaseUrl)(
                     .from(recordingScreenshots)
                     .where(eq(recordingScreenshots.userId, owner.userId)),
             ).toHaveLength(5);
-            await database.db
-                .update(users)
-                .set({
-                    accountDeletionScheduledAt: new Date(Date.now() - 1000),
-                })
-                .where(eq(users.id, owner.userId));
-            expect(
-                await deleteUser(owner.userId, { onlyIfDeletionDue: true }),
-            ).toBe(true);
+            expect(await deleteUser(owner.userId)).toBe(true);
             expect(
                 await database.db
                     .select()
@@ -1094,8 +1045,7 @@ describe.skipIf(!databaseUrl)(
             ]);
         });
 
-        it("reserves bytes across sessions atomically and leaves the hosted audio budget available", async () => {
-            state.env.IS_HOSTED = true;
+        it("reserves bytes across sessions atomically", async () => {
             const first = await start();
             const second = await start(first.userId, first);
             const third = await start(first.userId, first);
@@ -1118,50 +1068,6 @@ describe.skipIf(!databaseUrl)(
             expect((await put(other, FIRST_SHOT, 7, maxImage)).status).toBe(
                 201,
             );
-
-            const audio = Buffer.from("small audio prefix");
-            let remaining = 50 * 1024 ** 3 - audio.length;
-            while (remaining > 0) {
-                const size = Math.min(remaining, 2147483647);
-                await addRecording(
-                    first,
-                    100,
-                    randomUUID(),
-                    randomUUID(),
-                    size,
-                );
-                remaining -= size;
-            }
-            expect((await uploadAudio(first, 0, audio)).status).toBe(201);
-            const winningCapture = quota[0].status === 201 ? third : fourth;
-            await addChunk(winningCapture);
-            expect((await complete(winningCapture, [FIRST_SHOT])).status).toBe(
-                202,
-            );
-            const context = await jobContext(winningCapture);
-            const recordingId = await addRecording(
-                winningCapture,
-                100,
-                undefined,
-                undefined,
-                audio.length,
-            );
-            await database.db.transaction((tx) =>
-                publishRecordingSessionInTx(tx, context, {
-                    recordingId,
-                    userId: winningCapture.userId,
-                    durationMs: 100,
-                }),
-            );
-            await markRecordingSessionCompleted(context, recordingId);
-            expect(await getUserStorageBytes(first.userId)).toBe(
-                50 * 1024 ** 3 + maxImage.length,
-            );
-            const overCap = await uploadAudio(first, 1, audio);
-            expect(overCap.status).toBe(413);
-            expect(await overCap.json()).toMatchObject({
-                code: "STORAGE_QUOTA_EXCEEDED",
-            });
         });
 
         it("reports missing staged IDs, then freezes once and replays the durable receipt and job ID", async () => {
@@ -2674,7 +2580,6 @@ describe.skipIf(!databaseUrl)(
         });
 
         it("skips expiry and reconciliation while account deletion owns the owner lock", async () => {
-            state.env.IS_HOSTED = true;
             const capture = await start();
             const completing = await start(capture.userId, capture);
             await addChunk(completing);
@@ -3019,7 +2924,7 @@ describe.skipIf(!databaseUrl)(
                 ).rejects.toMatchObject({ statusCode: 409 });
         });
 
-        it("agrees across Billing and Settings with multiple images, foreign owners and surviving tombstone attachments", async () => {
+        it("counts storage with multiple images, foreign owners and surviving tombstone attachments", async () => {
             const owner = await start();
             const foreign = await start("other");
             const id = await addRecording(
@@ -3041,16 +2946,10 @@ describe.skipIf(!databaseUrl)(
             const foreignShot = await addAttachedScreenshot(foreign, foreignId);
             await seed(owner, 1, 100000);
             const expected = 900 + first.shot.byteSize + second.shot.byteSize;
-            const size = () =>
-                storageUsage(
-                    new Request("https://example.test/api/settings/storage"),
-                );
-            state.viewer = owner.userId;
-            expect(await getUserStorageBytes(owner.userId)).toBe(expected);
-            expect(await getUserStorageBytes(foreign.userId)).toBe(
-                1700 + foreignShot.shot.byteSize,
-            );
-            expect(await (await size()).json()).toMatchObject({
+            expect(await storageOf(foreign.userId)).toMatchObject({
+                usedBytes: 1700 + foreignShot.shot.byteSize,
+            });
+            expect(await storageOf(owner.userId)).toMatchObject({
                 usedBytes: expected,
                 recordingCount: 1,
                 largest: [{ id, filesize: 900, mediaBytes: expected }],
@@ -3076,8 +2975,9 @@ describe.skipIf(!databaseUrl)(
                 .update(recordings)
                 .set({ deletedAt: new Date() })
                 .where(visibility);
-            expect(await getUserStorageBytes(owner.userId)).toBe(0);
-            expect(await (await size()).json()).toMatchObject({ usedBytes: 0 });
+            expect(await storageOf(owner.userId)).toMatchObject({
+                usedBytes: 0,
+            });
             expect(
                 await database.db
                     .select()
@@ -3387,9 +3287,9 @@ describe.skipIf(!databaseUrl)(
                     ),
                 ),
             );
-            expect(await getUserStorageBytes(owner.userId)).toBe(
-                1 + before[2].byteSize + before[3].byteSize,
-            );
+            expect(await storageOf(owner.userId)).toMatchObject({
+                usedBytes: 1 + before[2].byteSize + before[3].byteSize,
+            });
         });
 
         it.each([

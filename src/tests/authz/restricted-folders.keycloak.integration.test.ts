@@ -113,9 +113,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/hosted/billing/cycle-close", () => ({
-    closeCycleForUser: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("@/lib/notifications/email", () => ({
     sendEmailChangeConfirm: vi.fn(),
     sendPasswordResetEmail: vi.fn(),

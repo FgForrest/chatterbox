@@ -45,18 +45,6 @@ vi.mock("@/db", () => ({
     },
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
-vi.mock("@/lib/hosted/billing/storage-cap", () => ({
-    enforceStorageCap: vi.fn().mockResolvedValue({
-        allowed: true,
-        currentBytes: 0,
-        limitBytes: null,
-    }),
-}));
-
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: vi.fn(),
 }));

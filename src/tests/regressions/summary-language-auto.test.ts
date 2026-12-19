@@ -191,7 +191,6 @@ describe("auto output language ignores an incorrect provider detection", () => {
         vi.clearAllMocks();
         mocks.rows.clear();
         mocks.provider.mockResolvedValue({
-            kind: "credential",
             credential: {
                 id: "credential",
                 provider: "Custom",

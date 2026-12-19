@@ -25,7 +25,6 @@ import {
     recorderRoomPresence,
     sessions,
     storageDailySnapshots,
-    stripeWebhookEvents,
     users,
     verifications,
     webhookDeliveries,
@@ -98,7 +97,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
     }, 30_000);
 
     beforeEach(async () => {
-        await db().delete(stripeWebhookEvents);
         await db().delete(apiRateLimitBuckets);
         await db().delete(verifications);
         await db().delete(users);
@@ -183,25 +181,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
                 { key: "closed-recent", resetAt: ago(HOUR) },
                 { key: "open", resetAt: new Date(Date.now() + MINUTE) },
             ]);
-        const event = (
-            eventId: string,
-            status: "pending" | "completed" | "failed",
-            createdAt: Date,
-        ) => ({
-            eventId,
-            status,
-            createdAt,
-            type: "invoice.paid",
-            eventCreatedAt: createdAt,
-        });
-        await db()
-            .insert(stripeWebhookEvents)
-            .values([
-                event("evt-completed-old", "completed", ago(91 * DAY)),
-                event("evt-failed-old", "failed", ago(91 * DAY)),
-                event("evt-pending-old", "pending", ago(91 * DAY)),
-                event("evt-completed-recent", "completed", ago(89 * DAY)),
-            ]);
         const session = (id: string, expiresAt: Date) => ({
             id,
             expiresAt,
@@ -259,7 +238,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
             async_jobs: 2,
             webhook_deliveries: 2,
             api_rate_limit_buckets: 1,
-            stripe_webhook_events: 1,
             sessions: 1,
             verifications: 1,
             mcp_access_log: 1,
@@ -294,17 +272,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
                     .from(apiRateLimitBuckets),
             ),
         ).toEqual(["closed-recent", "open"]);
-        expect(
-            await ids(
-                db()
-                    .select({ id: stripeWebhookEvents.eventId })
-                    .from(stripeWebhookEvents),
-            ),
-        ).toEqual([
-            "evt-completed-recent",
-            "evt-failed-old",
-            "evt-pending-old",
-        ]);
         expect(
             await ids(db().select({ id: sessions.id }).from(sessions)),
         ).toEqual(["session-live", "session-recent"]);

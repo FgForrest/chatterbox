@@ -612,7 +612,6 @@ describeWithDatabase("item profile resolution", () => {
             scope: "organization",
         });
         expect(provider).toMatchObject({
-            kind: "credential",
             payerUserId: OWNER,
             credential: {
                 id: "actor-summary-provider",

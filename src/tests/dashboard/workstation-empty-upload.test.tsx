@@ -381,9 +381,6 @@ vi.mock("@/components/dashboard/command-palette", () => ({
 vi.mock("@/components/dashboard/shortcuts-dialog", () => ({
     ShortcutsDialog: () => null,
 }));
-vi.mock("@/components/dashboard/trial-banner", () => ({
-    TrialBanner: () => null,
-}));
 vi.mock("@/components/dashboard/plaud-reconnect-banner", () => ({
     PlaudReconnectBanner: () => null,
 }));
@@ -439,7 +436,6 @@ const baseProps: ComponentProps<typeof WorkstationComponent> = {
     recordings: [],
     initialSettings: settings,
     plaudNeedsReconnect: false,
-    isHosted: false,
     exportProviders: { filesystem: false, googleDrive: false, mail: false },
     initialFolderOrganization: {
         folders: [rootFolder],

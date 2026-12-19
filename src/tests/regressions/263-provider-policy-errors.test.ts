@@ -30,7 +30,6 @@ const REFUSAL_MESSAGE = expect.stringContaining(
 
 function mockProvider(baseUrl: string) {
     resolveStepProvider.mockResolvedValue({
-        kind: "credential",
         credential: {
             id: "test-credential",
             provider: "Custom",

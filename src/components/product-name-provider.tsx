@@ -27,16 +27,11 @@ export function ProductNameProvider({
     );
 }
 
-/** Reports whether this deployment is the hosted service. */
-export function useHostedDeployment(): boolean {
-    return useContext(HostedDeploymentContext);
-}
-
 /** Returns the deployment-aware product name for the active locale. */
 export function useProductName(
     grammaticalCase: ProductNameCase = "nominative",
 ): string {
-    const isHosted = useHostedDeployment();
+    const isHosted = useContext(HostedDeploymentContext);
     const locale = useLocale();
     return isHosted
         ? UPSTREAM_PRODUCT_NAME

@@ -55,7 +55,7 @@ const { dbRef, dbProxy, state, decrypt, reserve, seed, verify } = vi.hoisted(
                     },
                 },
             ),
-            state: { mynah: false, seconds: 3600, idp: false },
+            state: { idp: false },
             verify: vi.fn(async () => ({
                 status: "active" as const,
                 capabilities: new Set(["use"]),
@@ -95,12 +95,6 @@ vi.mock("@/lib/mcp/config", () => ({ isMcpEnabled: () => false }));
 vi.mock("@/lib/profiles/seed", () => ({ ensureProfiles: seed }));
 vi.mock("@/lib/encryption", () => ({ decrypt, encrypt: vi.fn() }));
 vi.mock("@/lib/rate-limit", () => ({ consumeRateLimitBucket: reserve }));
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: () => state.mynah,
-}));
-vi.mock("@/lib/entitlements", () => ({
-    getEntitlements: async () => ({ monthlyMynahSeconds: state.seconds }),
-}));
 
 const url = getTestDatabaseUrl();
 describe.skipIf(!url)("onboarding read-only readiness (PostgreSQL)", () => {
@@ -137,9 +131,7 @@ describe.skipIf(!url)("onboarding read-only readiness (PostgreSQL)", () => {
         await client().delete(apiCredentials);
         await client().delete(plaudConnections);
         await client().delete(oauthConnections);
-        state.mynah = false;
         state.idp = false;
-        state.seconds = 3600;
         vi.clearAllMocks();
     });
     async function read(userId = "member") {
@@ -386,7 +378,9 @@ describe.skipIf(!url)("onboarding read-only readiness (PostgreSQL)", () => {
                 pin: null,
                 actorUserId: "member",
             });
-            expect(pipeline.kind).toBe("credential");
+            expect(pipeline.credential.id).toBe(
+                role === "transcription" ? "speech" : "chat",
+            );
             expect(result.ai[role]).toEqual({
                 source: "organization",
                 name: role === "transcription" ? "ElevenLabs" : "Claude Code",
@@ -535,17 +529,5 @@ describe.skipIf(!url)("onboarding read-only readiness (PostgreSQL)", () => {
                     : "connected"
                 : "not-connected",
         );
-    });
-    it.each([
-        0, 3600,
-    ])("checks managed entitlement %s without reserving usage", async (seconds) => {
-        state.mynah = true;
-        state.seconds = seconds;
-        expect((await read()).ai.transcription).toEqual({
-            source: "managed",
-            name: "Mynah",
-            status: seconds ? "ready" : "not-connected",
-        });
-        expect(reserve).not.toHaveBeenCalled();
     });
 });

@@ -12,7 +12,7 @@ vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProviderSelection: async () => {
         if (!resolution.available) throw new Error("no provider");
-        return { kind: "credential" };
+        return {};
     },
 }));
 

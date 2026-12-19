@@ -22,12 +22,12 @@ import {
     it,
     vi,
 } from "vitest";
+import { deleteUser } from "@/db/queries/account-deletion";
 import {
     claimDueJobs,
     completeJob,
     heartbeatJob,
 } from "@/db/queries/async-jobs";
-import { deleteUser } from "@/db/queries/billing";
 import type * as LearnMemoryQueries from "@/db/queries/learn-seen-names";
 import {
     listLearnNameSightings,

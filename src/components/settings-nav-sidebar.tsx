@@ -100,8 +100,6 @@ export function SettingsNavSidebar({
                 return i18n("Meeting Recorder");
             case "webhooks":
                 return i18n("Webhooks");
-            case "billing":
-                return i18n("Billing");
             case "google-account":
                 return i18n("Google Account");
             case "mail":
@@ -126,8 +124,6 @@ export function SettingsNavSidebar({
                 return i18n("Integrations");
             case "Advanced":
                 return i18n("Advanced");
-            case "Account":
-                return i18n("Account");
             case "Administration":
                 return i18n("Administration");
             default:

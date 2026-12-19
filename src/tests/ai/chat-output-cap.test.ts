@@ -7,7 +7,6 @@ import { chatTranscribe } from "@/lib/transcription/chat-transcribe";
 const { create, resolved } = vi.hoisted(() => ({
     create: vi.fn(),
     resolved: {
-        kind: "credential",
         credential: {
             id: "card-1",
             provider: "Codex",

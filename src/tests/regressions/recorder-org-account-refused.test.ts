@@ -73,7 +73,6 @@ vi.mock("@/lib/auth-request", () => ({
     getApiKeyPrefix: vi.fn(),
     hashApiKey: vi.fn(),
 }));
-vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: async () => false }));
 vi.mock("@/lib/v1/rate-limit", () => ({
     enforceV1IpRateLimit: async () => null,
     enforceV1AuthenticatedRateLimit: async () => null,

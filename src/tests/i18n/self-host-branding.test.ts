@@ -9,21 +9,6 @@ const forbiddenMessageBrand = /Chatterbox|Klepna|Klepn|Riffado|Mynah/i;
 const forbiddenDocsBrand = /Riffado|Mynah/i;
 const forbiddenSourceBrand = /Chatterbox|Klepna|Riffado/;
 
-const messageAllowlist = [
-    {
-        reason: "hosted Mynah plans",
-        ids: ["oEs5w3", "0YQxHr", "88dtBm", "d0psKP"],
-    },
-    {
-        reason: "hosted billing emails",
-        ids: ["XLg0Vn", "iNHGDh", "4b41j2", "QI1DuW"],
-    },
-    {
-        reason: "hosted-only transcription fallback in the profile editor",
-        ids: ["QG7vRu"],
-    },
-] as const;
-
 const docsAllowlist = [
     {
         reason: "upstream attribution",
@@ -72,18 +57,6 @@ const sourceExclusions = [
         reason: "server deployment mapping",
         files: /^src\/lib\/deployment-brand\.ts$/,
     },
-    {
-        reason: "hosted-only implementation modules",
-        files: /^src\/lib\/hosted\//,
-    },
-    {
-        reason: "hosted-only app route group",
-        files: /^src\/app\/\(hosted\)\//,
-    },
-    {
-        reason: "hosted-only Stripe routes",
-        files: /^src\/app\/api\/stripe\//,
-    },
 ] as const;
 
 const sourceAllowlist = [
@@ -91,11 +64,6 @@ const sourceAllowlist = [
         reason: "public webhook API header names",
         files: /^src\/lib\/webhooks\/worker\.ts$/,
         value: /Riffado/,
-    },
-    {
-        reason: "hosted billing plan default",
-        files: /^src\/lib\/env\.ts$/,
-        value: /^Riffado Hosted Pro$/,
     },
 ] as const;
 
@@ -114,15 +82,11 @@ describe("self-host branding", () => {
         ["en", enMessages],
         ["cs-CZ", csMessages],
     ] as const)("keeps forbidden brands out of %s messages", (_locale, messages) => {
-        const allowed = new Set<string>(
-            messageAllowlist.flatMap((group) => group.ids),
-        );
         const matches = Object.entries(messages)
             .filter(([, value]) => forbiddenMessageBrand.test(value))
             .map(([id]) => id);
 
-        expect(matches.filter((id) => !allowed.has(id))).toEqual([]);
-        expect([...allowed].filter((id) => !matches.includes(id))).toEqual([]);
+        expect(matches).toEqual([]);
     });
 
     it("keeps forbidden brands out of self-host documentation", () => {

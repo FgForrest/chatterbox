@@ -5,10 +5,6 @@ type WebhookWorkerModule = {
     startWebhookWorker: () => void;
 };
 
-type BillingWorkerModule = {
-    startBillingWorker: () => void;
-};
-
 type BackgroundSyncWorkerModule = {
     startBackgroundSyncWorker: () => void;
 };
@@ -125,10 +121,6 @@ export async function register() {
     const { startWebhookWorker } =
         require("./lib/webhooks/worker") as WebhookWorkerModule;
     startWebhookWorker();
-
-    const { startBillingWorker } =
-        require("./lib/hosted/billing/worker") as BillingWorkerModule;
-    startBillingWorker();
 
     const { startBackgroundSyncWorker } =
         require("./lib/sync/worker") as BackgroundSyncWorkerModule;

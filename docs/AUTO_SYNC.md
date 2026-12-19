@@ -9,10 +9,10 @@ Chatterbox syncs recordings from your Plaud device through two independent mecha
 Started once per app process from `src/instrumentation.ts` (`startBackgroundSyncWorker`, `src/lib/sync/worker.ts`). On a tick (default every 5 minutes, configurable via `BACKGROUND_SYNC_INTERVAL_MS`):
 
 1. Claims up to 20 users whose Plaud connection hasn't synced in the last 4 minutes (oldest-synced first, so a large user pool cycles through everyone across ticks instead of starving the same subset).
-2. On self-host, every user with a Plaud connection is eligible -- there's no plan/tier concept there. On hosted, only `hosted_pro` accounts are eligible; lapsed/free accounts are read-only and are skipped here (enforced again inside `syncRecordingsForUser` via `isHostedLockedOut`).
+2. Every user with a Plaud connection is eligible, except suspended ones.
 3. Runs `syncRecordingsForUser` for each claimed user sequentially, so the same download/transcription pipeline the client-triggered sync uses applies.
 
-This is what makes an unattended `docker compose up` deployment (or a hosted Pro account with no browser open) keep pulling new recordings.
+This is what makes an unattended `docker compose up` deployment keep pulling new recordings.
 
 ### Client-side poller
 

@@ -2,7 +2,7 @@ import { env } from "@/lib/env";
 
 /**
  * Whether sign-in goes through the OpenID Connect provider, and only through
- * it. Self-host only: hosted keeps email/password and its billing sign-up.
+ * it. Self-host only: hosted keeps email and password.
  */
 export function isSsoEnabled(): boolean {
     return (

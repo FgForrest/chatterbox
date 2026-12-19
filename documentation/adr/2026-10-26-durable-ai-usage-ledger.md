@@ -1,7 +1,7 @@
 ---
 title: AI usage outlives item erasure but remains bounded by account deletion
 date: 2026-10-26
-updated: 2026-10-26 21:09
+updated: 2026-12-19 16:46
 status: proposed
 kind: fix
 issues: [290]
@@ -46,7 +46,7 @@ Usage had a required item link with cascade deletion. It recorded only successfu
 - Generated migration `0144_foamy_ares.sql` makes the item link nullable with `ON DELETE SET NULL`, adds nullable kind and defaults outcome to succeeded. Existing data and account cascades stay intact; no new index is needed.
 - New writes snapshot the authorized item's kind under a key-share lock. Legacy rows use the current item's kind at read time. Drizzle cannot generate a relational data backfill, so no historical kind is invented and no migration SQL is edited by hand.
 - Spend follows payer identity without requiring an item. Activity still requires an existing item and a successful call. Unattached and unknown-kind usage contributes to total spend, but not mail or recording cost per hour. Embeddings use Other, preserving the five colored processing steps.
-- The common attempt wrapper preserves original errors and the existing retry policies. SDK retry transport records each failed HTTP attempt. Mynah's optional internal transport does the same without recording budget/storage refusals before a request. Gemini and chat errors carry only measured numeric usage when an answer is withheld or truncated.
+- The common attempt wrapper preserves original errors and the existing retry policies. SDK retry transport records each failed HTTP attempt. Gemini and chat errors carry only measured numeric usage when an answer is withheld or truncated.
 - Browser transcription uses provider `browser`, the validated reported model, server-held duration and zero cost. Embeddings log once per HTTP batch, attributed to their item owner or knowledge scope. A single provider card is used only when payer, endpoint, model and decrypted request key match; ambiguous cards stay unpriced. Search queries are logged only for a positively priced card or a positive provider-reported cost.
 - Archives include the payer's ledger in `ai/usage.json`, including mail and unattached rows, and retain the existing per-recording usage files. Usage remains exported financial history; content restore continues not to replay historical usage events, as before this change.
 

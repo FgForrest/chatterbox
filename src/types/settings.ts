@@ -22,7 +22,6 @@ export type SettingsSection =
     | "display"
     | "notifications"
     | "export"
-    | "billing"
     | "google-account"
     | "mail"
     | "access"

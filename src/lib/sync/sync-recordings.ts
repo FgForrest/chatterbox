@@ -17,12 +17,10 @@ import { generateIngestWaveform } from "@/lib/audio/ingest-waveform";
 import { sniffAudio } from "@/lib/audio/sniff";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { encryptText } from "@/lib/encryption/fields";
-import { isHostedLockedOut } from "@/lib/entitlements";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";
 import { notifyLibraryChanged } from "@/lib/events/personal";
 import { exportRecordingSidecarsIfEnabled } from "@/lib/export/document-sidecars";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { type AppLocale, normalizeLocale } from "@/lib/i18n/config";
 import { audioReplacedInTx } from "@/lib/knowledge/transcript-rewrite";
 import { sendNewRecordingBarkNotification } from "@/lib/notifications/bark";
@@ -64,12 +62,11 @@ interface SyncResult {
     errors: string[];
     /**
      * Set when sync ended at one of the expected-state early returns
-     * (no connection yet, suspended, hosted lockout) rather than an
-     * operational failure. `errors` still carries the user-facing
-     * message for the client, but these aren't bugs -- the caller uses
-     * this to skip exception capture for them.
+     * (no connection yet, suspended) rather than an operational failure.
+     * `errors` still carries the user-facing message for the client, but
+     * these aren't bugs -- the callers use this not to report them.
      */
-    skipped?: "no_connection" | "suspended" | "locked_out";
+    skipped?: "no_connection" | "suspended";
     /** True when this call coalesced into an already-running in-process sync. */
     inProgress?: boolean;
     /**
@@ -291,43 +288,11 @@ async function hasUnseenPlaudContentGaps(
     return Boolean(row);
 }
 
-interface CapState {
-    blocked: boolean;
-    pendingBytes: number;
-    lastCheck: Promise<unknown>;
-}
-
-function reserveStorageBytes(
-    capState: CapState,
-    userId: string,
-    bytes: number,
-): Promise<boolean> {
-    const check = capState.lastCheck.then(async () => {
-        if (capState.blocked) return false;
-        capState.pendingBytes += bytes;
-        let allowed = false;
-        try {
-            const cap = await enforceStorageCap({
-                userId,
-                additionalBytes: capState.pendingBytes,
-            });
-            allowed = cap.allowed;
-            capState.blocked = !allowed;
-            return allowed;
-        } finally {
-            if (!allowed) capState.pendingBytes -= bytes;
-        }
-    });
-    capState.lastCheck = check.catch(() => undefined);
-    return check;
-}
-
 async function processRecording(
     listedRecording: PlaudRecording,
     context: SyncContext,
     plaudClient: Awaited<ReturnType<typeof createPlaudClient>>,
     storage: StorageProvider,
-    capState: CapState,
     seenRecordingIds: Set<string>,
 ): Promise<{
     status: "new" | "updated" | "skipped" | "error";
@@ -335,10 +300,8 @@ async function processRecording(
     filename?: string;
     error?: string;
     importCandidate?: ImportCandidate;
-    capExceeded?: boolean;
 }> {
     let plaudRecording = listedRecording;
-    let reservedBytes = 0;
     try {
         const [existing] = await db
             .select({
@@ -443,21 +406,9 @@ async function processRecording(
             return { status: "skipped" };
         }
 
-        if (!existingRecording && capState.blocked) {
-            return { status: "skipped", capExceeded: true };
-        }
-
         const isV4 = plaudRecording.source === "v4";
         if (isV4) {
             plaudRecording = await plaudClient.hydrateRecording(plaudRecording);
-        }
-
-        if (!existingRecording && plaudRecording.filesize > 0) {
-            const bytes = plaudRecording.filesize;
-            if (!(await reserveStorageBytes(capState, context.userId, bytes))) {
-                return { status: "skipped", capExceeded: true };
-            }
-            reservedBytes = bytes;
         }
 
         const audioBuffer = await plaudClient.downloadRecording(
@@ -466,19 +417,6 @@ async function processRecording(
         );
 
         if (isV4 || !plaudRecording.filesize) {
-            const extraBytes = audioBuffer.length - reservedBytes;
-            if (!existingRecording && extraBytes > 0) {
-                if (
-                    !(await reserveStorageBytes(
-                        capState,
-                        context.userId,
-                        extraBytes,
-                    ))
-                ) {
-                    return { status: "skipped", capExceeded: true };
-                }
-                reservedBytes += extraBytes;
-            }
             plaudRecording = {
                 ...plaudRecording,
                 filesize: audioBuffer.length,
@@ -723,8 +661,6 @@ async function processRecording(
                     requestArrivalInTx(tx, { ...input, canCurate }),
             },
         );
-        capState.pendingBytes -= reservedBytes;
-        reservedBytes = 0;
 
         seenRecordingIds.add(newRecording.id);
 
@@ -763,8 +699,6 @@ async function processRecording(
             status: "error",
             error: `Failed to sync ${plaudRecording.filename}: ${message}`,
         };
-    } finally {
-        capState.pendingBytes -= reservedBytes;
     }
 }
 
@@ -773,7 +707,6 @@ async function processBatch(
     context: SyncContext,
     plaudClient: Awaited<ReturnType<typeof createPlaudClient>>,
     storage: StorageProvider,
-    capState: CapState,
     seenRecordingIds: Set<string>,
 ): Promise<{
     newCount: number;
@@ -782,7 +715,6 @@ async function processBatch(
     newRecordingIds: string[];
     newRecordingNames: string[];
     importCandidates: ImportCandidate[];
-    capExceeded: boolean;
     connectionError?: AppError;
 }> {
     const results = await Promise.allSettled(
@@ -792,7 +724,6 @@ async function processBatch(
                 context,
                 plaudClient,
                 storage,
-                capState,
                 seenRecordingIds,
             ),
         ),
@@ -800,7 +731,6 @@ async function processBatch(
 
     let newCount = 0;
     let updatedCount = 0;
-    let capExceeded = false;
     let connectionError: AppError | undefined;
     const errors: string[] = [];
     const newRecordingIds: string[] = [];
@@ -809,15 +739,8 @@ async function processBatch(
 
     for (const result of results) {
         if (result.status === "fulfilled") {
-            const {
-                status,
-                recordingId,
-                filename,
-                error,
-                importCandidate,
-                capExceeded: ce,
-            } = result.value;
-            if (ce) capExceeded = true;
+            const { status, recordingId, filename, error, importCandidate } =
+                result.value;
             if (status === "new" && recordingId) {
                 newCount++;
                 newRecordingIds.push(recordingId);
@@ -845,7 +768,6 @@ async function processBatch(
         newRecordingIds,
         newRecordingNames,
         importCandidates,
-        capExceeded,
         connectionError,
     };
 }
@@ -914,17 +836,6 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
             return result;
         }
 
-        // Hosted lockout: a lapsed account is read-only. Existing data
-        // stays reachable; no new recordings are pulled until the user
-        // subscribes again. No-op on self-host.
-        if (await isHostedLockedOut(userId)) {
-            result.errors.push(
-                "Your hosted plan has lapsed. Subscribe to resume sync, or export your data.",
-            );
-            result.skipped = "locked_out";
-            return result;
-        }
-
         const context: SyncContext = {
             userId,
             importPlaudContent: settings?.importPlaudContent ?? false,
@@ -946,11 +857,6 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
         const storage = createMediaStorage();
         const allNewRecordingNames: string[] = [];
         const importCandidates: ImportCandidate[] = [];
-        const capState: CapState = {
-            blocked: false,
-            pendingBytes: 0,
-            lastCheck: Promise.resolve(),
-        };
         const seenRecordingIds = new Set<string>();
 
         let page = 0;
@@ -991,7 +897,6 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
                     context,
                     plaudClient,
                     storage,
-                    capState,
                     seenRecordingIds,
                 );
 
@@ -1008,11 +913,7 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
                 if (refreshRejection) throw refreshRejection;
             }
 
-            // Once over the storage cap, every further new recording is a
-            // no-op; stop paginating to save Plaud API calls.
-            if (capState.blocked) {
-                hasMore = false;
-            } else if (plaudRecordings.length < SYNC_CONFIG.PAGE_SIZE) {
+            if (plaudRecordings.length < SYNC_CONFIG.PAGE_SIZE) {
                 hasMore = false;
             } else if (
                 pageNew === 0 &&
@@ -1042,12 +943,6 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
             }
 
             page++;
-        }
-
-        if (capState.blocked) {
-            result.errors.push(
-                "Storage limit reached: some recordings were not synced. Upgrade or free up space to continue.",
-            );
         }
 
         const resolvedWorkspaceId = plaudClient.workspaceId;

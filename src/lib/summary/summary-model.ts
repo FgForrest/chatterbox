@@ -86,13 +86,6 @@ export async function summaryModelFor(
         pin,
         actorUserId,
     });
-    if (resolved.kind !== "credential") {
-        throw new AppError(
-            ErrorCode.AI_PROVIDER_NOT_CONFIGURED,
-            "No AI provider configured",
-            400,
-        );
-    }
     const credentials = resolved.credential;
 
     const openai = new OpenAI({

@@ -9,10 +9,9 @@ import { emailLog } from "@/db/schema";
  * send). Returns `false` when a prior row already exists for this
  * `(userId, kind)` (caller skips the send -- it already happened).
  *
- * Pattern: for marketing/transactional emails that must NEVER reach
- * the same user twice (welcome, billing-launch broadcast, transition
- * cohort emails, payment-failed nudge). High-volume per-event emails
- * (`new-recording`, etc.) bypass this -- they don't need dedup.
+ * Pattern: for transactional emails that must NEVER reach the same user
+ * twice, such as the one that says an export is ready. High-volume per-event
+ * emails (`new-recording`, etc.) bypass this -- they don't need dedup.
  */
 export async function claimEmailSend(input: {
     userId: string;

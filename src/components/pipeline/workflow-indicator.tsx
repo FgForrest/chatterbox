@@ -476,10 +476,6 @@ export function WorkflowStrip({
                 return i18n(
                     "The provider took too long to respond. Try again; if it keeps happening, check the provider.",
                 );
-            case "failureBudget":
-                return i18n(
-                    "Your included Mynah transcription allowance is used up. Wait for it to reset or add your own provider, then try again.",
-                );
             case "failureRateLimited":
                 return i18n(
                     "The provider is receiving too many requests. Wait a moment, then try again.",

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import {
     CHUNK_ENVELOPE_OVERHEAD,
     decryptRecorderChunk,
@@ -148,19 +147,6 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
         return NextResponse.json(
             { index, size: prior.size, sha256: prior.sha256, duplicate: true },
             { status: 200 },
-        );
-    }
-
-    // Hosted storage cap, same gate as the whole-file upload route.
-    const cap = await enforceStorageCap({
-        userId: authn.user.id,
-        additionalBytes: plaintext.length,
-    });
-    if (!cap.allowed) {
-        throw new AppError(
-            ErrorCode.STORAGE_QUOTA_EXCEEDED,
-            "This recording would exceed your plan's storage limit. Upgrade or free up space to continue.",
-            413,
         );
     }
 
