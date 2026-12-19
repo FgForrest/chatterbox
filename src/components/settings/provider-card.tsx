@@ -41,9 +41,6 @@ export interface ProviderCardItem {
     isDefaultTitle?: boolean;
     isDefaultTrim?: boolean;
     isDefaultLearn?: boolean;
-    managed?: boolean;
-    includedSeconds?: number;
-    available?: boolean;
     createdAt?: Date | string;
 }
 
