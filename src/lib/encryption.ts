@@ -3,7 +3,6 @@ import { env } from "./env";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
-const KEY_LENGTH = 32;
 
 /** The 32-byte `ENCRYPTION_KEY`; throws when it is missing or malformed. */
 export function getEncryptionKey(): Buffer {
@@ -63,20 +62,6 @@ export function decrypt(ciphertext: string): string {
             `Decryption failed: ${error instanceof Error ? error.message : String(error)}`,
         );
     }
-}
-
-export function encryptJSON<T>(data: T): string {
-    return encrypt(JSON.stringify(data));
-}
-
-export function decryptJSON<T>(ciphertext: string): T {
-    const decrypted = decrypt(ciphertext);
-    return JSON.parse(decrypted) as T;
-}
-
-/** Generate a random AES-256 key as hex. */
-export function generateEncryptionKey(): string {
-    return randomBytes(KEY_LENGTH).toString("hex");
 }
 
 const BUFFER_MAGIC = Buffer.from("RFE1");

@@ -6,7 +6,6 @@
  * and says so.
  */
 
-import { env } from "@/lib/env";
 import { resolveStepProviderSelection } from "@/lib/profiles/providers";
 import type { ProviderPin } from "@/lib/profiles/settings";
 
@@ -36,9 +35,4 @@ export async function isLearnAvailableFor(
  */
 export function isAutoLearnOffered(userId: string): Promise<boolean> {
     return isLearnAvailableFor(userId);
-}
-
-/** Names can be matched by meaning too: an embedding service is configured. */
-export function isEmbeddingAvailable(): boolean {
-    return env.EMBEDDING_BASE_URL !== undefined;
 }

@@ -751,29 +751,6 @@ export async function discardSealedRecordingCapture(input: {
 
 const sealedSessionPointer = sql`case when ${recordingCaptureKeys.offlineKid} is not null then ${recordingCaptureKeys.activeSessionId} else null end`;
 
-/** Irreversibly retire a capture when its owner discards it. */
-export async function retireRecordingCaptureKey(input: {
-    userId: string;
-    captureKeyId: string;
-    sessionId: string;
-}): Promise<void> {
-    await db
-        .update(recordingCaptureKeys)
-        .set({
-            status: "discarded",
-            encryptedKey: null,
-            activeSessionId: sealedSessionPointer,
-            updatedAt: new Date(),
-        })
-        .where(
-            and(
-                eq(recordingCaptureKeys.id, input.captureKeyId),
-                eq(recordingCaptureKeys.userId, input.userId),
-                eq(recordingCaptureKeys.activeSessionId, input.sessionId),
-            ),
-        );
-}
-
 /** Remove expired key material while keeping a replay tombstone. */
 export async function expireRecordingCaptureKeys(
     limit: number,

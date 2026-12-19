@@ -15,10 +15,7 @@ vi.mock("@/lib/profiles/providers", () => ({
     },
 }));
 
-import {
-    isEmbeddingAvailable,
-    isLearnAvailableFor,
-} from "@/lib/knowledge/availability";
+import { isLearnAvailableFor } from "@/lib/knowledge/availability";
 
 describe("Learn availability", () => {
     beforeEach(() => {
@@ -30,11 +27,5 @@ describe("Learn availability", () => {
         expect(await isLearnAvailableFor("user-1")).toBe(false);
         resolution.available = true;
         expect(await isLearnAvailableFor("user-1")).toBe(true);
-    });
-
-    it("matches by meaning only with an embedding service", () => {
-        expect(isEmbeddingAvailable()).toBe(false);
-        mockEnv.EMBEDDING_BASE_URL = "http://embeddings:8080/v1";
-        expect(isEmbeddingAvailable()).toBe(true);
     });
 });

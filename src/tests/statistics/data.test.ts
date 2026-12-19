@@ -9,7 +9,6 @@ import {
     packRanking,
     previousMinutes,
     type RankingRow,
-    recordingSource,
     shiftDay,
     sliceRange,
     sum,
@@ -88,13 +87,6 @@ describe("chart scales and ticks", () => {
 });
 
 describe("sources and calendar days", () => {
-    it.each([
-        ["local", "meeting-test", "meeting"],
-        ["recorder", "uploaded-test", "upload"],
-        ["recorder", "meeting-test", "meeting"],
-        ["recorder", "remote-id", "plaud"],
-    ])("derives %s / %s as %s", (device, id, source) =>
-        expect(recordingSource(device, id)).toBe(source));
     it("validates IANA zones without accepting SQL or fixed-offset strings", () => {
         expect(validateTimeZone("Europe/Prague")).toBe("Europe/Prague");
         expect(validateTimeZone("Etc/GMT+1")).toBe("Etc/GMT+1");

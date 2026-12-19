@@ -1,9 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-const mocks = vi.hoisted(() => ({
-    isRecordingShared: vi.fn(),
-    waitingTaskDecisions: vi.fn(),
-}));
+import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/db", () => ({ db: {} }));
 vi.mock("@/lib/env", () => ({
@@ -16,10 +11,10 @@ vi.mock("@/lib/org/config", () => ({
     getOrgUserId: vi.fn(),
 }));
 vi.mock("@/lib/sharing/shared", () => ({
-    isRecordingShared: mocks.isRecordingShared,
+    sharedItemCondition: vi.fn(),
 }));
 vi.mock("@/lib/tasks/waiting-review", () => ({
-    waitingTaskDecisions: mocks.waitingTaskDecisions,
+    waitingTaskDecisions: vi.fn(),
 }));
 
 import {
@@ -27,44 +22,12 @@ import {
     markPhasesOutdatedForProfileChange,
 } from "@/lib/pipeline/outdated";
 import {
-    countItemTaskReviewWaiting,
     processingFailures,
     processingOutdatedReason,
     settleTaskReviewPhase,
 } from "@/lib/pipeline/presentation";
 
 describe("pipeline presentation", () => {
-    beforeEach(() => {
-        vi.clearAllMocks();
-        mocks.isRecordingShared.mockResolvedValue(false);
-        mocks.waitingTaskDecisions.mockResolvedValue({
-            proposals: 0,
-            followUps: 0,
-            total: 0,
-        });
-    });
-
-    it("counts waiting task decisions in the Organization view once shared", async () => {
-        mocks.isRecordingShared.mockResolvedValue(true);
-        mocks.waitingTaskDecisions.mockResolvedValue({
-            proposals: 8,
-            followUps: 0,
-            total: 8,
-        });
-
-        await expect(
-            countItemTaskReviewWaiting("item-1", "owner-1", "org-1"),
-        ).resolves.toBe(8);
-
-        expect(mocks.isRecordingShared).toHaveBeenCalledWith("item-1", "org-1");
-        expect(mocks.waitingTaskDecisions).toHaveBeenCalledWith(
-            expect.anything(),
-            "item-1",
-            "owner-1",
-            "org",
-        );
-    });
-
     it("presents a waiting task review as done when no decisions remain", () => {
         const phases = {
             taskReview: {

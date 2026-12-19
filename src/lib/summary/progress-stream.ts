@@ -106,26 +106,3 @@ export interface SummaryStatusProgress {
     completed: number;
     total: number;
 }
-
-/**
- * The line shown while a summary is generating.
- *
- * The elapsed clock is the part that matters most, and it is deliberately
- * shown even on the single-pass path, which reports no progress at all: a
- * spinner with no movement is indistinguishable from a hung request, which is
- * exactly how a slow multi-pass run was first reported.
- */
-export function formatSummaryStatus(
-    progress: SummaryStatusProgress | null | undefined,
-    elapsedMs: number,
-): string {
-    let label: string;
-    if (!progress) {
-        label = "Generating summary…";
-    } else if (progress.phase === "merging") {
-        label = `Merging ${progress.total} passes…`;
-    } else {
-        label = `Summarizing — ${progress.completed}/${progress.total} passes`;
-    }
-    return elapsedMs > 0 ? `${label} · ${formatElapsed(elapsedMs)}` : label;
-}

@@ -144,14 +144,6 @@ export class AppError extends Error {
     }
 }
 
-export function createErrorResponse(error: AppError | Error | unknown): {
-    body: AppErrorJSON;
-    status: number;
-} {
-    const app = mapErrorToAppError(error);
-    return { body: app.toJSON(), status: app.statusCode };
-}
-
 type RouteHandler<Ctx> = (
     request: Request,
     context?: Ctx,

@@ -82,19 +82,6 @@ export interface ContentSegment {
 }
 
 /**
- * Where something was said: a stretch of a recording's audio, or a range of
- * one segment's text (UTF-16 offsets, as JavaScript slices it).
- */
-export type ContentAnchor =
-    | { kind: "time"; startMs: number; endMs: number }
-    | {
-          kind: "text";
-          segmentIndex: number;
-          charStart: number;
-          charEnd: number;
-      };
-
-/**
  * An item's content in one shape for every kind: who takes part, and what
  * they said or wrote. Summaries, tasks and Learn read this; storage stays
  * per kind (`transcriptions` for audio, `mail_contents` for mail).
@@ -112,43 +99,4 @@ export interface ItemContent {
     language: string | null;
     participants: ContentParticipant[];
     segments: ContentSegment[];
-}
-
-/** Whether a segment carries what was said or written in the item itself. */
-export function isSubstantive(segment: ContentSegment): boolean {
-    return (
-        segment.role === "spoken" ||
-        segment.role === "body" ||
-        segment.role === "quoted"
-    );
-}
-
-/** The anchor's well-formedness, independent of any content. */
-export function isValidAnchor(anchor: ContentAnchor): boolean {
-    if (anchor.kind === "time") {
-        return (
-            Number.isInteger(anchor.startMs) &&
-            Number.isInteger(anchor.endMs) &&
-            anchor.startMs >= 0 &&
-            anchor.startMs <= anchor.endMs
-        );
-    }
-    return (
-        Number.isInteger(anchor.segmentIndex) &&
-        Number.isInteger(anchor.charStart) &&
-        Number.isInteger(anchor.charEnd) &&
-        anchor.segmentIndex >= 0 &&
-        anchor.charStart >= 0 &&
-        anchor.charStart < anchor.charEnd
-    );
-}
-
-/** The words a text anchor covers, or null when they are not there. */
-export function textAt(
-    content: Pick<ItemContent, "segments">,
-    anchor: Extract<ContentAnchor, { kind: "text" }>,
-): string | null {
-    const segment = content.segments[anchor.segmentIndex];
-    if (!segment || anchor.charEnd > segment.text.length) return null;
-    return segment.text.slice(anchor.charStart, anchor.charEnd);
 }

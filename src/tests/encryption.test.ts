@@ -3,11 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
     decrypt,
     decryptBuffer,
-    decryptJSON,
     encrypt,
     encryptBuffer,
-    encryptJSON,
-    generateEncryptionKey,
 } from "../lib/encryption";
 
 vi.mock("node:crypto", async (importOriginal) => {
@@ -80,43 +77,6 @@ describe("Encryption", () => {
                 m === "a" ? "b" : "a",
             );
             expect(() => decrypt(tampered)).toThrow();
-        });
-    });
-
-    describe("encryptJSON/decryptJSON", () => {
-        it("should encrypt and decrypt JSON objects", () => {
-            const data = { name: "John", age: 30, active: true };
-            const encrypted = encryptJSON(data);
-            const decrypted = decryptJSON<typeof data>(encrypted);
-
-            expect(decrypted).toEqual(data);
-        });
-
-        it("should handle nested objects", () => {
-            const data = {
-                user: { name: "John", address: { city: "NYC" } },
-                tags: ["admin", "user"],
-            };
-            const encrypted = encryptJSON(data);
-            const decrypted = decryptJSON<typeof data>(encrypted);
-
-            expect(decrypted).toEqual(data);
-        });
-    });
-
-    describe("generateEncryptionKey", () => {
-        it("should generate a valid 64-character hex key", () => {
-            const key = generateEncryptionKey();
-
-            expect(key).toHaveLength(64);
-            expect(/^[0-9a-fA-F]+$/.test(key)).toBe(true);
-        });
-
-        it("should generate unique keys", () => {
-            const key1 = generateEncryptionKey();
-            const key2 = generateEncryptionKey();
-
-            expect(key1).not.toBe(key2);
         });
     });
 });

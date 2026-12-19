@@ -99,34 +99,6 @@ export function createApiKey(
     return `${base}${checksum}`;
 }
 
-/** CRC32-format check; rejects legacy nanoid keys. Not used in the auth path. */
-export function validateApiKeyFormat(key: string): boolean {
-    if (!key.startsWith(API_KEY_PREFIX)) return false;
-
-    const body = key.slice(API_KEY_PREFIX.length);
-    if (body.length < MIN_PAYLOAD_LENGTH + CHECKSUM_LENGTH) return false;
-    if (body.length > MAX_PAYLOAD_LENGTH + CHECKSUM_LENGTH) return false;
-    if (!/^[0-9A-Za-z]+$/.test(body)) return false;
-
-    const payload = body.slice(0, -CHECKSUM_LENGTH);
-    const providedChecksum = body.slice(-CHECKSUM_LENGTH);
-    const expectedChecksum = toBase62Checksum(
-        crc32(`${API_KEY_PREFIX}${payload}`),
-    );
-    return providedChecksum === expectedChecksum;
-}
-
-/** Mask a full key: first 12 + last 4 + bullets. */
-export function maskApiKey(key: string): string {
-    if (key.length < DISPLAY_PREFIX_LENGTH + CHECKSUM_LENGTH) return key;
-    const head = key.slice(0, DISPLAY_PREFIX_LENGTH);
-    const tail = key.slice(-CHECKSUM_LENGTH);
-    const middle = "\u2022".repeat(
-        key.length - DISPLAY_PREFIX_LENGTH - CHECKSUM_LENGTH,
-    );
-    return `${head}${middle}${tail}`;
-}
-
 export function hashApiKey(apiKey: string): string {
     const key = env.API_TOKEN_HASH_SECRET ?? env.BETTER_AUTH_SECRET;
     if (!key) {
