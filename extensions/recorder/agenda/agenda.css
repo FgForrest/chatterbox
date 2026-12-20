@@ -18,6 +18,102 @@ body {
 html {
     scroll-padding-top: 100px;
 }
+/* Once the recording block scrolls away, its time, camera and Stop stay in a strip above the agenda's header. */
+html.recording-strip-on {
+    scroll-padding-top: calc(100px + var(--recording-strip-height, 0px));
+}
+.recording-strip {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    transform: translateY(-100%);
+    visibility: hidden;
+    transition: transform 0.18s ease, visibility 0s 0.18s;
+}
+.recording-strip-on .recording-strip {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.18s ease;
+}
+.recording-strip-on .agenda-header {
+    top: var(--recording-strip-height, 0px);
+}
+.recording-strip .status {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+button.recording-strip-camera {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    height: 36px;
+    padding: 0 11px 0 9px;
+    border-radius: 18px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.recording-strip-camera svg {
+    width: 17px;
+    height: 17px;
+}
+.recording-strip-levels {
+    display: grid;
+    flex: 1 1 70px;
+    gap: 3px;
+    min-width: 58px;
+    max-width: 130px;
+}
+.recording-strip-level {
+    display: grid;
+    grid-template-columns: 3.6em minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+    font-size: 10.5px;
+    line-height: 1.2;
+    color: var(--muted-foreground);
+}
+.recording-strip-level .bar {
+    height: 4px;
+}
+.recording-strip-fill {
+    display: block;
+    width: 0;
+    height: 100%;
+    background: var(--primary);
+}
+button.recording-strip-stop {
+    width: 40px;
+    height: 40px;
+    margin-inline-start: auto;
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-color: var(--primary);
+}
+.recording-strip-stop span {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    background: currentColor;
+}
+/* A narrow panel drops the levels first, as the pill does; Stop keeps its distance from the camera. */
+@media (max-width: 330px) {
+    .recording-strip-levels {
+        display: none;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .recording-strip,
+    .recording-strip-on .recording-strip {
+        transition: none;
+    }
+}
 .agenda-section {
     margin-top: 10px;
 }
@@ -165,6 +261,26 @@ html {
 }
 .row-time.unset {
     visibility: hidden;
+}
+button.note-icon {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 26px;
+    height: 23px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted-foreground);
+}
+button.note-icon:hover:not(:disabled) {
+    color: var(--primary);
+    background: var(--muted);
+}
+.note-icon svg {
+    width: 15px;
+    height: 15px;
 }
 .agenda-note {
     box-sizing: border-box;

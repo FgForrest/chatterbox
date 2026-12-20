@@ -3,8 +3,10 @@
      * Bind a recorder Stop button. The first click asks the worker; when the
      * meeting still runs or an untouched agenda needs a choice, a modal dialog
      * asks before anything stops. `persistent` keeps that dialog open when the
-     * window loses focus or the backdrop is clicked; `request(fields)` starts
-     * the same check without a click.
+     * window loses focus or the backdrop is clicked; `request(fields, from)` starts
+     * the same check without a click, and a dismissed dialog gives the focus back
+     * to `from`, or to `stop` once `from` is inert. `link(button)` gives another
+     * button the same disabled state.
      */
     function bindRecordingStop(stop, { t, send, onRequest, onStopped, onError, onCancel, primaryClass, logoSrc, persistent = false }) {
         let target;
@@ -14,6 +16,11 @@
         let removeDismissListeners;
         let pendingPort;
         let reportStop;
+        const linked = new Set([stop]);
+
+        function disable(value) {
+            for (const button of linked) button.disabled = value;
+        }
 
         function clearPendingPort() {
             const port = pendingPort;
@@ -34,20 +41,21 @@
             } catch {}
         }
 
-        function closeDialog(restoreFocus = false) {
+        function closeDialog(restoreFocus = false, from = stop) {
             if (!dialog) return;
             removeDismissListeners();
             dialog.remove();
             dialog = null;
-            if (restoreFocus && !stop.hidden) stop.focus();
+            if (restoreFocus && !from.hidden) (from.closest("[inert]") ? stop : from).focus();
         }
 
         function cancel() {
             if (request?.phase !== "choice") return;
+            const { from } = request;
             request = null;
             clearPendingPort();
-            stop.disabled = false;
-            closeDialog(true);
+            disable(false);
+            closeDialog(true, from);
             onCancel?.();
         }
 
@@ -166,17 +174,17 @@
                 if (request !== attempt) return;
                 request = null;
                 clearPendingPort();
-                stop.disabled = stopping;
-                closeDialog(true);
+                disable(stopping);
+                closeDialog(true, attempt.from);
                 onError?.(error);
             }
         }
 
-        function begin(fields = {}) {
+        function begin(fields = {}, from = stop) {
             if (!target || stopping || request) return false;
-            request = { identity: target, phase: "checking" };
+            request = { identity: target, phase: "checking", from };
             connectPendingPort(request);
-            stop.disabled = true;
+            disable(true);
             onRequest?.();
             void submit(request, { askAgenda: true, ...fields });
             return true;
@@ -205,13 +213,17 @@
             if (reportStop && !wasReporting && request && !pendingPort) connectPendingPort(request);
             if (stopping) closeDialog();
             target = next;
-            stop.disabled = !target || stopping || Boolean(request);
+            disable(!target || stopping || Boolean(request));
         }
 
         return {
             update,
             request: begin,
             pending: () => request?.phase ?? null,
+            link(button) {
+                linked.add(button);
+                button.disabled = stop.disabled;
+            },
             destroy() {
                 update(null, false);
                 stop.removeEventListener("click", click);

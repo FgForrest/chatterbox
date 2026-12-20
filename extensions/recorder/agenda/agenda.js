@@ -471,6 +471,23 @@ function reportWaitingEdits() {
     }
 }
 
+function noteIcon() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [name, value] of Object.entries({
+        viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2",
+        "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+    })) svg.setAttribute(name, value);
+    for (const d of [
+        "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7",
+        "M18.4 2.6a1 1 0 0 1 3 3l-9 9a2 2 0 0 1-.85.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.85z",
+    ]) {
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("d", d);
+        svg.append(path);
+    }
+    return svg;
+}
+
 function statusIcon(status) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -594,8 +611,11 @@ function renderNote(row, field, value, label, canEdit, legacySave) {
                 render();
                 fieldNodes.get(field)?.focus();
             });
-            row.link.className = "link";
+            row.link.className = "note-icon";
+            row.link.title = t("agendaNoteLink");
+            row.link.replaceChildren(noteIcon());
         }
+        row.link.setAttribute("aria-label", t("agendaNoteFor", label));
         return { link: row.link, nodes: [] };
     }
     const input = document.createElement("textarea");

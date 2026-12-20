@@ -1,7 +1,7 @@
 ---
 title: While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing
 date: 2026-12-14
-updated: 2026-12-20 11:05
+updated: 2026-12-20 22:12
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [546]
 areas: [extensions/recorder/service-worker.js, extensions/recorder/lib/recording-stop.js, extensions/recorder/lib/stop-confirm.js, extensions/recorder/confirm, extensions/recorder/lib/constants.js, extensions/recorder/lib/capture-host.js, extensions/recorder/picker]
 supersedes: [2026-12-04-recorder-agenda-choice-at-stop]
 superseded-by: []
-relates: [2026-12-20-meeting-screenshots-on-click]
+relates: [2026-12-20-meeting-screenshots-on-click, 2026-12-20-recorder-panel-strip-while-scrolled]
 ---
 
 # While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing
@@ -227,6 +227,9 @@ without rehearsing it and to fix what breaks in a following patch.
   presentation of its choices. The agenda check, its timeout and the folder rules still hold.
 - [Meeting screenshots on a click](2026-12-20-meeting-screenshots-on-click.md) need the `activeTab` permission that this
   record declined for its dialog. The dialog keeps its own window, and no picture is taken while it is open.
+- [The side panel's strip](2026-12-20-recorder-panel-strip-while-scrolled.md) adds a second Stop in the panel.
+  It goes through `lib/recording-stop.js` with `request(fields, from)` and `link()`, so it asks the same
+  question and shares the disabled state with the block's Stop.
 
 ## Timeline
 

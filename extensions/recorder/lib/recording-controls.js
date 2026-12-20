@@ -116,6 +116,9 @@ export async function mountRecordingControls(
             if (stopError) stopError.hidden = true;
             if (!unavailable) void beforeAction().catch(() => {});
         },
+        onStopped() {
+            if (recordingStrip) root.scrollIntoView({ block: "nearest" });
+        },
         onError(error) {
             if (!stopError) {
                 stopError = document.createElement("p");
@@ -125,6 +128,7 @@ export async function mountRecordingControls(
             }
             stopError.textContent = error.message;
             stopError.hidden = false;
+            if (recordingStrip) stop.parentElement.scrollIntoView({ block: "nearest" });
         },
     });
 
@@ -167,6 +171,7 @@ export async function mountRecordingControls(
         }
         const shortcut = assignedScreenshotShortcut();
         labelIcon(camera, t("screenshotTake"), shortcut ? t("screenshotTakeWithShortcut", shortcut) : t("screenshotTake"));
+        recordingStrip?.label();
     }
 
     function openShortcuts() {
@@ -204,7 +209,7 @@ export async function mountRecordingControls(
         return reply ?? { ok: false, error: t(type === "take-screenshot" ? "screenshotTryAgain" : "screenshotActionFailed") };
     }
 
-    camera.addEventListener("click", async (event) => {
+    async function takeScreenshot(event, fromStrip = false) {
         const view = screenshotView;
         if (!event.isTrusted || !view || camera.disabled) return;
         const request = screenshotCommand(view.captureId, "take-screenshot", {
@@ -212,8 +217,101 @@ export async function mountRecordingControls(
         });
         showScreenshotError();
         const reply = await request;
-        if (screenshotView === view && !reply.ok) showScreenshotError(reply);
-    });
+        if (screenshotView !== view || reply.ok) return;
+        showScreenshotError(reply);
+        if (fromStrip) screenshots.scrollIntoView({ block: "nearest" });
+    }
+    camera.addEventListener("click", (event) => takeScreenshot(event));
+
+    const recordingStrip = variant === "panel" ? createRecordingStrip() : null;
+
+    function createRecordingStrip() {
+        const node = (tag, className) => {
+            const element = document.createElement(tag);
+            element.className = className;
+            return element;
+        };
+        const strip = node("div", "recording-strip");
+        strip.setAttribute("role", "group");
+        strip.setAttribute("aria-label", t("recording"));
+        strip.setAttribute("inert", "");
+        const status = node("div", "status");
+        const dot = node("span", "dot");
+        dot.setAttribute("aria-hidden", "true");
+        const time = node("span", "recording-strip-time");
+        status.append(dot, time);
+        const shot = node("button", "recording-strip-camera");
+        shot.type = "button";
+        const count = node("span", "recording-strip-count");
+        count.id = "recording-strip-count";
+        shot.setAttribute("aria-describedby", count.id);
+        shot.append(camera.querySelector("svg").cloneNode(true), count);
+        shot.addEventListener("click", (event) => takeScreenshot(event, true));
+        // The levels stand between the camera and Stop, as in the pill.
+        const levels = node("div", "recording-strip-levels");
+        levels.setAttribute("aria-hidden", "true");
+        const bars = ["you", "others"].map((key) => {
+            const level = node("span", "recording-strip-level");
+            const bar = node("span", "bar");
+            const fill = node("span", "recording-strip-fill");
+            bar.append(fill);
+            const name = node("span", "");
+            name.textContent = t(key);
+            level.append(name, bar);
+            levels.append(level);
+            return fill;
+        });
+        const halt = node("button", "recording-icon recording-strip-stop");
+        halt.type = "button";
+        const square = node("span", "");
+        square.setAttribute("aria-hidden", "true");
+        halt.append(square);
+        labelIcon(halt, t("stopSave"));
+        halt.addEventListener("click", () => recordingStop.request({}, halt));
+        recordingStop.link(halt);
+        strip.append(status, shot, levels, halt);
+        root.before(strip);
+
+        const row = stop.parentElement;
+        const page = document.documentElement;
+        const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver(update) : null;
+        observer?.observe(row);
+        function update() {
+            // Measured here, not taken from the observer: it reports no crossing when the view appears already scrolled away.
+            const box = row.getBoundingClientRect();
+            const on = !views.recording.hidden && box.height > 0 && box.bottom <= 0;
+            if (on) {
+                page.style.setProperty("--recording-strip-height", `${strip.offsetHeight}px`);
+            } else if (strip.contains(document.activeElement)) {
+                const counterpart = document.activeElement === shot ? camera : stop;
+                counterpart.focus({ preventScroll: true });
+            }
+            page.classList.toggle("recording-strip-on", on);
+            strip.toggleAttribute("inert", !on);
+        }
+        return {
+            update,
+            destroy() {
+                observer?.disconnect();
+                strip.remove();
+                page.classList.remove("recording-strip-on");
+                page.style.removeProperty("--recording-strip-height");
+            },
+            label() {
+                labelIcon(shot, camera.getAttribute("aria-label") ?? "", camera.title);
+            },
+            time(value) {
+                time.textContent = value;
+            },
+            levels(widths) {
+                for (const [index, width] of widths.entries()) bars[index].style.width = width;
+            },
+            screenshots(kept, hidden) {
+                count.textContent = kept;
+                shot.hidden = hidden;
+            },
+        };
+    }
 
     function screenshotTime(tile) {
         const seconds = Math.floor(tile.offsetMs / 1000);
@@ -380,6 +478,7 @@ export async function mountRecordingControls(
         const eligible = !screenshotViewClosed && state.screenshotEligible === true && state.captureMode === "tab" &&
             !state.stopped && !state.captureStopping && Boolean(state.captureId);
         screenshots.hidden = !eligible;
+        recordingStrip?.screenshots(String(state.screenshots?.kept ?? 0), !eligible);
         if (!eligible || screenshotView?.captureId !== state.captureId) clearScreenshotView();
         if (!eligible) return;
         const tiles = state.screenshots?.tiles ?? [];
@@ -508,6 +607,7 @@ export async function mountRecordingControls(
         if (name !== "idle") folderCombobox.close();
         if (name !== "recording" && (name !== "error" || !currentState.completionFolderRefused)) recordingFolder.close();
         if (name !== "recording" && stopError) stopError.hidden = true;
+        recordingStrip?.update();
     }
 
     function sendMessage(message) {
@@ -592,6 +692,13 @@ export async function mountRecordingControls(
         roomContext = { tabId: tab.id, room };
         void refreshRoomRecorders();
         if (variant === "popup") roomPoll = setInterval(refreshRoomRecorders, 15_000);
+    }
+
+    function paintLevels(micDb, systemDb) {
+        const widths = [dbToWidth(micDb), dbToWidth(systemDb)];
+        el("mic-bar").style.width = widths[0];
+        el("sys-bar").style.width = widths[1];
+        recordingStrip?.levels(widths);
     }
 
     function formatElapsed(startedAt) {
@@ -919,10 +1026,11 @@ export async function mountRecordingControls(
                 const notice = state.startFolderNotice ?? "";
                 if (folderNotice.textContent !== notice) folderNotice.textContent = notice;
                 folderNotice.hidden = !notice;
-                el("mic-bar").style.width = dbToWidth(state.levels?.micDb ?? -100);
-                el("sys-bar").style.width = dbToWidth(state.levels?.systemDb ?? -100);
+                paintLevels(state.levels?.micDb ?? -100, state.levels?.systemDb ?? -100);
                 const tick = () => {
-                    el("elapsed").textContent = formatElapsed(state.startedAt);
+                    const elapsed = formatElapsed(state.startedAt);
+                    el("elapsed").textContent = elapsed;
+                    recordingStrip?.time(elapsed);
                 };
                 tick();
                 elapsedTimer = setInterval(tick, 1000);
@@ -1075,8 +1183,7 @@ export async function mountRecordingControls(
             void render(message.state);
         } else if (message?.type === "levels" &&
             (!message.captureId || message.captureId === currentState.captureId)) {
-            el("mic-bar").style.width = dbToWidth(message.micDb);
-            el("sys-bar").style.width = dbToWidth(message.systemDb);
+            paintLevels(message.micDb, message.systemDb);
         }
     };
     chrome.runtime.onMessage.addListener(listener);
@@ -1205,6 +1312,7 @@ export async function mountRecordingControls(
             notice.destroy();
             meetingCard.destroy();
             recordingStop.destroy();
+            recordingStrip?.destroy();
             folderCombobox.destroy();
             recordingFolder.destroy();
         },
