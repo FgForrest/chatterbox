@@ -70,6 +70,8 @@ export interface EntityType {
     layer: TypeLayer;
     /** A private type the Organization adopted: new facts use this key. */
     adoptedAsKey: string | null;
+    /** Of the Organization's: a share brought it, and no curator kept or renamed it. */
+    adoptedFromShare: boolean;
 }
 
 export interface RelationType {
@@ -245,6 +247,7 @@ export async function vocabularyVisibleTo(
             label: knowledgeEntityTypes.label,
             userId: knowledgeEntityTypes.userId,
             adoptedAsKey: knowledgeEntityTypes.adoptedAsKey,
+            adoptedFromShare: knowledgeEntityTypes.adoptedFromShare,
             orgOwned: sql<boolean>`coalesce(${orgOwnedCondition(knowledgeEntityTypes.userId)}, false)`,
         })
         .from(knowledgeEntityTypes)
@@ -282,6 +285,7 @@ export async function vocabularyVisibleTo(
             label: decryptText(row.label),
             layer: layerOf(row.userId, row.orgOwned),
             adoptedAsKey: row.adoptedAsKey,
+            adoptedFromShare: row.adoptedFromShare,
         })),
         relationTypes: relationRows.map((row) => ({
             kind: "relation" as const,

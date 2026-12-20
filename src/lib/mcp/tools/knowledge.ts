@@ -7,17 +7,28 @@ import {
     type CorrectionLibrary,
     listLibraryCorrections,
 } from "@/lib/knowledge/corrections";
+import { relationFits } from "@/lib/knowledge/fact-rules";
 import { findEntitiesInView } from "@/lib/knowledge/find-entities";
 import {
     type KnowledgeView,
     knowledgeView,
 } from "@/lib/knowledge/knowledge-loader";
 import { normalizeName } from "@/lib/knowledge/name-match";
-import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
+import {
+    type EntityType,
+    type RelationType,
+    type Vocabulary,
+    vocabularyVisibleTo,
+} from "@/lib/knowledge/vocabulary";
+import { isLearnRelation } from "@/lib/learn/relations";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { MCP_PAGE_LIMIT } from "@/lib/mcp/config";
 import { encodeOffset, parseOffset } from "@/lib/mcp/cursor";
 import { evidenceKinds, supportedEvidence } from "@/lib/mcp/data/fact-evidence";
+import {
+    countableKinds,
+    knowledgeMentions,
+} from "@/lib/mcp/data/knowledge-mentions";
 import { McpToolError, notFound } from "@/lib/mcp/errors";
 import { recordingUrl } from "@/lib/mcp/links";
 import { allowMcpScan } from "@/lib/mcp/rate-limit";
@@ -105,12 +116,50 @@ function page<T>(
     };
 }
 
+function vocabularyOf(caller: McpCaller): Promise<Vocabulary> {
+    return caller.kind === "user"
+        ? vocabularyVisibleTo(caller.userId)
+        : vocabularyVisibleTo(caller.orgUserId, { sharedOnly: true });
+}
+
+const originSchema = z.enum(["built_in", "curated", "from_share", "own"]);
+
+function originOf(type: EntityType | RelationType) {
+    if (type.layer === "core") return "built_in" as const;
+    if (type.layer === "private") return "own" as const;
+    return type.adoptedFromShare
+        ? ("from_share" as const)
+        : ("curated" as const);
+}
+
+const countsSchema = z.object({
+    personal: z.number().int(),
+    org: z.number().int(),
+});
+
+/** How many rows of the caller's view have each key, by scope. */
+function countByKey<Row extends { scope: "personal" | "org" }>(
+    rows: readonly Row[],
+    keyOf: (row: Row) => string,
+): (key: string) => z.infer<typeof countsSchema> {
+    const counts = new Map<string, { personal: number; org: number }>();
+    for (const row of rows) {
+        const key = keyOf(row);
+        const held = counts.get(key) ?? { personal: 0, org: 0 };
+        held[row.scope]++;
+        counts.set(key, held);
+    }
+    return (key) => counts.get(key) ?? { personal: 0, org: 0 };
+}
+
+const layerSchema = z.enum(["core", "org", "private"]);
+
 const listTypes = defineTool({
     name: "list_types",
     anyOf: ["knowledge:read"],
     title: "List knowledge types",
     description:
-        "The types of things the Almanac knows (`person`, `organization`, `project`, …) and the relations facts use, with labels. Use a type key to filter `list_knowledge` or `find_knowledge`, a relation key to filter `get_facts`.",
+        "The types of things the Almanac knows (`person`, `organization`, `project`, …) and the relations facts use, with labels. Use a type key to filter `list_knowledge` or `find_knowledge`, a relation key to filter `get_facts` or to read all its facts with `get_relation_facts`. `origin`: `built_in`; `curated`, an Organization curator made, kept or renamed it; `from_share`, it came to the Organization with a shared recording or mail and no curator decided about it yet; `own`, the caller's private one (`adopted_as` names its Organization copy). `items` and `facts` count what the caller can read. `learn_proposes`: Learn suggests new facts with this relation.",
     annotations: READ_ONLY,
     input: {},
     output: {
@@ -118,26 +167,35 @@ const listTypes = defineTool({
             z.object({
                 key: z.string(),
                 label: z.string(),
-                layer: z.enum(["core", "org", "private"]),
+                layer: layerSchema,
+                origin: originSchema,
+                adopted_as: z.string().nullable(),
+                items: countsSchema,
             }),
         ),
         relation_types: z.array(
             z.object({
                 key: z.string(),
                 label: z.string(),
+                layer: layerSchema,
+                origin: originSchema,
+                adopted_as: z.string().nullable(),
                 subject_types: z.array(z.string()),
                 object_types: z.array(z.string()),
                 object_kind: z.enum(["entity", "literal"]),
+                cardinality: z.enum(["one", "many"]),
+                facts: countsSchema,
+                learn_proposes: z.boolean(),
             }),
         ),
     },
     run: async ({ caller }) => {
-        const vocabulary =
-            caller.kind === "user"
-                ? await vocabularyVisibleTo(caller.userId)
-                : await vocabularyVisibleTo(caller.orgUserId, {
-                      sharedOnly: true,
-                  });
+        const [vocabulary, view] = await Promise.all([
+            vocabularyOf(caller),
+            viewOf(caller),
+        ]);
+        const itemsOf = countByKey(view.items, typeOf);
+        const factsOf = countByKey(view.facts, (fact) => fact.relationKey);
         const byLabel = (a: { label: string }, b: { label: string }) =>
             a.label.localeCompare(b.label);
         return {
@@ -146,39 +204,81 @@ const listTypes = defineTool({
                     key: type.key,
                     label: type.label,
                     layer: type.layer,
+                    origin: originOf(type),
+                    adopted_as: type.adoptedAsKey,
+                    items: itemsOf(type.key),
                 }))
                 .sort(byLabel),
             relation_types: vocabulary.relationTypes
                 .map((relation) => ({
                     key: relation.key,
                     label: relation.label,
+                    layer: relation.layer,
+                    origin: originOf(relation),
+                    adopted_as: relation.adoptedAsKey,
                     subject_types: relation.subjectTypes,
                     object_types: relation.objectTypes,
                     object_kind: relation.objectKind,
+                    cardinality: relation.cardinality,
+                    facts: factsOf(relation.key),
+                    learn_proposes: isLearnRelation(relation),
                 }))
                 .sort(byLabel),
         };
     },
 });
 
+/** A record's aliases and heard-as forms, each spelling once. */
+function otherNames(item: ViewItem) {
+    const seen = new Set<string>();
+    return item.names.flatMap((name) => {
+        const key = `${name.kind}|${name.text}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ text: name.text, kind: name.kind, language: name.language }];
+    });
+}
+
+/** The facts each person or thing takes part in, counted once a fact. */
+function factCounts(view: KnowledgeView): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const fact of view.facts) {
+        const ids = new Set([idOf(fact.subject)]);
+        if (!("literal" in fact.object)) ids.add(idOf(fact.object));
+        for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+}
+
 const listKnowledge = defineTool({
     name: "list_knowledge",
     anyOf: ["knowledge:read"],
     title: "List people and things",
-    description: `The people and things the Almanac knows, sorted by name, ${MCP_PAGE_LIMIT} per page. \`type\` lists exactly one type (\`person\`, or an entity type key from \`list_types\`); \`scope\` keeps personal or Organization records. ${SPOKEN_TEXT}`,
+    description: `The people and things the Almanac knows, ${MCP_PAGE_LIMIT} per page, sorted by name or by use. \`type\` lists exactly one type (\`person\`, or an entity type key from \`list_types\`); \`scope\` keeps personal or Organization records. Each comes with its use as far as the caller can read: \`facts\`, \`other_names\`, the \`recordings\` and \`mails\` naming it (null without permission to list them) and the time of the newest (\`last_used\`). \`sort: least_used\` finds what nobody needs. ${SPOKEN_TEXT}`,
     annotations: READ_ONLY,
     input: {
         type: z.string().trim().min(1).max(MAX_KEY).optional(),
         scope: scopeSchema.optional(),
+        sort: z.enum(["name", "most_used", "least_used"]).optional(),
         cursor: cursorInput,
     },
     output: {
-        items: z.array(itemSchema),
+        items: z.array(
+            itemSchema.extend({
+                facts: z.number().int(),
+                other_names: z.number().int(),
+                recordings: z.number().int().nullable(),
+                mails: z.number().int().nullable(),
+                last_used: z.string().nullable(),
+            }),
+        ),
         next_cursor: z.string().nullable(),
     },
     run: async (context, args) => {
-        const view = await viewOf(context.caller);
-        const items = view.items
+        const { caller } = context;
+        const view = await viewOf(caller);
+        const sort = args.sort ?? "name";
+        const listed = view.items
             .filter(
                 (item) =>
                     (!args.type || typeOf(item) === args.type) &&
@@ -187,17 +287,49 @@ const listKnowledge = defineTool({
             .sort(
                 (a, b) =>
                     a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
-            )
-            .map((item) => ({
-                id: item.id,
-                kind: item.kind,
-                type: typeOf(item),
-                name: item.name,
-                scope: item.scope,
-            }));
-        const result = page(items, args.cursor);
+            );
+        const facts = factCounts(view);
+        const sortedMentions =
+            sort === "name" ? null : await knowledgeMentions(caller, listed);
+        if (sortedMentions) {
+            const itemsNaming = (item: ViewItem) => {
+                const named = sortedMentions.get(item.id);
+                return named ? named.recordings + named.mails : 0;
+            };
+            const factsOf = (item: ViewItem) => facts.get(item.id) ?? 0;
+            const direction = sort === "most_used" ? -1 : 1;
+            listed.sort(
+                (a, b) =>
+                    direction *
+                    (itemsNaming(a) - itemsNaming(b) ||
+                        factsOf(a) - factsOf(b)),
+            );
+        }
+        const result = page(listed, args.cursor);
+        const mentions =
+            sortedMentions ?? (await knowledgeMentions(caller, result.items));
+        const kinds = countableKinds(caller);
         context.touched.push(...result.items.map((item) => item.id));
-        return result;
+        return {
+            items: result.items.map((item) => {
+                const named = mentions.get(item.id);
+                return {
+                    id: item.id,
+                    kind: item.kind,
+                    type: typeOf(item),
+                    name: item.name,
+                    scope: item.scope,
+                    facts: facts.get(item.id) ?? 0,
+                    other_names: otherNames(item).length,
+                    recordings: kinds.includes("audio")
+                        ? (named?.recordings ?? 0)
+                        : null,
+                    mails: kinds.includes("mail") ? (named?.mails ?? 0) : null,
+                    last_used: named?.lastAt ?? null,
+                };
+            }),
+            next_cursor: result.next_cursor,
+        };
     },
 });
 
@@ -283,19 +415,6 @@ const getEntity = defineTool({
             (candidate) => candidate.id === resolved.id,
         );
         if (!item) throw notFound();
-        const seen = new Set<string>();
-        const otherNames = item.names.flatMap((name) => {
-            const key = `${name.kind}|${name.text}`;
-            if (seen.has(key)) return [];
-            seen.add(key);
-            return [
-                {
-                    text: name.text,
-                    kind: name.kind,
-                    language: name.language,
-                },
-            ];
-        });
         return {
             id: item.id,
             kind: item.kind,
@@ -303,7 +422,7 @@ const getEntity = defineTool({
             name: item.name,
             description: item.description,
             scope: item.scope,
-            other_names: otherNames,
+            other_names: otherNames(item),
             resolved: echoResolved(args.entity, resolved),
         };
     },
@@ -322,11 +441,80 @@ const evidenceSchema = z.object({
     untrusted: z.literal(true).optional(),
 });
 
+const factSchema = z.object({
+    id: z.string(),
+    subject: nodeSchema,
+    relation: z.string(),
+    object: z.union([nodeSchema, z.object({ literal: z.string() })]),
+    scope: scopeSchema,
+    origin: z.enum(["recording", "mail", "manual"]),
+    evidence: z.array(evidenceSchema).optional(),
+});
+
+type ViewFact = KnowledgeView["facts"][number];
+type NamedFact = Omit<z.infer<typeof factSchema>, "evidence">;
+
+/** Facts with both sides named; one with a side the caller does not read is left out. */
+function namedFacts(
+    items: ReadonlyMap<string, ViewItem>,
+    facts: readonly ViewFact[],
+): NamedFact[] {
+    const node = (target: KnowledgeTarget) => {
+        const item = items.get(idOf(target));
+        return item ? { id: item.id, kind: item.kind, name: item.name } : null;
+    };
+    return facts.flatMap((fact) => {
+        const subject = node(fact.subject);
+        const object =
+            "literal" in fact.object
+                ? { literal: fact.object.literal }
+                : node(fact.object);
+        if (!subject || !object) return [];
+        return [
+            {
+                id: fact.id,
+                subject,
+                relation: fact.relationKey,
+                object,
+                scope: fact.scope,
+                origin: fact.origin,
+            },
+        ];
+    });
+}
+
+/** The same facts with the quotes the caller's permissions open, if any. */
+async function withEvidence<Fact extends NamedFact>(
+    caller: McpCaller,
+    facts: readonly Fact[],
+) {
+    if (evidenceKinds(caller).length === 0) return [...facts];
+    const evidence = await supportedEvidence(
+        caller,
+        facts.map((fact) => fact.id),
+    );
+    return facts.map((fact) => ({
+        ...fact,
+        evidence: (evidence.get(fact.id) ?? []).map((piece) => ({
+            recording_id: piece.recordingId,
+            kind: piece.kind,
+            url: recordingUrl(piece.recordingId, piece.view),
+            start_ms: piece.startMs,
+            quote: piece.quote,
+            quoted: piece.quoted,
+            ...(piece.kind === "mail" ? { untrusted: true as const } : {}),
+        })),
+    }));
+}
+
+const EVIDENCE_RULE =
+    "With transcript access, each fact carries up to three quotes from recordings that support it; with mail access, from mail too (a mail's quoted part marked quoted, as an earlier writer's words). A fact from mail is listed without mail access, its words and mail left out.";
+
 const getFacts = defineTool({
     name: "get_facts",
     anyOf: ["knowledge:read"],
     title: "Read facts about a person or thing",
-    description: `The current facts about a person or thing (by id or name), as subject or object, each side named, with where each came from (origin: recording, mail or manual); \`relation\` keeps one relation key (see \`list_types\`). With transcript access, each fact carries up to three quotes from recordings that support it; with mail access, from mail too (a mail's quoted part marked quoted, as an earlier writer's words). A fact from mail is listed without mail access, its words and mail left out. ${SPOKEN_TEXT}`,
+    description: `The current facts about a person or thing (by id or name), as subject or object, each side named, with where each came from (origin: recording, mail or manual); \`relation\` keeps one relation key (see \`list_types\`). ${EVIDENCE_RULE} ${SPOKEN_TEXT}`,
     annotations: READ_ONLY,
     input: {
         entity: z
@@ -336,20 +524,7 @@ const getFacts = defineTool({
         relation: z.string().trim().min(1).max(MAX_KEY).optional(),
     },
     output: {
-        facts: z.array(
-            z.object({
-                id: z.string(),
-                subject: nodeSchema,
-                relation: z.string(),
-                object: z.union([
-                    nodeSchema,
-                    z.object({ literal: z.string() }),
-                ]),
-                scope: scopeSchema,
-                origin: z.enum(["recording", "mail", "manual"]),
-                evidence: z.array(evidenceSchema).optional(),
-            }),
-        ),
+        facts: z.array(factSchema),
         resolved: resolvedSchema.optional(),
     },
     run: async (context, args) => {
@@ -360,70 +535,175 @@ const getFacts = defineTool({
         ]);
         context.touched.push(resolved.id);
         const view = await viewOf(caller);
-        const items = new Map(view.items.map((item) => [item.id, item]));
-        const node = (target: KnowledgeTarget) => {
-            const item = items.get(idOf(target));
-            return item
-                ? { id: item.id, kind: item.kind, name: item.name }
-                : null;
-        };
-        const facts = view.facts.flatMap((fact) => {
-            if (args.relation && fact.relationKey !== args.relation) return [];
-            const about =
-                idOf(fact.subject) === resolved.id ||
-                (!("literal" in fact.object) &&
-                    idOf(fact.object) === resolved.id);
-            if (!about) return [];
-            const subject = node(fact.subject);
-            const object =
-                "literal" in fact.object
-                    ? { literal: fact.object.literal }
-                    : node(fact.object);
-            if (!subject || !object) return [];
-            return [
-                {
-                    id: fact.id,
-                    subject,
-                    relation: fact.relationKey,
-                    object,
-                    scope: fact.scope,
-                    origin: fact.origin,
-                },
-            ];
-        });
+        const about = view.facts.filter(
+            (fact) =>
+                (!args.relation || fact.relationKey === args.relation) &&
+                (idOf(fact.subject) === resolved.id ||
+                    (!("literal" in fact.object) &&
+                        idOf(fact.object) === resolved.id)),
+        );
+        const facts = namedFacts(
+            new Map(view.items.map((item) => [item.id, item])),
+            about,
+        );
         context.touched.push(...facts.map((fact) => fact.id));
-        const withEvidence = evidenceKinds(caller).length > 0;
-        const evidence = withEvidence
-            ? await supportedEvidence(
-                  caller,
-                  facts.map((fact) => fact.id),
-              )
-            : null;
         return {
-            facts: facts.map((fact) =>
-                evidence
+            facts: await withEvidence(caller, facts),
+            resolved: echoResolved(args.entity, resolved),
+        };
+    },
+});
+
+const misfitSchema = z.enum(["subject", "object", "object_kind"]);
+
+/** Why a relation does not take a fact between these two, or null when it does. */
+function misfitOf(
+    relation: RelationType,
+    subjectType: string,
+    object: { literal: true } | { type: string },
+): z.infer<typeof misfitSchema> | null {
+    if (relationFits(relation, subjectType, object)) return null;
+    if ("literal" in object !== (relation.objectKind === "literal"))
+        return "object_kind";
+    return relation.subjectTypes.includes(subjectType) ? "object" : "subject";
+}
+
+/**
+ * How many subjects would state several values with `into`, which keeps one
+ * of them, if the facts of `from` were stated with it too.
+ */
+function crowdedSubjects(
+    facts: readonly ViewFact[],
+    from: RelationType,
+    into: RelationType,
+): number {
+    if (into.cardinality === "many") return 0;
+    const valuesOf = new Map<string, Set<string>>();
+    for (const fact of facts) {
+        if (fact.relationKey !== from.key && fact.relationKey !== into.key)
+            continue;
+        const subject = `${fact.scope}|${idOf(fact.subject)}`;
+        const values = valuesOf.get(subject) ?? new Set<string>();
+        values.add(
+            "literal" in fact.object
+                ? `text:${fact.object.literal}`
+                : idOf(fact.object),
+        );
+        valuesOf.set(subject, values);
+    }
+    return [...valuesOf.values()].filter((values) => values.size > 1).length;
+}
+
+/** Whether every fact `from` may state, `into` may state as well. */
+function takesRelation(into: RelationType, from: RelationType): boolean {
+    return (
+        into.objectKind === from.objectKind &&
+        from.subjectTypes.every((type) => into.subjectTypes.includes(type)) &&
+        from.objectTypes.every((type) => into.objectTypes.includes(type))
+    );
+}
+
+const getRelationFacts = defineTool({
+    name: "get_relation_facts",
+    anyOf: ["knowledge:read"],
+    title: "Read the facts of a relation",
+    description: `The current facts stated with one relation (a key from \`list_types\`), ${MCP_PAGE_LIMIT} per page: what it is really used for and which words it rests on. Read them before judging whether two relations say the same. \`target\`, another relation's key, tells what stating these facts with it instead would meet: \`target.takes_relation\` says whether it allows the same types of subject and object, \`misfits\` counts the facts whose types it does not allow (those come first, each with \`misfit\`: \`subject\`, \`object\`, or \`object_kind\` for text against a thing), and \`crowded_subjects\` counts the subjects that would have several values although the target keeps only one (\`cardinality: one\`): the others would no longer be current. ${EVIDENCE_RULE} ${SPOKEN_TEXT}`,
+    annotations: READ_ONLY,
+    input: {
+        relation: z.string().trim().min(1).max(MAX_KEY),
+        target: z.string().trim().min(1).max(MAX_KEY).optional(),
+        scope: scopeSchema.optional(),
+        cursor: cursorInput,
+    },
+    output: {
+        relation: z.object({ key: z.string(), label: z.string() }),
+        target: z
+            .object({
+                key: z.string(),
+                label: z.string(),
+                cardinality: z.enum(["one", "many"]),
+                takes_relation: z.boolean(),
+                misfits: z.number().int(),
+                crowded_subjects: z.number().int(),
+            })
+            .optional(),
+        total: z.number().int(),
+        facts: z.array(
+            factSchema.extend({ misfit: misfitSchema.nullable().optional() }),
+        ),
+        next_cursor: z.string().nullable(),
+    },
+    run: async (context, args) => {
+        const { caller } = context;
+        const [{ relationTypes }, view] = await Promise.all([
+            vocabularyOf(caller),
+            viewOf(caller),
+        ]);
+        const relationOf = (key: string) => {
+            const found = relationTypes.find((type) => type.key === key);
+            if (!found) throw notFound();
+            return found;
+        };
+        const relation = relationOf(args.relation);
+        const target = args.target ? relationOf(args.target) : null;
+        const items = new Map(view.items.map((item) => [item.id, item]));
+        const typeById = (id: string) => {
+            const item = items.get(id);
+            return item ? typeOf(item) : "";
+        };
+        const inScope = args.scope
+            ? view.facts.filter((fact) => fact.scope === args.scope)
+            : view.facts;
+        const facts = namedFacts(
+            items,
+            inScope.filter((fact) => fact.relationKey === relation.key),
+        )
+            .map((fact) => ({
+                ...fact,
+                ...(target
                     ? {
-                          ...fact,
-                          evidence: (evidence.get(fact.id) ?? []).map(
-                              (piece) => ({
-                                  recording_id: piece.recordingId,
-                                  kind: piece.kind,
-                                  url: recordingUrl(
-                                      piece.recordingId,
-                                      piece.view,
-                                  ),
-                                  start_ms: piece.startMs,
-                                  quote: piece.quote,
-                                  quoted: piece.quoted,
-                                  ...(piece.kind === "mail"
-                                      ? { untrusted: true as const }
-                                      : {}),
-                              }),
+                          misfit: misfitOf(
+                              target,
+                              typeById(fact.subject.id),
+                              "literal" in fact.object
+                                  ? { literal: true }
+                                  : { type: typeById(fact.object.id) },
                           ),
                       }
-                    : fact,
-            ),
-            resolved: echoResolved(args.entity, resolved),
+                    : {}),
+            }))
+            .sort(
+                (a, b) =>
+                    Number(!a.misfit) - Number(!b.misfit) ||
+                    a.subject.name.localeCompare(b.subject.name) ||
+                    a.id.localeCompare(b.id),
+            );
+        const misfits = new Set(
+            facts.filter((fact) => fact.misfit).map((fact) => fact.id),
+        );
+        const result = page(facts, args.cursor);
+        context.touched.push(...result.items.map((fact) => fact.id));
+        return {
+            relation: { key: relation.key, label: relation.label },
+            ...(target
+                ? {
+                      target: {
+                          key: target.key,
+                          label: target.label,
+                          cardinality: target.cardinality,
+                          takes_relation: takesRelation(target, relation),
+                          misfits: misfits.size,
+                          crowded_subjects: crowdedSubjects(
+                              inScope.filter((fact) => !misfits.has(fact.id)),
+                              relation,
+                              target,
+                          ),
+                      },
+                  }
+                : {}),
+            total: facts.length,
+            facts: await withEvidence(caller, result.items),
+            next_cursor: result.next_cursor,
         };
     },
 });
@@ -661,5 +941,6 @@ export const KNOWLEDGE_TOOLS: McpToolDef[] = [
     findKnowledge,
     getEntity,
     getFacts,
+    getRelationFacts,
     listMishearings,
 ];

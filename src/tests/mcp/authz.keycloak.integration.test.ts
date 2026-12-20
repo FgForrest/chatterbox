@@ -152,6 +152,7 @@ const KNOWLEDGE_TOOLS = [
     "find_knowledge",
     "get_entity",
     "get_facts",
+    "get_relation_facts",
     "list_knowledge",
     "list_mishearings",
     "list_types",

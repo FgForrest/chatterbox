@@ -142,6 +142,7 @@ import { ingestMail, precheckMail } from "@/lib/mail/ingest";
 import { segmentMail } from "@/lib/mail/segment";
 import type { McpCaller } from "@/lib/mcp/caller";
 import * as callerModule from "@/lib/mcp/caller";
+import { mailFilterConditions } from "@/lib/mcp/data/mail";
 import * as rateLimitModule from "@/lib/mcp/rate-limit";
 import { allowedTools } from "@/lib/mcp/registry";
 import type { McpRole } from "@/lib/mcp/roles";
@@ -1739,6 +1740,7 @@ describeWithDatabase("mail through the MCP server (PostgreSQL)", () => {
             await seedMail("search-wrong-owner", OWNER, {
                 shared: true,
                 segments: [],
+                participants: [],
             });
             await db()
                 .update(mailContents)
@@ -1749,14 +1751,24 @@ describeWithDatabase("mail through the MCP server (PostgreSQL)", () => {
                 .where(eq(mailContents.itemId, "search-wrong-owner"));
             await db()
                 .insert(mailParticipants)
-                .values({
-                    itemId: "search-wrong-owner",
-                    userId: READER,
-                    ref: "p3",
-                    roles: ["from"],
-                    name: encryptText("Wrongsender"),
-                    personId: readerPerson,
-                });
+                .values([
+                    {
+                        itemId: "search-wrong-owner",
+                        userId: READER,
+                        ref: "p3",
+                        roles: ["from"],
+                        name: encryptText("Wrongsender"),
+                        personId: readerPerson,
+                    },
+                    {
+                        itemId: "search-wrong-owner",
+                        userId: READER,
+                        ref: "p4",
+                        roles: ["to"],
+                        addressHash:
+                            participantAddressHash("eva@client.example"),
+                    },
+                ]);
             await db()
                 .insert(aiEnhancements)
                 .values({
@@ -1769,6 +1781,58 @@ describeWithDatabase("mail through the MCP server (PostgreSQL)", () => {
                 });
             for (const query of ["Wrongcontent", "Wrongsender", "Wrongsummary"])
                 expect((await search(reader(), { query })).results).toEqual([]);
+        });
+
+        it("counts a person's mail in list_knowledge as the person filter finds it", async () => {
+            knowledgeStore().invalidateAll();
+            const mailsOf = async (caller: McpCaller) => {
+                const { items } = await call<{
+                    items: {
+                        id: string;
+                        name: string;
+                        recordings: number | null;
+                        mails: number;
+                        last_used: string | null;
+                    }[];
+                }>("list_knowledge", caller, { type: "person" });
+                for (const item of items) {
+                    // Named by a fact's evidence, which the filter leaves out.
+                    if (item.id === personId) {
+                        expect(item.mails).toBe(1);
+                        continue;
+                    }
+                    const { where } = await mailFilterConditions(caller, {
+                        from: null,
+                        to: null,
+                        folderId: null,
+                        personId: item.id,
+                        entityId: null,
+                    });
+                    const found = await db()
+                        .select({ at: chatterItems.occurredAt })
+                        .from(chatterItems)
+                        .where(where)
+                        .orderBy(desc(chatterItems.occurredAt));
+                    expect(item, item.name).toMatchObject({
+                        recordings: null,
+                        mails: found.length,
+                        last_used: found[0]?.at.toISOString() ?? null,
+                    });
+                }
+                return new Map(items.map((item) => [item.id, item.mails]));
+            };
+            const MAIL_ONLY: McpRole[] = ["mail:read", "knowledge:read"];
+            const readers = await mailsOf(reader(MAIL_ONLY));
+            expect(readers.get(readerPerson)).toBeGreaterThan(0);
+            expect(readers.get(secretPerson)).toBe(0);
+            const owners = await mailsOf(
+                userCaller(OWNER, "owner@example.test", MAIL_ONLY, orgUserId),
+            );
+            // One address of this person only the owner knows.
+            expect(owners.get(orgPerson)).toBeGreaterThan(
+                readers.get(orgPerson) ?? 0,
+            );
+            await mailsOf(serviceCaller(orgUserId, MAIL_ONLY));
         });
 
         it("returns at most 50 matches, with audit ids and a continuation", async () => {

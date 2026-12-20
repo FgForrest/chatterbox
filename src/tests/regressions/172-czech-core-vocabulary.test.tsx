@@ -172,6 +172,7 @@ describe("core vocabulary messages", () => {
                 kind: "entity" as const,
                 layer: "core" as const,
                 adoptedAsKey: null,
+                adoptedFromShare: false,
             })),
             relationTypes: CORE_RELATIONS.map((relation) => ({
                 ...relation,

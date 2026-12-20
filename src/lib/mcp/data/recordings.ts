@@ -356,6 +356,11 @@ export function attendedRecordingCondition(
 
 function mentions(caller: McpCaller, entityId: string): SQL {
     const shared = sharedCondition(caller);
+    // The view of a received recording does not say what its owner's corrections point at.
+    const own =
+        caller.kind === "user"
+            ? eq(recordings.userId, caller.userId)
+            : sql`false`;
     const corrected = exists(
         db
             .select({ one: sql`1` })
@@ -375,6 +380,7 @@ function mentions(caller: McpCaller, entityId: string): SQL {
                         ),
                         and(
                             not(shared),
+                            own,
                             eq(transcriptCorrections.userId, recordings.userId),
                         ),
                     ),

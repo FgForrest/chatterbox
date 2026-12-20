@@ -61,10 +61,7 @@ import { findPersonByEmail } from "@/lib/knowledge/people";
 import { readableScopes } from "@/lib/knowledge/scope";
 import { learnGuessRowId } from "@/lib/knowledge/speaker-label-rules";
 import { detectLanguage } from "@/lib/knowledge/stemming/detect-language";
-import {
-    type Vocabulary,
-    vocabularyVisibleTo,
-} from "@/lib/knowledge/vocabulary";
+import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
 import { learnChatClients } from "@/lib/learn/chat-clients";
 import { queueCorrectionPassInTx } from "@/lib/learn/correction-pass-queue";
@@ -92,6 +89,7 @@ import {
 import { recordNameKey } from "@/lib/learn/new-refs";
 import type { LearnObject } from "@/lib/learn/output";
 import { chooseLearnPath } from "@/lib/learn/provider";
+import { learnRelationTypes } from "@/lib/learn/relations";
 import { finishKnownFactsOnly } from "@/lib/learn/review";
 import { resolveLearnReviewLocale } from "@/lib/learn/review-language";
 import {
@@ -717,26 +715,6 @@ async function frameFor(
             charEnd,
         })),
     };
-}
-
-const LEARN_CORE_RELATIONS = new Set([
-    "has_role",
-    "works_for",
-    "member_of",
-    "works_on",
-    "leads",
-    "contact_for",
-    "reports_to",
-    "means",
-]);
-
-function learnRelationTypes(vocabulary: Vocabulary) {
-    return vocabulary.relationTypes.filter(
-        (relation) =>
-            (relation.layer === "core" &&
-                LEARN_CORE_RELATIONS.has(relation.key)) ||
-            (relation.layer === "org" && !relation.adoptedFromShare),
-    );
 }
 
 /** The types a new thing may take: the scope's, but no adopted private one. */
