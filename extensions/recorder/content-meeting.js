@@ -117,15 +117,18 @@
         .folder-chip.organization { --folder-color:var(--organization); }
         .folder-chip.restricted { --folder-color:var(--restricted); }
         .folder-target button { display:inline-flex; align-items:center; height:100%; border:0; border-radius:0; background:transparent; font-size:inherit; line-height:inherit; padding:0; }
-        .folder-target .folder-button { gap:6px; padding:0 10px; min-width:0; color:var(--foreground); }
+        /* The chip clips its content, so a ring outside the buttons would leave only a stray line between them. */
+        .folder-target button:focus-visible { outline-offset:-2px; }
+        .folder-target .folder-button.picked-by-pointer { outline:none; }
+        .folder-target .folder-button { gap:6px; padding:0 10px; min-width:0; color:var(--foreground); border-start-start-radius:999px; border-end-start-radius:999px; }
         .folder-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .folder-target svg { width:14px; height:14px; flex:none; }
         .folder-chip .folder-button svg { color:var(--folder-color); }
         .folder-chip .folder-button:hover:not(:disabled) { background:color-mix(in oklab,var(--folder-color) 10%,transparent); }
-        .folder-target .folder-remove { flex:none; padding:0 6px; color:var(--muted-foreground); border-left:1px solid color-mix(in oklab,var(--folder-color) 15%,transparent); }
+        .folder-target .folder-remove { flex:none; padding:0 6px; color:var(--muted-foreground); border-start-end-radius:999px; border-end-end-radius:999px; border-left:1px solid color-mix(in oklab,var(--folder-color) 15%,transparent); }
         .folder-target .folder-remove:hover { background:color-mix(in oklab,var(--error) 10%,transparent); color:var(--error); }
         .folder-add { border-style:dashed; }
-        .folder-add .folder-button { gap:4px; color:var(--muted-foreground); }
+        .folder-add .folder-button { gap:4px; color:var(--muted-foreground); border-radius:999px; }
         .folder-add .folder-button:hover { color:var(--foreground); }
         .folder-target button:disabled { cursor:default; opacity:1; }
         .folder-readonly { flex-wrap:wrap; }
@@ -664,6 +667,7 @@
             );
             el("screenshot-camera").addEventListener("click", screenshotClick("take-screenshot"));
             el("screenshot-count").addEventListener("click", screenshotClick("open-screenshots"));
+            let pickingByPointer = false;
             recordingFolder = globalThis.recorderFolders.createRecordingFolder({
                 container: el("pill-folder"),
                 prefix: "meeting-folder",
@@ -679,11 +683,18 @@
                 send,
                 onPick: () => {
                     if (currentView !== "recording") return;
+                    // Read before the focus moves: leaving the picker resets it.
+                    const pickedByPointer = pickingByPointer;
                     folderOpen = false;
                     updateCollapsed();
                     el("folder-toggle").focus();
+                    // Chrome shows a ring on every focus that comes from a text field, also when the folder was picked with the mouse.
+                    el("folder-toggle").classList.toggle("picked-by-pointer", pickedByPointer);
                 },
             });
+            el("pill-folder").addEventListener("pointerdown", () => { pickingByPointer = true; });
+            for (const type of ["focusout", "keydown"]) el("pill-folder").addEventListener(type, () => { pickingByPointer = false; });
+            for (const type of ["blur", "keydown"]) el("folder-toggle").addEventListener(type, () => el("folder-toggle").classList.remove("picked-by-pointer"));
             el("dot-toggle").addEventListener("click", () => {
                 collapsed = !collapsed;
                 updateCollapsed();
