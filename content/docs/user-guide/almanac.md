@@ -58,7 +58,7 @@ For each new person with a warning, edit the list, confirm the person, or choose
 
 ## Vocabulary
 
-**Vocabulary** lists the kinds of things and relations you created yourself, beyond the built-in ones. Keep, rename, merge or delete them here. In the Organization, the organization account decides here on relations members suggested.
+**Vocabulary** lists the kinds of things and relations you created yourself, beyond the built-in ones. Keep, rename, merge or delete them here. When you merge one relation into another, each fact moved keeps the old relation's name as its **Original wording**; facts the other relation cannot hold are deleted, as the confirmation warns. In the Organization, the organization account decides here on relations members suggested.
 
 ## Review
 

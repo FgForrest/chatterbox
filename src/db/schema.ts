@@ -2453,6 +2453,10 @@ export const knowledgeFacts = pgTable(
         // `domainLookupHash("fact-literal", literal)`.
         subjectKey: varchar("subject_key", { length: 80 }).notNull(),
         objectKey: varchar("object_key", { length: 80 }).notNull(),
+        // The names of the relations since merged into this one that had
+        // stated it (encrypted JSON `string[]`). Sharing an item does not
+        // copy them: they may name a private relation.
+        earlierWordings: jsonb("earlier_wordings"),
         // Where it was learned: a recording, a mail, or by hand.
         origin: varchar("origin", { length: 16 })
             .$type<"recording" | "mail" | "manual">()

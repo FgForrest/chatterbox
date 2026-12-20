@@ -94,6 +94,7 @@ vi.mock("@/lib/webhooks/emit", () => ({
 import { encryptText } from "@/lib/encryption/fields";
 import { addAlias } from "@/lib/knowledge/aliases";
 import { createEntity } from "@/lib/knowledge/entities";
+import { storedWordings } from "@/lib/knowledge/fact-wordings";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
@@ -169,6 +170,7 @@ interface FactOut {
     relation: string;
     object: { id?: string; name?: string; literal?: string };
     scope: string;
+    earlier_wordings?: string[];
     evidence?: {
         recording_id: string;
         url: string;
@@ -1273,6 +1275,10 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                 );
             };
             await said(ids.engagedByBob, BOB, "rc2", "Q-bob-private");
+            await db()
+                .update(knowledgeFacts)
+                .set({ earlierWordings: storedWordings(["consults for"]) })
+                .where(eq(knowledgeFacts.id, ids.engagedLumen));
             await said(ids.engagedLumen, orgUserId, "rc2", "Q-engaged");
             await said(
                 ids.engagedAtlas,
@@ -1445,7 +1451,18 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
             for (const fact of read.facts) {
                 expect(fact).not.toHaveProperty("evidence");
                 expect(fact).not.toHaveProperty("misfit");
+                expect(fact.earlier_wordings).toEqual(
+                    fact.id === ids.engagedLumen ? ["consults for"] : undefined,
+                );
             }
+            const { facts: aboutJan } = (await call(alice(), "get_facts", {
+                entity: ids.orgJan,
+                relation: engages,
+            })) as unknown as RelationFacts;
+            expect(
+                aboutJan.find((fact) => fact.id === ids.engagedLumen)
+                    ?.earlier_wordings,
+            ).toEqual(["consults for"]);
             const personal = await relationFacts(alice(), {
                 relation: engages,
                 scope: "personal",

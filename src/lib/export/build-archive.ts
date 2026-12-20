@@ -91,6 +91,7 @@ import {
     collectTrimProposals,
 } from "@/lib/export/trim-proposal";
 import { collectCareArchive } from "@/lib/knowledge/care-archive";
+import { readWordings } from "@/lib/knowledge/fact-wordings";
 import { orgOwnedCondition } from "@/lib/knowledge/org-people";
 import { readVocabularyProposalInbox } from "@/lib/knowledge/vocabulary";
 import { filterArchivedSpeakerCandidates } from "@/lib/learn/speaker-candidate-visibility";
@@ -3016,6 +3017,8 @@ interface ArchivedFacts {
         objectPersonId: string | null;
         objectEntityId: string | null;
         objectLiteral: string | null;
+        /** The names of relations since merged into this one that stated it. */
+        earlierWordings: string[];
         origin: string;
         replacedByFactId: string | null;
         createdAt: string;
@@ -3064,6 +3067,7 @@ async function collectFacts(
                 objectPersonId: knowledgeFacts.objectPersonId,
                 objectEntityId: knowledgeFacts.objectEntityId,
                 objectLiteral: knowledgeFacts.objectLiteral,
+                earlierWordings: knowledgeFacts.earlierWordings,
                 origin: knowledgeFacts.origin,
                 replacedByFactId: knowledgeFacts.replacedByFactId,
                 createdAt: knowledgeFacts.createdAt,
@@ -3172,6 +3176,7 @@ async function collectFacts(
             objectLiteral: row.objectLiteral
                 ? decryptText(row.objectLiteral)
                 : null,
+            earlierWordings: readWordings(row.earlierWordings),
             createdAt: row.createdAt.toISOString(),
         })),
         evidence: evidenceRows

@@ -114,6 +114,7 @@ vi.mock("@/lib/knowledge/fact-page", () => ({
                     other: { kind: "literal", text: `${scope} fact` },
                     scope,
                     origin: "manual",
+                    earlierWordings: [],
                     evidence: [],
                 })),
         },

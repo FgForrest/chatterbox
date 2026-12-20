@@ -1388,6 +1388,7 @@ describe("buildAndUploadExportArchive", () => {
                     objectPersonId: null,
                     objectEntityId: null,
                     objectLiteral: "enc-CTO",
+                    earlierWordings: ["enc-works as"],
                     origin: "recording",
                     replacedByFactId: null,
                     createdAt: new Date("2026-03-03T00:00:00Z"),
@@ -1431,6 +1432,7 @@ describe("buildAndUploadExportArchive", () => {
                 id: "f-1",
                 relationKey: "has_role",
                 objectLiteral: "decrypted:enc-CTO",
+                earlierWordings: ["decrypted:enc-works as"],
             }),
         ]);
         expect(archived.evidence).toEqual([

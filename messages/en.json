@@ -1435,6 +1435,7 @@
   "8BGpjk": "Supported by {count, plural, one {# mail} other {# mails}}",
   "fm3TOA": "Supported by {recordings, plural, one {# recording} other {# recordings}} and {mails, plural, one {# mail} other {# mails}}",
   "M5AEGB": "last on {date}",
+  "WOzf-_": "Original wording: {wordings}",
   "eUqf3S": "quoted from an earlier message",
   "0kfIN_": "Could not add this nickname",
   "eSQ8st": "Could not remove this nickname",

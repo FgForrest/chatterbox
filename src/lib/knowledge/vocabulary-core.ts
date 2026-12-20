@@ -123,7 +123,7 @@ export const CORE_RELATIONS: readonly CoreRelation[] = [
     {
         key: "uses",
         label: "uses",
-        subjectTypes: ["person", ...GROUPS, "project"],
+        subjectTypes: ["person", ...GROUPS, ...WORK],
         objectTypes: ["product", "document"],
         objectKind: "entity",
         cardinality: "many",

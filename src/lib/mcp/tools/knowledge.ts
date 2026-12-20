@@ -448,6 +448,7 @@ const factSchema = z.object({
     object: z.union([nodeSchema, z.object({ literal: z.string() })]),
     scope: scopeSchema,
     origin: z.enum(["recording", "mail", "manual"]),
+    earlier_wordings: z.array(z.string()).optional(),
     evidence: z.array(evidenceSchema).optional(),
 });
 
@@ -478,6 +479,9 @@ function namedFacts(
                 object,
                 scope: fact.scope,
                 origin: fact.origin,
+                ...(fact.earlierWordings
+                    ? { earlier_wordings: fact.earlierWordings }
+                    : {}),
             },
         ];
     });
@@ -510,11 +514,14 @@ async function withEvidence<Fact extends NamedFact>(
 const EVIDENCE_RULE =
     "With transcript access, each fact carries up to three quotes from recordings that support it; with mail access, from mail too (a mail's quoted part marked quoted, as an earlier writer's words). A fact from mail is listed without mail access, its words and mail left out.";
 
+const WORDINGS_RULE =
+    "`earlier_wordings`: the names of relations since merged into this one that had stated the fact.";
+
 const getFacts = defineTool({
     name: "get_facts",
     anyOf: ["knowledge:read"],
     title: "Read facts about a person or thing",
-    description: `The current facts about a person or thing (by id or name), as subject or object, each side named, with where each came from (origin: recording, mail or manual); \`relation\` keeps one relation key (see \`list_types\`). ${EVIDENCE_RULE} ${SPOKEN_TEXT}`,
+    description: `The current facts about a person or thing (by id or name), as subject or object, each side named, with where each came from (origin: recording, mail or manual); \`relation\` keeps one relation key (see \`list_types\`). ${WORDINGS_RULE} ${EVIDENCE_RULE} ${SPOKEN_TEXT}`,
     annotations: READ_ONLY,
     input: {
         entity: z
@@ -607,7 +614,7 @@ const getRelationFacts = defineTool({
     name: "get_relation_facts",
     anyOf: ["knowledge:read"],
     title: "Read the facts of a relation",
-    description: `The current facts stated with one relation (a key from \`list_types\`), ${MCP_PAGE_LIMIT} per page: what it is really used for and which words it rests on. Read them before judging whether two relations say the same. \`target\`, another relation's key, tells what stating these facts with it instead would meet: \`target.takes_relation\` says whether it allows the same types of subject and object, \`misfits\` counts the facts whose types it does not allow (those come first, each with \`misfit\`: \`subject\`, \`object\`, or \`object_kind\` for text against a thing), and \`crowded_subjects\` counts the subjects that would have several values although the target keeps only one (\`cardinality: one\`): the others would no longer be current. ${EVIDENCE_RULE} ${SPOKEN_TEXT}`,
+    description: `The current facts stated with one relation (a key from \`list_types\`), ${MCP_PAGE_LIMIT} per page: what it is really used for and which words it rests on. Read them before judging whether two relations say the same. \`target\`, another relation's key, tells what stating these facts with it instead would meet: \`target.takes_relation\` says whether it allows the same types of subject and object, \`misfits\` counts the facts whose types it does not allow (those come first, each with \`misfit\`: \`subject\`, \`object\`, or \`object_kind\` for text against a thing), and \`crowded_subjects\` counts the subjects that would have several values although the target keeps only one (\`cardinality: one\`): the others would no longer be current. ${WORDINGS_RULE} ${EVIDENCE_RULE} ${SPOKEN_TEXT}`,
     annotations: READ_ONLY,
     input: {
         relation: z.string().trim().min(1).max(MAX_KEY),
