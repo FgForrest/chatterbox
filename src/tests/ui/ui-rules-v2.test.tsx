@@ -524,7 +524,7 @@ describe("inline editors", () => {
         "Save",
     ])("keeps the meeting note trigger inactive and returns focus after %s", async (action) => {
         const agenda = detail({
-            state: "live",
+            state: "held",
             tasks: [task("Follow up", null, { agendaNote: "Existing" })],
         });
         mocks.fetch.mockResolvedValue(Response.json(agenda));

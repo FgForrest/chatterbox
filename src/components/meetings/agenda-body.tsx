@@ -7,6 +7,7 @@ import {
     PencilLine,
     Play,
     Square,
+    SquarePen,
     WandSparkles,
     X,
 } from "lucide-react";
@@ -45,6 +46,7 @@ import {
 import { EditorActions } from "@/components/ui/editor-actions";
 import { InlineEditorTrigger } from "@/components/ui/inline-editor-trigger";
 import { LinkedText } from "@/components/ui/linked-text";
+import { LinkedTextField } from "@/components/ui/linked-text-field";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionTooltip } from "@/components/ui/tooltip";
@@ -278,6 +280,35 @@ export function AgendaBody({
         (detail?.state === "live" ||
             (variant === "live" && detail?.state !== "held"));
     const now = useLiveNow(live && active, 1000);
+    const [title, setTitle] = useState<HTMLDivElement | null>(null);
+    const [bar, setBar] = useState<HTMLDivElement | null>(null);
+    const [titleHidden, setTitleHidden] = useState(false);
+    useEffect(() => {
+        if (!title || !bar || typeof IntersectionObserver !== "function") {
+            setTitleHidden(false);
+            return;
+        }
+        let observer: IntersectionObserver | undefined;
+        const observe = () => {
+            observer?.disconnect();
+            const top = Number.parseFloat(getComputedStyle(bar).top) || 0;
+            observer = new IntersectionObserver(
+                ([entry]) =>
+                    setTitleHidden(
+                        !entry.isIntersecting &&
+                            entry.boundingClientRect.top < top,
+                    ),
+                { rootMargin: `${-top}px 0px 0px 0px` },
+            );
+            observer.observe(title);
+        };
+        observe();
+        window.addEventListener("resize", observe);
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener("resize", observe);
+        };
+    }, [title, bar]);
     useEffect(() => {
         if (variant !== "recording" && detail?.redirectTo)
             router.replace(detail.redirectTo);
@@ -1073,123 +1104,133 @@ export function AgendaBody({
         <div className="space-y-4" data-agenda-variant={variant}>
             {variant !== "recording" && (
                 <div className="space-y-3">
-                    <ItemHeader
-                        itemId={detail.meetingItemId ?? detail.id}
-                        kind="meeting"
-                        isOwn={detail.userId === userId}
-                        shared={detail.shared}
-                        sharingManageOnly={readOnly}
-                        received={Boolean(detail.receivedShare)}
-                        view={
-                            detail.shared
-                                ? "org"
-                                : detail.userId !== userId
-                                  ? "received"
-                                  : undefined
-                        }
-                        ownerName={
-                            detail.authors.find(
-                                (author) => author.id === detail.userId,
-                            )?.name
-                        }
-                        title={detail.title}
-                        metadata={meetingMetadata}
-                        readOnly
-                        action={
-                            <>
-                                <AgendaExport detail={detail} disabled={busy} />
-                                {(!detail.permissions.manage || readOnly) &&
-                                    detail.calendarEventId &&
-                                    detail.canExportCalendar !== false && (
-                                        <AgendaCalendarExport
-                                            detail={detail}
-                                            disabled={busy}
-                                        />
-                                    )}
-                                {detail.permissions.manage &&
-                                    !readOnly &&
-                                    !live && (
-                                        <MeetingSettings
-                                            detail={detail}
-                                            recordings={recordings}
-                                            onSave={(change, optimistic) =>
-                                                mutate(
-                                                    "",
-                                                    "PATCH",
-                                                    change,
-                                                    (value) => ({
-                                                        ...value,
-                                                        ...optimistic,
-                                                    }),
-                                                ).then((saved) => {
-                                                    if (saved) onChanged?.();
-                                                    return saved;
-                                                })
-                                            }
-                                            onDelete={() =>
-                                                mutate(
-                                                    "",
-                                                    "DELETE",
-                                                    undefined,
-                                                    (value) => value,
-                                                ).then((saved) => {
-                                                    if (saved) {
-                                                        onDeleted?.();
-                                                        onChanged?.();
-                                                    }
-                                                    return saved;
-                                                })
-                                            }
-                                        />
-                                    )}
-                                {detail.permissions.manage && !readOnly && (
-                                    <Button
-                                        size="sm"
+                    <div ref={setTitle}>
+                        <ItemHeader
+                            itemId={detail.meetingItemId ?? detail.id}
+                            kind="meeting"
+                            isOwn={detail.userId === userId}
+                            shared={detail.shared}
+                            sharingManageOnly={readOnly}
+                            received={Boolean(detail.receivedShare)}
+                            view={
+                                detail.shared
+                                    ? "org"
+                                    : detail.userId !== userId
+                                      ? "received"
+                                      : undefined
+                            }
+                            ownerName={
+                                detail.authors.find(
+                                    (author) => author.id === detail.userId,
+                                )?.name
+                            }
+                            title={detail.title}
+                            metadata={meetingMetadata}
+                            readOnly
+                            action={
+                                <>
+                                    <AgendaExport
+                                        detail={detail}
                                         disabled={busy}
-                                        onClick={() =>
-                                            changeState(live ? "held" : "live")
-                                        }
-                                    >
-                                        {live ? (
-                                            <Square className="size-3" />
-                                        ) : (
-                                            <Play className="size-3" />
+                                    />
+                                    {(!detail.permissions.manage || readOnly) &&
+                                        detail.calendarEventId &&
+                                        detail.canExportCalendar !== false && (
+                                            <AgendaCalendarExport
+                                                detail={detail}
+                                                disabled={busy}
+                                            />
                                         )}
-                                        {live
-                                            ? i18n("End meeting")
-                                            : i18n("Start meeting")}
-                                    </Button>
-                                )}
-                            </>
-                        }
-                        folders={
-                            <AgendaFolderTags
-                                detail={
-                                    detail.receivedShare
-                                        ? {
-                                              ...detail,
-                                              folders: detail.folders.filter(
-                                                  (folder) =>
-                                                      folder.id !==
-                                                          detail.receivedShare
-                                                              ?.filingFolderId ||
-                                                      detail.receivedFolders?.some(
-                                                          (path) =>
-                                                              path.id ===
-                                                              folder.id,
+                                    {detail.permissions.manage &&
+                                        !readOnly &&
+                                        !live && (
+                                            <MeetingSettings
+                                                detail={detail}
+                                                recordings={recordings}
+                                                onSave={(change, optimistic) =>
+                                                    mutate(
+                                                        "",
+                                                        "PATCH",
+                                                        change,
+                                                        (value) => ({
+                                                            ...value,
+                                                            ...optimistic,
+                                                        }),
+                                                    ).then((saved) => {
+                                                        if (saved)
+                                                            onChanged?.();
+                                                        return saved;
+                                                    })
+                                                }
+                                                onDelete={() =>
+                                                    mutate(
+                                                        "",
+                                                        "DELETE",
+                                                        undefined,
+                                                        (value) => value,
+                                                    ).then((saved) => {
+                                                        if (saved) {
+                                                            onDeleted?.();
+                                                            onChanged?.();
+                                                        }
+                                                        return saved;
+                                                    })
+                                                }
+                                            />
+                                        )}
+                                    {detail.permissions.manage && !readOnly && (
+                                        <Button
+                                            size="sm"
+                                            disabled={busy}
+                                            onClick={() =>
+                                                changeState(
+                                                    live ? "held" : "live",
+                                                )
+                                            }
+                                        >
+                                            {live ? (
+                                                <Square className="size-3" />
+                                            ) : (
+                                                <Play className="size-3" />
+                                            )}
+                                            {live
+                                                ? i18n("End meeting")
+                                                : i18n("Start meeting")}
+                                        </Button>
+                                    )}
+                                </>
+                            }
+                            folders={
+                                <AgendaFolderTags
+                                    detail={
+                                        detail.receivedShare
+                                            ? {
+                                                  ...detail,
+                                                  folders:
+                                                      detail.folders.filter(
+                                                          (folder) =>
+                                                              folder.id !==
+                                                                  detail
+                                                                      .receivedShare
+                                                                      ?.filingFolderId ||
+                                                              detail.receivedFolders?.some(
+                                                                  (path) =>
+                                                                      path.id ===
+                                                                      folder.id,
+                                                              ),
                                                       ),
-                                              ),
-                                          }
-                                        : detail
-                                }
-                                userId={userId}
-                                folders={folders}
-                                disabled={busy || readOnly}
-                                mutate={mutate}
-                                onChanged={onChanged}
-                            />
-                        }
-                    />
+                                              }
+                                            : detail
+                                    }
+                                    userId={userId}
+                                    folders={folders}
+                                    disabled={busy || readOnly}
+                                    mutate={mutate}
+                                    onChanged={onChanged}
+                                />
+                            }
+                        />
+                    </div>
                     {detail.receivedShare && (
                         <ReceivedItemBanner
                             readOnly={readOnly}
@@ -1218,42 +1259,6 @@ export function AgendaBody({
                             }}
                         />
                     )}
-                    {live && (
-                        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-meeting/30 bg-meeting/5 p-3 text-sm">
-                            <time className="font-mono tabular-nums">
-                                {elapsed(detail.liveStartedAt, now.getTime())}
-                            </time>
-                            <div className="min-w-32 flex-1 space-y-1">
-                                <span id={progressLabelId}>
-                                    {i18n(
-                                        "Discussed {discussed, number} of {total, number}",
-                                        {
-                                            discussed,
-                                            total: topLevelPoints.length,
-                                        },
-                                    )}
-                                </span>
-                                <Progress
-                                    aria-labelledby={progressLabelId}
-                                    value={
-                                        topLevelPoints.length
-                                            ? Math.round(
-                                                  (discussed /
-                                                      topLevelPoints.length) *
-                                                      100,
-                                              )
-                                            : 0
-                                    }
-                                />
-                            </div>
-                            <span>
-                                {i18n(
-                                    "{count, plural, one {# task changed} other {# tasks changed}}",
-                                    { count: changedCount },
-                                )}
-                            </span>
-                        </div>
-                    )}
                     {!readOnly && detail.state === "held" && (
                         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm">
                             <p className="max-w-xl text-muted-foreground">
@@ -1272,6 +1277,56 @@ export function AgendaBody({
                             )}
                         </div>
                     )}
+                </div>
+            )}
+            {live && (
+                <div
+                    ref={setBar}
+                    className={cn(
+                        // The offsets are AppHeader's height (h-11, sm:h-[54px], padding and border) less 1px.
+                        "sticky top-[68px] z-20 flex items-center gap-3 rounded-lg border border-meeting/30 bg-[color-mix(in_oklab,var(--meeting)_6%,var(--background))] p-3 text-sm sm:top-[78px]",
+                        titleHidden &&
+                            "shadow-[0_8px_18px_-14px_rgb(0_0_0/0.45)]",
+                    )}
+                >
+                    <time className="font-mono tabular-nums">
+                        {elapsed(detail.liveStartedAt, now.getTime())}
+                    </time>
+                    <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex min-w-0 gap-1.5 whitespace-nowrap">
+                            {titleHidden && (
+                                <span
+                                    aria-hidden="true"
+                                    className="min-w-0 truncate font-semibold"
+                                >
+                                    {detail.title}
+                                    <span className="font-normal text-muted-foreground">
+                                        {" ·"}
+                                    </span>
+                                </span>
+                            )}
+                            <span id={progressLabelId} className="shrink-0">
+                                {i18n(
+                                    "Discussed {discussed, number} of {total, number}",
+                                    {
+                                        discussed,
+                                        total: topLevelPoints.length,
+                                    },
+                                )}
+                            </span>
+                        </div>
+                        <Progress
+                            aria-labelledby={progressLabelId}
+                            value={
+                                topLevelPoints.length
+                                    ? Math.round(
+                                          (discussed / topLevelPoints.length) *
+                                              100,
+                                      )
+                                    : 0
+                            }
+                        />
+                    </div>
                 </div>
             )}
             {detail.attachedRecording?.visible === false && (
@@ -1559,6 +1614,11 @@ function AgendaTaskRow({
 }) {
     const i18n = useExtracted();
     const [noteOpen, setNoteOpen] = useState(false);
+    const [noteLive, setNoteLive] = useState(live);
+    if (noteLive !== live) {
+        setNoteLive(live);
+        setNoteOpen(false);
+    }
     const noteTrigger = useRef<HTMLButtonElement>(null);
     const restoreNoteFocus = useRef(false);
     const closeNote = () => {
@@ -1571,6 +1631,54 @@ function AgendaTaskRow({
             noteTrigger.current?.focus();
         }
     }, [noteOpen, pending]);
+    let meetingNote: ReactNode = null;
+    if (live && canEdit)
+        meetingNote = (
+            <LiveTaskNote
+                task={task}
+                agendaId={agendaId}
+                collaborative={collaborative}
+                open={noteOpen}
+                onClose={() => setNoteOpen(false)}
+                onSave={onNote}
+            />
+        );
+    else if (live && task.agendaNote)
+        meetingNote = (
+            <p className="pb-1 text-xs text-muted-foreground">
+                <LinkedText text={task.agendaNote} />
+            </p>
+        );
+    else if (!live && noteOpen && canEdit)
+        meetingNote = (
+            <AgendaTaskNote
+                task={task}
+                agendaId={agendaId}
+                collaborative={collaborative}
+                saving={pending}
+                onCancel={closeNote}
+                onSave={async (note) => {
+                    if (await onNote(note)) closeNote();
+                }}
+            />
+        );
+    else if (!live && task.agendaNote)
+        meetingNote = (
+            <div className="flex gap-2 border-l-2 border-border pl-3">
+                <MessageSquareText
+                    className="mt-1 size-3 shrink-0"
+                    aria-hidden="true"
+                />
+                <div className="min-w-0">
+                    <p className="whitespace-pre-wrap">
+                        <LinkedText text={task.agendaNote} />
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                        {i18n("Meeting note")}
+                    </p>
+                </div>
+            </div>
+        );
     return (
         <TaskRow
             {...rowProps}
@@ -1580,6 +1688,7 @@ function AgendaTaskRow({
             statusOnly={live}
             hideFolderControl
             notesReadOnly={live}
+            compact={live}
             badges={
                 <>
                     {task.agendaOrigin === "older" && (
@@ -1602,35 +1711,7 @@ function AgendaTaskRow({
                     )}
                 </>
             }
-            extraNotes={
-                noteOpen && canEdit ? (
-                    <AgendaTaskNote
-                        task={task}
-                        agendaId={agendaId}
-                        collaborative={collaborative}
-                        saving={pending}
-                        onCancel={closeNote}
-                        onSave={async (note) => {
-                            if (await onNote(note)) closeNote();
-                        }}
-                    />
-                ) : task.agendaNote ? (
-                    <div className="flex gap-2 border-l-2 border-border pl-3">
-                        <MessageSquareText
-                            className="mt-1 size-3 shrink-0"
-                            aria-hidden="true"
-                        />
-                        <div className="min-w-0">
-                            <p className="whitespace-pre-wrap">
-                                <LinkedText text={task.agendaNote} />
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                                {i18n("Meeting note")}
-                            </p>
-                        </div>
-                    </div>
-                ) : null
-            }
+            extraNotes={meetingNote}
             actions={
                 <>
                     {orderActions}
@@ -1667,14 +1748,20 @@ function AgendaTaskRow({
                                 open={noteOpen}
                                 type="button"
                                 variant="ghost"
-                                size="icon-xs"
+                                size={live ? "icon-sm" : "icon-xs"}
                                 disabled={pending}
                                 aria-label={i18n("Meeting note")}
-                                className="text-muted-foreground hover:text-foreground"
+                                // Invisible while the note shows, so the due dates keep their column.
+                                className={cn(
+                                    "text-muted-foreground hover:text-foreground",
+                                    live &&
+                                        (noteOpen || task.agendaNote) &&
+                                        "invisible",
+                                )}
                                 onClick={() => setNoteOpen(true)}
                             >
-                                <MessageSquareText
-                                    className="size-3"
+                                <SquarePen
+                                    className={live ? "size-4" : "size-3"}
                                     aria-hidden="true"
                                 />
                             </InlineEditorTrigger>
@@ -1761,6 +1848,97 @@ function AgendaTaskNote({
                     else void onSave(draft.trim() || null);
                 }}
             />
+        </div>
+    );
+}
+
+function LiveTaskNote({
+    task,
+    agendaId,
+    collaborative,
+    open,
+    onClose,
+    onSave,
+}: {
+    task: MeetingTask;
+    agendaId: string;
+    collaborative: boolean;
+    open: boolean;
+    onClose: () => void;
+    onSave: (note: string | null) => Promise<boolean>;
+}) {
+    const i18n = useExtracted();
+    const [draft, setDraft] = useState(task.agendaNote ?? "");
+    const focused = useRef(false);
+    const dirty = useRef(false);
+    const input = useRef<HTMLTextAreaElement>(null);
+    const textSync = useAgendaText(
+        input,
+        agendaId,
+        `task:${task.id}:note`,
+        collaborative,
+        task.agendaVersion ?? 0,
+        setDraft,
+    );
+    useEffect(() => {
+        if (!focused.current && !dirty.current) setDraft(task.agendaNote ?? "");
+    }, [task.agendaNote]);
+    useEffect(() => {
+        if (open) input.current?.focus();
+    }, [open]);
+    return (
+        <div
+            hidden={!task.agendaNote && !open}
+            className="pb-1 text-xs text-muted-foreground"
+        >
+            <LinkedTextField
+                text={draft}
+                inputRef={input}
+                displayClassName="min-h-6 rounded p-1 hover:bg-muted"
+            >
+                <Textarea
+                    rows={1}
+                    ref={input}
+                    aria-label={i18n("Meeting note for {task}", {
+                        task: task.text,
+                    })}
+                    placeholder={i18n("Meeting note")}
+                    maxLength={2000}
+                    value={draft}
+                    className="min-h-6 min-w-0 flex-1 resize-none overflow-y-auto rounded border border-transparent bg-transparent p-1 text-xs shadow-none focus:border-input focus:outline-none md:text-xs"
+                    onFocus={() => {
+                        focused.current = true;
+                    }}
+                    onChange={(event) => {
+                        dirty.current = true;
+                        setDraft(event.target.value.replace(/[\r\n]/gu, " "));
+                    }}
+                    onBlur={() => {
+                        focused.current = false;
+                        if (!draft.trim()) onClose();
+                        if (textSync.enabled) {
+                            void textSync.flush();
+                            return;
+                        }
+                        if (!dirty.current) return;
+                        const note = draft.trim() || null;
+                        void onSave(note).then((saved) => {
+                            if (
+                                saved &&
+                                (input.current?.value.trim() || null) === note
+                            )
+                                dirty.current = false;
+                        });
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
+                        if (event.key === "Enter") {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                        }
+                    }}
+                />
+            </LinkedTextField>
         </div>
     );
 }

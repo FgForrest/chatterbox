@@ -515,11 +515,8 @@ it("live task notes respect composition", async () => {
     fireEvent.keyDown(note, { key: "Enter", isComposing: true });
     expect(document.activeElement).toBe(note);
     expect(fetchMock).not.toHaveBeenCalled();
-    fireEvent.keyDown(note, { key: "Enter" });
-    expect(fetchMock).not.toHaveBeenCalled();
-    await act(async () =>
-        fireEvent.click(screen.getByRole("button", { name: "Save" })),
-    );
+    await act(async () => fireEvent.keyDown(note, { key: "Enter" }));
+    expect(document.activeElement).not.toBe(note);
     expect(fetchMock).toHaveBeenCalledWith(
         "/api/meetings/agenda/tasks/Follow%20up",
         expect.objectContaining({
