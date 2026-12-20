@@ -725,6 +725,10 @@ it("saves without the waiting pictures and discards leftovers without touching s
         screenshots: { kept: 1, waiting: null, tiles: tiles.slice(1) },
     });
     expect(el("screenshot-stop-status").hidden).toBe(true);
+    el("save-without-screenshots").click();
+    await tick();
+    expect(messages("complete-without-screenshots")).toEqual([]);
+    expect(el("save-without-screenshots").disabled).toBe(false);
     await update({
         ...waiting,
         screenshots: {
@@ -868,6 +872,13 @@ it("renders a saved Options row with the picture reason and a picture-only disca
             reasons: ["screenshotQuota"],
         },
     });
+    const hold = meta.screenshotHold;
+    meta.screenshotHold = { count: 0, ids: [], reasons: [] };
+    await render();
+    const early = query("#pending-buffer-list li").textContent;
+    expect(early).toContain("Sending 0 of 0 parts");
+    expect(early).not.toContain("screenshots");
+    meta.screenshotHold = hold;
     await render();
     const held = query("#pending-buffer-list li");
     expect(held.textContent).toContain(

@@ -174,8 +174,24 @@ describe("screenshot completion evidence", () => {
             delays({ reached: true, reason: "screenshotQuota" }).slice(4, 8),
         ).toEqual([60, 60, 64, 128]);
         expect(delays({ reached: true, retryAfterMs: 50_000 })[0]).toBe(50);
-        const offline = { status: "retry", reached: false, attempt: 9 };
-        expect(nextScreenshotRetry(offline, { reached: true }).attempt).toBe(1);
+    });
+
+    it("keeps waiting longer when the connection and the server fail in turns", () => {
+        vi.spyOn(Math, "random").mockReturnValue(0.5);
+        const delay = (retry) => (retry.at - retry.failedAt) / 1000;
+        const seen = [];
+        for (let retry, n = 0; n < 12; n++) {
+            retry = nextScreenshotRetry(retry, { reached: n % 2 === 1 });
+            seen.push(delay(retry));
+        }
+        expect(seen).toEqual([1, 2, 4, 8, 16, 32, 30, 32, 30, 32, 30, 32]);
+
+        const night = { status: "retry", reached: false, attempt: 900 };
+        const server = nextScreenshotRetry(night, { reached: true });
+        expect(delay(server)).toBe(32);
+        expect(delay(nextScreenshotRetry(server, { reached: true }))).toBe(64);
+        const sent = { status: "staged", attempt: 9 };
+        expect(delay(nextScreenshotRetry(sent, { reached: true }))).toBe(1);
     });
 
     it("says that a picture is missing only for the one the server asked for again", () => {

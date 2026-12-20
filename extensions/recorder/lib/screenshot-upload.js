@@ -38,9 +38,13 @@ export function shotUploadState(meta, row) {
     return repair && current?.round !== repair.round ? null : current;
 }
 
-/** Describe one failed attempt and when the next one is due. A refusal waits longer, a lost connection never long. */
+/**
+ * Describe one failed attempt and when the next one is due. A refusal waits longer, a lost connection never long.
+ * Attempts add up when the cause changes, but time spent offline alone never makes the server wait for minutes.
+ */
 export function nextScreenshotRetry(previous, { reason = null, reached, retryAfterMs = 0, now = Date.now() }) {
-    const attempt = (previous?.status === "retry" && previous.reached === reached ? previous.attempt : 0) + 1;
+    const before = previous?.status === "retry" ? previous.attempt : 0;
+    const attempt = (reached && !previous?.reached ? Math.min(before, TROUBLED_ATTEMPTS - 1) : before) + 1;
     const backoff = 1000 * 2 ** Math.min(attempt - 1, 10) * (0.75 + Math.random() / 2);
     const delay = Math.min(reached ? MAX_RETRY_MS : MAX_OFFLINE_RETRY_MS, Math.max(reason ? REFUSED_RETRY_MS : 0, backoff));
     return {

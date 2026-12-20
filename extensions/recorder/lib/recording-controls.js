@@ -466,9 +466,12 @@ export async function mountRecordingControls(
     for (const [button, type] of [[retryPictures, "retry-screenshots"], [saveWithout, "complete-without-screenshots"], [discardPictures, "discard-local-screenshots"]]) {
         button.addEventListener("click", async () => {
             const { captureId, screenshots } = currentState;
+            const skipping = button === saveWithout;
+            // The state can change before the button is hidden: then nothing waits any more.
+            if (skipping && !screenshots?.waiting) return;
             button.disabled = true;
             el("screenshot-stop-error").hidden = true;
-            const reply = await screenshotCommand(captureId, type, button === saveWithout ? { ids: screenshots.waiting.ids } : {});
+            const reply = await screenshotCommand(captureId, type, skipping ? { ids: screenshots.waiting.ids } : {});
             if (currentState.captureId === captureId && !reply.ok) {
                 el("screenshot-stop-error").textContent = reply.error;
                 el("screenshot-stop-error").hidden = false;

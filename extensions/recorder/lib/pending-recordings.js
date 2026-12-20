@@ -31,7 +31,7 @@ export function pendingRecordingStatus(meta, settings, unavailable, now = Date.n
         days: days >= 7 ? days : null,
         title: other ? t("offlineOtherConnection") : meta.refusal?.field === "folderId" ? folderRefusalMessage(meta) :
             meta.refusal ? t("offlineRefused") :
-            hold ? screenshotHoldText(hold) :
+            hold && (hold.count || hold.reasons.length) ? screenshotHoldText(hold) :
             meta.serverSessionId && !meta.blocked && !unavailable ? t("offlineSending", [String(uploaded), String(total)]) :
                 t(meta.protocol === 2 ? "offlineWaiting" : "pendingEncryptedRecording"),
         reason: !other && meta.refusal && meta.refusal.field !== "folderId" ? sealedRefusalMessage(meta.refusal) : null,
