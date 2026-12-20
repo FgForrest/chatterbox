@@ -1,7 +1,7 @@
 ---
 title: The recorder starts offline by sealing audio to a per-user server key
 date: 2026-11-28
-updated: 2026-11-28 21:08
+updated: 2026-12-20 11:05
 status: accepted
 kind: feature
 issues: [463]
@@ -9,7 +9,7 @@ prs: [464]
 areas: [extensions/recorder, src/app/api/v1/recorder/config, src/app/api/v1/recording-sessions, src/lib/recording-sessions, src/db/schema.ts]
 supersedes: [2026-11-19-recorder-unreachable-server, 2026-11-20-recorder-meeting-card-is-a-notice, 2026-10-21-meeting-recorder-extension]
 superseded-by: []
-relates: []
+relates: [2026-12-20-meeting-screenshots-on-click]
 ---
 
 # The recorder starts offline by sealing audio to a per-user server key
@@ -155,6 +155,8 @@ Keycloak recorder suite covers sealed create under withdrawn access.
   can issue a new key ID while keeping retired keys usable, and owner-scoped lookup blocks
   cross-account replay. Losing the original private key can still strand pending audio.
   [Meeting Recorder extension](2026-10-21-meeting-recorder-extension/README.md)
+- [Meeting screenshots on a click](2026-12-20-meeting-screenshots-on-click.md) are sealed with the key of the
+  recording and exist only in recordings sealed this way.
 
 ## Timeline
 

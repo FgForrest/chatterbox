@@ -5,6 +5,7 @@ import {
     DEFAULT_AUTO_STOP_QUIET_SECONDS,
     DEFAULT_CHANNEL_MODE,
     DEFAULT_NOTICE_TEXT,
+    DEFAULT_SCREENSHOT_NOTICE_TEXT,
     DEFAULT_PLATFORM_MODE,
     PLATFORM_MODES,
     PROMPT_PLATFORMS,
@@ -19,6 +20,7 @@ import { t } from "./i18n.js";
  * @property {boolean} agendas
  * @property {boolean} nextMeeting
  * @property {0|1} [roomRecorders]
+ * @property {0|1} [screenshots]
  * @property {string} [accountId]
  * @property {boolean} recordingFolderOverride
  * @property {string[]} autoRecordPlatforms
@@ -99,17 +101,14 @@ export async function isPaired() {
 
 /** @param {RecorderSettings} settings */
 export function effectiveNoticeText(settings) {
-    const localizedNotice = t("noticeDefault");
-    const serverNotice = settings.serverDefaults?.noticeTextIsDefault
-        ? ""
-        : settings.serverDefaults?.noticeText;
-    return (
-        settings.noticeText ||
-        serverNotice ||
-        (localizedNotice === "noticeDefault"
-            ? DEFAULT_NOTICE_TEXT
-            : localizedNotice)
-    );
+    const screenshots = settings.serverDefaults?.screenshots === 1;
+    const key = screenshots ? "noticeDefaultScreenshots" : "noticeDefault";
+    const fallback = screenshots ? DEFAULT_SCREENSHOT_NOTICE_TEXT : DEFAULT_NOTICE_TEXT;
+    const localized = t(key);
+    const server = settings.serverDefaults;
+    const notice = screenshots || server?.noticeTextIsDefault
+        ? customNoticeText(settings) : settings.noticeText || server?.noticeText;
+    return notice || (localized === key ? fallback : localized);
 }
 
 /** Popup and panel show only notices explicitly supplied by the user or operator. */
@@ -118,8 +117,10 @@ export function customNoticeText(settings) {
     const server = settings.serverDefaults;
     if (!server?.noticeText || server.noticeTextIsDefault === true) return "";
     if (server.noticeTextIsDefault === false) return server.noticeText;
-    const defaults = [DEFAULT_NOTICE_TEXT, ...["Chatterbox", "Riffado", "Klepna"].map(
-        (name) => `Meetings I record with ${name} are transcribed and summarized. I will inform the other participants before recording.`,
+    const defaults = [DEFAULT_NOTICE_TEXT, DEFAULT_SCREENSHOT_NOTICE_TEXT, ...["Chatterbox", "Riffado", "Klepna"].flatMap(
+        (name) => ["", " and may include screenshots"].map(
+            (pictures) => `Meetings I record with ${name} are transcribed and summarized${pictures}. I will inform the other participants before recording.`,
+        ),
     )];
     return defaults.includes(server.noticeText) ? "" : server.noticeText;
 }

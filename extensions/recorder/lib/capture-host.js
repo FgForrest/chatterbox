@@ -9,6 +9,7 @@ import { readLocalMeta, writeCaptureSealing, writeCaptureStop, writeChunk } from
 import { CHUNK_ENVELOPE_OVERHEAD, encryptChunk, importCaptureKey } from "./chunk-crypto.js";
 import { exceedsCaptureLimits, rememberCapturePersistence } from "./capture-storage.js";
 import { sealCapture } from "./sealed-recording.js";
+import { createScreenshotHost } from "./screenshot-host.js";
 
 const MAX_PENDING_WRITES = 3;
 
@@ -161,6 +162,7 @@ async function startCapture({
     captureKey,
     recipient,
     maxSessionBytes = MAX_SESSION_BYTES,
+    screenshotLimits,
     captureMode,
     channelMode,
     streamId,
@@ -293,6 +295,12 @@ async function startCapture({
         limitReached: false,
         writeFailed: false,
     };
+    if (recipient && isTab && screenshotLimits) {
+        const current = active;
+        current.screenshots = createScreenshotHost(current, screenshotLimits,
+            () => active === current && !current.stoppedAt && recorder.state === "recording");
+        recorder.addEventListener("start", () => current.screenshots.confirmStart(), { once: true });
+    }
 
     recorder.ondataavailable = (event) => {
         if (!active || event.data.size === 0 || active.writeFailed || active.limitReached || active.writerOverflow) return;
@@ -329,6 +337,7 @@ async function startCapture({
     recorder.onstop = async () => {
         const current = active;
         if (current?.recorder !== recorder) return;
+        current.screenshots?.stop();
         const stoppedAt = current.stoppedAt ?? new Date().toISOString();
         await current.writer;
         if (active !== current) return;
@@ -374,7 +383,9 @@ async function startCapture({
     const measureMicBands = createBandMeter(micAnalyser, context.sampleRate);
     const measureSystemBands = createBandMeter(systemAnalyser, context.sampleRate);
     try {
+        active.screenshots?.beforeStart();
         recorder.start(CHUNK_INTERVAL_MS);
+        active.screenshots?.afterStart();
     } catch (error) {
         active = null;
         throw error;
@@ -460,6 +471,7 @@ function stop(captureId) {
     }
     if (active.recorder.state !== "inactive") {
         active.stoppedAt = new Date().toISOString();
+        active.screenshots?.stop();
         active.recorder.stop();
     }
     return true;
@@ -471,6 +483,7 @@ return {
     replaceSystemSource,
     isRecording: () => Boolean(active),
     isCapturing: () => active?.recorder.state === "recording",
+    screenshots: (id) => active?.captureId === id && active.recorder.state === "recording" ? active.screenshots : null,
     captureId: () => active?.captureId ?? (pendingCapture?.stopRequested ? null : pendingCapture?.captureId ?? null),
 };
 }

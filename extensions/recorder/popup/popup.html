@@ -63,15 +63,44 @@
 
         <!-- Recording -->
         <section id="view-recording" hidden>
-            <div class="status"><span class="dot"></span> <span data-i18n="recording">Recording</span> <span id="elapsed">0:00</span> <span id="offline-badge" class="local-badge" data-i18n="offlineBadge" hidden>Offline</span></div>
+            <div class="recording-status-row">
+                <div class="status"><span class="dot" aria-hidden="true"></span> <span data-i18n="recording">Recording</span> <span id="elapsed">0:00</span> <span id="offline-badge" class="local-badge" data-i18n="offlineBadge" hidden>Offline</span></div>
+                <button id="stop" class="recording-icon" type="button"><span aria-hidden="true"></span></button>
+            </div>
             <p id="local-storage-warning" class="hint" data-i18n="offlineStorageWarning" hidden></p>
             <p id="source-ended-notice" class="error" role="status" data-i18n="sourceEndedNotice" hidden></p>
             <div class="meter"><label data-i18n="you">You</label><div class="bar"><div id="mic-bar"></div></div></div>
             <div class="meter"><label data-i18n="others">Others</label><div class="bar"><div id="sys-bar"></div></div></div>
             <div id="recording-folder-row" class="field"></div>
             <p id="start-folder-notice" class="error" role="status" hidden></p>
+            <section id="screenshots" class="screenshots" hidden>
+                <div class="screenshots-header">
+                    <span><span data-i18n="screenshotsTitle"></span> <strong id="screenshots-count"></strong></span>
+                    <button id="take-screenshot" class="recording-icon" type="button">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M14 4h-4L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3Z"/><circle cx="12" cy="13" r="4"/>
+                        </svg>
+                    </button>
+                </div>
+                <div id="screenshot-error" hidden>
+                    <p class="error" id="screenshot-error-text"></p>
+                    <button id="screenshot-error-shortcuts" class="link" type="button" data-i18n="shortcutsChange" hidden></button>
+                    <button id="screenshot-show-tab" class="link" type="button" data-i18n="screenshotShowTab" hidden></button>
+                </div>
+                <div id="screenshot-strip" class="screenshot-strip" role="list"></div>
+                <p id="screenshots-empty" class="screenshots-empty" data-i18n="screenshotsEmpty"></p>
+                <div id="screenshot-undos"></div>
+                <p id="screenshot-announcement" class="recorder-sr-only" aria-live="polite"></p>
+                <dialog id="screenshot-preview" aria-labelledby="screenshot-preview-title">
+                    <div class="screenshots-header">
+                        <span id="screenshot-preview-title"></span>
+                        <button id="close-screenshot-preview" class="recording-icon" type="button"><span aria-hidden="true">×</span></button>
+                    </div>
+                    <div id="screenshot-preview-image"></div>
+                </dialog>
+            </section>
             <p id="upload-status" class="hint"></p>
-            <button id="stop" class="danger" type="button" data-i18n="stopSave">Stop and save</button>
+
         </section>
 
         <!-- Finalizing -->
@@ -104,6 +133,8 @@
             <p id="completion-message" class="completion-message" role="status"></p>
             <p id="completion-agenda-notice" class="hint" role="status"></p>
             <p id="completion-folder-notice" class="hint" role="status" hidden></p>
+            <a id="open-recording-with-screenshots" target="_blank" rel="noopener" data-i18n="openSavedRecording" hidden></a>
+            <button id="record-after-screenshots" type="button" data-i18n="recordNext" hidden></button>
             <a id="open-unfiled-recording" target="_blank" rel="noopener" data-i18n="fileRecording" hidden></a>
         </section>
 
@@ -126,6 +157,17 @@
                 <button id="discard" class="danger" type="button" data-i18n="discard">Discard</button>
             </div>
         </section>
+
+        <div id="screenshot-stop-status" class="screenshots" hidden>
+            <p id="screenshot-stop-text" role="status"></p>
+            <button id="save-without-screenshots" type="button" data-i18n="screenshotsSaveWithout" hidden></button>
+            <button id="discard-screenshots" type="button" data-i18n="screenshotsDiscard" hidden></button>
+            <p id="screenshot-stop-error" class="error" role="status" hidden></p>
+        </div>
+        <p id="recording-shortcuts" class="hint" hidden>
+            <span id="recording-shortcut-text"></span>
+            <button id="change-recording-shortcuts" class="link" type="button" data-i18n="shortcutsChange"></button>
+        </p>
 
         <script type="module" src="popup.js"></script>
     </body>

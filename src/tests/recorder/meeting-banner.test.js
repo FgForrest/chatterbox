@@ -276,7 +276,7 @@ describe("in-meeting banner", () => {
     it("shows recording time and folder, and collapses and expands the pill", async () => {
         prompt();
         render("recording", { state });
-        expect(el("recording-label").textContent).toBe(
+        expect(root.querySelector(".pill .logo").title).toBe(
             "Recording to Chatterbox",
         );
         expect(el("elapsed").textContent).toBe("04:12");

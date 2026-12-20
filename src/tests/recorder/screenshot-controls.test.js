@@ -1,0 +1,896 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    pendingRecordingStatus,
+    screenshotOutcomeText,
+} from "../../../extensions/recorder/lib/pending-recordings.js";
+import { mountRecordingControls } from "../../../extensions/recorder/lib/recording-controls.js";
+import {
+    customNoticeText,
+    effectiveNoticeText,
+} from "../../../extensions/recorder/lib/settings.js";
+
+vi.mock("../../../extensions/recorder/generated/folders.js", () => ({
+    createFolderField: () => ({ reset() {}, close() {}, destroy() {} }),
+    createRecordingFolder: () => ({ render() {}, close() {}, destroy() {} }),
+}));
+
+const read = (path) => readFileSync(`extensions/recorder/${path}`, "utf8");
+const en = JSON.parse(read("_locales/en/messages.json"));
+const cs = JSON.parse(read("_locales/cs/messages.json"));
+const captureId = "1e27b920-d794-4ada-8026-e00879166ac6";
+const shortcut = "Ctrl+Shift+Y";
+const shortcutsUrl = "chrome://extensions/shortcuts";
+const image = "data:image/webp;base64,ZXhhbXBsZQ==";
+const el = (id) => document.getElementById(id);
+const query = (selector) => document.querySelector(selector);
+const clicks = new WeakMap();
+const dispatchClick = (element, isTrusted = true) =>
+    clicks.get(element)({ isTrusted });
+const tick = () => vi.advanceTimersByTimeAsync(0);
+const dot = (id, offsetMs = 754000) => ({
+    id,
+    offsetMs,
+    generation: null,
+    undoUntil: null,
+    upload: "local",
+    reason: null,
+});
+const limits = { max_screenshots: 100 };
+
+let widget;
+let receive;
+let send;
+let state;
+let local;
+let shadow;
+let bannerMessage;
+
+function setTiles(tiles) {
+    state.screenshots = {
+        kept: tiles.filter((tile) => !tile.generation).length,
+        tiles,
+        limits,
+    };
+}
+
+function update(patch = {}) {
+    state = { ...state, ...patch };
+    receive({ type: "state", state });
+    return tick();
+}
+
+function messages(type) {
+    return send.mock.calls
+        .map(([message]) => message)
+        .filter((message) => message.type === type);
+}
+
+async function mount(variant = "popup", tabId = 7) {
+    widget = await mountRecordingControls(document.body, {
+        variant,
+        ...(variant === "panel" ? { tabId } : {}),
+    });
+    await tick();
+}
+
+function pill(patch = {}) {
+    bannerMessage(
+        {
+            type: "meeting-banner",
+            view: "recording",
+            state: {
+                ...state,
+                screenshots: { limits },
+                screenshotCount: 0,
+                ...patch,
+            },
+            screenshotControls: { shortcut, shortcutsUrl },
+        },
+        { id: chrome.runtime.id },
+        () => {},
+    );
+}
+
+function installPill() {
+    const attach = Element.prototype.attachShadow;
+    vi.spyOn(Element.prototype, "attachShadow").mockImplementation(
+        function (options) {
+            shadow = attach.call(this, options);
+            return shadow;
+        },
+    );
+    vi.stubGlobal("recorderFolders", {
+        createRecordingFolder: () => ({ render() {} }),
+    });
+    new Function(read("content-meeting.js"))();
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    document.documentElement.innerHTML = read("popup/popup.html");
+    state = {
+        state: "recording",
+        captureId,
+        captureMode: "tab",
+        tabId: 7,
+        screenshotEligible: true,
+    };
+    setTiles([]);
+    local = {
+        serverUrl: "https://example.com",
+        encryptedApiKey: { nonce: [1] },
+        dataUseAcknowledgedAt: "now",
+        serverDefaults: { screenshots: 1 },
+    };
+    const add = EventTarget.prototype.addEventListener;
+    vi.spyOn(EventTarget.prototype, "addEventListener").mockImplementation(
+        function (type, listener, ...args) {
+            if (type === "click" && this instanceof HTMLButtonElement)
+                clicks.set(this, listener);
+            return add.call(this, type, listener, ...args);
+        },
+    );
+    const dialog = el("screenshot-preview");
+    dialog.showModal = () => {
+        dialog.open = true;
+    };
+    dialog.close = () => {
+        dialog.open = false;
+    };
+    el("screenshots").scrollIntoView = vi.fn();
+    send = vi.fn(async (message) => {
+        switch (message.type) {
+            case "get-state":
+                return {
+                    state,
+                    screenshotControls: state.screenshots
+                        ? { shortcut, shortcutsUrl }
+                        : undefined,
+                    ...(message.screenshotScroll
+                        ? { screenshotScroll: { captureId } }
+                        : {}),
+                };
+            case "get-screenshot-previews": {
+                const end = message.offset + 8;
+                return {
+                    ok: true,
+                    previews: state.screenshots.tiles
+                        .slice(message.offset, end)
+                        .map((tile) => ({
+                            id: tile.id,
+                            dataUrl: tile.id === "missing" ? null : image,
+                        })),
+                    nextOffset:
+                        end < state.screenshots.tiles.length ? end : null,
+                };
+            }
+            case "get-screenshot-preview":
+                return {
+                    ok: true,
+                    previews: [{ id: message.id, dataUrl: `${image}LARGE` }],
+                };
+            default:
+                return { ok: true };
+        }
+    });
+    vi.stubGlobal("navigator", {
+        permissions: { query: async () => ({ state: "granted" }) },
+    });
+    vi.stubGlobal("chrome", {
+        i18n: {
+            getUILanguage: () => "en",
+            getMessage: (key, substitutions) =>
+                en[key]?.message.replace(
+                    /\$(\d)/g,
+                    (_, index) =>
+                        [substitutions].flat()[Number(index) - 1] ?? "",
+                ),
+        },
+        commands: {
+            getAll: vi.fn(async () => [
+                { name: "take-screenshot", shortcut },
+                { name: "toggle-recording", shortcut: "Ctrl+Shift+U" },
+            ]),
+        },
+        runtime: {
+            id: "example-extension",
+            getURL: (path) => `chrome-extension://example-extension/${path}`,
+            sendMessage: send,
+            onMessage: {
+                addListener: (fn) => {
+                    receive = fn;
+                    bannerMessage = fn;
+                },
+            },
+        },
+        storage: {
+            session: { get: async () => ({}) },
+            local: { get: async () => local },
+            onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+        },
+        tabs: {
+            query: async () => [
+                {
+                    id: 8,
+                    windowId: 3,
+                    url: "https://example.com",
+                    active: true,
+                },
+            ],
+            get: async (id) => ({
+                id,
+                windowId: 3,
+                url: "https://example.com",
+                active: true,
+            }),
+            create: vi.fn(),
+            update: vi.fn(async () => ({ windowId: 3 })),
+        },
+        windows: { get: async () => ({ focused: false }), update: vi.fn() },
+    });
+});
+
+afterEach(() => {
+    widget?.destroy();
+    widget = undefined;
+    if (shadow)
+        bannerMessage(
+            { type: "meeting-banner", view: "hidden" },
+            { id: chrome.runtime.id },
+            () => {},
+        );
+    shadow = undefined;
+    delete globalThis.recorderMeetingBanner;
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
+describe("meeting pill", () => {
+    it("uses the icon layout with meters and a narrow-screen Stop margin, even when screenshots are unavailable", () => {
+        installPill();
+        const get = (id) => shadow.getElementById(id);
+        pill({
+            screenshotEligible: false,
+            agendas: [{ id: "review", title: "Acme review" }],
+        });
+        expect(get("screenshot-segment").hidden).toBe(true);
+        expect(shadow.querySelector(".pill .logo").title).toBe(
+            "Recording to Chatterbox",
+        );
+        expect(get("pill-agenda").getAttribute("aria-label")).toBe("Agenda");
+        expect(get("pill-agenda").querySelector("svg")).not.toBeNull();
+        expect(get("stop").getAttribute("aria-label")).toBe("Stop and save");
+        expect(get("stop").querySelector("span")).not.toBeNull();
+        pill({ captureMode: "desktop" });
+        expect(get("screenshot-segment").hidden).toBe(true);
+        pill();
+        expect(get("screenshot-segment").hidden).toBe(false);
+        expect(get("screenshot-segment").nextElementSibling.className).toBe(
+            "levels",
+        );
+        expect(get("stop").previousElementSibling.className).toBe("levels");
+        const css = shadow.querySelector("style").textContent;
+        expect(css).toMatch(
+            /@media\(max-width:600px\)\s*\{[^}]*\.levels[^}]*display:none/,
+        );
+        expect(css).toMatch(
+            /\.pill-row:has\(\.screenshot-segment:not\(\[hidden\]\)\) \.stop \{ margin-inline-start:12px/,
+        );
+    });
+
+    it("takes a picture from a trusted gesture and opens the strip from Show and the count without requesting images", async () => {
+        const original = send.getMockImplementation();
+        send.mockImplementation((message) =>
+            message.type === "take-screenshot"
+                ? Promise.resolve({ ok: true, count: 1, offsetMs: 761000 })
+                : original(message),
+        );
+        installPill();
+        pill();
+        const get = (id) => shadow.getElementById(id);
+        expect(get("screenshot-camera").title).toContain(shortcut);
+        expect(get("screenshot-count").hidden).toBe(true);
+        await dispatchClick(get("screenshot-camera"), false);
+        expect(messages("take-screenshot")).toEqual([]);
+        await dispatchClick(get("screenshot-camera"));
+        expect(get("screenshot-count").textContent).toBe("1");
+        expect(get("screenshot-count").hidden).toBe(false);
+        expect(get("screenshot-feedback").textContent).toBe(
+            "Screenshot 12:41 saved · Show",
+        );
+        expect(get("screenshot-announcement").getAttribute("aria-live")).toBe(
+            "polite",
+        );
+        expect(get("screenshot-announcement").textContent).toBe(
+            "Screenshot taken at 12:41",
+        );
+        const show = dispatchClick(get("screenshot-show"));
+        expect(messages("open-screenshots")).toHaveLength(1);
+        await show;
+        await dispatchClick(get("screenshot-count"));
+        expect(send.mock.calls.map(([message]) => message)).toEqual([
+            { type: "meeting-banner-ready" },
+            { type: "take-screenshot", captureId, gesture: true },
+            { type: "open-screenshots", captureId, gesture: true },
+            { type: "open-screenshots", captureId, gesture: true },
+        ]);
+        expect(shadow.querySelector('img[src^="data:image/webp"]')).toBeNull();
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(get("screenshot-feedback").textContent).toBe("");
+        expect(get("screenshot-count").textContent).toBe("1");
+        send.mockImplementation((message) =>
+            message.type === "take-screenshot"
+                ? Promise.resolve({ ok: false, error: "Example refusal" })
+                : original(message),
+        );
+        await dispatchClick(get("screenshot-camera"));
+        await vi.advanceTimersByTimeAsync(7000);
+        expect(get("screenshot-feedback").textContent).toBe("Example refusal");
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(get("screenshot-feedback").textContent).toBe("");
+    });
+});
+
+describe.each(["popup", "panel"])("%s screenshot controls", (variant) => {
+    it("shows a separate camera after the folder only for an eligible tab recording", async () => {
+        await mount(variant);
+        expect(el("screenshots").hidden).toBe(false);
+        expect(el("screenshots-empty").textContent).toBe(
+            en.screenshotsEmpty.message,
+        );
+        expect(el("stop").closest(".recording-status-row")).not.toBeNull();
+        expect(
+            el("recording-folder-row").compareDocumentPosition(
+                el("screenshots"),
+            ) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(el("take-screenshot").title).toContain(shortcut);
+        if (variant === "panel") {
+            expect(messages("get-state")).toEqual([
+                { type: "get-state", screenshotScroll: true },
+            ]);
+            expect(el("screenshots").scrollIntoView).toHaveBeenCalledOnce();
+            receive({ type: "scroll-to-screenshots", captureId, tabId: 8 });
+            expect(el("screenshots").scrollIntoView).toHaveBeenCalledOnce();
+            receive({ type: "scroll-to-screenshots", captureId, tabId: 7 });
+            expect(el("screenshots").scrollIntoView).toHaveBeenCalledTimes(2);
+            expect(el("recording-shortcut-text").textContent).toBe(
+                `Shortcuts: recording Ctrl+Shift+U, screenshot ${shortcut}.`,
+            );
+        }
+        await update({ captureMode: "desktop" });
+        expect(el("screenshots").hidden).toBe(true);
+        await update({
+            captureMode: "tab",
+            screenshotEligible: false,
+            screenshots: null,
+        });
+        expect(el("screenshots").hidden).toBe(true);
+        expect(messages("get-screenshot-previews")).toEqual([]);
+    });
+
+    it("shows the worker's refusal at the camera and can focus the recorded tab", async () => {
+        const original = send.getMockImplementation();
+        const error = "Use the recorded tab to take a screenshot.";
+        send.mockImplementation((message) =>
+            message.type === "take-screenshot"
+                ? Promise.resolve({
+                      ok: false,
+                      code: "screenshotWrongTab",
+                      error,
+                  })
+                : original(message),
+        );
+        await mount(variant);
+        await dispatchClick(el("take-screenshot"));
+        expect(messages("take-screenshot")).toEqual([
+            {
+                type: "take-screenshot",
+                captureId,
+                gesture: true,
+                ...(variant === "popup" ? { tabId: 8 } : {}),
+            },
+        ]);
+        expect(el("screenshot-error-text").textContent).toBe(error);
+        expect(el("screenshot-announcement").textContent).toBe(error);
+        expect(el("screenshot-show-tab").hidden).toBe(false);
+        await dispatchClick(el("screenshot-show-tab"));
+        expect(chrome.tabs.update).toHaveBeenCalledWith(7, { active: true });
+        expect(chrome.windows.update).toHaveBeenCalledWith(3, {
+            focused: true,
+        });
+        expect(el("screenshot-error").hidden).toBe(true);
+        expect(el("view-recording").hidden).toBe(false);
+        expect(messages("stop-recording")).toEqual([]);
+    });
+});
+
+it.each([
+    "screenshotBusy",
+    "screenshotImageLimit",
+    "screenshotLimit",
+    "screenshotNeedsInvoke",
+    "screenshotStopPending",
+    "screenshotStorageLow",
+    "screenshotTryAgain",
+    "screenshotUnavailable",
+    "screenshotUndoExpired",
+    "unrecognizedSender",
+])("shows the localized %s answer at the camera", async (code) => {
+    const original = send.getMockImplementation();
+    const error = chrome.i18n.getMessage(code, shortcut);
+    send.mockImplementation((message) =>
+        message.type === "take-screenshot"
+            ? Promise.resolve({ ok: false, code, error })
+            : original(message),
+    );
+    await mount();
+    await dispatchClick(el("take-screenshot"));
+    expect(el("screenshot-error").hidden).toBe(false);
+    expect(el("screenshot-error-text").textContent).toBe(error);
+    expect(el("screenshot-error-shortcuts").hidden).toBe(true);
+    expect(el("screenshot-show-tab").hidden).toBe(true);
+    setTiles([dot("20000000-0000-4000-8000-000000000009")]);
+    await update();
+    expect(el("screenshot-error").hidden).toBe(true);
+    await dispatchClick(el("take-screenshot"));
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(el("screenshot-error").hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(el("screenshot-error").hidden).toBe(true);
+    if (code === "screenshotNeedsInvoke")
+        expect(error).toBe(
+            `Press ${shortcut} on the recorded tab. That takes the screenshot and the camera works again.`,
+        );
+});
+
+it("links to Chrome when there is no screenshot shortcut", async () => {
+    const original = send.getMockImplementation();
+    send.mockImplementation((message) => {
+        if (message.type === "get-state")
+            return Promise.resolve({
+                state,
+                screenshotControls: { shortcut: "", shortcutsUrl },
+            });
+        if (message.type === "take-screenshot")
+            return Promise.resolve({
+                ok: false,
+                code: "screenshotNeedsInvoke",
+                error: en.screenshotNeedsShortcut.message,
+            });
+        return original(message);
+    });
+    await mount();
+    await dispatchClick(el("take-screenshot"));
+    expect(el("screenshot-error-text").textContent).toBe(
+        en.screenshotNeedsShortcut.message,
+    );
+    expect(el("screenshot-error-shortcuts").hidden).toBe(false);
+    el("screenshot-error-shortcuts").click();
+    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: shortcutsUrl });
+});
+
+it("shows both assigned shortcuts before recording and in the panel, and gates screenshot copy on server support", async () => {
+    state = { state: "idle" };
+    await mount();
+    expect(chrome.commands.getAll).toHaveBeenCalledOnce();
+    expect(el("recording-shortcut-text").textContent).toBe(
+        `Shortcuts: recording Ctrl+Shift+U, screenshot ${shortcut}.`,
+    );
+    el("change-recording-shortcuts").click();
+    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: shortcutsUrl });
+    local.serverDefaults = {};
+    await update();
+    expect(el("recording-shortcut-text").textContent).toBe(
+        "Recording shortcut: Ctrl+Shift+U.",
+    );
+});
+
+it("pages unseen tiles, shows a hatched missing preview, and releases image data at Stop", async () => {
+    const tiles = Array.from({ length: 10 }, (_, index) =>
+        dot(index === 2 ? "missing" : `shot-${index}`),
+    );
+    setTiles(tiles);
+    await mount();
+    expect(
+        messages("get-screenshot-previews").map((command) => command.offset),
+    ).toEqual([0, 8]);
+    expect(document.querySelectorAll(".screenshot-open img")).toHaveLength(9);
+    const missing = query('[data-id="missing"] .screenshot-open');
+    expect(missing.title).toBe("Preview unavailable");
+    expect(missing.textContent).toBe("12:34");
+    expect(missing.querySelector("img")).toBeNull();
+    expect(read("popup/popup.css")).toMatch(
+        /button\.screenshot-open\s*\{[^}]*repeating-linear-gradient/,
+    );
+    await update();
+    expect(messages("get-screenshot-previews")).toHaveLength(2);
+    setTiles([...tiles, dot("new")]);
+    await update();
+    expect(
+        messages("get-screenshot-previews").map((command) => command.offset),
+    ).toEqual([0, 8, 10]);
+    query(".screenshot-open").click();
+    await tick();
+    expect(messages("get-screenshot-preview")).toEqual([
+        { type: "get-screenshot-preview", captureId, id: "shot-0" },
+    ]);
+    expect(el("screenshot-preview").open).toBe(true);
+    expect(query("#screenshot-preview-image img").src).toBe(`${image}LARGE`);
+    el("screenshot-preview").dispatchEvent(
+        new Event("cancel", { cancelable: true }),
+    );
+    expect(el("screenshot-preview").open).toBe(false);
+    query(".screenshot-open").click();
+    await tick();
+    expect(messages("get-screenshot-preview")).toHaveLength(1);
+    el("screenshot-preview-image").click();
+    expect(el("screenshot-preview").open).toBe(false);
+    query(".screenshot-open").click();
+    await update({ stopped: true });
+    expect(el("screenshot-preview").open).toBe(false);
+    expect(document.querySelectorAll("#screenshots img")).toHaveLength(0);
+    expect(el("screenshots").hidden).toBe(true);
+});
+
+it("asks again for previews that the worker could not reach, in a side panel of another tab too", async () => {
+    const original = send.getMockImplementation();
+    let reachable = false;
+    send.mockImplementation(async (message) => {
+        const reply = await original(message);
+        return reply.previews && !reachable
+            ? { ...reply, previews: [] }
+            : reply;
+    });
+    setTiles([dot("shot")]);
+    await mount("panel", 9);
+    expect(query("#screenshots img")).toBeNull();
+    query(".screenshot-open").click();
+    await tick();
+    expect(el("screenshot-preview-image").textContent).toBe(
+        "Preview unavailable",
+    );
+    el("screenshot-preview-image").click();
+    reachable = true;
+    await update();
+    expect(query("#screenshots img").src).toBe(image);
+    query(".screenshot-open").click();
+    await tick();
+    expect(query("#screenshot-preview-image img").src).toBe(`${image}LARGE`);
+});
+
+it("deletes one picture for a held Delete key and explains a failed deletion", async () => {
+    const original = send.getMockImplementation();
+    send.mockImplementation((message) =>
+        message.type === "delete-screenshot"
+            ? Promise.reject(new Error("Example worker restart"))
+            : original(message),
+    );
+    setTiles([dot("first"), dot("second")]);
+    await mount();
+    const press = (repeat) =>
+        query(".screenshot-open").dispatchEvent(
+            new KeyboardEvent("keydown", {
+                key: "Delete",
+                bubbles: true,
+                repeat,
+            }),
+        );
+    press(false);
+    press(true);
+    await tick();
+    expect(messages("delete-screenshot")).toEqual([
+        { type: "delete-screenshot", captureId, id: "first" },
+    ]);
+    expect(el("screenshot-error-text").textContent).toBe(
+        "That did not work. Try again.",
+    );
+});
+
+it("drops previews on a capture change and on pagehide, and ignores a late preview response", async () => {
+    const original = send.getMockImplementation();
+    let resolve;
+    send.mockImplementation((message) =>
+        message.type === "get-screenshot-previews" &&
+        message.captureId === captureId
+            ? new Promise((done) => {
+                  resolve = done;
+              })
+            : original(message),
+    );
+    setTiles([dot("shot")]);
+    await mount();
+    await update({ captureId: "another-capture" });
+    expect(
+        messages("get-screenshot-previews").map((message) => message.captureId),
+    ).toEqual([captureId, "another-capture"]);
+    window.dispatchEvent(new Event("pagehide"));
+    resolve({ ok: true, previews: [{ id: "shot", dataUrl: image }] });
+    await tick();
+    expect(query("#screenshots img")).toBeNull();
+});
+
+it("keeps keyboard focus and each tombstone's exact Undo generation", async () => {
+    const first = dot("first");
+    const second = dot("second", 761000);
+    const third = dot("third", 777000);
+    setTiles([first, second, third]);
+    await mount();
+    const tile = (id) => query(`[data-id="${id}"] .screenshot-open`);
+    const key = (name) =>
+        document.activeElement.dispatchEvent(
+            new KeyboardEvent("keydown", { key: name, bubbles: true }),
+        );
+    tile("first").focus();
+    key("ArrowRight");
+    expect(document.activeElement).toBe(tile("second"));
+    key("ArrowLeft");
+    expect(document.activeElement).toBe(tile("first"));
+    key("Delete");
+    await tick();
+    expect(messages("delete-screenshot")).toEqual([
+        { type: "delete-screenshot", captureId, id: "first" },
+    ]);
+    const removed = {
+        ...first,
+        generation: "generation-first",
+        undoUntil: Date.now() + 1000,
+    };
+    setTiles([removed, second, third]);
+    await update();
+    expect(document.activeElement).toBe(tile("second"));
+    expect(el("screenshot-announcement").textContent).toBe(
+        "Screenshot 12:34 deleted",
+    );
+    query('[data-id="second"] .screenshot-delete').click();
+    await tick();
+    expect(messages("delete-screenshot").at(-1)).toEqual({
+        type: "delete-screenshot",
+        captureId,
+        id: "second",
+    });
+    setTiles([
+        removed,
+        {
+            ...second,
+            generation: "generation-second",
+            undoUntil: Date.now() + 2000,
+        },
+        third,
+    ]);
+    await update();
+    expect(document.activeElement).toBe(tile("third"));
+    expect(el("screenshot-undos").children).toHaveLength(2);
+    expect(el("screenshot-undos").textContent).toContain(
+        "Screenshot 12:41 deleted · Undo",
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(el("screenshot-undos").children).toHaveLength(1);
+    const undo = query("#screenshot-undos button");
+    undo.focus();
+    undo.click();
+    await tick();
+    expect(messages("restore-screenshot")).toEqual([
+        {
+            type: "restore-screenshot",
+            captureId,
+            id: "second",
+            generation: "generation-second",
+        },
+    ]);
+    setTiles([second, third]);
+    await update();
+    expect(document.activeElement).toBe(tile("second"));
+    expect(el("screenshot-undos").children).toHaveLength(0);
+    expect(messages("get-screenshot-previews")).toHaveLength(1);
+});
+
+it("saves without the waiting pictures and discards leftovers without touching saved audio", async () => {
+    await mount("panel");
+    const tiles = [dot("waiting"), { ...dot("sent"), upload: "staged" }];
+    const waiting = {
+        stopped: true,
+        chunkCount: 2,
+        uploaded: [0],
+        screenshots: { kept: 2, waiting: true, tiles },
+    };
+    await update(waiting);
+    expect(el("finalizing-stage").textContent).toBe(
+        "Uploading encrypted audio…",
+    );
+    expect(el("finalizing-upload").hidden).toBe(false);
+    expect(el("screenshot-stop-text").textContent).toBe(
+        "Sending 1 screenshot…",
+    );
+    expect(el("save-without-screenshots").hidden).toBe(false);
+    el("save-without-screenshots").focus();
+    await update({ ...waiting, uploaded: [0, 1] });
+    expect(document.activeElement).toBe(el("save-without-screenshots"));
+    expect(el("finalizing-stage").textContent).toBe("The audio is sent.");
+    expect(el("finalizing-upload").hidden).toBe(true);
+    await update({ ...waiting, uploaded: [0, 1], uploadNotice: "Offline." });
+    expect(el("finalizing-upload").hidden).toBe(false);
+    await update({
+        ...waiting,
+        screenshots: { kept: 1, waiting: true, tiles: tiles.slice(1) },
+    });
+    expect(el("screenshot-stop-status").hidden).toBe(true);
+    await update(waiting);
+    el("save-without-screenshots").click();
+    await tick();
+    expect(messages("complete-without-screenshots")).toEqual([
+        { type: "complete-without-screenshots", captureId },
+    ]);
+    await update({
+        state: "completed",
+        screenshots: {
+            outcome: {
+                attached: 1,
+                dropped: 0,
+                omitted: { screenshotSkipped: 1 },
+                unverified: false,
+            },
+        },
+    });
+    expect(el("screenshot-stop-text").textContent).toBe(
+        "Screenshots left out (1). You chose to save without the remaining screenshots.",
+    );
+    expect(el("save-without-screenshots").hidden).toBe(true);
+    expect(el("discard-screenshots").hidden).toBe(false);
+    el("discard-screenshots").click();
+    await tick();
+    expect(messages("discard-local-screenshots")).toEqual([
+        { type: "discard-local-screenshots", captureId },
+    ]);
+    expect(messages("discard-session")).toEqual([]);
+    await update({ screenshots: { kept: 0, outcome: null } });
+    expect(el("screenshot-stop-status").hidden).toBe(true);
+});
+
+it("renders a saved Options row with the picture reason and a picture-only discard", async () => {
+    const settings = { hasApiKey: true, serverUrl: "https://example.com" };
+    const meta = {
+        captureId,
+        audioPublished: "example-recording",
+        protocol: 2,
+        serverUrl: settings.serverUrl,
+        screenshotOutcome: { omitted: { screenshotQuota: 2 } },
+    };
+    document.body.innerHTML =
+        '<div id="pending-buffers"><ul id="pending-buffer-list"></ul><span id="pending-buffer-space"></span></div><p id="manual-recovery-label"></p>';
+    const source = read("options/options.js");
+    const render = new Function(
+        "el",
+        "t",
+        "getSettings",
+        "listPendingCaptures",
+        "serverUnavailable",
+        "pendingRecordingBytes",
+        "formatBufferedBytes",
+        "captureAgendaTitleKey",
+        "captureHasGap",
+        "serverSessionFor",
+        "pendingRecordingStatus",
+        "screenshotOutcomeText",
+        "setStatus",
+        `${source.slice(
+            source.indexOf("const pendingBufferRetries"),
+            source.indexOf("async function renderCaptureRefusals"),
+        )}return renderPendingBuffers;`,
+    )(
+        el,
+        chrome.i18n.getMessage,
+        async () => settings,
+        async () => [{ id: captureId, meta }],
+        async () => false,
+        async () => 10_000,
+        () => "0.01 MB",
+        (id) => id,
+        () => false,
+        () => null,
+        pendingRecordingStatus,
+        screenshotOutcomeText,
+        (node, message) => {
+            node.textContent = message;
+        },
+    );
+    await render();
+    const row = query("#pending-buffer-list li");
+    expect(row.textContent).toContain("Audio saved.");
+    expect(row.textContent).toContain(
+        "Screenshots left out (2). The screenshot exceeds the server's size or storage limit.",
+    );
+    expect(
+        [...row.querySelectorAll("button")].map((button) => button.textContent),
+    ).toEqual(["Discard these screenshots"]);
+    expect(row.querySelector("input")).toBeNull();
+    row.querySelector("button").click();
+    await tick();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+        type: "discard-local-screenshots",
+        captureId,
+    });
+    meta.screenshotOutcome = null;
+    await render();
+    expect(query("#pending-buffer-list li")).toBeNull();
+    expect(el("pending-buffers").hidden).toBe(true);
+});
+
+it("localizes the default notice by capability and preserves both explicit overrides", () => {
+    expect(Object.keys(cs).sort()).toEqual(Object.keys(en).sort());
+    for (const [locale, catalog] of [
+        ["en", en],
+        ["cs", cs],
+    ]) {
+        chrome.i18n.getMessage = (key) => catalog[key]?.message;
+        const operator =
+            locale === "en"
+                ? "Acme participation notice"
+                : "Upozornění pro účastníky";
+        expect(
+            effectiveNoticeText({
+                serverDefaults: { noticeTextIsDefault: true },
+            }),
+        ).toBe(catalog.noticeDefault.message);
+        expect(
+            effectiveNoticeText({
+                serverDefaults: { screenshots: 1, noticeTextIsDefault: true },
+            }),
+        ).toBe(catalog.noticeDefaultScreenshots.message);
+        expect(
+            customNoticeText({
+                serverDefaults: { screenshots: 1, noticeTextIsDefault: true },
+            }),
+        ).toBe("");
+        expect(
+            effectiveNoticeText({
+                serverDefaults: {
+                    screenshots: 1,
+                    noticeText: operator,
+                    noticeTextIsDefault: false,
+                },
+            }),
+        ).toBe(operator);
+        expect(
+            effectiveNoticeText({
+                noticeText: "Acme",
+                serverDefaults: { screenshots: 1, noticeText: operator },
+            }),
+        ).toBe("Acme");
+    }
+    chrome.i18n.getMessage = () => "";
+    expect(effectiveNoticeText({})).not.toContain("screenshots");
+    expect(
+        effectiveNoticeText({ serverDefaults: { screenshots: 1 } }),
+    ).toContain("may include screenshots");
+});
+
+it("shows both assigned shortcuts in Options and opens Chrome's shortcut settings", async () => {
+    document.body.innerHTML =
+        '<p id="shortcut"></p><button id="open-shortcuts"></button>';
+    const source = read("options/options.js");
+    const render = new Function(
+        "el",
+        "t",
+        "getSettings",
+        `${source.slice(
+            source.indexOf("async function renderShortcut()"),
+            source.indexOf("async function loadMicList()"),
+        )}return renderShortcut;`,
+    )(el, chrome.i18n.getMessage, async () => local);
+    await render();
+    expect(el("shortcut").textContent).toBe(
+        `Shortcuts: recording Ctrl+Shift+U, screenshot ${shortcut}.`,
+    );
+    el("open-shortcuts").click();
+    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: shortcutsUrl });
+    local.serverDefaults = {};
+    await render();
+    expect(el("shortcut").textContent).toBe(
+        "Recording shortcut: Ctrl+Shift+U.",
+    );
+});

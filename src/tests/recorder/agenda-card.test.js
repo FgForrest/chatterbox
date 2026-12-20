@@ -321,16 +321,17 @@ describe("popup agenda card", () => {
                 : catalog.agendaChoose.message,
         );
     });
-    it("keeps permissions unchanged and packages a panel without a global default", () => {
+    it("adds only activeTab for screenshots and packages a panel without a global default", () => {
         const manifest = JSON.parse(
             readFileSync("extensions/recorder/manifest.json", "utf8"),
         );
-        expect(manifest.version).toBe("0.11.0");
+        expect(manifest.version).toBe("0.12.0");
         expect(manifest.permissions).toEqual([
             "offscreen",
             "storage",
             "desktopCapture",
             "tabCapture",
+            "activeTab",
             "tabs",
             "notifications",
             "scripting",
@@ -338,6 +339,10 @@ describe("popup agenda card", () => {
             "sidePanel",
         ]);
         expect(manifest.side_panel).toBeUndefined();
+        expect(manifest.commands["take-screenshot"]).toEqual({
+            suggested_key: { default: "Alt+Shift+S" },
+            description: "__MSG_commandTakeScreenshot__",
+        });
         expect(readFileSync("extensions/recorder/pack.mjs", "utf8")).toContain(
             '"agenda"',
         );

@@ -108,6 +108,9 @@ export const DEFAULT_AUTO_STOP_QUIET_SECONDS = 180;
 export const DEFAULT_NOTICE_TEXT =
     "Inform participants and obtain any required consent before recording.";
 
+export const DEFAULT_SCREENSHOT_NOTICE_TEXT =
+    "Inform participants that the recording may include screenshots and obtain any required consent before recording.";
+
 /** chrome.alarms names. */
 export const ALARMS = {
     configRefresh: "config-refresh",

@@ -332,6 +332,8 @@ function updateRecordingState(next) {
     renderRecording();
 }
 function afterStop() {
+    // A notice about left-out screenshots outlives its recording and belongs to no tab.
+    if (state.state === "completed" && state.tabId === null && state.screenshots?.outcome) return false;
     return Boolean(
         state.stopped || ["finalizing", "completed"].includes(state.state),
     );

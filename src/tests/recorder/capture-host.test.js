@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createCaptureHost } from "../../../extensions/recorder/lib/capture-host.js";
+import { screenshotCapability } from "../../../extensions/recorder/lib/screenshot-capability.js";
 import vectors from "../fixtures/recorder-sealed-vectors.json";
 
 const { readLocalMeta, writeCaptureSealing, writeCaptureStop, writeChunk } =
@@ -30,7 +31,12 @@ function setupCapture() {
         addEventListener: vi.fn(),
         stop: vi.fn(),
     };
-    const stream = { getAudioTracks: () => [track], getTracks: () => [track] };
+    const video = { stop: vi.fn() };
+    const stream = {
+        getAudioTracks: () => [track],
+        getVideoTracks: () => [video],
+        getTracks: () => [track],
+    };
     const close = vi.fn(async () => {});
     const sendMessage = vi.fn(async () => {});
     readLocalMeta.mockResolvedValue({});
@@ -41,12 +47,13 @@ function setupCapture() {
     const stopRecorder = vi.fn(function () {
         this.state = "inactive";
     });
-    class FakeMediaRecorder {
+    class FakeMediaRecorder extends EventTarget {
         state = "inactive";
         start = startRecorder;
         stop = stopRecorder;
 
         constructor() {
+            super();
             recorder = this;
         }
     }
@@ -69,10 +76,17 @@ function setupCapture() {
             [200, -5],
         ],
     ];
+    let audioContext;
     class FakeAudioContext {
         close = close;
         sampleRate = 48_000;
         analyserCount = 0;
+        state = "running";
+        currentTime = 10;
+
+        constructor() {
+            audioContext = this;
+        }
 
         createMediaStreamSource(source) {
             const node = {
@@ -137,6 +151,9 @@ function setupCapture() {
         input,
         startRecorder,
         stopRecorder,
+        video,
+        audioContext: () => audioContext,
+        fireStart: () => recorder.dispatchEvent(new Event("start")),
         fireStop: () => recorder.onstop(),
         fireChunk: (data) => recorder.ondataavailable({ data }),
         getUserMedia,
@@ -149,6 +166,49 @@ function setupCapture() {
         mixes,
     };
 }
+
+it("releases the tab video track immediately and only marks a screenshot after the recorder starts", async () => {
+    const {
+        host,
+        input,
+        startRecorder,
+        fireStart,
+        fireStop,
+        fireChunk,
+        video,
+        audioContext,
+    } = setupCapture();
+    const captureId = "example-tab-capture";
+    readLocalMeta.mockResolvedValueOnce({ protocol: 2 });
+    await host.start({
+        ...input,
+        captureId,
+        recipient: { kid: vectors.kid, publicKey: vectors.recipient.publicKey },
+        captureMode: "tab",
+        streamId: "example-stream",
+        systemStream: undefined,
+        screenshotLimits: screenshotCapability(1),
+    });
+    expect(video.stop).toHaveBeenCalledOnce();
+    expect(video.stop.mock.invocationCallOrder[0]).toBeLessThan(
+        startRecorder.mock.invocationCallOrder[0],
+    );
+    const shots = host.screenshots(captureId);
+    const signal = new AbortController().signal;
+    expect(() => shots.mark(signal)).toThrow("screenshotTryAgain");
+    fireStart();
+    audioContext().currentTime = 10.75;
+    expect(shots.mark(signal).offsetMs).toBe(750);
+    fireChunk(new Blob(["example audio"]));
+    host.stop(captureId);
+    expect(host.screenshots(captureId)).toBeNull();
+    await fireStop();
+    expect(writeChunk).toHaveBeenCalledExactlyOnceWith(
+        captureId,
+        0,
+        expect.any(Blob),
+    );
+});
 
 function liveStream() {
     const track = {

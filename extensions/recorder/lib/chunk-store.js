@@ -7,7 +7,8 @@ async function root() {
     return opfs.getDirectoryHandle(ROOT_DIR, { create: true });
 }
 
-async function captureDir(captureId, create = false) {
+/** Open a capture directory, optionally creating it for audio initialization. */
+export async function captureDir(captureId, create = false) {
     const dir = await root();
     return dir.getDirectoryHandle(captureId, { create });
 }
@@ -16,11 +17,13 @@ function chunkName(index) {
     return `chunk-${String(index).padStart(6, "0")}`;
 }
 
-async function writeFile(dir, name, value, create = true) {
+/** Close an OPFS write atomically, checking optional admission just before commit. */
+export async function writeFile(dir, name, value, create = true, canCommit) {
     const handle = await dir.getFileHandle(name, { create });
     const writable = await handle.createWritable();
     try {
         await writable.write(value);
+        if (canCommit && !(await canCommit())) throw new DOMException("Write cancelled", "AbortError");
         await writable.close();
     } catch (error) {
         await writable.abort?.().catch(() => {});
@@ -37,7 +40,8 @@ export async function createLocalSession(captureId, meta, { create = true } = {}
     });
 }
 
-async function readJson(dir, name) {
+/** Read a committed JSON file and its filesystem timestamp. */
+export async function readJson(dir, name) {
     try {
         const file = await (await dir.getFileHandle(name)).getFile();
         if (file.size === 0) return null;
@@ -122,6 +126,7 @@ export async function writeCaptureStop(captureId, patch) {
         const stop = {
             ...previous, ...patch,
             stoppedAt: previous?.stoppedAt ?? patch.stoppedAt,
+            ...(previous?.retainedScreenshotIds && { retainedScreenshotIds: previous.retainedScreenshotIds }),
         };
         await writeFile(dir, "stop.json", JSON.stringify(stop));
         return stop;
@@ -185,13 +190,32 @@ export async function deleteLocalSession(captureId) {
 
 /** Commit cancellation intent before removing any discarded audio or recording metadata. */
 export async function discardLocalAudio(captureId, cleanup) {
-    await withMetadata(captureId, async () => {
-        const dir = await captureDir(captureId);
-        await writeFile(dir, "meta.json", JSON.stringify(cleanup), false);
-        for await (const [name] of dir.entries()) {
-            if (name !== "meta.json") await dir.removeEntry(name);
+    await createLocalSession(captureId, cleanup, { create: false });
+    const dir = await captureDir(captureId);
+    const leftovers = [];
+    for await (const [name] of dir.entries()) {
+        if (name !== "meta.json" && !(await removeDiscardedFile(dir, name))) leftovers.push(name);
+    }
+    if (!leftovers.length) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    let audioBusy = false;
+    for (const name of leftovers) {
+        if (!(await removeDiscardedFile(dir, name)) && !name.startsWith("shot-")) {
+            audioBusy = true;
         }
-    });
+    }
+    if (audioBusy) throw new DOMException("Discarded file is still in use", "NoModificationAllowedError");
+}
+
+async function removeDiscardedFile(dir, name) {
+    try {
+        await dir.removeEntry(name);
+        return true;
+    } catch (error) {
+        if (error?.name === "NotFoundError") return true;
+        if (error?.name === "NoModificationAllowedError") return false;
+        throw error;
+    }
 }
 
 /** Total bytes buffered across all captures, for the quota warning. */
@@ -202,6 +226,26 @@ export async function totalBufferedBytes() {
             const file = await readChunk(id, index);
             total += file.size;
         }
+        total += await screenshotBytes(id);
     }
     return total;
+}
+
+/** Measure the physical screenshot files, including deleted and incomplete pictures. */
+export async function screenshotBytes(captureId) {
+    const dir = await captureDir(captureId).catch(() => null);
+    if (!dir) return 0;
+    let bytes = 0;
+    for await (const [name, handle] of dir.entries()) {
+        if (name.startsWith("shot-") && handle.kind === "file") bytes += (await handle.getFile()).size;
+    }
+    return bytes;
+}
+
+/** Clear published audio while keeping the screenshot recovery directory. */
+export async function clearPublishedAudio(captureId) {
+    const dir = await captureDir(captureId);
+    for await (const [name] of dir.entries()) {
+        if (/^chunk-\d{6}$/.test(name)) await dir.removeEntry(name);
+    }
 }

@@ -13,13 +13,12 @@ import { originOf } from "../lib/pairing.js";
 import { detectMeetingPlatform } from "../lib/platforms.js";
 import { roomPairingChanged, roomRecorderClock, supportsRoomRecorders } from "../lib/room-recorders.js";
 import { recordingStartPath, sealedRecipient } from "../lib/sealed-recording.js";
-import { formatBufferedBytes } from "../lib/pending-recordings.js";
+import { formatBufferedBytes, screenshotOutcomeText } from "../lib/pending-recordings.js";
 import { canOverrideRecordingFolder, isWaitingForUpload, recordingFolderLabel, startRecordingFolder } from "../lib/upload-state.js";
 import {
     customNoticeText,
     effectivePlatformModes,
     getSettings,
-    isPaired,
     saveSettings,
 } from "../lib/settings.js";
 
@@ -102,7 +101,13 @@ export async function mountRecordingControls(
             if (previous !== unavailable) void render(currentState);
         },
     });
+    function labelIcon(button, label, title = label) {
+        button.setAttribute("aria-label", label);
+        button.title = title;
+    }
+
     const stop = el("stop");
+    labelIcon(stop, t("stopSave"));
     let stopError;
     const recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(stop, {
         t, send: sendMessage, primaryClass: "danger", logoSrc: "../icons/icon-48.png",
@@ -121,6 +126,354 @@ export async function mountRecordingControls(
             stopError.hidden = false;
         },
     });
+
+    const screenshots = el("screenshots");
+    const camera = el("take-screenshot");
+    const strip = el("screenshot-strip");
+    const undos = el("screenshot-undos");
+    const preview = el("screenshot-preview");
+    const previewImage = el("screenshot-preview-image");
+    let screenshotView;
+    let undoTimer;
+    let screenshotErrorTimer;
+    let openPreviewId;
+    let previewRequest = 0;
+    let screenshotViewClosed = false;
+    let scrollCapture;
+    let commands = [];
+    let shortcutControls;
+    const screenshotStopStatus = el("screenshot-stop-status");
+    const saveWithout = el("save-without-screenshots");
+    const discardPictures = el("discard-screenshots");
+
+    strip.setAttribute("aria-label", t("screenshotsTitle"));
+    labelIcon(el("close-screenshot-preview"), t("screenshotClosePreview"));
+
+    function assignedScreenshotShortcut() {
+        return shortcutControls?.shortcut ?? commands.find(command => command.name === "take-screenshot")?.shortcut ?? "";
+    }
+
+    function renderShortcuts(settings) {
+        const supported = settings.serverDefaults?.screenshots === 1;
+        const showShortcuts = variant === "panel" || currentState.state === STATE.idle;
+        el("recording-shortcuts").hidden = !showShortcuts;
+        if (showShortcuts) {
+            const toggle = commands.find(command => command.name === "toggle-recording")?.shortcut || t("notSet");
+            el("recording-shortcut-text").textContent = supported
+                ? t("recordingShortcuts", [toggle, assignedScreenshotShortcut() || t("notSet")])
+                : t("recordingShortcut", toggle);
+        }
+        const shortcut = assignedScreenshotShortcut();
+        labelIcon(camera, t("screenshotTake"), shortcut ? t("screenshotTakeWithShortcut", shortcut) : t("screenshotTake"));
+    }
+
+    function openShortcuts() {
+        void chrome.tabs.create({ url: shortcutControls?.shortcutsUrl ?? "chrome://extensions/shortcuts" });
+    }
+    el("change-recording-shortcuts").addEventListener("click", openShortcuts);
+    el("screenshot-error-shortcuts").addEventListener("click", openShortcuts);
+    el("screenshot-show-tab").addEventListener("click", async () => {
+        try {
+            const tab = await chrome.tabs.update(currentState.tabId, { active: true });
+            if (tab?.windowId != null) await chrome.windows.update(tab.windowId, { focused: true });
+            showScreenshotError();
+        } catch {
+            showScreenshotError({ error: t("screenshotWrongTab"), code: "screenshotWrongTab" });
+        }
+    });
+
+    function showScreenshotError(reply) {
+        clearTimeout(screenshotErrorTimer);
+        const error = reply?.error ?? "";
+        el("screenshot-error").hidden = !reply;
+        el("screenshot-error-text").textContent = error;
+        if (error) el("screenshot-announcement").textContent = error;
+        el("screenshot-error-shortcuts").hidden = reply?.code !== "screenshotNeedsInvoke" ||
+            (Boolean(assignedScreenshotShortcut()) && reply.error !== t("screenshotNeedsShortcut"));
+        el("screenshot-show-tab").hidden = reply?.code !== "screenshotWrongTab";
+        // An error with a button stays, so there is time to use it.
+        if (error && el("screenshot-error-shortcuts").hidden && el("screenshot-show-tab").hidden) {
+            screenshotErrorTimer = setTimeout(showScreenshotError, 8000);
+        }
+    }
+
+    async function screenshotCommand(captureId, type, fields = {}) {
+        const reply = await sendMessage({ type, captureId, ...fields }).catch(() => null);
+        return reply ?? { ok: false, error: t(type === "take-screenshot" ? "screenshotTryAgain" : "screenshotActionFailed") };
+    }
+
+    camera.addEventListener("click", async (event) => {
+        const view = screenshotView;
+        if (!event.isTrusted || !view || camera.disabled) return;
+        const request = screenshotCommand(view.captureId, "take-screenshot", {
+            gesture: true, ...(variant === "popup" ? { tabId: currentTab?.id } : {}),
+        });
+        showScreenshotError();
+        const reply = await request;
+        if (screenshotView === view && !reply.ok) showScreenshotError(reply);
+    });
+
+    function screenshotTime(tile) {
+        const seconds = Math.floor(tile.offsetMs / 1000);
+        return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    }
+
+    function closeScreenshotPreview() {
+        previewRequest++;
+        openPreviewId = undefined;
+        if (preview.open) preview.close();
+        previewImage.replaceChildren();
+    }
+    preview.addEventListener("click", closeScreenshotPreview);
+    preview.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        closeScreenshotPreview();
+    });
+
+    async function openScreenshotPreview(view, tile) {
+        const request = ++previewRequest;
+        openPreviewId = tile.id;
+        el("screenshot-preview-title").textContent = t("screenshotAt", screenshotTime(tile));
+        previewImage.textContent = t("screenshotPreviewLoading");
+        if (!preview.open) preview.showModal();
+        let dataUrl = view.large?.dataUrl;
+        if (view.large?.id !== tile.id) {
+            const reply = await screenshotCommand(view.captureId, "get-screenshot-preview", { id: tile.id });
+            if (screenshotView !== view || previewRequest !== request) return;
+            dataUrl = reply.previews?.find(image => image.id === tile.id)?.dataUrl;
+            if (dataUrl) view.large = { id: tile.id, dataUrl };
+            else previewImage.textContent = reply.error ?? t("screenshotPreviewUnavailable");
+        }
+        if (dataUrl) {
+            const image = document.createElement("img");
+            image.alt = el("screenshot-preview-title").textContent;
+            image.src = dataUrl;
+            previewImage.replaceChildren(image);
+        }
+    }
+
+    async function editScreenshot(view, tile, restore) {
+        showScreenshotError();
+        const reply = await screenshotCommand(view.captureId, restore ? "restore-screenshot" : "delete-screenshot", {
+            id: tile.id, ...(restore ? { generation: tile.generation } : {}),
+        });
+        if (screenshotView === view && !reply.ok) showScreenshotError(reply);
+    }
+
+    function makeTile(view, tile) {
+        const item = document.createElement("div");
+        item.className = "screenshot-tile";
+        item.dataset.id = tile.id;
+        item.setAttribute("role", "listitem");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "screenshot-open";
+        open.addEventListener("click", () => void openScreenshotPreview(view, tile));
+        const stamp = document.createElement("span");
+        stamp.className = "screenshot-time";
+        stamp.textContent = screenshotTime(tile);
+        open.append(stamp);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "recording-icon screenshot-delete";
+        remove.textContent = "×";
+        labelIcon(remove, t("screenshotDeleteAt", stamp.textContent));
+        remove.addEventListener("click", () => void editScreenshot(view, tile, false));
+        item.addEventListener("keydown", (event) => {
+            if (event.key === "Delete") {
+                event.preventDefault();
+                if (!event.repeat) void editScreenshot(view, tile, false);
+            } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                const next = event.key === "ArrowLeft" ? item.previousElementSibling : item.nextElementSibling;
+                next?.querySelector(".screenshot-open").focus();
+            }
+        });
+        item.append(open, remove);
+        return item;
+    }
+
+    function paintTile(item, dataUrl) {
+        const button = item.firstElementChild;
+        const stamp = button.lastElementChild.textContent;
+        const image = button.querySelector("img");
+        const label = t("screenshotAt", stamp);
+        labelIcon(button, label, dataUrl ? label : t("screenshotPreviewUnavailable"));
+        if (dataUrl && !image) {
+            const thumbnail = document.createElement("img");
+            thumbnail.alt = "";
+            thumbnail.src = dataUrl;
+            button.prepend(thumbnail);
+        }
+    }
+
+    async function requestPreviews(view, tiles) {
+        if (view.loading) return;
+        const rows = tiles.filter(tile => !tile.generation || tile.undoUntil > Date.now());
+        let offset = rows.findIndex(tile => !view.small.has(tile.id));
+        if (offset < 0) return;
+        view.loading = true;
+        let next;
+        try {
+            do {
+                const reply = await screenshotCommand(view.captureId, "get-screenshot-previews", { offset });
+                if (screenshotView !== view || !reply.ok) return;
+                for (const { id, dataUrl } of reply.previews) {
+                    if (!view.tiles.some(tile => tile.id === id && (!tile.generation || tile.undoUntil > Date.now()))) continue;
+                    view.small.set(id, dataUrl);
+                    const item = view.items.get(id);
+                    if (item) paintTile(item, dataUrl);
+                }
+                next = reply.nextOffset;
+                if (!(next > offset)) break;
+                offset = rows.findIndex((tile, index) => index >= next && !view.small.has(tile.id));
+            } while (offset >= 0);
+        } finally {
+            view.loading = false;
+            if (screenshotView === view && view.tiles !== tiles) void requestPreviews(view, view.tiles);
+        }
+    }
+
+    function renderUndos(view) {
+        clearTimeout(undoTimer);
+        const now = Date.now();
+        const deleted = view.tiles.filter(tile => tile.undoUntil > now);
+        for (const row of [...undos.children]) {
+            if (!deleted.some(tile => tile.generation === row.dataset.generation)) {
+                if (row.contains(document.activeElement)) (strip.querySelector(".screenshot-open") ?? camera).focus();
+                row.remove();
+            }
+        }
+        for (const tile of deleted) {
+            if ([...undos.children].some(row => row.dataset.generation === tile.generation)) continue;
+            const row = document.createElement("p");
+            row.className = "screenshot-undo";
+            row.dataset.generation = tile.generation;
+            const restore = document.createElement("button");
+            restore.type = "button";
+            restore.className = "link";
+            restore.textContent = t("undo");
+            restore.addEventListener("click", () => void editScreenshot(view, tile, true));
+            row.append(t("screenshotDeleted", screenshotTime(tile)), " · ", restore);
+            undos.append(row);
+        }
+        if (deleted.length) undoTimer = setTimeout(() => renderUndos(view), Math.min(...deleted.map(tile => tile.undoUntil)) - now);
+    }
+
+    function clearScreenshotView() {
+        if (!screenshotView) return;
+        screenshotView.small.clear();
+        screenshotView.items.clear();
+        screenshotView.large = null;
+        screenshotView = undefined;
+        clearTimeout(undoTimer);
+        closeScreenshotPreview();
+        strip.replaceChildren();
+        undos.replaceChildren();
+        showScreenshotError();
+        el("screenshot-announcement").textContent = "";
+    }
+
+    function renderScreenshots(state) {
+        const eligible = !screenshotViewClosed && state.screenshotEligible === true && state.captureMode === "tab" &&
+            !state.stopped && !state.captureStopping && Boolean(state.captureId);
+        screenshots.hidden = !eligible;
+        if (!eligible || screenshotView?.captureId !== state.captureId) clearScreenshotView();
+        if (!eligible) return;
+        const tiles = state.screenshots?.tiles ?? [];
+        screenshotView ??= { captureId: state.captureId, tiles, small: new Map(), items: new Map() };
+        const view = screenshotView;
+        const before = view.tiles;
+        view.tiles = tiles;
+        const kept = tiles.filter(tile => !tile.generation);
+        const active = document.activeElement?.closest(".screenshot-tile");
+        const activeUndo = document.activeElement?.closest(".screenshot-undo");
+        const focusedIndex = [...strip.children].indexOf(active);
+        const restored = activeUndo && before.find(tile => tile.generation === activeUndo.dataset.generation);
+        if (openPreviewId && !kept.some(tile => tile.id === openPreviewId)) closeScreenshotPreview();
+        for (const [id, item] of view.items) {
+            if (!kept.some(tile => tile.id === id)) {
+                item.remove();
+                view.items.delete(id);
+            }
+        }
+        for (const id of view.small.keys()) {
+            if (!tiles.some(tile => tile.id === id)) view.small.delete(id);
+        }
+        if (view.large && !tiles.some(tile => tile.id === view.large.id)) view.large = null;
+        kept.forEach((tile, index) => {
+            let item = view.items.get(tile.id);
+            if (!item) {
+                item = makeTile(view, tile);
+                view.items.set(tile.id, item);
+                paintTile(item, view.small.get(tile.id));
+            }
+            if (strip.children[index] !== item) strip.insertBefore(item, strip.children[index] ?? null);
+        });
+        el("screenshots-count").textContent = String(state.screenshots?.kept ?? 0);
+        strip.hidden = !kept.length;
+        el("screenshots-empty").hidden = Boolean(kept.length);
+        if (focusedIndex >= 0 && !active.isConnected) {
+            (strip.children[Math.min(focusedIndex, kept.length - 1)]?.firstElementChild ?? camera).focus();
+        }
+        if (restored && view.items.has(restored.id)) view.items.get(restored.id).firstElementChild.focus();
+        const deleted = tiles.find(tile => tile.generation && before.some(previous => previous.id === tile.id && !previous.generation));
+        const added = kept.find(tile => !before.some(previous => previous.id === tile.id));
+        if (added) showScreenshotError();
+        if (deleted || added) {
+            el("screenshot-announcement").textContent = deleted
+                ? t("screenshotDeleted", screenshotTime(deleted)) : t("screenshotTaken", screenshotTime(added));
+        }
+        renderUndos(view);
+        void requestPreviews(view, tiles);
+    }
+
+    function scrollToScreenshots() {
+        if (scrollCapture && scrollCapture === currentState.captureId &&
+            !screenshots.hidden && !views.recording.hidden) {
+            scrollCapture = undefined;
+            screenshots.scrollIntoView({ block: "nearest" });
+            camera.focus({ preventScroll: true });
+        }
+    }
+
+    function renderScreenshotStop(state, view) {
+        const shots = state.screenshots;
+        const outcome = view === "completed" ? shots?.outcome : null;
+        const pending = shots?.tiles?.length
+            ? shots.tiles.filter(tile => !tile.generation && tile.upload !== "staged" && !tile.reason).length : shots?.kept;
+        const waiting = view === "finalizing" && shots?.waiting && pending > 0;
+        const details = outcome ? screenshotOutcomeText(outcome) : "";
+        const local = Boolean(outcome?.unverified || Object.keys(outcome?.omitted ?? {}).length);
+        screenshotStopStatus.hidden = !waiting && !details;
+        const next = { finalizing: el("record-next"), completed: el("open-recording-with-screenshots") }[view];
+        // Moving the block takes the focus from its buttons, so it moves only once.
+        if (next && next.previousElementSibling !== screenshotStopStatus) next.before(screenshotStopStatus);
+        let text = details;
+        if (waiting) text = pending === 1 ? t("screenshotSendingOne") : t("screenshotsSending", String(pending));
+        if (el("screenshot-stop-text").textContent !== text) el("screenshot-stop-text").textContent = text;
+        saveWithout.hidden = !waiting;
+        discardPictures.hidden = !local;
+        el("record-after-screenshots").hidden = !details;
+        const saved = el("open-recording-with-screenshots");
+        saved.hidden = !details || !state.recordingUrl || state.folderFilingDeferred;
+        if (!saved.hidden) saved.href = state.recordingUrl;
+        if (screenshotStopStatus.hidden) el("screenshot-stop-error").hidden = true;
+    }
+
+    for (const [button, type] of [[saveWithout, "complete-without-screenshots"], [discardPictures, "discard-local-screenshots"]]) {
+        button.addEventListener("click", async () => {
+            const captureId = currentState.captureId;
+            button.disabled = true;
+            el("screenshot-stop-error").hidden = true;
+            const reply = await screenshotCommand(captureId, type);
+            if (currentState.captureId === captureId && !reply.ok) {
+                el("screenshot-stop-error").textContent = reply.error;
+                el("screenshot-stop-error").hidden = false;
+            }
+            button.disabled = false;
+        });
+    }
 
     async function renderMicrophoneWarning(state) {
         const settings = await getSettings();
@@ -145,6 +498,8 @@ export async function mountRecordingControls(
         for (const [key, node] of Object.entries(views)) {
             node.hidden = key !== name;
         }
+        renderScreenshotStop(currentState, name);
+        if (name === "connect" || name === "unpaired") el("recording-shortcuts").hidden = true;
         if (name !== "idle") folderCombobox.close();
         if (name !== "recording" && (name !== "error" || !currentState.completionFolderRefused)) recordingFolder.close();
         if (name !== "recording" && stopError) stopError.hidden = true;
@@ -440,13 +795,14 @@ export async function mountRecordingControls(
         const percent = total > 0 ? Math.round((uploaded / total) * 100) : 0;
         const processing = state.state === STATE.finalizing;
         const local = state.protocol === 2 && unavailable && !processing;
+        const audioSent = !processing && Boolean(state.screenshots?.waiting) && total > 0 && uploaded === total;
         const nextRecording = el("record-next");
         if (nextRecording) nextRecording.hidden = state.protocol !== 2;
         el("finalizing-stage").hidden = local;
-        el("finalizing-stage").textContent = t(
-            processing ? "processingRecording" : "uploadingRecording",
-        );
-        el("finalizing-upload").hidden = processing || local;
+        let stage = processing ? "processingRecording" : "uploadingRecording";
+        if (audioSent) stage = "audioSent";
+        el("finalizing-stage").textContent = t(stage);
+        el("finalizing-upload").hidden = processing || local || (audioSent && !state.uploadNotice);
         el("finalizing-processing").hidden = !processing;
         el("finalizing-progress").setAttribute(
             "aria-valuenow",
@@ -478,7 +834,12 @@ export async function mountRecordingControls(
 
     async function render(state) {
         const version = ++renderVersion;
+        if (currentState.captureId !== state.captureId) {
+            shortcutControls = undefined;
+            el("screenshot-stop-error").hidden = true;
+        }
         currentState = state;
+        renderScreenshots(state);
         const live = !state.stopped && (state.state === STATE.recording ||
             ((state.captureId || state.sessionId) && state.captureMode && state.state === STATE.error));
         recordingStop.update(state, live);
@@ -508,7 +869,8 @@ export async function mountRecordingControls(
             elapsedTimer = undefined;
         }
 
-        const paired = await isPaired();
+        const settings = await getSettings();
+        const paired = Boolean(settings.serverUrl && settings.hasApiKey);
         if (version !== renderVersion) return;
         void renderMeetingPromptOffer(paired).catch(() => {});
         if (!paired) {
@@ -516,6 +878,7 @@ export async function mountRecordingControls(
             return;
         }
 
+        renderShortcuts(settings);
         const waitingForUpload = isWaitingForUpload(state);
         if (waitingForUpload && !finalizationTimer) {
             finalizationTimer = setInterval(() => {
@@ -540,6 +903,7 @@ export async function mountRecordingControls(
                     break;
                 }
                 show("recording");
+                scrollToScreenshots();
                 if (state.recordingFolderOverride === true && state.protocol !== 2) {
                     const settings = await getSettings();
                     if (version !== renderVersion) return;
@@ -658,7 +1022,9 @@ export async function mountRecordingControls(
             el("error-text").textContent = response.error;
     });
 
-    el("record-next")?.addEventListener("click", () => void captureMessage("dismiss-pending-capture"));
+    for (const id of ["record-next", "record-after-screenshots"]) {
+        el(id).addEventListener("click", () => void captureMessage("dismiss-pending-capture"));
+    }
     el("discard").addEventListener("click", async () => {
         if (currentCaptureId && !currentSessionId && !window.confirm(t("discardOfflineConfirm"))) return;
         const result = await captureMessage("discard-session", {
@@ -696,7 +1062,11 @@ export async function mountRecordingControls(
     // ---- Live updates --------------------------------------------------------
 
     const listener = (message) => {
-        if (message?.type === "state") {
+        if (variant === "panel" && message?.type === "scroll-to-screenshots" &&
+            message.tabId === currentTab?.id) {
+            scrollCapture = message.captureId;
+            scrollToScreenshots();
+        } else if (message?.type === "state") {
             void render(message.state);
         } else if (message?.type === "levels" &&
             (!message.captureId || message.captureId === currentState.captureId)) {
@@ -716,8 +1086,17 @@ export async function mountRecordingControls(
             : null;
         onTab(currentTab);
         void watchRoomRecorders();
-        const response = await sendMessage({ type: "get-state" });
-        await render(response?.state ?? { state: STATE.idle });
+        const version = renderVersion;
+        const [response, shortcuts] = await Promise.all([
+            sendMessage({ type: "get-state", ...(variant === "panel" ? { screenshotScroll: true } : {}) }),
+            chrome.commands?.getAll().catch(() => []) ?? [],
+        ]);
+        commands = shortcuts;
+        scrollCapture = response?.screenshotScroll?.captureId ?? scrollCapture;
+        const initial = version !== renderVersion ? currentState : response?.state ?? { state: STATE.idle };
+        const rendered = render(initial);
+        if (response?.state?.captureId === initial.captureId) shortcutControls = response?.screenshotControls;
+        await rendered;
     })();
 
     meetingCard = createNextMeetingCard(
@@ -753,6 +1132,7 @@ export async function mountRecordingControls(
         onTab(currentTab);
         void watchRoomRecorders();
         if (currentState.state === STATE.idle) await render(currentState);
+        else if (screenshotView) void requestPreviews(screenshotView, screenshotView.tiles);
         void meetingCard.render();
     };
     chrome.tabs.onActivated?.addListener(tabActivated);
@@ -782,6 +1162,18 @@ export async function mountRecordingControls(
         void render(currentState);
     };
     chrome.storage.onChanged.addListener(settingsChanged);
+    const refreshShortcuts = async () => {
+        const [available, settings] = await Promise.all([chrome.commands?.getAll().catch(() => []) ?? [], getSettings()]);
+        commands = available;
+        shortcutControls = undefined;
+        if (settings.hasApiKey && settings.serverUrl) renderShortcuts(settings);
+    };
+    window.addEventListener("focus", refreshShortcuts);
+    const closeScreenshots = () => {
+        screenshotViewClosed = true;
+        clearScreenshotView();
+    };
+    window.addEventListener("pagehide", closeScreenshots, { once: true });
     return {
         render,
         refreshTab: tabActivated,
@@ -793,6 +1185,9 @@ export async function mountRecordingControls(
                 folderCombobox.reset(folder, { refresh: false });
         },
         destroy: () => {
+            clearScreenshotView();
+            window.removeEventListener("focus", refreshShortcuts);
+            window.removeEventListener("pagehide", closeScreenshots);
             clearInterval(elapsedTimer);
             clearInterval(finalizationTimer);
             clearRoomRecorders();

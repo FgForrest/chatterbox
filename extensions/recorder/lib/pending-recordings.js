@@ -1,4 +1,4 @@
-import { listChunkIndices, readChunk } from "./chunk-store.js";
+import { listChunkIndices, readChunk, screenshotBytes } from "./chunk-store.js";
 import { t } from "./i18n.js";
 import { sealedRefusalMessage } from "./sealed-recording.js";
 import { folderRefusalMessage } from "./upload-state.js";
@@ -21,6 +21,7 @@ export function pendingRecordingStatus(meta, settings, unavailable, now = Date.n
     const uploaded = meta.uploadedParts ?? 0;
     const total = meta.chunkCount ?? (meta.verifiedPrefix ?? -1) + 1;
     const days = Math.floor((now - Date.parse(meta.startedAt)) / day);
+    if (meta.audioPublished) return { other, days: null, title: t("screenshotLocalOnly"), local: false, reason: null };
     return {
         other,
         days: days >= 7 ? days : null,
@@ -33,10 +34,22 @@ export function pendingRecordingStatus(meta, settings, unavailable, now = Date.n
     };
 }
 
+/** Describe pictures left out of a published recording. */
+export function screenshotOutcomeText(outcome) {
+    if (!outcome) return "";
+    const details = Object.entries(outcome.omitted ?? {})
+        .map(([reason, count]) => t("screenshotsOmitted", [String(count), t(reason)]));
+    if (outcome.unverified && !details.length) details.push(t("screenshotUnverified"));
+    if (outcome.dropped > 0) details.push(t("screenshotsPastEnd", String(outcome.dropped)));
+    return details.join(" ");
+}
+
 /** Use the host-reported size of a cleanly stopped buffer; measure older, interrupted or failed ones through OPFS. */
 export async function pendingRecordingBytes(id, meta) {
-    if (Number.isSafeInteger(meta.bufferedBytes) && !["browser-closed", "error"].includes(meta.stopReason)) return meta.bufferedBytes;
-    let total = 0;
+    const pictureBytes = meta.screenshotLimits ? await screenshotBytes(id) : 0;
+    if (meta.audioPublished) return pictureBytes;
+    if (Number.isSafeInteger(meta.bufferedBytes) && !["browser-closed", "error"].includes(meta.stopReason)) return meta.bufferedBytes + pictureBytes;
+    let total = pictureBytes;
     for (const index of await listChunkIndices(id, true)) total += (await readChunk(id, index)).size;
     return total;
 }

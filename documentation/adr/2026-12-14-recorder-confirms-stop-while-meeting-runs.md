@@ -1,7 +1,7 @@
 ---
 title: While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing
 date: 2026-12-14
-updated: 2026-12-14 14:33
+updated: 2026-12-20 11:05
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [546]
 areas: [extensions/recorder/service-worker.js, extensions/recorder/lib/recording-stop.js, extensions/recorder/lib/stop-confirm.js, extensions/recorder/confirm, extensions/recorder/lib/constants.js, extensions/recorder/lib/capture-host.js, extensions/recorder/picker]
 supersedes: [2026-12-04-recorder-agenda-choice-at-stop]
 superseded-by: []
-relates: []
+relates: [2026-12-20-meeting-screenshots-on-click]
 ---
 
 # While others were heard in the last 15 seconds, the recorder asks before stopping and keeps the microphone after Stop sharing
@@ -225,6 +225,8 @@ without rehearsing it and to fix what breaks in a following patch.
 - [The recorder asks before stopping a recording linked to an untouched agenda](2026-12-04-recorder-agenda-choice-at-stop.md)
   is superseded for its rule that shortcut stops use the ordinary stop path, and for the inline
   presentation of its choices. The agenda check, its timeout and the folder rules still hold.
+- [Meeting screenshots on a click](2026-12-20-meeting-screenshots-on-click.md) need the `activeTab` permission that this
+  record declined for its dialog. The dialog keeps its own window, and no picture is taken while it is open.
 
 ## Timeline
 

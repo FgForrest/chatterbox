@@ -1270,6 +1270,22 @@ describe("#403 inline Agenda section", () => {
         expect(el("task-section").hidden).toBe(false);
         expect(el("after-hint").hidden).toBe(true);
     });
+    it("keeps the next meeting's agenda editable while the previous recording shows its notice about left-out screenshots", async () => {
+        await start();
+        const state = { state: "completed", stopped: true, tabId: null };
+        const screenshots = { outcome: { omitted: { screenshotStalled: 1 } } };
+        controlOptions.onState(state);
+        expect(el("task-section").hidden).toBe(true);
+        controlOptions.onState({ ...state, screenshots, tabId: 7 });
+        expect(el("task-section").hidden).toBe(true);
+        controlOptions.onState({ ...state, screenshots });
+        expect(el("task-section").hidden).toBe(false);
+        expect(el("after-hint").hidden).toBe(true);
+        expect(el("change-agenda").hidden).toBe(false);
+        expect(el("points").querySelector("input[type=checkbox]")).not.toBe(
+            null,
+        );
+    });
     it("shows the empty window inside the list above No agenda", async () => {
         session[agendaPanelKey(7)] = { agendaIds: [], tabId: 7 };
         matches.mockResolvedValue([]);
