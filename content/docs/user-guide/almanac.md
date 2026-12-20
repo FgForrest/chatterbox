@@ -64,7 +64,16 @@ For each new person with a warning, edit the list, confirm the person, or choose
 
 ![What waits for review](images/almanac-review.png)
 
-**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
+**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews and the facts to check below. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
+
+**Facts to check** lists facts whose source changed after someone confirmed them: the recording was transcribed again and other words stand there now, or another person was named as the speaker. Such a fact is not shown or used anywhere until you decide. A fact that another recording still supports, or that someone entered by hand, stays as it is and does not appear here.
+
+Each fact shows the words it was confirmed from, the words there now, and a link that opens the recording at that time.
+
+- **Keep** accepts the current words as the fact's source, and the fact is shown again. It is offered only while something is said there and, for what people say about themselves, while the speaker is a person in the fact.
+- **Drop** removes that source, and the fact with it when no other source is left.
+
+When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings in a separate list, which the badge does not count.
 
 ## Care: possible duplicates
 

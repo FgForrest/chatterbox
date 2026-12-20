@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 
 /**
- * Said on the window when the Learn reviews waiting for the viewer may
- * have changed (one was finished), so whatever counts them counts again.
+ * Said on the window when the reviews waiting for the viewer may have
+ * changed (a Learn review was finished, a speaker renamed), so whatever
+ * counts them counts again.
  */
 const LEARN_REVIEWS_CHANGED = "riffado:learn-reviews-changed";
 
@@ -19,7 +20,8 @@ export function onLearnReviewsChanged(listener: () => void): () => void {
 }
 
 /**
- * How many Learn and task reviews wait for the viewer on their own items.
+ * How many Learn reviews, task reviews and changed facts wait for the viewer
+ * on their own items.
  */
 export function usePendingReviews(): number {
     const [pending, setPending] = useState(0);

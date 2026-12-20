@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { createTranslator } from "use-intl/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { messagesForLocale } from "@/lib/i18n/messages";
@@ -13,6 +13,14 @@ vi.mock("next-intl/server", () => ({
 }));
 vi.mock("@/components/people/suggested-relations", () => ({
     SuggestedRelations: () => null,
+}));
+vi.mock("@/components/almanac/changed-facts", () => ({
+    ChangedFacts: ({ facts, more }: ChangedFacts) => (
+        <p>{`${facts.map((fact) => fact.evidenceId).join()} +${more}`}</p>
+    ),
+}));
+vi.mock("@/lib/knowledge/evidence-review", () => ({
+    changedFactsFor: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireAuth: vi.fn(async () => ({
@@ -46,11 +54,26 @@ vi.mock("@/lib/tasks/tasks", () => ({
 
 import ReviewQueuePage from "@/app/(app)/almanac/review/page";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
+import {
+    type ChangedFact,
+    type ChangedFacts,
+    changedFactsFor,
+} from "@/lib/knowledge/evidence-review";
 import { reviewQueue } from "@/lib/learn/pending";
 import { recordingsAwaitingTaskReview } from "@/lib/tasks/tasks";
 
+const NONE: ChangedFacts = { facts: [], more: 0 };
+const changed = (evidenceId: string, more = 0): ChangedFacts => ({
+    facts: [{ evidenceId } as ChangedFact],
+    more,
+});
+
 describe("Waiting for review links", () => {
     beforeEach(() => {
+        vi.mocked(changedFactsFor).mockResolvedValue({
+            own: NONE,
+            organization: NONE,
+        });
         vi.mocked(userCuratesOrganizationNow).mockResolvedValue(false);
         vi.mocked(reviewQueue).mockResolvedValue([]);
         vi.mocked(recordingsAwaitingTaskReview).mockResolvedValue([]);
@@ -149,5 +172,63 @@ describe("Waiting for review links", () => {
             "/dashboard?recording=private-task",
         ]);
         expect(reviewQueue).toHaveBeenCalledExactlyOnceWith("user-1");
+    });
+
+    it("lists changed facts, the Organization's from others apart", async () => {
+        vi.mocked(changedFactsFor).mockResolvedValue({
+            own: changed("mine", 3),
+            organization: changed("theirs"),
+        });
+        render(await ReviewQueuePage());
+        const section = (name: string) =>
+            within(
+                screen
+                    .getByRole("heading", { name })
+                    .closest("section") as HTMLElement,
+            );
+        expect(section("Facts to check").getByText("mine +3")).toBeTruthy();
+        expect(
+            section("Organization facts to check").getByText("theirs +0"),
+        ).toBeTruthy();
+        expect(changedFactsFor).toHaveBeenCalledExactlyOnceWith("user-1");
+    });
+
+    it("says nothing waits only when nothing of the viewer's own does", async () => {
+        const nothing = "Nothing waits for your review.";
+        render(await ReviewQueuePage());
+        expect(screen.getByText(nothing)).toBeTruthy();
+        expect(screen.queryByText(/to check/)).toBeNull();
+        cleanup();
+
+        vi.mocked(changedFactsFor).mockResolvedValue({
+            own: NONE,
+            organization: changed("theirs"),
+        });
+        render(await ReviewQueuePage());
+        expect(screen.getByText(nothing)).toBeTruthy();
+        cleanup();
+
+        vi.mocked(changedFactsFor).mockResolvedValue({
+            own: changed("mine"),
+            organization: NONE,
+        });
+        render(await ReviewQueuePage());
+        expect(screen.queryByText(nothing)).toBeNull();
+        cleanup();
+
+        vi.mocked(changedFactsFor).mockResolvedValue({
+            own: NONE,
+            organization: NONE,
+        });
+        vi.mocked(recordingsAwaitingTaskReview).mockResolvedValue([
+            {
+                recordingId: "rec-1",
+                title: "Weekly",
+                proposals: 1,
+                kind: "audio",
+            },
+        ]);
+        render(await ReviewQueuePage());
+        expect(screen.queryByText(nothing)).toBeNull();
     });
 });
