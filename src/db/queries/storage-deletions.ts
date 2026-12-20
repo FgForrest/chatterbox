@@ -30,6 +30,8 @@ function queuedDeletionState(settled: boolean | SQL, uncertain = false) {
 export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
     const { ownerId, storageKey, reason, outcome, dispatchDeadline } = input;
     const uncertain = dispatchDeadline !== undefined && outcome !== "settled";
+    // The app's clock, as in the sweep: PostgreSQL's now() can be ahead of it.
+    const nextAttemptAt = new Date();
     const [row] = await tx
         .insert(storageDeletions)
         .values({
@@ -37,6 +39,7 @@ export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
             storageKey,
             reason,
             state: uncertain ? "uncertain" : "delete",
+            nextAttemptAt,
             dispatchDeadline,
         })
         .onConflictDoUpdate({
@@ -49,7 +52,7 @@ export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
                 }),
                 reason,
                 attempts: 0,
-                nextAttemptAt: new Date(),
+                nextAttemptAt,
                 claimToken: null,
                 leaseExpiresAt: null,
             },
@@ -75,8 +78,9 @@ export async function queueAccountScreenshotDeletionsInTx(
             from ${recordingScreenshots}
             where ${recordingScreenshots.userId} = ${userId}
         ), queued as (
-            insert into ${storageDeletions} (id, owner_id, storage_key, state, reason)
-            select gen_random_uuid()::text, ${userId}, storage_key, 'delete', ${"account-deleted"}
+            insert into ${storageDeletions} (id, owner_id, storage_key, state, reason, next_attempt_at)
+            select gen_random_uuid()::text, ${userId}, storage_key, 'delete', ${"account-deleted"},
+                ${new Date().toISOString()}::timestamptz
             from owned_shots
             order by storage_key
             on conflict (storage_key) do update set

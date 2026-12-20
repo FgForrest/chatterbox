@@ -404,6 +404,15 @@ export function TranscriptView({
             topicIndex,
         ]);
     });
+    // Where a topic heading splits a turn, images from before the topic stay above it.
+    const topicCutMs = (index: number) => {
+        const topicIndex = topicsByParagraph.get(index)?.[0];
+        return topics &&
+            topicIndex !== undefined &&
+            paragraphs[index - 1]?.turnIndex === paragraphs[index].turnIndex
+            ? topics[topicIndex].fromMs
+            : Number.NEGATIVE_INFINITY;
+    };
     const highlightedParagraph =
         highlightedTopic !== null && topics?.[highlightedTopic]
             ? (topicParagraphs[highlightedTopic] ?? null)
@@ -553,8 +562,14 @@ export function TranscriptView({
                     const shots =
                         sourceSentence < 0
                             ? undefined
-                            : shotBoundaries?.get(sourceSentence);
-                    if (shots)
+                            : shotBoundaries
+                                  ?.get(sourceSentence)
+                                  ?.filter(
+                                      ({ offsetMs }) =>
+                                          chunkIndex > 0 ||
+                                          offsetMs >= topicCutMs(index),
+                                  );
+                    if (shots?.length)
                         groups.push({
                             shots,
                             start: chunkIndex,
@@ -562,10 +577,18 @@ export function TranscriptView({
                         });
                     groups[groups.length - 1].end++;
                 });
-                const afterTurn =
-                    nextParagraph?.turnIndex !== turnIndex
-                        ? shotBoundaries?.get(-1)
-                        : undefined;
+                let closingShots = shotBoundaries?.get(-1);
+                if (nextParagraph?.turnIndex === turnIndex) {
+                    const sentence =
+                        chunks[index + 1]?.[0]?.sourceSentence ?? -1;
+                    const cutMs = topicCutMs(index + 1);
+                    closingShots =
+                        sentence < 0
+                            ? undefined
+                            : shotBoundaries
+                                  ?.get(sentence)
+                                  ?.filter(({ offsetMs }) => offsetMs < cutMs);
+                }
                 const firstSentence = chunksHere[0]?.sentence ?? null;
                 const gutter = named || bySentence;
                 const time = formatTimestamp(paragraph.startMs);
@@ -832,7 +855,9 @@ export function TranscriptView({
                                         )}
                                     </Fragment>
                                 ))}
-                                {afterTurn && renderScreenshots?.(afterTurn)}
+                                {closingShots?.length
+                                    ? renderScreenshots?.(closingShots)
+                                    : null}
                             </div>
                         </div>
                     </div>

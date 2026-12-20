@@ -363,6 +363,56 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
         ).toEqual([]);
     });
 
+    it("gives a direct receiver metadata, bytes and the download without DELETE permission, until the share ends", async () => {
+        const id = "direct-share";
+        const shot = await setup(id);
+        await database.db.insert(itemShares).values({
+            itemId: id,
+            userId: owner,
+            receiverUserId: recipient,
+            state: "accepted",
+        });
+        const content = await (
+            await getContent(id, recipient, "received")
+        ).json();
+        expect(content.canDeleteScreenshots).toBe(false);
+        expect(
+            content.screenshots.map((each: { id: string }) => each.id),
+        ).toEqual([shot.id]);
+        for (const [search, disposition] of [
+            ["?view=received", null],
+            ["?view=received&download=1", "attachment"],
+        ] as const) {
+            const response = await request(GET, id, shot.id, recipient, search);
+            expect(response.status).toBe(200);
+            expect(response.headers.get("Content-Disposition")).toBe(
+                disposition,
+            );
+            expect(Buffer.from(await response.arrayBuffer())).toEqual(
+                shot.image,
+            );
+        }
+        expect((await request(DELETE, id, shot.id, recipient)).status).toBe(
+            404,
+        );
+        expect(
+            (await loadRecordingContent(owner, id, "private")).screenshots,
+        ).toHaveLength(1);
+        for (const state of ["declined", "pending"] as const) {
+            await database.db
+                .update(itemShares)
+                .set({ state })
+                .where(eq(itemShares.itemId, id));
+            expect(
+                (await request(GET, id, shot.id, recipient, "?view=received"))
+                    .status,
+            ).toBe(404);
+            expect((await getContent(id, recipient, "received")).status).toBe(
+                404,
+            );
+        }
+    });
+
     it("rechecks the selected view after reading even when another grant still allows the recording", async () => {
         const id = "two-grants";
         const shot = await setup(id);

@@ -19,6 +19,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Markdown } from "@/components/markdown";
 import { messagesForLocale } from "@/lib/i18n/messages";
+import {
+    projectScreenshotReferences,
+    summaryScreenshotOrdinals,
+} from "@/lib/recordings/screenshot-references";
 
 function render(markdown: string, inline = false): string {
     return renderToStaticMarkup(
@@ -114,6 +118,42 @@ describe("meeting screenshots in a summary", () => {
         expect(html).not.toContain("<img");
         for (const alt of ["Missing", "Entity", "Remote", "Definition"])
             expect(html).toContain(`>${alt}</span>`);
+    });
+
+    it.each([
+        ["![A](#screenshot-3) and ![B](#screenshot-3)", [3, 3]],
+        ["- ![A](#screenshot-3)\n- ![Gone](#screenshot-4)", [3]],
+        ["| View |\n| --- |\n| ![A](#screenshot-3) |", [3]],
+        ["## Plan ![A](#screenshot-3)", [3]],
+        ["> ~~![A](#screenshot-3)~~", [3]],
+        ['![](<#screenshot-3> "Title")', [3]],
+        ["![a ![b](#screenshot-4) c](#screenshot-3)", [3]],
+        ["Speaker 1 ![Speaker 2](#screenshot-3) Speaker 3", [3]],
+        ["<b>![A](#screenshot-3)</b>", [3]],
+        ["<div>\n![A](#screenshot-3)\n</div>", []],
+        ["`![A](#screenshot-3)`", []],
+        ["\\![A](#screenshot-3)", []],
+        ["![A][ref]\n\n[ref]: #screenshot-3", []],
+        ["![A](#screenshot-&#51;)", []],
+        ["[![A](#screenshot-3)](#speaker-1)", []],
+        ["Seen[^note]\n\n[^note]: ![A](#screenshot-3)", []],
+    ])("shows an image exactly where an export links one: %j", (source, expected) => {
+        const ordinals = (text: string, pattern: RegExp) =>
+            [...text.matchAll(pattern)].map(([, ordinal]) => Number(ordinal));
+        for (const inline of [false, true])
+            expect(
+                ordinals(
+                    renderSummary(source, inline),
+                    /<img src="[^"]*\/image-(\d+)/g,
+                ),
+            ).toEqual(expected);
+        const exported = projectScreenshotReferences(source, (ordinal) =>
+            ordinal === 3 ? `{image ${ordinal}}` : undefined,
+        );
+        expect(ordinals(exported, /\{image (\d+)\}/g)).toEqual(expected);
+        expect(summaryScreenshotOrdinals(source, []).has(3)).toBe(
+            expected.length > 0,
+        );
     });
 
     it("only exposes alt text inside links and displayed footnotes", () => {
