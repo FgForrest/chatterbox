@@ -85,12 +85,7 @@ vi.mock("@/lib/webhooks/emit", () => ({
 import { deleteTranscriptsForRecording } from "@/db/queries/retention";
 import { encryptText } from "@/lib/encryption/fields";
 import { createEntity } from "@/lib/knowledge/entities";
-import {
-    confirmManualFact,
-    deleteFact,
-    type FactArgs,
-    withdrawEvidence,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact, type FactArgs } from "@/lib/knowledge/facts";
 import { deletePerson } from "@/lib/knowledge/people";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import {
@@ -495,44 +490,6 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 governor(),
                 new Date(),
             );
-            expect(await db().select().from(knowledgeFacts)).toEqual([]);
-        });
-
-        it("goes when its last evidence is dropped, unless someone entered it by hand", async () => {
-            const id = await confirmFrom(MARCH);
-            const [row] = await db()
-                .select({ id: knowledgeFactEvidence.id })
-                .from(knowledgeFactEvidence);
-            const drop = async () =>
-                withdrawEvidence({
-                    ownerUserId: ALICE,
-                    transcriptionId: await transcriptOf(MARCH),
-                    evidenceId: row?.id ?? "",
-                    actorUserId: ALICE,
-                    orgUserId,
-                });
-            await confirmManualFact(ALICE, {
-                ...janLeadsOrion,
-                subject: { personId: jan },
-                object: { entityId: orion },
-            });
-            await drop();
-            expect(await shownFacts(ALICE, { personId: jan })).toEqual([
-                expect.objectContaining({ id, origin: "manual" }),
-            ]);
-
-            await deleteFact(ALICE, id);
-            await confirmFrom(MARCH);
-            const [again] = await db()
-                .select({ id: knowledgeFactEvidence.id })
-                .from(knowledgeFactEvidence);
-            await withdrawEvidence({
-                ownerUserId: ALICE,
-                transcriptionId: await transcriptOf(MARCH),
-                evidenceId: again?.id ?? "",
-                actorUserId: ALICE,
-                orgUserId,
-            });
             expect(await db().select().from(knowledgeFacts)).toEqual([]);
         });
     });

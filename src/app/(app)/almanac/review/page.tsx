@@ -1,12 +1,14 @@
 import { and, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { getExtracted } from "next-intl/server";
+import { ChangedFacts } from "@/components/almanac/changed-facts";
 import { SuggestedRelations } from "@/components/people/suggested-relations";
 import { db } from "@/db";
 import { chatterItems } from "@/db/schema";
 import { requireAuth } from "@/lib/auth-server";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { itemDetailHref } from "@/lib/item-detail";
+import { changedFactsFor } from "@/lib/knowledge/evidence-review";
 import { groupPhrases } from "@/lib/knowledge/phrase-groups";
 import {
     listVocabularyProposals,
@@ -27,7 +29,10 @@ export default async function ReviewQueuePage() {
     const i18n = await getExtracted();
     const organization = await userCuratesOrganizationNow(session.user.id);
     const orgUserId = await getOrgUserId();
-    const rows = await reviewQueue(session.user.id);
+    const [rows, changed] = await Promise.all([
+        reviewQueue(session.user.id),
+        changedFactsFor(session.user.id),
+    ]);
     const taskRows = await recordingsAwaitingTaskReview(
         await taskViewer({ id: session.user.id, email: session.user.email }),
     );
@@ -73,17 +78,23 @@ export default async function ReviewQueuePage() {
             label: labels.relation(type.key, type.label),
         }));
 
+    const nothingWaits =
+        rows.length === 0 &&
+        taskRows.length === 0 &&
+        changed.own.facts.length === 0;
+
     return (
         <div className="mx-auto max-w-3xl space-y-8">
             <section className="space-y-3">
                 <h1 className="text-xl font-semibold">
                     {i18n("Waiting for review")}
                 </h1>
-                {rows.length === 0 ? (
+                {nothingWaits && (
                     <p className="text-sm text-muted-foreground">
                         {i18n("Nothing waits for your review.")}
                     </p>
-                ) : (
+                )}
+                {rows.length > 0 && (
                     <ul className="divide-y rounded-lg border">
                         {rows.map((row) => (
                             <li
@@ -149,6 +160,32 @@ export default async function ReviewQueuePage() {
                             </li>
                         ))}
                     </ul>
+                </section>
+            )}
+            {changed.own.facts.length > 0 && (
+                <section className="space-y-3">
+                    <h2 className="text-lg font-semibold">
+                        {i18n("Facts to check")}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                        {i18n(
+                            "Their transcript or speaker changed after someone confirmed them. They are not shown or used until you decide.",
+                        )}
+                    </p>
+                    <ChangedFacts {...changed.own} />
+                </section>
+            )}
+            {changed.organization.facts.length > 0 && (
+                <section className="space-y-3">
+                    <h2 className="text-lg font-semibold">
+                        {i18n("Organization facts to check")}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                        {i18n(
+                            "From recordings other people shared. The owner of the recording or any curator can decide.",
+                        )}
+                    </p>
+                    <ChangedFacts {...changed.organization} />
                 </section>
             )}
             {organization && (

@@ -68,8 +68,9 @@ export async function knowledgeOnRecordingInTx(
  * them replaced is current again when it was the newest: the last value
  * still said somewhere (`deleteFactsInTx` keeps the chain whole).
  *
- * Evidence under review keeps its fact stored, so the review can move or
- * drop it; only facts with some `supported` evidence are shown and used.
+ * Evidence under review keeps its fact stored, so a person can keep or
+ * drop it (`evidence-review.ts`); only facts with some `supported` evidence
+ * are shown and used.
  */
 export async function pruneUnsupportedFactsInTx(
     tx: Tx,
@@ -102,8 +103,7 @@ export async function pruneUnsupportedFactsInTx(
 /**
  * A speaker label now names someone else, nobody, or nobody known: the
  * supported evidence that depends on who spoke there goes to review
- * (`speaker_changed`), to be moved to the new person or dropped. Never
- * moved silently.
+ * (`speaker_changed`), never to the new person silently.
  */
 export async function markSpeakerDependentEvidenceInTx(
     tx: Tx,

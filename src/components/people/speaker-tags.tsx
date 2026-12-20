@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { IntentLink } from "@/components/intent-link";
 import { useItemPartVersion } from "@/components/items/item-detail-store";
+import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import { useSpeakerSource } from "@/components/learn/speaker-source";
 import { personNameIssueFromApi } from "@/components/people/person-name-notice";
 import { speakerAccent } from "@/components/people/speaker-accents";
@@ -353,6 +354,8 @@ export function SpeakerTags({
             return true;
         }
         const body = (await response.json()) as SpeakersResponse;
+        // Facts that depend on who spoke there may wait for a decision now.
+        announceLearnReviewsChanged();
         if (currentScope.current !== scope) return true;
         if (body.speakerScope !== expectedScope) {
             await onStaleRef.current?.("scope");

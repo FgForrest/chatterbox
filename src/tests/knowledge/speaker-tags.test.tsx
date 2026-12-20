@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 
+import { onLearnReviewsChanged } from "@/components/learn/review-events";
 import { Markdown } from "@/components/markdown";
 import {
     type SpeakerResponseRow,
@@ -190,11 +191,14 @@ describe("SpeakerTags", () => {
             ],
         });
         renderTags();
+        const reviewsChanged = vi.fn();
+        const stop = onLearnReviewsChanged(reviewsChanged);
 
         const personName = await screen.findByRole("button", { name: "Jan" });
         fireEvent.click(personName);
         expect(await screen.findByRole("combobox")).toBeDefined();
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(reviewsChanged).not.toHaveBeenCalled();
 
         fireEvent.click(
             screen.getByRole("button", {
@@ -214,6 +218,9 @@ describe("SpeakerTags", () => {
             ...VERSION,
             label: "speaker_0",
         });
+        // Facts Jan stated there may wait for a decision now.
+        expect(reviewsChanged).toHaveBeenCalledOnce();
+        stop();
     });
 
     it("shows a shared recording's speakers without a way to change them", async () => {

@@ -35,7 +35,6 @@ import {
     assertAlmanacOwner,
 } from "@/lib/knowledge/almanac-access";
 import { deleteFactsInTx } from "@/lib/knowledge/fact-chains";
-import { pruneUnsupportedFactsInTx } from "@/lib/knowledge/fact-evidence";
 import {
     nodeKey,
     quoteFromTurns,
@@ -627,47 +626,6 @@ export async function confirmManualFact(
         });
         await bumpScopeInTx(tx, [scopeUserId]);
         return factId;
-    });
-}
-
-/**
- * Take back one piece of evidence the actor's scope holds on a transcript
- * (the review's "drop"), under the recording lock and the writer rule. A
- * fact from recordings left with none goes. 404 alike for a missing piece
- * and another scope's.
- */
-export async function withdrawEvidence(args: {
-    ownerUserId: string;
-    transcriptionId: string;
-    evidenceId: string;
-    actorUserId: string;
-    orgUserId: string | null;
-    actsForOrganization?: boolean;
-}): Promise<void> {
-    await db.transaction(async (tx) => {
-        const { scopeUserId } = await lockTranscriptForChange(
-            tx,
-            { userId: args.ownerUserId, transcriptionId: args.transcriptionId },
-            args,
-        );
-        const [removed] = await tx
-            .delete(knowledgeFactEvidence)
-            .where(
-                and(
-                    eq(knowledgeFactEvidence.id, args.evidenceId),
-                    eq(knowledgeFactEvidence.userId, scopeUserId),
-                    eq(
-                        knowledgeFactEvidence.transcriptionId,
-                        args.transcriptionId,
-                    ),
-                ),
-            )
-            .returning({ factId: knowledgeFactEvidence.factId });
-        if (!removed) {
-            throw new AppError(ErrorCode.NOT_FOUND, "Evidence not found", 404);
-        }
-        await pruneUnsupportedFactsInTx(tx, [removed.factId]);
-        await bumpScopeInTx(tx, [scopeUserId]);
     });
 }
 

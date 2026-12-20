@@ -52,7 +52,8 @@ function recordingHref(evidence: PageEvidence): string {
     });
 }
 
-function Side({ side }: { side: FactSide }) {
+/** One side of a fact: a link to the person or the thing, or its text. */
+export function FactSideName({ side }: { side: FactSide }) {
     if (side.kind === "literal" || !side.id) {
         return <span className="font-medium">{side.text}</span>;
     }
@@ -239,7 +240,7 @@ export function KnownFacts({
                                 >
                                     <div className="flex items-start justify-between gap-2">
                                         <p className="min-w-0">
-                                            <Side side={fact.other} />
+                                            <FactSideName side={fact.other} />
                                         </p>
                                         {own &&
                                             (erasing === fact.id ? (
