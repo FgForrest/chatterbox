@@ -22,7 +22,7 @@ permissions allow; calling a known tool without its permission returns
 
 | Permission         | Tools                                                                                              |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
-| `knowledge:read`   | `list_types`, `list_knowledge`, `find_knowledge`, `get_entity`, `get_facts`, `list_mishearings`    |
+| `knowledge:read`   | `list_types`, `list_knowledge`, `find_knowledge`, `get_entity`, `get_facts`, `get_relation_facts`, `list_mishearings` |
 | `transcripts:read` | `get_transcript`, `search_transcripts`, `get_screenshot`                                           |
 | `summaries:read`   | `get_summary`, `search_summaries`, `get_screenshot`, `list_meetings`, `get_meeting`                                           |
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
@@ -64,6 +64,9 @@ Permissions combine, and some fields need two of them:
 - A summary's action items, in `get_summary` and in what
   `search_summaries` searches, need `tasks:read`.
 - The `entity` filter of the recording tools and `search_mail` needs `knowledge:read`.
+- `list_knowledge` counts recordings only for a client that may list them
+  (`transcripts:read`, `summaries:read` or `tasks:read`), and mails only with
+  `mail:read`.
 - `tasks:write` includes `tasks:read`.
 
 A permission never widens what a caller already sees: Chatterbox's usual rules
@@ -86,6 +89,21 @@ With `transcripts:read`, the tool can fetch any attached screenshot. With
 only `summaries:read`, it can fetch screenshots referenced by inline image
 links such as `![Diagram](#screenshot-3)` in the current summary text or
 key points. `get_summary` lists those screenshots in its `screenshots` field.
+
+## Looking after the Almanac
+
+An AI client can show where the Almanac repeats itself or keeps what nobody
+uses. These tools only read. Changes are still made in Chatterbox.
+
+| Tool | What it says |
+| --- | --- |
+| `list_types` | For each type and relation: its `origin` (`built_in`; `curated`, made, kept or renamed by a curator; `from_share`, brought by a shared recording or mail and not decided about yet; `own`, the caller's private one), the number of `items` or `facts` using it, personal and Organization ones apart, and for relations the `cardinality` and whether Learn proposes them (`learn_proposes`). |
+| `get_relation_facts` | The facts stated with one `relation`, with the same evidence as `get_facts`. With `target`, another relation, also what stating them with that one instead would meet: whether it allows the same types (`target.takes_relation`), how many facts it would not take (`target.misfits`, each with the reason in `misfit`: `subject`, `object` or `object_kind`), and how many subjects would have several values where the target keeps one (`target.crowded_subjects`). |
+| `list_knowledge` | For each person and thing the number of `facts`, `other_names`, `recordings` and `mails` naming it, and when the newest of them took place (`last_used`). `sort: least_used` lists first what is named least, `most_used` the other way round. |
+
+The counts cover only what the caller can read, each recording or mail once.
+Another member's private types, facts and corrections are never counted or
+mentioned, so a low number does not mean that nobody uses the record.
 
 ## Meeting agendas
 

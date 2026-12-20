@@ -59,27 +59,39 @@ interface MailPersonFilter {
     hashes: readonly string[];
 }
 
-async function personCondition(
+/**
+ * The mail addresses these people are known by in the scopes the caller
+ * reads, as `participantAddressHash`es, and the hashes of their internal and
+ * secret ones (`hidden`): no mail may be tied to a person by those.
+ */
+export async function personMailAddresses(
     caller: McpCaller,
-    personId: string,
-): Promise<{ condition: SQL; person: MailPersonFilter }> {
+    personIds: readonly string[],
+): Promise<{
+    addresses: { personId: string; hash: string }[];
+    hidden: string[];
+}> {
+    const ids = [...personIds];
     const scopes = readableScopes(
         knowledgeContextFor(caller),
         caller.orgUserId,
     );
     const [primary, additional, linked] = await Promise.all([
         db
-            .select({ email: people.primaryEmail })
+            .select({ personId: people.id, email: people.primaryEmail })
             .from(people)
             .where(
-                and(eq(people.id, personId), inArray(people.userId, scopes)),
+                and(inArray(people.id, ids), inArray(people.userId, scopes)),
             ),
         db
-            .select({ email: personEmails.email })
+            .select({
+                personId: personEmails.personId,
+                email: personEmails.email,
+            })
             .from(personEmails)
             .where(
                 and(
-                    eq(personEmails.personId, personId),
+                    inArray(personEmails.personId, ids),
                     inArray(personEmails.userId, scopes),
                 ),
             ),
@@ -97,32 +109,42 @@ async function personCondition(
             )
             .where(
                 and(
-                    eq(mailParticipants.personId, personId),
+                    inArray(mailParticipants.personId, ids),
                     mcpItemCondition(caller, ["mail"]),
                 ),
             ),
     ]);
-    const addresses = [...primary, ...additional].flatMap((row) =>
-        row.email ? [decryptText(row.email)] : [],
+    const known = [...primary, ...additional].flatMap((row) =>
+        row.email
+            ? [{ personId: row.personId, address: decryptText(row.email) }]
+            : [],
     );
-    const mask = await secretAddressMasker(addresses);
-    const hashes = addresses
-        .filter(
-            (address) =>
-                !isInternalMailAddress(address) && mask(address) === address,
-        )
-        .map(participantAddressHash);
-    const secrets = [
-        ...new Set([
-            ...addresses.filter(
-                (address) =>
-                    isInternalMailAddress(address) || mask(address) !== address,
-            ),
-            ...linked
-                .flatMap((row) => (row.email ? [decryptText(row.email)] : []))
-                .filter(isInternalMailAddress),
-        ]),
-    ].map(participantAddressHash);
+    const mask = await secretAddressMasker(known.map((row) => row.address));
+    const isHidden = (address: string) =>
+        isInternalMailAddress(address) || mask(address) !== address;
+    const hidden = new Set([
+        ...known.map((row) => row.address).filter(isHidden),
+        ...linked
+            .flatMap((row) => (row.email ? [decryptText(row.email)] : []))
+            .filter(isInternalMailAddress),
+    ]);
+    return {
+        addresses: known
+            .filter((row) => !isHidden(row.address))
+            .map((row) => ({
+                personId: row.personId,
+                hash: participantAddressHash(row.address),
+            })),
+        hidden: [...hidden].map(participantAddressHash),
+    };
+}
+
+async function personCondition(
+    caller: McpCaller,
+    personId: string,
+): Promise<{ condition: SQL; person: MailPersonFilter }> {
+    const { addresses, hidden } = await personMailAddresses(caller, [personId]);
+    const hashes = addresses.map((row) => row.hash);
     const condition = exists(
         db
             .select({ one: sql`1` })
@@ -137,10 +159,10 @@ async function personCondition(
                             ? inArray(mailParticipants.addressHash, hashes)
                             : undefined,
                     ),
-                    secrets.length
+                    hidden.length
                         ? or(
                               isNull(mailParticipants.addressHash),
-                              notInArray(mailParticipants.addressHash, secrets),
+                              notInArray(mailParticipants.addressHash, hidden),
                           )
                         : undefined,
                 ),

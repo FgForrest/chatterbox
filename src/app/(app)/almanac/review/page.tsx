@@ -65,7 +65,7 @@ export default async function ReviewQueuePage() {
     const entityTypes = [
         { key: "person", label: labels.entityType("person") },
         ...vocabulary.entityTypes
-            .filter((type) => !type.adoptedAsKey)
+            .filter((type) => type.key !== "person" && !type.adoptedAsKey)
             .map((type) => ({
                 key: type.key,
                 label: labels.entityType(type.key, type.label),

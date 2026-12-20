@@ -16,8 +16,16 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+    chatterItems,
+    itemShares,
+    knowledgeAliases,
+    knowledgeEntityTypes,
     knowledgeFactEvidence,
+    knowledgeRelationTypes,
+    recordingFolderAssignments,
+    recordingFolders,
     recordings,
+    restrictedFolderMembers,
     transcriptCorrections,
     transcriptions,
     users,
@@ -98,11 +106,13 @@ import { McpToolError } from "@/lib/mcp/errors";
 import { buildMcpServer, type McpToolDef } from "@/lib/mcp/registry";
 import type { McpRole } from "@/lib/mcp/roles";
 import { KNOWLEDGE_TOOLS } from "@/lib/mcp/tools/knowledge";
+import { RECORDING_TOOLS } from "@/lib/mcp/tools/recordings";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { acceptCorrection } from "@/tests/helpers/knowledge";
 import {
+    attributeSpeaker,
     insertRecording,
     insertTranscript,
     serviceCaller,
@@ -560,6 +570,11 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                     type: "organization",
                     name: "Kestrel Labs",
                     scope: "personal",
+                    facts: 0,
+                    other_names: 0,
+                    recordings: null,
+                    mails: null,
+                    last_used: null,
                 },
                 {
                     id: ids.lumen,
@@ -567,6 +582,11 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                     type: "organization",
                     name: "Lumen Works",
                     scope: "org",
+                    facts: 1,
+                    other_names: 0,
+                    recordings: null,
+                    mails: null,
+                    last_used: null,
                 },
             ]);
             expect(orgs.next_cursor).toBeNull();
@@ -1037,6 +1057,7 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                     "find_knowledge",
                     "get_entity",
                     "get_facts",
+                    "get_relation_facts",
                     "list_mishearings",
                 ]);
                 for (const [name, args] of [
@@ -1045,6 +1066,10 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                     ["find_knowledge", { text: "Atlas" }],
                     ["get_entity", { entity: "Jan Novotný" }],
                     ["get_facts", { entity: ids.orgJan }],
+                    [
+                        "get_relation_facts",
+                        { relation: "works_for", target: "leads" },
+                    ],
                     ["list_mishearings", {}],
                 ] as const) {
                     const result = (await session.client.callTool({
@@ -1084,6 +1109,822 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
             } finally {
                 await session.close();
             }
+        });
+    });
+
+    describe("reading for a curator", () => {
+        const READ_RECORDINGS: McpRole[] = [
+            "knowledge:read",
+            "transcripts:read",
+        ];
+        let engages = "";
+        let collects = "";
+        let hobbyCopy = "";
+
+        interface Counts {
+            personal: number;
+            org: number;
+        }
+        interface TypesOut {
+            entity_types: {
+                key: string;
+                origin: string;
+                adopted_as: string | null;
+                items: Counts;
+            }[];
+            relation_types: {
+                key: string;
+                layer: string;
+                origin: string;
+                cardinality: string;
+                facts: Counts;
+                learn_proposes: boolean;
+            }[];
+        }
+        interface RelationFacts {
+            relation: { key: string; label: string };
+            target?: {
+                key: string;
+                label: string;
+                cardinality: string;
+                takes_relation: boolean;
+                misfits: number;
+                crowded_subjects: number;
+            };
+            total: number;
+            facts: (FactOut & { misfit?: string | null })[];
+            next_cursor: string | null;
+        }
+        interface UsedItem extends Item {
+            facts: number;
+            other_names: number;
+            recordings: number | null;
+            mails: number | null;
+            last_used: string | null;
+        }
+
+        const readTypes = async (caller: McpCaller) => {
+            const types = (await call(
+                caller,
+                "list_types",
+            )) as unknown as TypesOut;
+            return {
+                entity: new Map(
+                    types.entity_types.map((type) => [type.key, type]),
+                ),
+                relation: new Map(
+                    types.relation_types.map((type) => [type.key, type]),
+                ),
+            };
+        };
+        const relationFacts = async (
+            caller: McpCaller,
+            args: Record<string, unknown>,
+        ) =>
+            (await call(
+                caller,
+                "get_relation_facts",
+                args,
+            )) as unknown as RelationFacts;
+        const used = async (caller: McpCaller, args: Record<string, unknown>) =>
+            (
+                (await call(caller, "list_knowledge", args)) as unknown as {
+                    items: UsedItem[];
+                }
+            ).items;
+        const usedOne = async (
+            caller: McpCaller,
+            type: string,
+            id: string | undefined,
+        ) => (await used(caller, { type })).find((item) => item.id === id);
+
+        beforeAll(async () => {
+            engages = await createOrgType(orgUserId, {
+                kind: "relation",
+                label: "engages with",
+                subjectTypes: ["person", "organization"],
+                objectTypes: ["organization", "project"],
+                objectKind: "entity",
+                cardinality: "many",
+            });
+            collects = await createPrivateType(BOB, {
+                kind: "relation",
+                label: "collects",
+                subjectTypes: ["person"],
+                objectTypes: ["project"],
+                objectKind: "entity",
+                cardinality: "many",
+            });
+            hobbyCopy = await createOrgType(orgUserId, {
+                kind: "entity",
+                label: "Pastime",
+            });
+            await db()
+                .update(knowledgeEntityTypes)
+                .set({ adoptedFromShare: true })
+                .where(eq(knowledgeEntityTypes.key, hobbyCopy));
+            await db()
+                .update(knowledgeEntityTypes)
+                .set({ adoptedAsKey: hobbyCopy })
+                .where(eq(knowledgeEntityTypes.key, privateTypeKey));
+
+            const engaged = async (
+                userId: string,
+                subject: { personId: string } | { entityId: string },
+                entityId: string | undefined,
+            ) =>
+                confirmManualFact(userId, {
+                    subject,
+                    relationKey: engages,
+                    object: { entityId: entityId ?? "" },
+                });
+            const jan = { personId: ids.orgJan ?? "" };
+            ids.engagedLumen = await engaged(orgUserId, jan, ids.lumen);
+            ids.engagedAtlas = await engaged(orgUserId, jan, ids.atlas);
+            ids.engagedByLumen = await engaged(
+                orgUserId,
+                { entityId: ids.lumen ?? "" },
+                ids.atlas,
+            );
+            ids.engagedOrion = await engaged(ALICE, jan, ids.orion);
+            // What only Bob knows, said in a recording everybody reads.
+            ids.engagedByBob = await engaged(BOB, jan, ids.bobsOrion);
+            const said = async (
+                factId: string,
+                scope: string,
+                recordingId: string,
+                quote: string,
+                status?: "wording_changed",
+            ) => {
+                const [transcript] = await db()
+                    .select({ id: transcriptions.id })
+                    .from(transcriptions)
+                    .where(eq(transcriptions.recordingId, recordingId));
+                await addEvidence(
+                    factId,
+                    scope,
+                    recordingId,
+                    transcript?.id ?? "",
+                    200,
+                    quote,
+                    status,
+                );
+            };
+            await said(ids.engagedByBob, BOB, "rc2", "Q-bob-private");
+            await said(ids.engagedLumen, orgUserId, "rc2", "Q-engaged");
+            await said(
+                ids.engagedAtlas,
+                orgUserId,
+                "r4",
+                "Q-reworded",
+                "wording_changed",
+            );
+            await confirmManualFact(BOB, {
+                subject: { personId: ids.bobKarel ?? "" },
+                relationKey: collects,
+                object: { entityId: ids.bobsOrion ?? "" },
+            });
+
+            // Martin A speaks in what Alice reads, in what she does not,
+            // in a deleted recording, and in one where he is only guessed.
+            const speaks = async (
+                recordingId: string,
+                userId: string,
+                {
+                    shared = false,
+                    deleted = false,
+                    status = "confirmed" as "confirmed" | "suggested",
+                    day = 1,
+                },
+            ) => {
+                await insertRecording(db(), {
+                    id: recordingId,
+                    userId,
+                    startTime: new Date(Date.UTC(2026, 9, day, 10)),
+                });
+                if (shared) await shareRecording(db(), recordingId, orgUserId);
+                const transcriptionId = await insertTranscript(
+                    db(),
+                    recordingId,
+                    userId,
+                );
+                for (const label of ["speaker_0", "speaker_1"])
+                    await attributeSpeaker(db(), {
+                        userId,
+                        transcriptionId,
+                        label,
+                        personId: ids.martinA ?? "",
+                        status,
+                    });
+                if (deleted)
+                    await db()
+                        .update(chatterItems)
+                        .set({ deletedAt: new Date() })
+                        .where(eq(chatterItems.id, recordingId));
+            };
+            await speaks("s-own", ALICE, { day: 1 });
+            await speaks("s-shared", BOB, { shared: true, day: 2 });
+            await speaks("s-bob", BOB, { day: 3 });
+            await speaks("s-deleted", ALICE, { deleted: true, day: 4 });
+            await speaks("s-guess", ALICE, { status: "suggested", day: 5 });
+
+            knowledgeStore().invalidateAll();
+        }, 60_000);
+
+        it("says where a type comes from, how often it is used and what Learn proposes", async () => {
+            const types = await readTypes(alice());
+            expect(types.entity.get("project")).toMatchObject({
+                origin: "built_in",
+                adopted_as: null,
+                items: { personal: 1, org: 1 },
+            });
+            expect(types.entity.get(orgTypeKey)).toMatchObject({
+                origin: "curated",
+                items: { personal: 0, org: 1 },
+            });
+            expect(types.entity.get(hobbyCopy)).toMatchObject({
+                origin: "from_share",
+                items: { personal: 0, org: 0 },
+            });
+            expect(types.entity.get(privateTypeKey)).toMatchObject({
+                origin: "own",
+                adopted_as: hobbyCopy,
+                items: { personal: 1, org: 0 },
+            });
+            expect(types.relation.get("works_for")).toMatchObject({
+                layer: "core",
+                origin: "built_in",
+                cardinality: "one",
+                facts: { personal: 0, org: 1 },
+                learn_proposes: true,
+            });
+            expect(types.relation.get("part_of")?.learn_proposes).toBe(false);
+            expect(types.relation.get(engages)).toMatchObject({
+                layer: "org",
+                origin: "curated",
+                cardinality: "many",
+                facts: { personal: 1, org: 3 },
+                learn_proposes: true,
+            });
+        });
+
+        it("does not let Learn propose a relation a share brought", async () => {
+            const marked = (adoptedFromShare: boolean) =>
+                db()
+                    .update(knowledgeRelationTypes)
+                    .set({ adoptedFromShare })
+                    .where(eq(knowledgeRelationTypes.key, engages));
+            await marked(true);
+            try {
+                const types = await readTypes(service());
+                expect(types.relation.get(engages)).toMatchObject({
+                    origin: "from_share",
+                    learn_proposes: false,
+                });
+            } finally {
+                await marked(false);
+            }
+        });
+
+        it("tells nobody about another user's private types and facts", async () => {
+            for (const caller of [alice(), service()]) {
+                const types = await readTypes(caller);
+                expect(types.relation.has(collects)).toBe(false);
+                expect(
+                    (
+                        await failure(caller, "get_relation_facts", {
+                            relation: collects,
+                        })
+                    ).message,
+                ).toBe(
+                    (
+                        await failure(caller, "get_relation_facts", {
+                            relation: "no_such_relation",
+                        })
+                    ).message,
+                );
+                expect(
+                    (
+                        await failure(caller, "get_relation_facts", {
+                            relation: "works_for",
+                            target: collects,
+                        })
+                    ).outcome,
+                ).toBe("not_found");
+            }
+            const shared = await readTypes(service());
+            expect(shared.relation.get(engages)?.facts).toEqual({
+                personal: 0,
+                org: 3,
+            });
+            expect(shared.entity.get("project")?.items).toEqual({
+                personal: 0,
+                org: 1,
+            });
+        });
+
+        it("reads a relation's facts, and none of another user's", async () => {
+            const read = await relationFacts(alice(), { relation: engages });
+            expect(read.relation).toEqual({
+                key: engages,
+                label: "engages with",
+            });
+            expect(read).not.toHaveProperty("target");
+            expect(read.total).toBe(4);
+            expect(read.next_cursor).toBeNull();
+            expect(read.facts.map((fact) => fact.id).sort()).toEqual(
+                [
+                    ids.engagedLumen,
+                    ids.engagedAtlas,
+                    ids.engagedByLumen,
+                    ids.engagedOrion,
+                ].sort(),
+            );
+            for (const fact of read.facts) {
+                expect(fact).not.toHaveProperty("evidence");
+                expect(fact).not.toHaveProperty("misfit");
+            }
+            const personal = await relationFacts(alice(), {
+                relation: engages,
+                scope: "personal",
+            });
+            expect(personal.facts.map((fact) => fact.id)).toEqual([
+                ids.engagedOrion,
+            ]);
+            expect(personal.total).toBe(1);
+            expect(
+                (await relationFacts(service(), { relation: engages })).total,
+            ).toBe(3);
+
+            const quoted = await relationFacts(alice(READ_RECORDINGS), {
+                relation: engages,
+            });
+            expect(
+                quoted.facts.find((fact) => fact.id === ids.engagedLumen)
+                    ?.evidence,
+            ).toMatchObject([{ recording_id: "rc2", quote: "Q-engaged" }]);
+            expect(JSON.stringify(quoted)).not.toContain("Q-bob-private");
+        });
+
+        it("compares a relation with the one that could replace it", async () => {
+            const narrow = await relationFacts(alice(), {
+                relation: engages,
+                target: "works_for",
+            });
+            expect(narrow.target).toEqual({
+                key: "works_for",
+                label: "works for",
+                cardinality: "one",
+                takes_relation: false,
+                misfits: 3,
+                crowded_subjects: 0,
+            });
+            expect(
+                narrow.facts.map((fact) => [fact.id, fact.misfit]).slice(0, 3),
+            ).toEqual(
+                expect.arrayContaining([
+                    [ids.engagedAtlas, "object"],
+                    [ids.engagedOrion, "object"],
+                    [ids.engagedByLumen, "subject"],
+                ]),
+            );
+            expect(narrow.facts[3]).toMatchObject({
+                id: ids.engagedLumen,
+                misfit: null,
+            });
+
+            const text = await relationFacts(alice(), {
+                relation: "has_role",
+                target: "works_for",
+            });
+            expect(text.target).toMatchObject({
+                takes_relation: false,
+                misfits: 1,
+            });
+            expect(text.facts[0]?.misfit).toBe("object_kind");
+
+            const wide = await relationFacts(alice(), {
+                relation: "works_for",
+                target: engages,
+            });
+            expect(wide.target).toMatchObject({
+                takes_relation: true,
+                misfits: 0,
+                cardinality: "many",
+            });
+            expect(wide.facts.map((fact) => fact.misfit)).toEqual([null]);
+        });
+
+        it("counts who would have several values where the target keeps one", async () => {
+            const second = (
+                await createEntity(orgUserId, {
+                    typeKey: "organization",
+                    name: "Second Employer",
+                })
+            ).id;
+            const others = await Promise.all(
+                [ids.lumen, second].map((entityId) =>
+                    confirmManualFact(orgUserId, {
+                        subject: { personId: ids.martinE ?? "" },
+                        relationKey: engages,
+                        object: { entityId: entityId ?? "" },
+                    }),
+                ),
+            );
+            const newEmployer = await confirmManualFact(orgUserId, {
+                subject: { personId: ids.martinF ?? "" },
+                relationKey: engages,
+                object: { entityId: second },
+            });
+            await confirmManualFact(orgUserId, {
+                subject: { personId: ids.martinF ?? "" },
+                relationKey: "works_for",
+                object: { entityId: ids.lumen ?? "" },
+            });
+            knowledgeStore().invalidateAll();
+            const merged = await relationFacts(service(), {
+                relation: engages,
+                target: "works_for",
+            });
+            // Martin E by two facts of the relation, Martin F with the target's own.
+            expect(merged.target?.crowded_subjects).toBe(2);
+            expect(merged.facts.map((fact) => fact.id)).toEqual(
+                expect.arrayContaining([...others, newEmployer]),
+            );
+            expect(
+                (
+                    await relationFacts(service(), {
+                        relation: engages,
+                        target: "contact_for",
+                    })
+                ).target?.crowded_subjects,
+            ).toBe(0);
+        });
+
+        it("pages a relation's facts and counts them all", async () => {
+            const terms = (
+                (await call(service(), "list_knowledge", {
+                    type: "term",
+                })) as { items: Item[]; next_cursor: string }
+            ).items;
+            for (const term of terms)
+                await confirmManualFact(orgUserId, {
+                    subject: { entityId: term.id },
+                    relationKey: "is_a",
+                    object: {
+                        entityId:
+                            (term === terms[0] ? terms[1] : terms[0])?.id ?? "",
+                    },
+                });
+            await confirmManualFact(orgUserId, {
+                subject: { entityId: ids.lumen ?? "" },
+                relationKey: "is_a",
+                object: { entityId: terms[0]?.id ?? "" },
+            });
+            knowledgeStore().invalidateAll();
+            const first = await relationFacts(service(), { relation: "is_a" });
+            expect(first.facts).toHaveLength(50);
+            expect(first.total).toBe(51);
+            const second = await relationFacts(service(), {
+                relation: "is_a",
+                cursor: first.next_cursor,
+            });
+            expect(second.facts).toHaveLength(1);
+            expect(second.total).toBe(51);
+            expect(second.next_cursor).toBeNull();
+            expect(
+                new Set(
+                    [...first.facts, ...second.facts].map((fact) => fact.id),
+                ).size,
+            ).toBe(51);
+        });
+
+        it("counts each readable recording that names a person or thing once", async () => {
+            // Confirmed speaker in two readable recordings; two labels each.
+            expect(
+                await usedOne(alice(READ_RECORDINGS), "person", ids.martinA),
+            ).toMatchObject({
+                recordings: 2,
+                mails: null,
+                last_used: "2026-10-02T10:00:00.000Z",
+            });
+            expect(
+                await usedOne(service(READ_RECORDINGS), "person", ids.martinA),
+            ).toMatchObject({ recordings: 1 });
+
+            // Facts and corrections: r1, r3, r4, rc1 and rc2, the last only
+            // through the Organization's fact.
+            expect(
+                await usedOne(alice(READ_RECORDINGS), "person", ids.orgJan),
+            ).toMatchObject({
+                facts: 6,
+                other_names: 2,
+                recordings: 5,
+                last_used: "2026-09-06T10:00:00.000Z",
+            });
+            expect(
+                await usedOne(alice(READ_RECORDINGS), "person", ids.martinB),
+            ).toMatchObject({ facts: 0, recordings: 0, last_used: null });
+        });
+
+        it("counts a thing's recordings as the entity filter lists them", async () => {
+            const listRecordings = RECORDING_TOOLS.find(
+                (candidate) => candidate.name === "list_recordings",
+            );
+            if (!listRecordings) throw new Error("no list_recordings");
+            const total = async (caller: McpCaller) => {
+                let sum = 0;
+                for (const type of ["organization", "project", orgTypeKey])
+                    for (const item of await used(caller, { type })) {
+                        const listed = (await listRecordings.run(
+                            { caller, touched: [] },
+                            { entity: item.id },
+                        )) as { recordings: { id: string }[] };
+                        expect(item.recordings, item.name).toBe(
+                            listed.recordings.length,
+                        );
+                        sum += listed.recordings.length;
+                    }
+                return sum;
+            };
+            const before = await total(service(READ_RECORDINGS));
+            expect(before).toBeGreaterThan(0);
+
+            // Bob put a word right for himself before he shared the recording.
+            const turns: TranscriptTurn[] = [
+                {
+                    speaker: "speaker_0",
+                    startMs: 0,
+                    endMs: 3_000,
+                    text: "Atlass is late.",
+                },
+            ];
+            await insertRecording(db(), { id: "rc5", userId: BOB });
+            const rc5 = await writeTranscript(BOB, "rc5", turns, "en");
+            await acceptCorrection({
+                userId: BOB,
+                transcriptionId: rc5.id,
+                revision: rc5.revision,
+                actorUserId: BOB,
+                orgUserId,
+                anchor: anchor(turns, 0, "Atlass"),
+                kind: "correct",
+                target: { entityId: ids.atlas },
+                replacement: "Atlas",
+                preTicked: true,
+            });
+            await shareRecording(db(), "rc5", orgUserId);
+            expect(await total(service(READ_RECORDINGS))).toBe(before);
+            await total(alice(READ_RECORDINGS));
+        });
+
+        it.each([
+            "a person",
+            "a restricted folder",
+        ])("does not tell what the owner's own correction points at in a recording got from %s", async (from) => {
+            const id = from === "a person" ? "rc-person" : "rc-restricted";
+            const turns: TranscriptTurn[] = [
+                {
+                    speaker: "speaker_0",
+                    startMs: 0,
+                    endMs: 3_000,
+                    text: "The project is late.",
+                },
+            ];
+            await insertRecording(db(), { id, userId: BOB });
+            const transcript = await writeTranscript(BOB, id, turns, "en");
+            await acceptCorrection({
+                userId: BOB,
+                transcriptionId: transcript.id,
+                revision: transcript.revision,
+                actorUserId: BOB,
+                orgUserId,
+                anchor: anchor(turns, 0, "The project"),
+                kind: "link",
+                target: { entityId: ids.atlas },
+            });
+            await attributeSpeaker(db(), {
+                userId: BOB,
+                transcriptionId: transcript.id,
+                label: "speaker_0",
+                personId: ids.martinC ?? "",
+            });
+            const counts = async (caller: McpCaller) => [
+                (await usedOne(caller, "project", ids.atlas))?.recordings,
+                (await usedOne(caller, "person", ids.martinC))?.recordings,
+            ];
+            const [atlas = 0, martin = 0] = await counts(
+                alice(READ_RECORDINGS),
+            );
+            const shared = await counts(service(READ_RECORDINGS));
+            if (from === "a person") {
+                await db().insert(itemShares).values({
+                    userId: BOB,
+                    receiverUserId: ALICE,
+                    itemId: id,
+                    state: "accepted",
+                    respondedAt: new Date(),
+                });
+            } else {
+                const [folder] = await db()
+                    .insert(recordingFolders)
+                    .values({
+                        userId: orgUserId,
+                        name: "Restricted",
+                        nameHash: "d".repeat(64),
+                        kind: "custom",
+                        restrictedAt: new Date(),
+                    })
+                    .returning({ id: recordingFolders.id });
+                const folderId = folder?.id ?? "";
+                await db()
+                    .insert(restrictedFolderMembers)
+                    .values({ folderId, userId: ALICE });
+                await db().insert(recordingFolderAssignments).values({
+                    userId: BOB,
+                    itemId: id,
+                    folderId,
+                    withheld: true,
+                });
+            }
+            // She reads it and who speaks in it, but not Bob's link.
+            expect(await counts(alice(READ_RECORDINGS))).toEqual([
+                atlas,
+                (martin ?? 0) + 1,
+            ]);
+            const listRecordings = RECORDING_TOOLS.find(
+                (candidate) => candidate.name === "list_recordings",
+            );
+            const named = (await listRecordings?.run(
+                { caller: alice(READ_RECORDINGS), touched: [] },
+                { entity: ids.atlas },
+            )) as { recordings: { id: string }[] };
+            expect(named.recordings.map((row) => row.id)).not.toContain(id);
+            expect(await counts(service(READ_RECORDINGS))).toEqual(shared);
+            const bob = userCaller(
+                BOB,
+                "bob@example.test",
+                READ_RECORDINGS,
+                orgUserId,
+            );
+            expect(
+                (await usedOne(bob, "project", ids.atlas))?.recordings,
+            ).toBeGreaterThan(atlas ?? 0);
+        });
+
+        it("counts a recording once for all its transcripts, and only its owner's", async () => {
+            const martin = () =>
+                usedOne(alice(READ_RECORDINGS), "person", ids.martinD);
+            for (const id of ["two-a", "two-b"])
+                await insertRecording(db(), { id, userId: ALICE });
+            const first = await insertTranscript(db(), "two-a", ALICE);
+            await attributeSpeaker(db(), {
+                userId: ALICE,
+                transcriptionId: first,
+                label: "speaker_0",
+                personId: ids.martinD ?? "",
+            });
+            expect((await martin())?.recordings).toBe(1);
+            const [second] = await db()
+                .insert(transcriptions)
+                .values({
+                    recordingId: "two-a",
+                    userId: ALICE,
+                    text: encryptText("Hello."),
+                    provider: "plaud",
+                    model: "plaud",
+                    source: "plaud",
+                })
+                .returning({ id: transcriptions.id });
+            await attributeSpeaker(db(), {
+                userId: ALICE,
+                transcriptionId: second?.id ?? "",
+                label: "speaker_0",
+                personId: ids.martinD ?? "",
+            });
+            const stray = await insertTranscript(db(), "two-b", BOB);
+            await attributeSpeaker(db(), {
+                userId: BOB,
+                transcriptionId: stray,
+                label: "speaker_0",
+                personId: ids.martinD ?? "",
+            });
+            expect((await martin())?.recordings).toBe(1);
+        });
+
+        it("counts a spelling once, however many corrections taught it", async () => {
+            const names = async () => [
+                (await usedOne(alice(), "project", ids.atlas))?.other_names,
+                (
+                    (await call(alice(), "get_entity", {
+                        entity: ids.atlas,
+                    })) as { other_names: unknown[] }
+                ).other_names.length,
+            ];
+            const [before = 0] = await names();
+            const corrections = await db()
+                .select({ id: transcriptCorrections.id })
+                .from(transcriptCorrections)
+                .where(eq(transcriptCorrections.targetEntityId, ids.atlas))
+                .limit(2);
+            expect(corrections).toHaveLength(2);
+            for (const correction of corrections)
+                await db()
+                    .insert(knowledgeAliases)
+                    .values({
+                        userId: orgUserId,
+                        entityId: ids.atlas,
+                        text: encryptText("Attlas"),
+                        textHmac: domainLookupHash("alias", "Attlas"),
+                        kind: "heard_as",
+                        language: "en",
+                        correctionId: correction.id,
+                    });
+            knowledgeStore().invalidateAll();
+            expect(await names()).toEqual([before + 1, before + 1]);
+        });
+
+        it("pages a list sorted by use without losing what is used alike", async () => {
+            for (const sort of ["most_used", "least_used"]) {
+                const seen: string[] = [];
+                let cursor: string | undefined;
+                do {
+                    const page = (await call(
+                        service(READ_RECORDINGS),
+                        "list_knowledge",
+                        { type: "term", sort, cursor },
+                    )) as { items: Item[]; next_cursor: string | null };
+                    seen.push(...page.items.map((item) => item.id));
+                    cursor = page.next_cursor ?? undefined;
+                } while (cursor);
+                expect(seen).toHaveLength(55);
+                expect(new Set(seen).size).toBe(55);
+            }
+        });
+
+        it("never counts what only another user's private fact says", async () => {
+            const jan = () =>
+                usedOne(service(READ_RECORDINGS), "person", ids.orgJan);
+            expect((await jan())?.recordings).toBe(3);
+            await db()
+                .delete(knowledgeFactEvidence)
+                .where(
+                    eq(
+                        knowledgeFactEvidence.factId,
+                        ids.engagedLumen ?? "missing",
+                    ),
+                );
+            expect((await jan())?.recordings).toBe(2);
+        });
+
+        it("counts recordings for a client that may list them, whatever opens the list", async () => {
+            for (const role of [
+                "transcripts:read",
+                "summaries:read",
+                "tasks:read",
+            ] as const)
+                expect(
+                    (
+                        await usedOne(
+                            alice(["knowledge:read", role]),
+                            "person",
+                            ids.martinA,
+                        )
+                    )?.recordings,
+                ).toBe(2);
+            expect(
+                await usedOne(
+                    alice(["knowledge:read", "mail:read"]),
+                    "person",
+                    ids.martinA,
+                ),
+            ).toMatchObject({ recordings: null, mails: 0, last_used: null });
+        });
+
+        it("sorts by use, by facts where nothing is said more often", async () => {
+            const most = await used(alice(READ_RECORDINGS), {
+                type: "person",
+                sort: "most_used",
+            });
+            expect(most[0]?.id).toBe(ids.orgJan);
+            const least = await used(alice(READ_RECORDINGS), {
+                type: "person",
+                sort: "least_used",
+            });
+            expect(least.at(-1)?.id).toBe(ids.orgJan);
+            expect(least[0]).toMatchObject({ recordings: 0, facts: 0 });
+            const uses = least.map((item) => item.recordings ?? 0);
+            expect(uses).toEqual([...uses].sort((a, b) => a - b));
+            expect(new Set(uses).size).toBeGreaterThan(2);
+
+            const byFacts = await used(alice(), {
+                type: "organization",
+                sort: "most_used",
+            });
+            expect(byFacts[0]?.id).toBe(ids.lumen);
+            expect(byFacts.at(-1)?.id).toBe(ids.kestrel);
+            const facts = byFacts.map((item) => item.facts);
+            expect(facts).toEqual([...facts].sort((a, b) => b - a));
         });
     });
 });
