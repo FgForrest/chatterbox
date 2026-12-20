@@ -113,7 +113,7 @@ responsibilities of the server operator.
 
 On a server that supports screenshots, record a browser tab and click the camera or use the shortcut shown in the camera tooltip. Chrome may require the shortcut on the recorded tab to grant temporary access. Check or change both shortcuts in the popup, side panel or Options.
 
-The camera captures one image of the visible part of that tab. Click the pill's count to open the pictures in the side panel. Use the popup or panel to preview screenshots, delete them or undo a deletion. When saving, you can skip screenshots that are still sending. If they make no progress for two minutes while the server is reachable, the recording is saved without them. If pictures remain on the device after saving, discard them from the completion view or Options without removing the saved recording.
+The camera captures one image of the visible part of that tab. Click the pill's count to open the pictures in the side panel. Use the popup or panel to preview screenshots, delete them or undo a deletion. A recording and its screenshots are saved together: the recording waits until all of them are sent, and the extension keeps trying. If screenshots do not get through, a notification, the popup, the side panel and Options say why and let you try again or save the recording without them. Screenshots left out cannot be added later. If pictures remain on the device after saving, discard them from the completion view or Options without removing the saved recording.
 
 ## Install and connect
 

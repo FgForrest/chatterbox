@@ -1,5 +1,6 @@
 import { listChunkIndices, readChunk, screenshotBytes } from "./chunk-store.js";
 import { t } from "./i18n.js";
+import { canLeaveScreenshotsOut, screenshotHoldOf } from "./screenshot-upload.js";
 import { sealedRefusalMessage } from "./sealed-recording.js";
 import { folderRefusalMessage } from "./upload-state.js";
 
@@ -22,16 +23,26 @@ export function pendingRecordingStatus(meta, settings, unavailable, now = Date.n
     const total = meta.chunkCount ?? (meta.verifiedPrefix ?? -1) + 1;
     const days = Math.floor((now - Date.parse(meta.startedAt)) / day);
     if (meta.audioPublished) return { other, days: null, title: t("screenshotLocalOnly"), local: false, reason: null };
+    const hold = other || meta.refusal || meta.blocked || unavailable ? null : screenshotHoldOf(meta);
     return {
         other,
+        hold,
+        leaveOut: Boolean(hold && canLeaveScreenshotsOut(hold)),
         days: days >= 7 ? days : null,
         title: other ? t("offlineOtherConnection") : meta.refusal?.field === "folderId" ? folderRefusalMessage(meta) :
             meta.refusal ? t("offlineRefused") :
+            hold ? screenshotHoldText(hold) :
             meta.serverSessionId && !meta.blocked && !unavailable ? t("offlineSending", [String(uploaded), String(total)]) :
                 t(meta.protocol === 2 ? "offlineWaiting" : "pendingEncryptedRecording"),
         reason: !other && meta.refusal && meta.refusal.field !== "folderId" ? sealedRefusalMessage(meta.refusal) : null,
         local: !other && (unavailable || !meta.serverSessionId) && !meta.refusal,
     };
+}
+
+/** Say what a stopped recording waits for, and why its pictures do not get through. */
+export function screenshotHoldText({ count, reasons }) {
+    if (!reasons.length) return count === 1 ? t("screenshotSendingOne") : t("screenshotsSending", String(count));
+    return [count ? t("screenshotsHeld", String(count)) : "", ...reasons.map(reason => t(reason))].filter(Boolean).join(" ");
 }
 
 /** Describe pictures left out of a published recording. */

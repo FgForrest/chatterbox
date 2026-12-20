@@ -191,8 +191,13 @@ function fakeHost(patch = {}) {
     return { received, clients };
 }
 
-function staged(id = firstId, stagedAt = Date.now()) {
-    return row(id, { upload: { sessionId, status: "staged", stagedAt } });
+/** The button sends the pictures it names to the person. */
+function saveWithout(ids = h.metas.get(captureId).screenshotHold?.ids ?? []) {
+    return { type: "complete-without-screenshots", captureId, ids };
+}
+
+function staged(id = firstId) {
+    return row(id, { upload: { sessionId, status: "staged" } });
 }
 
 function changeDefaults(newValue) {
@@ -201,14 +206,30 @@ function changeDefaults(newValue) {
     h.listeners.storage({ serverDefaults: { oldValue, newValue } }, "local");
 }
 
-function expiredWait() {
-    const now = Date.now();
-    return {
-        deadline: now - 30_000,
-        pausedAt: null,
-        excludedUntil: 0,
-        progressAt: now - 150_000,
-    };
+/** Run a pass on the fake clock to its end; real work such as hashing gets its turn between the steps. */
+async function finishPass() {
+    let done = false;
+    const pass = h.listeners.alarm({ name: "upload-retry" }).finally(() => {
+        done = true;
+    });
+    for (let step = 0; step < 200 && !(done && step > 20); step++) {
+        await vi.advanceTimersByTimeAsync(1000);
+        await new Promise(setImmediate);
+    }
+    await pass;
+}
+
+/** The recording stays whole: nothing is published and the reason is kept for the person. */
+async function held(reasons, count = 1) {
+    await vi.waitFor(() =>
+        expect(h.metas.get(captureId).screenshotHold).toMatchObject({
+            count,
+            reasons,
+        }),
+    );
+    await settle();
+    expect(h.completeSession).not.toHaveBeenCalled();
+    expect(rows.get(captureId)).toHaveLength(count);
 }
 
 function holdPicture() {
@@ -739,12 +760,15 @@ describe("screenshot capture source and caller", () => {
             code: "screenshotWrongTab",
         });
         seed({ stopped: true });
-        expect(
-            await message(
-                { type: "complete-without-screenshots", captureId },
-                otherPanel,
-            ),
-        ).toEqual({ ok: true });
+        expect(await message(saveWithout(), otherPanel)).toMatchObject({
+            ok: false,
+        });
+        h.metas.get(captureId).screenshotHold = {
+            count: 1,
+            ids: [firstId],
+            reasons: [],
+        };
+        expect(await message(saveWithout(), otherPanel)).toEqual({ ok: true });
     });
 
     it("does not say that a picture could not be taken when a deletion fails", async () => {
@@ -847,7 +871,7 @@ describe("screenshot upload and publication", () => {
         422,
         "proxy-413",
         "file",
-    ])("omits a permanent refusal %s immediately and retains local data", async (status) => {
+    ])("keeps the recording whole after a refusal %s and publishes once the picture gets through", async (status) => {
         seed({ stopped: true });
         rows.set(captureId, [row()]);
         if (status === "file")
@@ -858,24 +882,174 @@ describe("screenshot upload and publication", () => {
                 httpStatus: 413,
             });
         else h.uploadScreenshot.mockRejectedValue({ kind: "server", status });
+        const started = Date.now();
+        await check();
+        await held([
+            {
+                400: "screenshotRejected",
+                409: "screenshotConflict",
+                410: "screenshotKeyExpired",
+                413: "screenshotQuota",
+                415: "screenshotFormat",
+                422: "screenshotRejected",
+                "proxy-413": "screenshotQuota",
+                file: "screenshotUnreadable",
+            }[status],
+        ]);
+        expect(rows.get(captureId)[0].upload.at).toBeGreaterThanOrEqual(
+            started + 60_000,
+        );
+        expect(chrome.notifications.create).toHaveBeenCalledExactlyOnceWith(
+            undefined,
+            expect.objectContaining({ title: "screenshotsHeldTitle" }),
+        );
+
+        screenshotBody.mockResolvedValue(body);
+        h.uploadScreenshot.mockReset().mockResolvedValue(undefined);
+        expect(
+            await message({ type: "retry-screenshots", captureId }, options),
+        ).toEqual({ ok: true });
+        await vi.waitFor(() =>
+            expect(h.completeSession).toHaveBeenCalledOnce(),
+        );
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+        ]);
+        expect(h.metas.get(captureId).screenshotOutcome).toBeNull();
+    });
+
+    it("stops showing REC on the tab and frees it for the next meeting once the wait has a reason", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [row()]);
+        h.uploadScreenshot.mockRejectedValue({ kind: "server", status: 413 });
+        await check();
+        await held(["screenshotQuota"]);
+        await vi.waitFor(() =>
+            expect(h.session.recordingState).toMatchObject({
+                captureId,
+                stopped: true,
+                tabId: null,
+                screenshots: { waiting: { ids: [firstId] } },
+            }),
+        );
+        await settle();
+        const texts = chrome.action.setBadgeText.mock.calls
+            .filter(([{ tabId }]) => tabId === 7)
+            .map(([{ text }]) => text);
+        expect(texts).toContain("");
+        expect(texts.slice(texts.lastIndexOf(""))).not.toContain("REC");
+        await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
+        await vi.waitFor(() =>
+            expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ view: "prompt" }),
+                expect.anything(),
+            ),
+        );
+    });
+
+    it("leaves the panel free after Record another meeting and still sends the whole recording", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [row()]);
+        h.uploadScreenshot.mockRejectedValue({ kind: "server", status: 413 });
+        await check();
+        await held(["screenshotQuota"]);
+        expect(
+            await message(
+                { type: "dismiss-pending-capture", captureId },
+                extension,
+            ),
+        ).toEqual({ ok: true });
+        for (let pass = 0; pass < 3; pass++) {
+            await check();
+            await settle();
+            expect(h.session.recordingState).toMatchObject({
+                state: "idle",
+                captureId: null,
+            });
+        }
+        await held(["screenshotQuota"]);
+
+        h.uploadScreenshot.mockReset().mockResolvedValue(undefined);
+        expect(
+            await message({ type: "retry-screenshots", captureId }, options),
+        ).toEqual({ ok: true });
+        await vi.waitFor(() =>
+            expect(h.completeSession).toHaveBeenCalledOnce(),
+        );
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+        ]);
+        expect(h.session.recordingState).toMatchObject({
+            state: "idle",
+            captureId: null,
+        });
+    });
+
+    it("tries a refused picture again by itself, however long it takes", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [row()]);
+        h.uploadScreenshot.mockRejectedValue({ kind: "server", status: 413 });
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        for (let attempt = 1; attempt <= 12; attempt++) {
+            await check();
+            await vi.waitFor(() =>
+                expect(rows.get(captureId)[0].upload).toMatchObject({
+                    attempt,
+                }),
+            );
+            const { at, failedAt } = rows.get(captureId)[0].upload;
+            expect(at - failedAt).toBeLessThanOrEqual(15 * 60_000);
+            await vi.waitFor(() =>
+                expect(chrome.alarms.create).toHaveBeenCalledWith(
+                    "upload-retry",
+                    { when: at },
+                ),
+            );
+            clock.mockReturnValue(at);
+        }
+        expect(h.completeSession).not.toHaveBeenCalled();
+        expect(
+            chrome.notifications.create.mock.calls.filter(
+                ([, { title }]) => title === "screenshotsHeldTitle",
+            ),
+        ).toHaveLength(1);
+        h.uploadScreenshot.mockResolvedValue(undefined);
         await check();
         await vi.waitFor(() =>
             expect(h.completeSession).toHaveBeenCalledOnce(),
         );
-        expect(h.completeSession.mock.calls[0][2]).not.toHaveProperty(
-            "screenshots",
-        );
-        expect(rows.get(captureId)).toHaveLength(1);
-        expect(h.metas.get(captureId).screenshotOutcome.omitted).toEqual({
-            [rows.get(captureId)[0].upload.reason]: 1,
-        });
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+        ]);
+    });
+
+    it("tries again soon after a lost connection and does not bother the person", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [row()]);
+        h.uploadScreenshot.mockRejectedValue({ kind: "unreachable" });
+        h.getRecorderConfig.mockRejectedValue({ kind: "unreachable" });
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        for (let attempt = 1; attempt <= 10; attempt++) {
+            await check();
+            await vi.waitFor(() =>
+                expect(rows.get(captureId)[0].upload).toMatchObject({
+                    attempt,
+                }),
+            );
+            const { at, failedAt } = rows.get(captureId)[0].upload;
+            expect(at - failedAt).toBeLessThanOrEqual(30_000);
+            clock.mockReturnValue(at);
+        }
+        await held([]);
+        expect(chrome.notifications.create).not.toHaveBeenCalled();
     });
 
     it.each([
         { kind: "unreachable", httpStatus: 404 },
         { kind: "unreachable", httpStatus: 405 },
         { kind: "server", status: 404, code: "SCREENSHOTS_DISABLED" },
-    ])("refreshes config after %j before disabling picture transport", async (refusal) => {
+    ])("refreshes config after %j before it says that the server takes no pictures", async (refusal) => {
         seed({ stopped: true });
         rows.set(captureId, [row()]);
         h.uploadScreenshot.mockRejectedValue(refusal);
@@ -899,16 +1073,24 @@ describe("screenshot upload and publication", () => {
             },
         );
         await check();
+        await held(["screenshotDisabled"]);
+        expect(h.local.serverDefaults.screenshots).toBe(0);
+
+        h.uploadScreenshot.mockReset().mockResolvedValue(undefined);
+        h.getRecorderConfig.mockResolvedValue({
+            encrypted_recording_protocol: 1,
+            account: { id: "example-account" },
+            features: { screenshots: 1 },
+        });
+        expect(
+            await message({ type: "retry-screenshots", captureId }, extension),
+        ).toEqual({ ok: true });
         await vi.waitFor(() =>
             expect(h.completeSession).toHaveBeenCalledOnce(),
         );
-        expect(h.local.serverDefaults.screenshots).toBe(0);
-        expect(h.completeSession.mock.calls[0][2]).not.toHaveProperty(
-            "screenshots",
-        );
-        expect(h.metas.get(captureId).screenshotOutcome.omitted).toEqual({
-            screenshotDisabled: 1,
-        });
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+        ]);
     });
 
     it("uses pictures kept through a capability change and repairs a lost server copy", async () => {
@@ -960,15 +1142,9 @@ describe("screenshot upload and publication", () => {
         expect(chrome.tabs.captureVisibleTab).not.toHaveBeenCalled();
     });
 
-    it("stages the other kept shots while one picture backs off and resets the deadline on progress", async () => {
+    it("stages the other kept shots while one picture backs off", async () => {
         seed({ stopped: true });
         rows.set(captureId, [row(firstId), row(secondId)]);
-        const start = Date.now();
-        h.metas.get(captureId).screenshotWait = {
-            deadline: start + 30000,
-            pausedAt: null,
-            progressAt: start - 1000,
-        };
         h.uploadScreenshot.mockRejectedValueOnce({
             kind: "server",
             status: 500,
@@ -985,14 +1161,12 @@ describe("screenshot upload and publication", () => {
             attempt: 1,
         });
         await vi.waitFor(() =>
-            expect(
-                h.metas.get(captureId).screenshotWait.deadline,
-            ).toBeGreaterThanOrEqual(start + 120000),
+            expect(h.metas.get(captureId).screenshotHold.count).toBe(1),
         );
         expect(h.completeSession).not.toHaveBeenCalled();
     });
 
-    it("abandons only the unstaged picture when the user ends a stalled wait", async () => {
+    it("leaves out only the unsent picture when the person saves without it", async () => {
         seed({ stopped: true });
         rows.set(captureId, [
             row(firstId, { upload: { sessionId, status: "staged" } }),
@@ -1016,18 +1190,7 @@ describe("screenshot upload and publication", () => {
                 ([sent]) => sent.state?.state === "finalizing",
             ),
         ).toEqual([]);
-        expect(
-            await message(
-                { type: "complete-without-screenshots", captureId },
-                options,
-            ),
-        ).toMatchObject({ ok: false });
-        expect(
-            await message(
-                { type: "complete-without-screenshots", captureId },
-                extension,
-            ),
-        ).toEqual({ ok: true });
+        expect(await message(saveWithout(), options)).toEqual({ ok: true });
         await vi.waitFor(() =>
             expect(h.completeSession).toHaveBeenCalledOnce(),
         );
@@ -1039,49 +1202,44 @@ describe("screenshot upload and publication", () => {
         });
     });
 
-    it("uses the persisted no-progress deadline when it only just expired", async () => {
+    it("re-PUTs missing pictures round after round, later each time, and never leaves one out", async () => {
         seed({ stopped: true });
-        rows.set(captureId, [row()]);
-        h.metas.get(captureId).screenshotWait = {
-            deadline: Date.now() - 1,
-            pausedAt: null,
-        };
-        await check();
-        expect(h.uploadScreenshot).not.toHaveBeenCalled();
-        expect(h.completeSession).toHaveBeenCalledOnce();
-        expect(h.metas.get(captureId).screenshotOutcome.omitted).toEqual({
-            screenshotStalled: 1,
-        });
-    });
-
-    it("re-PUTs a missing ID once and then omits it on a second missing receipt", async () => {
-        seed({ stopped: true });
-        rows.set(captureId, [
-            row(firstId, { upload: { sessionId, status: "staged" } }),
-            row(secondId, { upload: { sessionId, status: "staged" } }),
-        ]);
-        const missing = {
+        rows.set(captureId, [staged(), staged(secondId)]);
+        const missing = (id) => ({
             status: 422,
             code: "SCREENSHOTS_MISSING",
-            missing: [firstId],
-        };
+            missing: [id],
+        });
         h.completeSession
-            .mockRejectedValueOnce(missing)
-            .mockRejectedValueOnce(missing);
+            .mockRejectedValueOnce(missing(firstId))
+            .mockRejectedValueOnce(missing(firstId))
+            .mockRejectedValueOnce(missing(secondId));
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
         await check();
         await vi.waitFor(() =>
-            expect(h.completeSession).toHaveBeenCalledTimes(3),
+            expect(h.completeSession).toHaveBeenCalledTimes(2),
         );
-        expect(h.uploadScreenshot).toHaveBeenCalledExactlyOnceWith(
-            expect.anything(),
-            sessionId,
-            expect.objectContaining({ id: firstId }),
-            body,
-            expect.any(AbortSignal),
+        await vi.waitFor(() =>
+            expect(h.metas.get(captureId).screenshotHold.reasons).toEqual([
+                "screenshotMissing",
+            ]),
         );
-        expect(
-            h.completeSession.mock.calls.map((call) => call[2].screenshots),
-        ).toEqual([[firstId, secondId], [firstId, secondId], [secondId]]);
+        for (const calls of [3, 4]) {
+            await settle();
+            expect(h.completeSession).toHaveBeenCalledTimes(calls - 1);
+            clock.mockReturnValue(
+                h.metas.get(captureId).screenshotRetry.at + 1,
+            );
+            await check();
+            await vi.waitFor(() =>
+                expect(h.completeSession).toHaveBeenCalledTimes(calls),
+            );
+        }
+        expect(h.uploadScreenshot.mock.calls.map((call) => call[2].id)).toEqual(
+            [firstId, firstId, secondId],
+        );
+        for (const [, , request] of h.completeSession.mock.calls)
+            expect(request.screenshots).toEqual([firstId, secondId]);
     });
 
     it("does not reuse a staging acknowledgement after actual session replacement", async () => {
@@ -1251,7 +1409,10 @@ describe("screenshot upload and publication", () => {
 
     it("keeps the notice about left-out pictures but frees the tab for the next meeting in the same room", async () => {
         seed({ stopped: true });
-        h.metas.get(captureId).screenshotSkipWaiting = true;
+        h.metas.get(captureId).screenshotSkip = {
+            ids: [firstId],
+            missing: [],
+        };
         rows.set(captureId, [row(firstId)]);
         const complete = {
             id: sessionId,
@@ -1304,7 +1465,7 @@ describe("screenshot upload and publication", () => {
             stopped: true,
             state: "completed",
             tabId: null,
-            screenshots: { outcome: { omitted: { screenshotStalled: 1 } } },
+            screenshots: { outcome: { omitted: { screenshotSkipped: 1 } } },
         });
         const saved = h.metas.get(captureId);
         const other = crypto.randomUUID();
@@ -1398,9 +1559,6 @@ describe("screenshot recovery regressions", () => {
         );
         await check();
         expect(h.completeSession).not.toHaveBeenCalled();
-        expect(h.metas.get(captureId).screenshotWait.deadline).toBeGreaterThan(
-            Date.now(),
-        );
         await check();
         expect(h.completeSession).toHaveBeenCalledOnce();
         expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
@@ -1441,9 +1599,11 @@ describe("screenshot recovery regressions", () => {
         );
     });
 
-    it("bounds a silent store read and completes audio at the persisted deadline", async () => {
+    it("bounds a silent store read and waits for the pictures it cannot list", async () => {
         seed({ stopped: true });
-        const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        rows.set(captureId, [staged()]);
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
         listScreenshots.mockImplementation(() => new Promise(() => {}));
         await check();
         expect(listScreenshots).toHaveBeenCalledExactlyOnceWith(
@@ -1451,22 +1611,339 @@ describe("screenshot recovery regressions", () => {
             limits,
             { ifAvailable: true },
         );
-        expect(h.completeSession).not.toHaveBeenCalled();
-        const { deadline } = h.metas.get(captureId).screenshotWait;
-        now.mockReturnValue(deadline);
+        await held([]);
+        clock.mockReturnValue(now + 60_000);
+        await check();
+        await held(["screenshotUnreadable"]);
+        listScreenshots.mockImplementation(async (id) => rows.get(id));
         await check();
         expect(h.completeSession).toHaveBeenCalledOnce();
-        expect(h.completeSession.mock.calls[0][2]).not.toHaveProperty(
-            "screenshots",
-        );
-        expect(h.metas.get(captureId).screenshotWait.deadline).toBe(deadline);
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+        ]);
     });
 
-    it("P2 re-uploads a staged picture when recovery replaces an expired session", async () => {
+    it("saves with the pictures the server has when the person gives up on ones that cannot be listed", async () => {
         seed({ stopped: true });
-        rows.set(captureId, [staged(firstId, Date.now() - 200_000)]);
+        rows.set(captureId, [staged(), row(secondId)]);
+        h.metas.get(captureId).retainedScreenshotIds = [firstId, secondId];
+        listScreenshots.mockRejectedValue(new Error("Example failure"));
+        await check();
+        await vi.waitFor(() =>
+            expect(h.metas.get(captureId).screenshotHold.count).toBe(2),
+        );
+        expect(h.completeSession).not.toHaveBeenCalled();
+        h.completeSession.mockRejectedValueOnce({
+            status: 422,
+            code: "SCREENSHOTS_MISSING",
+            missing: [secondId],
+        });
+        expect(await message(saveWithout(), extension)).toEqual({ ok: true });
+        await vi.waitFor(async () => {
+            await check();
+            expect(h.completeSession).toHaveBeenCalledTimes(2);
+        });
+        expect(
+            h.completeSession.mock.calls.map(([, , body]) => body.screenshots),
+        ).toEqual([[firstId, secondId], [firstId]]);
+        expect(h.metas.get(captureId).screenshotOutcome).toEqual({
+            omitted: { screenshotSkipped: 1 },
+            unverified: false,
+        });
+    });
+
+    it.each([
+        "still cannot be read",
+        "can be read again",
+    ])("offers a picture the server may have, even when one %s, and ends when it says no", async (after) => {
+        seed({ stopped: true });
+        rows.set(captureId, [staged()]);
+        h.metas.get(captureId).retainedScreenshotIds = [firstId, secondId];
+        await check();
+        await vi.waitFor(() =>
+            expect(h.metas.get(captureId).screenshotHold).toMatchObject({
+                ids: [secondId],
+            }),
+        );
+        h.completeSession.mockImplementation(async (_auth, _id, body) => {
+            if (!body.screenshots.includes(secondId))
+                return { status: "completing", job_id: "example-job" };
+            if (after === "can be read again")
+                rows.set(captureId, [staged(), staged(secondId)]);
+            throw {
+                status: 422,
+                code: "SCREENSHOTS_MISSING",
+                missing: [secondId],
+            };
+        });
+        expect(await message(saveWithout(), extension)).toEqual({ ok: true });
+        await vi.waitFor(async () => {
+            await check();
+            expect(h.completeSession.mock.calls.length).toBeGreaterThan(1);
+        });
+        await settle();
+        expect(
+            h.completeSession.mock.calls.map(([, , body]) => body.screenshots),
+        ).toEqual([[firstId, secondId], [firstId]]);
+    });
+
+    it("does not take an empty list for the person's choice while the pictures are not known yet", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [staged()]);
+        freezeScreenshots.mockReturnValue(new Promise(() => {}));
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        h.session.recordingState.screenshots = { kept: 1 };
+        await check();
+        await vi.waitFor(
+            () =>
+                expect(h.metas.get(captureId).screenshotHold).toMatchObject({
+                    count: 1,
+                    ids: [],
+                    reasons: [],
+                }),
+            3000,
+        );
+        expect(await message(saveWithout(), extension)).toMatchObject({
+            ok: false,
+        });
+        clock.mockReturnValue(now + 60_000);
+        await check();
+        await vi.waitFor(
+            () =>
+                expect(h.metas.get(captureId).screenshotHold.reasons).toEqual([
+                    "screenshotUnreadable",
+                ]),
+            3000,
+        );
+        expect(h.completeSession).not.toHaveBeenCalled();
+        expect(await message(saveWithout(), extension)).toEqual({ ok: true });
+        await vi.waitFor(
+            () => expect(h.completeSession).toHaveBeenCalledOnce(),
+            3000,
+        );
+        expect(h.metas.get(captureId).screenshotOutcome).toEqual({
+            omitted: { screenshotUnverified: 1 },
+            unverified: true,
+        });
+    });
+
+    it("waits for a kept picture whose description cannot be read and sends it once it can", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [staged()]);
+        h.metas.get(captureId).retainedScreenshotIds = [firstId, secondId];
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        await check();
+        await held([]);
+        clock.mockReturnValue(now + 60_000);
+        await check();
+        await held(["screenshotUnreadable"]);
+        rows.set(captureId, [staged(), row(secondId)]);
+        await check();
+        await vi.waitFor(() =>
+            expect(h.completeSession).toHaveBeenCalledOnce(),
+        );
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+            secondId,
+        ]);
+    });
+
+    it("does not call a picture unreadable when the store is only busy late in a long wait", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [row()]);
+        h.uploadScreenshot.mockRejectedValue({ kind: "server", status: 413 });
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        await check();
+        await held(["screenshotQuota"]);
+        clock.mockReturnValue(now + 3_600_000);
+        listScreenshots.mockResolvedValueOnce(null);
+        chrome.alarms.create.mockClear();
+        await check();
+        await vi.waitFor(() =>
+            expect(h.metas.get(captureId).screenshotHold.reasons).toEqual([]),
+        );
+        expect(chrome.alarms.create).toHaveBeenCalledWith("upload-retry", {
+            when: now + 3_601_000,
+        });
+        await check();
+        await held(["screenshotQuota"]);
+    });
+
+    it("does not wait for a picture that turns out to be deleted", async () => {
+        seed({ stopped: true });
         Object.assign(h.metas.get(captureId), {
-            retainedScreenshotIds: [firstId],
+            retainedScreenshotIds: [firstId, secondId],
+            screenshotSweepComplete: true,
+        });
+        rows.set(captureId, [
+            staged(),
+            row(secondId, { deleted: { undoUntil: 0 } }),
+        ]);
+        await check();
+        await vi.waitFor(() =>
+            expect(h.completeSession).toHaveBeenCalledOnce(),
+        );
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+        ]);
+    });
+
+    it("leaves out only the pictures the person was shown", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [staged(), row(secondId)]);
+        h.uploadScreenshot.mockRejectedValue({ kind: "server", status: 413 });
+        await check();
+        await vi.waitFor(() =>
+            expect(h.metas.get(captureId).screenshotHold).toMatchObject({
+                ids: [secondId],
+                reasons: ["screenshotQuota"],
+            }),
+        );
+        h.local.serverDefaults.screenshots = 0;
+        h.getRecorderConfig.mockResolvedValue({
+            encrypted_recording_protocol: 1,
+            account: { id: "example-account" },
+            features: {},
+        });
+        await check();
+        await vi.waitFor(() =>
+            expect(h.metas.get(captureId).screenshotHold.ids).toEqual([
+                firstId,
+                secondId,
+            ]),
+        );
+        expect(chrome.notifications.create).toHaveBeenCalledOnce();
+        expect(await message(saveWithout([secondId]), extension)).toEqual({
+            ok: true,
+        });
+        await vi.waitFor(() =>
+            expect(h.metas.get(captureId).screenshotHold).toMatchObject({
+                count: 1,
+                ids: [firstId],
+                reasons: ["screenshotDisabled"],
+            }),
+        );
+        expect(h.metas.get(captureId).screenshotSkip.ids).toEqual([secondId]);
+        expect(h.completeSession).not.toHaveBeenCalled();
+    });
+
+    it("gives up on a local picture that never finishes reading, so others can be sent", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            seed({ stopped: true });
+            rows.set(captureId, [row(), row(secondId)]);
+            screenshotBody.mockImplementation((_id, { id }) =>
+                id === firstId ? new Promise(() => {}) : body,
+            );
+            for (let pass = 0; pass < 20; pass++) {
+                await finishPass();
+                if (rows.get(captureId).every(({ upload }) => upload)) break;
+            }
+            expect(rows.get(captureId).map(({ upload }) => upload)).toEqual([
+                expect.objectContaining({
+                    status: "retry",
+                    reason: "screenshotUnreadable",
+                }),
+                expect.objectContaining({ status: "staged" }),
+            ]);
+            screenshotBody.mockResolvedValue(body);
+            await finishPass();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not let a stalled record of one capture keep the next one's pictures from being sent", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            seed({ stopped: true });
+            rows.set(captureId, [row()]);
+            const next = {
+                ...h.metas.get(captureId),
+                captureId: secondId,
+                serverSessionId: "another-session",
+            };
+            const save = saveScreenshotUpload.getMockImplementation();
+            saveScreenshotUpload.mockImplementation((id, ...rest) =>
+                id === captureId ? new Promise(() => {}) : save(id, ...rest),
+            );
+            void check();
+            await vi.waitFor(() =>
+                expect(saveScreenshotUpload).toHaveBeenCalled(),
+            );
+            h.metas.set(secondId, next);
+            rows.set(secondId, [row(secondId)]);
+            const sent = () => rows.get(secondId)[0].upload?.status;
+            for (let pass = 0; pass < 20 && !sent(); pass++) await finishPass();
+            expect(sent()).toBe("staged");
+            expect(h.metas.get(captureId).screenshotRetry.at).toBeGreaterThan(
+                Date.now() + 50_000,
+            );
+            saveScreenshotUpload.mockImplementation(save);
+            await finishPass();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("looks again at a capture whose description could not be read", async () => {
+        h.metas.set(captureId, null);
+        chrome.alarms.create.mockClear();
+        await h.listeners.alarm({ name: "upload-retry" });
+        expect(chrome.alarms.create).toHaveBeenCalledWith("upload-retry", {
+            delayInMinutes: 15,
+        });
+    });
+
+    it.each([
+        "retry-screenshots",
+        "complete-without-screenshots",
+    ])("%s from Options also releases an upload stopped by a rejected key", async (type) => {
+        seed({ stopped: true });
+        rows.set(captureId, [row()]);
+        h.uploadScreenshot.mockRejectedValue({ kind: "server", status: 413 });
+        await check();
+        await held(["screenshotQuota"]);
+        Object.assign(h.session.recordingState, {
+            state: "error",
+            blocked: true,
+            error: "Example refusal",
+        });
+        h.uploadScreenshot.mockReset().mockResolvedValue(undefined);
+        expect(await message({ ...saveWithout(), type }, options)).toEqual({
+            ok: true,
+        });
+        await vi.waitFor(() =>
+            expect(h.completeSession).toHaveBeenCalledOnce(),
+        );
+        expect(h.session.recordingState).toMatchObject({
+            blocked: false,
+            error: null,
+        });
+    });
+
+    it("keeps a retry scheduled while the source picker of another recording is open", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [row()]);
+        h.session.recordingState = { state: "awaiting-picker" };
+        chrome.alarms.create.mockClear();
+        await h.listeners.alarm({ name: "upload-retry" });
+        await vi.waitFor(() =>
+            expect(chrome.alarms.create).toHaveBeenCalledWith("upload-retry", {
+                delayInMinutes: 0.5,
+            }),
+        );
+        expect(h.uploadScreenshot).not.toHaveBeenCalled();
+    });
+
+    it("P2 re-uploads the staged picture, not the one left out, when recovery replaces an expired session", async () => {
+        seed({ stopped: true });
+        rows.set(captureId, [staged(), row(secondId)]);
+        Object.assign(h.metas.get(captureId), {
+            retainedScreenshotIds: [firstId, secondId],
             screenshotSweepComplete: true,
             completeIntent: { chunkCount: 2 },
             completeDispatched: true,
@@ -1475,8 +1952,7 @@ describe("screenshot recovery regressions", () => {
                 ids: [firstId],
                 digest: "old-digest",
             },
-            screenshotWait: expiredWait(),
-            screenshotSkipWaiting: true,
+            screenshotSkip: { ids: [secondId], missing: [] },
         });
         h.getSession.mockResolvedValueOnce({
             id: sessionId,
@@ -1499,31 +1975,52 @@ describe("screenshot recovery regressions", () => {
         expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
             firstId,
         ]);
-        expect(h.metas.get(captureId).retainedScreenshotIds).toEqual([firstId]);
+        expect(h.metas.get(captureId).screenshotOutcome.omitted).toEqual({
+            screenshotSkipped: 1,
+        });
     });
 
-    it("P2b gives the missing picture a fresh wait when Complete rejects the manifest", async () => {
+    it("P2b opens an expired session again before Complete and sends everything once more", async () => {
         seed({ stopped: true });
-        const old = Date.now() - 200_000;
-        rows.set(captureId, [staged(firstId, old), staged(secondId, old)]);
-        h.metas.get(captureId).screenshotWait = expiredWait();
-        h.completeSession.mockRejectedValueOnce({
-            kind: "server",
-            status: 422,
-            code: "SCREENSHOTS_MISSING",
-            missing: [firstId],
+        rows.set(captureId, [row(), staged(secondId)]);
+        h.metas.get(captureId).screenshotHold = {
+            unreadSince: null,
+            configAt: 0,
+            count: 1,
+            reasons: ["screenshotQuota"],
+        };
+        let current = { id: sessionId, status: "aborted", received_chunks: [] };
+        h.getSession.mockImplementation(async () => current);
+        h.recoverSession.mockImplementation(async () => {
+            current = {
+                id: "replacement-session",
+                status: "open",
+                received_chunks: [],
+                encryption: { protocol: 2, kid: "example-kid" },
+            };
+            return current;
         });
         await check();
         await vi.waitFor(() =>
-            expect(h.completeSession).toHaveBeenCalledTimes(2),
+            expect(h.completeSession).toHaveBeenCalledOnce(),
         );
-        expect(h.uploadScreenshot).toHaveBeenCalledOnce();
-        expect(
-            h.completeSession.mock.calls.map((call) => call[2].screenshots),
-        ).toEqual([
-            [firstId, secondId],
-            [firstId, secondId],
+        expect(h.completeSession.mock.calls[0][1]).toBe("replacement-session");
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+            secondId,
         ]);
+        expect(h.uploadChunk.mock.calls.map((call) => call[1])).toEqual([
+            "replacement-session",
+        ]);
+        expect(
+            h.uploadScreenshot.mock.calls
+                .slice(1)
+                .map((call) => [call[1], call[2].id]),
+        ).toEqual([
+            ["replacement-session", firstId],
+            ["replacement-session", secondId],
+        ]);
+        expect(h.session.recordingState.error).toBeFalsy();
     });
 
     it("P2c allows Save without screenshots after recovery replaces the session", async () => {
@@ -1547,12 +2044,7 @@ describe("screenshot recovery regressions", () => {
             expect(h.uploadScreenshot).toHaveBeenCalledOnce(),
         );
         expect(h.session.recordingState.state).not.toBe("error");
-        expect(
-            await message(
-                { type: "complete-without-screenshots", captureId },
-                extension,
-            ),
-        ).toEqual({ ok: true });
+        expect(await message(saveWithout(), extension)).toEqual({ ok: true });
         await vi.waitFor(() =>
             expect(h.completeSession).toHaveBeenCalledOnce(),
         );
@@ -1769,55 +2261,26 @@ describe("screenshot recovery regressions", () => {
         );
     });
 
-    it("P6 counts a 503 from the config API as a reached server", async () => {
+    it("P6 tells the person when a server that answers keeps failing", async () => {
         seed({ stopped: true });
         rows.set(captureId, [row()]);
         h.uploadScreenshot.mockRejectedValue({ kind: "unreachable" });
         h.getRecorderConfig.mockRejectedValue({ kind: "server", status: 503 });
-        const now = Date.now();
-        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        for (let attempt = 1; attempt <= 6; attempt++) {
+            expect(chrome.notifications.create).not.toHaveBeenCalled();
+            await check();
+            await vi.waitFor(() =>
+                expect(rows.get(captureId)[0].upload).toMatchObject({
+                    attempt,
+                }),
+            );
+            if (attempt < 6)
+                clock.mockReturnValue(rows.get(captureId)[0].upload.at);
+        }
         await check();
-        await vi.waitFor(() =>
-            expect(rows.get(captureId)[0].upload?.at).toBeGreaterThan(now),
-        );
-        clock.mockReturnValue(now + 120_000);
-        await check();
-        expect(h.completeSession).toHaveBeenCalledOnce();
-    });
-
-    it("pauses on foreign picture and config responses, then resumes without retrying a throttled picture early", async () => {
-        seed({ stopped: true });
-        rows.set(captureId, [row()]);
-        h.uploadScreenshot.mockRejectedValue({
-            kind: "unreachable",
-            httpStatus: 401,
-            retryAfterSeconds: 86400,
-        });
-        h.getRecorderConfig.mockRejectedValue({
-            kind: "unreachable",
-            httpStatus: 200,
-        });
-        const now = Date.now();
-        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-        await check();
-        await vi.waitFor(() =>
-            expect(h.metas.get(captureId).screenshotWait.pausedAt).toBe(
-                now + 600_000,
-            ),
-        );
-        clock.mockReturnValue(now + 720_000);
-        await check();
-        await settle();
-        expect(h.completeSession).not.toHaveBeenCalled();
-        h.getRecorderConfig.mockRejectedValue({ kind: "server", status: 503 });
-        await check();
-        await vi.waitFor(() =>
-            expect(h.metas.get(captureId).screenshotWait.pausedAt).toBeNull(),
-        );
-        clock.mockReturnValue(h.metas.get(captureId).screenshotWait.deadline);
-        await check();
-        expect(h.completeSession).toHaveBeenCalledOnce();
-        expect(h.uploadScreenshot).toHaveBeenCalledOnce();
+        await held(["screenshotNotSent"]);
+        expect(chrome.notifications.create).toHaveBeenCalledOnce();
     });
 
     it("P7 retries once following sleep and includes the staged picture", async () => {
@@ -1844,34 +2307,10 @@ describe("screenshot recovery regressions", () => {
         ]);
     });
 
-    it("persists one sleep extension per wait until a picture makes progress", async () => {
+    it("Q1 keeps the recording whole through a day-long Retry-After unless the person tries sooner", async () => {
         seed({ stopped: true });
         rows.set(captureId, [row()]);
-        h.uploadScreenshot.mockRejectedValue({ kind: "server", status: 503 });
-        const now = Date.now();
-        const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-        h.metas.get(captureId).screenshotWait = {
-            ...expiredWait(),
-            deadline: now - 60_001,
-        };
-        await check();
-        await vi.waitFor(() =>
-            expect(rows.get(captureId)[0].upload?.status).toBe("retry"),
-        );
-        expect(h.metas.get(captureId).screenshotWait).toMatchObject({
-            deadline: now + 30_000,
-            sleepGraceUsed: true,
-        });
-        clock.mockReturnValue(now + 90_001);
-        await check();
-        expect(h.completeSession).toHaveBeenCalledOnce();
-        expect(h.uploadScreenshot).toHaveBeenCalledOnce();
-    });
-
-    it("Q1 caps a day-long Retry-After at ten additional minutes for audio", async () => {
-        seed({ stopped: true });
-        rows.set(captureId, [row()]);
-        h.uploadScreenshot.mockRejectedValue({
+        h.uploadScreenshot.mockRejectedValueOnce({
             kind: "server",
             status: 503,
             retryAfterSeconds: 86_400,
@@ -1884,13 +2323,19 @@ describe("screenshot recovery regressions", () => {
                 now + 86_400_000,
             ),
         );
-        clock.mockReturnValue(now + 719_999);
+        clock.mockReturnValue(now + 3_600_000);
         await check();
-        expect(h.completeSession).not.toHaveBeenCalled();
-        clock.mockReturnValue(now + 720_000);
-        await check();
-        expect(h.completeSession).toHaveBeenCalledOnce();
+        await held(["screenshotNotSent"]);
         expect(h.uploadScreenshot).toHaveBeenCalledOnce();
+        expect(
+            await message({ type: "retry-screenshots", captureId }, extension),
+        ).toEqual({ ok: true });
+        await vi.waitFor(() =>
+            expect(h.completeSession).toHaveBeenCalledOnce(),
+        );
+        expect(h.completeSession.mock.calls[0][2].screenshots).toEqual([
+            firstId,
+        ]);
     });
 
     it("Q2 presents the stopped upload state while a protocol 2 picture sends", async () => {
@@ -1919,10 +2364,7 @@ describe("screenshot recovery regressions", () => {
             ),
         ).toBe(false);
         expect(h.abortSession).not.toHaveBeenCalled();
-        await message(
-            { type: "complete-without-screenshots", captureId },
-            extension,
-        );
+        await message(saveWithout(), extension);
         await vi.waitFor(() =>
             expect(h.completeSession).toHaveBeenCalledOnce(),
         );
@@ -1958,10 +2400,7 @@ describe("screenshot recovery regressions", () => {
             stopped: true,
             error: null,
         });
-        await message(
-            { type: "complete-without-screenshots", captureId },
-            extension,
-        );
+        await message(saveWithout(), extension);
         await vi.waitFor(() =>
             expect(h.completeSession).toHaveBeenCalledOnce(),
         );

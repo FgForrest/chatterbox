@@ -1,14 +1,17 @@
 import { sha256Hex } from "./api.js";
 
-export const SCREENSHOT_STALL_MS = 120000;
-const SCREENSHOT_RETRY_AFTER_MAX_MS = 10 * 60000;
+const REFUSED_RETRY_MS = 60000;
+const MAX_RETRY_MS = 15 * 60000;
+const MAX_OFFLINE_RETRY_MS = 30000;
+const TROUBLED_ATTEMPTS = 6;
+const TROUBLED_WAIT_MS = 5 * 60000;
 
 /** Identify an unavailable route before interpreting generic connection errors. */
 export function screenshotEndpointMissing(error) {
     return error?.code === "SCREENSHOTS_DISABLED" || [404, 405].includes(error?.httpStatus);
 }
 
-/** Return a permanent picture-only refusal that can be shown to the user. */
+/** Return why the server refused this picture, as a message that can be shown to the user. */
 export function screenshotRefusal(error) {
     if (error?.status === 413 || error?.httpStatus === 413) return "screenshotQuota";
     if (error?.kind !== "server") return null;
@@ -27,14 +30,49 @@ export function missingScreenshots(error, ids) {
     return missing;
 }
 
-/** Return staging evidence for this session and its current repair attempt. */
+/** Return staging evidence for this session and its current repair round. */
 export function shotUploadState(meta, row) {
     const current = row.upload?.sessionId === meta.serverSessionId ? row.upload : null;
-    if (meta.screenshotRejected?.sessionId === meta.serverSessionId && meta.screenshotRejected.ids.includes(row.id)) {
-        return { status: "failed", reason: "screenshotMissing" };
-    }
-    const repair = meta.screenshotRepair?.sessionId === meta.serverSessionId && meta.screenshotRepair.ids.includes(row.id);
-    return repair && !current?.repaired ? null : current;
+    const repair = meta.screenshotRepair?.sessionId === meta.serverSessionId && meta.screenshotRepair.ids.includes(row.id)
+        ? meta.screenshotRepair : null;
+    return repair && current?.round !== repair.round ? null : current;
+}
+
+/** Describe one failed attempt and when the next one is due. A refusal waits longer, a lost connection never long. */
+export function nextScreenshotRetry(previous, { reason = null, reached, retryAfterMs = 0, now = Date.now() }) {
+    const attempt = (previous?.status === "retry" && previous.reached === reached ? previous.attempt : 0) + 1;
+    const backoff = 1000 * 2 ** Math.min(attempt - 1, 10) * (0.75 + Math.random() / 2);
+    const delay = Math.min(reached ? MAX_RETRY_MS : MAX_OFFLINE_RETRY_MS, Math.max(reason ? REFUSED_RETRY_MS : 0, backoff));
+    return {
+        status: "retry", attempt, reached, failedAt: now,
+        at: Math.min(8.64e15, now + Math.max(retryAfterMs, delay)), ...(reason ? { reason } : {}),
+    };
+}
+
+/** When a failed picture may be sent again. The person's own retry does not wait for the backoff. */
+export function screenshotRetryAt(meta, upload) {
+    return upload?.status === "retry" && !(meta.screenshotRetryRequestedAt >= upload.failedAt) ? upload.at : 0;
+}
+
+/** Why this unsent picture needs the person, or null while it is only on its way. */
+export function screenshotTrouble(meta, row) {
+    const upload = shotUploadState(meta, row);
+    const { ids, round, failedAt } = meta.screenshotRepair ?? {};
+    if (!upload) return round > 1 && ids.includes(row.id) && !(meta.screenshotRetryRequestedAt >= failedAt) ? "screenshotMissing" : null;
+    if (!screenshotRetryAt(meta, upload)) return null;
+    const stuck = upload.reached && (upload.attempt >= TROUBLED_ATTEMPTS || upload.at - upload.failedAt > TROUBLED_WAIT_MS);
+    return upload.reason ?? (stuck ? "screenshotNotSent" : null);
+}
+
+/** What a stopped recording still waits for, or null when its pictures do not hold it. */
+export function screenshotHoldOf(meta) {
+    return meta.stoppedAt && !meta.completeIntent && !meta.completeDispatched && !meta.audioPublished
+        ? meta.screenshotHold ?? null : null;
+}
+
+/** The person can leave pictures out once they are named, or once the hold says that the list cannot be read. */
+export function canLeaveScreenshotsOut(hold) {
+    return hold.ids.length > 0 || hold.reasons.length > 0;
 }
 
 /** Canonical digest of the immutable Complete manifest. */
@@ -50,23 +88,4 @@ export function finalScreenshotReceipt(remote, manifest) {
         ![receipt.attached, receipt.dropped].every(count => Number.isSafeInteger(count) && count >= 0) ||
         receipt.attached + receipt.dropped !== receipt.accepted) return null;
     return { attached: receipt.attached, dropped: receipt.dropped };
-}
-
-/** Pause the persisted clock for periods when a request cannot make progress. */
-export function screenshotWaitClock(wait, { now = Date.now(), paused = false, retryAfter = 0, progress = false } = {}) {
-    if (progress) wait = null;
-    const deadline =
-        wait?.pausedAt != null ? wait.deadline + Math.max(0, now - wait.pausedAt) : wait?.deadline ?? now + SCREENSHOT_STALL_MS;
-    const previousExclusion = Math.max(now, wait?.excludedUntil ?? 0);
-    const used = wait?.retryAfterUsed ?? 0;
-    const extra = Math.min(Math.max(0, now + retryAfter - previousExclusion), SCREENSHOT_RETRY_AFTER_MAX_MS - used);
-    const excludedUntil = previousExclusion + extra;
-    return {
-        deadline: deadline + extra,
-        pausedAt: paused ? Math.max(now, excludedUntil) : null,
-        excludedUntil,
-        retryAfterUsed: used + extra,
-        progressAt: wait?.progressAt ?? now,
-        sleepGraceUsed: wait?.sleepGraceUsed ?? false,
-    };
 }

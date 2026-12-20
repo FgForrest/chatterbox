@@ -370,6 +370,29 @@ describe("encrypted screenshot storage", () => {
         expect(await listScreenshots(captureId, limits)).toHaveLength(1);
     });
 
+    it("keeps a picture closed at Stop when it cannot be read back at once", async () => {
+        const controller = new AbortController();
+        const name = `shot-${firstId}.json`;
+        const now = vi.spyOn(Date, "now").mockReturnValue(2000);
+        let stored;
+        afterClose = (closed) => {
+            if (closed !== name) return;
+            stored = files.get(name);
+            files.set(name, {
+                kind: "file",
+                getFile: async () => {
+                    throw new DOMException("Read failed", "NotReadableError");
+                },
+            });
+            now.mockReturnValue(2005);
+            controller.abort();
+        };
+        await save({ signal: controller.signal });
+        expect(files.has(`shot-${firstId}.bin`)).toBe(true);
+        files.set(name, stored);
+        expect(await listScreenshots(captureId, limits)).toHaveLength(1);
+    });
+
     it("undoes independent deletions with a generation and keeps late staging evidence", async () => {
         const now = vi.spyOn(Date, "now").mockReturnValue(0);
         await save();
@@ -484,6 +507,40 @@ describe("encrypted screenshot storage", () => {
             retainedScreenshotIds: [firstId],
             chunkCount: 2,
         });
+    });
+
+    it.each([
+        "json",
+        "deleted",
+    ])("keeps a picture whose .%s file cannot be read for a moment", async (suffix) => {
+        await save();
+        await save({ shot: { ...metadata, id: secondId } });
+        const name = `shot-${secondId}.${suffix}`;
+        const stored = files.get(name);
+        files.set(name, {
+            kind: "file",
+            getFile: async () => {
+                throw new DOMException("Read failed", "NotReadableError");
+            },
+        });
+        await admitScreenshot(captureId, limits).catch(() => {});
+        expect(files.has(`shot-${secondId}.bin`)).toBe(true);
+        await writeCaptureStop(captureId, {
+            stoppedAt: new Date(Date.now() + 10).toISOString(),
+            chunkCount: 1,
+        });
+        const kept = await freezeScreenshots(
+            captureId,
+            await readLocalMeta(captureId),
+        );
+        expect(kept.toSorted()).toEqual([firstId, secondId]);
+        const listed = async () =>
+            (await listScreenshots(captureId, limits)).map(({ id }) => id);
+        expect(await listed()).toEqual([firstId]);
+        if (stored) files.set(name, stored);
+        else files.delete(name);
+        expect(await listed()).toEqual([firstId, secondId]);
+        expect(files.has(`shot-${secondId}.bin`)).toBe(true);
     });
 
     it("does not queue a freeze or completion listing on a held picture lock", async () => {

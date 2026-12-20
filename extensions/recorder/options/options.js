@@ -607,7 +607,7 @@ async function renderPendingBuffers() {
                 await renderPendingBuffers();
             }
         }
-        retry.addEventListener("click", () => resume("retry-buffer"));
+        retry.addEventListener("click", () => model.hold ? resume("retry-screenshots", { captureId: id }) : resume("retry-buffer"));
         save.addEventListener("click", () => {
             if (window.confirm(t("savePlayablePrefixConfirm"))) return resume("save-buffer-prefix");
         });
@@ -626,6 +626,14 @@ async function renderPendingBuffers() {
         const actions = document.createElement("div");
         actions.className = "row";
         actions.append(retry, check, button);
+        if (model.leaveOut) {
+            const without = document.createElement("button");
+            without.type = "button";
+            without.textContent = t("screenshotsSaveWithout");
+            without.disabled = busy;
+            without.addEventListener("click", () => resume("complete-without-screenshots", { captureId: id, ids: model.hold.ids }));
+            retry.after(without);
+        }
         if (gap && !model.other && !folderRefused && meta.verifiedPrefix >= 0) actions.append(save);
         item.append(label, info, summary);
         list.append(item);
