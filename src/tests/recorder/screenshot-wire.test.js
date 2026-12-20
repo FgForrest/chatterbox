@@ -6,10 +6,10 @@ import {
 import {
     finalScreenshotReceipt,
     missingScreenshots,
-    SCREENSHOT_STALL_MS,
+    nextScreenshotRetry,
     screenshotEndpointMissing,
     screenshotManifestDigest,
-    screenshotWaitClock,
+    screenshotTrouble,
 } from "../../../extensions/recorder/lib/screenshot-upload.js";
 
 const auth = {
@@ -30,7 +30,10 @@ const envelope = new Blob(["example ciphertext"], {
     type: "application/octet-stream",
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
 
 describe("screenshot recorder wire requests", () => {
     it.each([
@@ -151,46 +154,59 @@ describe("screenshot recorder wire requests", () => {
 });
 
 describe("screenshot completion evidence", () => {
-    it("excludes Retry-After and offline time from a persisted deadline and restarts it on progress", () => {
-        const wait = screenshotWaitClock(null, { now: 1000 });
-        expect(wait.deadline).toBe(1000 + SCREENSHOT_STALL_MS);
-        const throttled = screenshotWaitClock(wait, {
-            now: 10000,
-            retryAfter: 50000,
-        });
-        expect(throttled.deadline).toBe(wait.deadline + 50000);
-        const offline = screenshotWaitClock(throttled, {
-            now: 20000,
-            paused: true,
-        });
-        expect(offline.pausedAt).toBe(60000);
-        const resumed = screenshotWaitClock(
-            JSON.parse(JSON.stringify(offline)),
-            { now: 90000 },
-        );
-        expect(resumed.deadline).toBe(throttled.deadline + 30000);
+    it("waits longer after each failure, with a floor for refusals and a short cap offline", () => {
+        vi.spyOn(Math, "random").mockReturnValue(0.5);
+        const delays = (outcome) => {
+            const seen = [];
+            for (let retry, n = 0; n < 13; n++) {
+                retry = nextScreenshotRetry(retry, { now: 1000, ...outcome });
+                seen.push((retry.at - retry.failedAt) / 1000);
+            }
+            return seen;
+        };
+        expect(delays({ reached: true })).toEqual([
+            1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 900, 900, 900,
+        ]);
+        expect(delays({ reached: false }).slice(3)).toEqual([
+            8, 16, 30, 30, 30, 30, 30, 30, 30, 30,
+        ]);
         expect(
-            screenshotWaitClock(resumed, { now: 95000, progress: true })
-                .deadline,
-        ).toBe(95000 + SCREENSHOT_STALL_MS);
+            delays({ reached: true, reason: "screenshotQuota" }).slice(4, 8),
+        ).toEqual([60, 60, 64, 128]);
+        expect(delays({ reached: true, retryAfterMs: 50_000 })[0]).toBe(50);
     });
 
-    it("caps overlapping and repeated Retry-After windows until progress", () => {
-        let wait = screenshotWaitClock(null, { now: 0, retryAfter: 240_000 });
-        wait = screenshotWaitClock(wait, { now: 60_000, retryAfter: 240_000 });
-        expect(wait.deadline).toBe(SCREENSHOT_STALL_MS + 300_000);
-        wait = screenshotWaitClock(wait, { now: 300_000, retryAfter: 360_000 });
-        expect(wait.deadline).toBe(SCREENSHOT_STALL_MS + 600_000);
-        wait = screenshotWaitClock(
-            { ...wait, sleepGraceUsed: true },
-            { now: 600_000, retryAfter: 60_000 },
-        );
-        expect(wait.deadline).toBe(SCREENSHOT_STALL_MS + 600_000);
-        expect(wait.sleepGraceUsed).toBe(true);
-        wait = screenshotWaitClock(wait, { now: 700_000, progress: true });
-        expect(wait.sleepGraceUsed).toBe(false);
-        wait = screenshotWaitClock(wait, { now: 700_000, retryAfter: 60_000 });
-        expect(wait.deadline).toBe(700_000 + SCREENSHOT_STALL_MS + 60_000);
+    it("keeps waiting longer when the connection and the server fail in turns", () => {
+        vi.spyOn(Math, "random").mockReturnValue(0.5);
+        const delay = (retry) => (retry.at - retry.failedAt) / 1000;
+        const seen = [];
+        for (let retry, n = 0; n < 12; n++) {
+            retry = nextScreenshotRetry(retry, { reached: n % 2 === 1 });
+            seen.push(delay(retry));
+        }
+        expect(seen).toEqual([1, 2, 4, 8, 16, 32, 30, 32, 30, 32, 30, 32]);
+
+        const night = { status: "retry", reached: false, attempt: 900 };
+        const server = nextScreenshotRetry(night, { reached: true });
+        expect(delay(server)).toBe(32);
+        expect(delay(nextScreenshotRetry(server, { reached: true }))).toBe(64);
+        const sent = { status: "staged", attempt: 9 };
+        expect(delay(nextScreenshotRetry(sent, { reached: true }))).toBe(1);
+    });
+
+    it("says that a picture is missing only for the one the server asked for again", () => {
+        const [asked, other] = ["asked", "other"].map((id) => ({ id }));
+        const meta = {
+            serverSessionId: "example-session",
+            screenshotRepair: {
+                sessionId: "example-session",
+                ids: ["asked"],
+                round: 2,
+                failedAt: 1,
+            },
+        };
+        expect(screenshotTrouble(meta, asked)).toBe("screenshotMissing");
+        expect(screenshotTrouble(meta, other)).toBeNull();
     });
 
     it("checks digest, session, publication and final counts independently", async () => {

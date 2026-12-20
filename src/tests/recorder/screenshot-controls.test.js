@@ -20,6 +20,8 @@ const read = (path) => readFileSync(`extensions/recorder/${path}`, "utf8");
 const en = JSON.parse(read("_locales/en/messages.json"));
 const cs = JSON.parse(read("_locales/cs/messages.json"));
 const captureId = "1e27b920-d794-4ada-8026-e00879166ac6";
+const firstId = "A1111111-1111-4111-8111-111111111111";
+const secondId = "A2222222-2222-4222-8222-222222222222";
 const shortcut = "Ctrl+Shift+Y";
 const shortcutsUrl = "chrome://extensions/shortcuts";
 const image = "data:image/webp;base64,ZXhhbXBsZQ==";
@@ -696,7 +698,11 @@ it("saves without the waiting pictures and discards leftovers without touching s
         stopped: true,
         chunkCount: 2,
         uploaded: [0],
-        screenshots: { kept: 2, waiting: true, tiles },
+        screenshots: {
+            kept: 2,
+            waiting: { count: 1, ids: [firstId], reasons: [] },
+            tiles,
+        },
     };
     await update(waiting);
     expect(el("finalizing-stage").textContent).toBe(
@@ -716,14 +722,51 @@ it("saves without the waiting pictures and discards leftovers without touching s
     expect(el("finalizing-upload").hidden).toBe(false);
     await update({
         ...waiting,
-        screenshots: { kept: 1, waiting: true, tiles: tiles.slice(1) },
+        screenshots: { kept: 1, waiting: null, tiles: tiles.slice(1) },
     });
     expect(el("screenshot-stop-status").hidden).toBe(true);
+    el("save-without-screenshots").click();
+    await tick();
+    expect(messages("complete-without-screenshots")).toEqual([]);
+    expect(el("save-without-screenshots").disabled).toBe(false);
+    await update({
+        ...waiting,
+        screenshots: {
+            kept: 2,
+            waiting: { count: 2, ids: [], reasons: [] },
+            tiles: [],
+        },
+    });
+    expect(el("screenshot-stop-status").hidden).toBe(false);
+    expect(el("save-without-screenshots").hidden).toBe(true);
     await update(waiting);
+    expect(el("save-without-screenshots").hidden).toBe(false);
+    expect(el("retry-screenshots").hidden).toBe(true);
+    await update({
+        ...waiting,
+        screenshots: {
+            kept: 2,
+            waiting: {
+                count: 1,
+                ids: [firstId],
+                reasons: ["screenshotFormat"],
+            },
+            tiles,
+        },
+    });
+    expect(el("screenshot-stop-text").textContent).toBe(
+        "The recording is waiting for screenshots that were not sent: 1. The server rejected the image format or dimensions.",
+    );
+    expect(el("retry-screenshots").hidden).toBe(false);
+    el("retry-screenshots").click();
+    await tick();
+    expect(messages("retry-screenshots")).toEqual([
+        { type: "retry-screenshots", captureId },
+    ]);
     el("save-without-screenshots").click();
     await tick();
     expect(messages("complete-without-screenshots")).toEqual([
-        { type: "complete-without-screenshots", captureId },
+        { type: "complete-without-screenshots", captureId, ids: [firstId] },
     ]);
     await update({
         state: "completed",
@@ -818,6 +861,60 @@ it("renders a saved Options row with the picture reason and a picture-only disca
     await render();
     expect(query("#pending-buffer-list li")).toBeNull();
     expect(el("pending-buffers").hidden).toBe(true);
+
+    Object.assign(meta, {
+        audioPublished: null,
+        serverSessionId: "example-session",
+        stoppedAt: new Date().toISOString(),
+        screenshotHold: {
+            count: 2,
+            ids: [firstId, secondId],
+            reasons: ["screenshotQuota"],
+        },
+    });
+    const hold = meta.screenshotHold;
+    meta.screenshotHold = { count: 0, ids: [], reasons: [] };
+    await render();
+    const early = query("#pending-buffer-list li").textContent;
+    expect(early).toContain("Sending 0 of 0 parts");
+    expect(early).not.toContain("screenshots");
+    meta.screenshotHold = hold;
+    await render();
+    const held = query("#pending-buffer-list li");
+    expect(held.textContent).toContain(
+        "The recording is waiting for screenshots that were not sent: 2. The screenshot exceeds the server's size or storage limit.",
+    );
+    const button = (label) =>
+        [...query("#pending-buffer-list li").querySelectorAll("button")].find(
+            (node) => node.textContent === label,
+        );
+    for (const [label, type] of [
+        ["Retry upload", "retry-screenshots"],
+        ["Save without these screenshots", "complete-without-screenshots"],
+    ]) {
+        send.mockClear();
+        button(label).click();
+        await tick();
+        expect(send).toHaveBeenCalledExactlyOnceWith({
+            type,
+            bufferId: captureId,
+            captureId,
+            ...(type === "complete-without-screenshots" && {
+                ids: [firstId, secondId],
+            }),
+        });
+        await tick();
+    }
+    meta.completeIntent = { chunkCount: 1 };
+    await render();
+    expect(button("Save without these screenshots")).toBeUndefined();
+    send.mockClear();
+    button("Retry upload").click();
+    await tick();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+        type: "retry-buffer",
+        bufferId: captureId,
+    });
 });
 
 it("localizes the default notice by capability and preserves both explicit overrides", () => {

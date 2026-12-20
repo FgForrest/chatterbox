@@ -13,7 +13,8 @@ import { originOf } from "../lib/pairing.js";
 import { detectMeetingPlatform } from "../lib/platforms.js";
 import { roomPairingChanged, roomRecorderClock, supportsRoomRecorders } from "../lib/room-recorders.js";
 import { recordingStartPath, sealedRecipient } from "../lib/sealed-recording.js";
-import { formatBufferedBytes, screenshotOutcomeText } from "../lib/pending-recordings.js";
+import { formatBufferedBytes, screenshotHoldText, screenshotOutcomeText } from "../lib/pending-recordings.js";
+import { canLeaveScreenshotsOut } from "../lib/screenshot-upload.js";
 import { canOverrideRecordingFolder, isWaitingForUpload, recordingFolderLabel, startRecordingFolder } from "../lib/upload-state.js";
 import {
     customNoticeText,
@@ -143,6 +144,7 @@ export async function mountRecordingControls(
     let commands = [];
     let shortcutControls;
     const screenshotStopStatus = el("screenshot-stop-status");
+    const retryPictures = el("retry-screenshots");
     const saveWithout = el("save-without-screenshots");
     const discardPictures = el("discard-screenshots");
 
@@ -440,9 +442,8 @@ export async function mountRecordingControls(
     function renderScreenshotStop(state, view) {
         const shots = state.screenshots;
         const outcome = view === "completed" ? shots?.outcome : null;
-        const pending = shots?.tiles?.length
-            ? shots.tiles.filter(tile => !tile.generation && tile.upload !== "staged" && !tile.reason).length : shots?.kept;
-        const waiting = view === "finalizing" && shots?.waiting && pending > 0;
+        const hold = view === "finalizing" ? shots?.waiting : null;
+        const waiting = Boolean(hold && (hold.count || hold.reasons.length));
         const details = outcome ? screenshotOutcomeText(outcome) : "";
         const local = Boolean(outcome?.unverified || Object.keys(outcome?.omitted ?? {}).length);
         screenshotStopStatus.hidden = !waiting && !details;
@@ -450,9 +451,10 @@ export async function mountRecordingControls(
         // Moving the block takes the focus from its buttons, so it moves only once.
         if (next && next.previousElementSibling !== screenshotStopStatus) next.before(screenshotStopStatus);
         let text = details;
-        if (waiting) text = pending === 1 ? t("screenshotSendingOne") : t("screenshotsSending", String(pending));
+        if (waiting) text = screenshotHoldText(hold);
         if (el("screenshot-stop-text").textContent !== text) el("screenshot-stop-text").textContent = text;
-        saveWithout.hidden = !waiting;
+        retryPictures.hidden = !waiting || !hold.reasons.length;
+        saveWithout.hidden = !waiting || !canLeaveScreenshotsOut(hold);
         discardPictures.hidden = !local;
         el("record-after-screenshots").hidden = !details;
         const saved = el("open-recording-with-screenshots");
@@ -461,12 +463,15 @@ export async function mountRecordingControls(
         if (screenshotStopStatus.hidden) el("screenshot-stop-error").hidden = true;
     }
 
-    for (const [button, type] of [[saveWithout, "complete-without-screenshots"], [discardPictures, "discard-local-screenshots"]]) {
+    for (const [button, type] of [[retryPictures, "retry-screenshots"], [saveWithout, "complete-without-screenshots"], [discardPictures, "discard-local-screenshots"]]) {
         button.addEventListener("click", async () => {
-            const captureId = currentState.captureId;
+            const { captureId, screenshots } = currentState;
+            const skipping = button === saveWithout;
+            // The state can change before the button is hidden: then nothing waits any more.
+            if (skipping && !screenshots?.waiting) return;
             button.disabled = true;
             el("screenshot-stop-error").hidden = true;
-            const reply = await screenshotCommand(captureId, type);
+            const reply = await screenshotCommand(captureId, type, skipping ? { ids: screenshots.waiting.ids } : {});
             if (currentState.captureId === captureId && !reply.ok) {
                 el("screenshot-stop-error").textContent = reply.error;
                 el("screenshot-stop-error").hidden = false;

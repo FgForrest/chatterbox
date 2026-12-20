@@ -1,14 +1,14 @@
 ---
 title: A meeting screenshot is taken only on a click, travels encrypted beside the audio, and never holds the recording back
 date: 2026-12-20
-updated: 2026-12-20 11:05
-status: partially-implemented
+updated: 2026-12-20 14:30
+status: superseded
 kind: feature
 issues: [547]
 prs: [550, 555, 557, 580, 584]
 areas: [extensions/recorder, src/lib/recording-sessions, src/app/api/v1/recording-sessions, src/app/api/v1/recorder/config, src/db/queries/recording-screenshots.ts, src/db/queries/storage-deletions.ts, src/db/schema.ts]
 supersedes: [2026-10-22-meeting-recorder-banner, 2026-11-11-recorder-panel-recording-block]
-superseded-by: []
+superseded-by: [2026-12-20-recording-and-screenshots-as-one]
 relates: [2026-11-28-recorder-sealed-offline, 2026-12-14-recorder-confirms-stop-while-meeting-runs]
 ---
 
@@ -19,6 +19,10 @@ picture of that tab at that moment. Between two pictures nothing runs and nothin
 encrypted like the audio, uploaded after it, and attached to the recording when the recording is
 published. If pictures make no progress for two minutes after Stop, the recording is published
 without the missing ones, says so, and they stay in the browser until the person deletes them.
+
+**Superseded in part** by [A recording and its screenshots are sent as one whole](2026-12-20-recording-and-screenshots-as-one.md),
+which changes what happens when pictures cannot be sent: the recording waits for all of them, and only the person may leave one
+out. Everything else in this record still holds, and the gate on the server is still closed.
 
 ## Why
 

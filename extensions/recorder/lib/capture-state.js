@@ -91,9 +91,8 @@ export function attachSession(captureId, serverSessionId, patch = {}) {
         const replaced = meta.serverSessionId !== serverSessionId;
         return { ...patch, serverSessionId, createOutcome: "attached",
             ...(replaced && meta.protocol === 2 && meta.screenshotLimits && {
-                screenshotManifest: null, screenshotRepair: null, screenshotRejected: null,
-                screenshotRetry: null, screenshotOutcome: null,
-                screenshotWait: null, screenshotSkipWaiting: false,
+                screenshotManifest: null, screenshotRepair: null,
+                screenshotRetry: null, screenshotOutcome: null, screenshotHold: null,
                 completeIntent: null, completeDispatched: false,
             }),
             ...(lease && meta.serverSessionId !== serverSessionId && {

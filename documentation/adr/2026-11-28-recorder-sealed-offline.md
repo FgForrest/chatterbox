@@ -9,7 +9,7 @@ prs: [464]
 areas: [extensions/recorder, src/app/api/v1/recorder/config, src/app/api/v1/recording-sessions, src/lib/recording-sessions, src/db/schema.ts]
 supersedes: [2026-11-19-recorder-unreachable-server, 2026-11-20-recorder-meeting-card-is-a-notice, 2026-10-21-meeting-recorder-extension]
 superseded-by: []
-relates: [2026-12-20-meeting-screenshots-on-click]
+relates: [2026-12-20-meeting-screenshots-on-click, 2026-12-20-recording-and-screenshots-as-one]
 ---
 
 # The recorder starts offline by sealing audio to a per-user server key

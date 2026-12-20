@@ -24,21 +24,33 @@ function validDescriptor(shot, id, limits) {
         typeof shot.hash === "string" && /^[\da-f]{64}$/.test(shot.hash);
 }
 
-async function readRow(dir, id, limits) {
-    const record = await readJson(dir, name(id, "json")).catch(() => null);
+function damaged(value) {
+    return error => {
+        if (error?.name !== "SyntaxError") throw error;
+        return value;
+    };
+}
+
+// Null means no committed picture. A failed read throws, because such a picture may be fine and must not be purged.
+async function loadRow(dir, id, limits) {
+    const record = await readJson(dir, name(id, "json")).catch(damaged(null));
     const descriptor = record?.value;
     if (!validDescriptor(descriptor, id, limits)) return null;
-    const deleted = (await readJson(dir, name(id, "deleted")).catch(() => ({ value: {} })))?.value;
-    const upload = (await readJson(dir, name(id, "upload")).catch(() => null))?.value;
+    const deleted = (await readJson(dir, name(id, "deleted")).catch(damaged({ value: {} })))?.value;
+    const upload = (await readJson(dir, name(id, "upload")).catch(damaged(null)))?.value;
     return { ...descriptor, committedAt: Math.max(descriptor.committedAt, record.lastModified ?? 0), deleted, upload };
 }
 
-async function rows(dir, limits) {
+function readRow(dir, id, limits) {
+    return loadRow(dir, id, limits).catch(() => null);
+}
+
+async function rows(dir, limits, unreadable = () => null) {
     const result = [];
     for await (const [file] of dir.entries()) {
         const match = shotFile.exec(file);
         if (match?.[2] !== "json" || !SCREENSHOT_ID.test(match[1])) continue;
-        const row = await readRow(dir, match[1], limits);
+        const row = await loadRow(dir, match[1], limits).catch(() => unreadable(match[1]));
         if (row) result.push(row);
     }
     return result.sort((a, b) => a.offsetMs - b.offsetMs || a.id.localeCompare(b.id));
@@ -63,8 +75,9 @@ async function sweep(dir, limits, retained) {
             if (!retained.has(id)) await purge(dir, id);
             continue;
         }
-        const row = await readRow(dir, id, limits);
-        if (!row || (row.deleted && !(row.deleted.undoUntil > Date.now()))) await purge(dir, id);
+        const gone = await loadRow(dir, id, limits).then(row =>
+            !row || (row.deleted && !(row.deleted.undoUntil > Date.now())), () => false);
+        if (gone) await purge(dir, id);
     }
 }
 
@@ -113,7 +126,7 @@ export async function storeScreenshot({ captureId, clientRecordingId, key, limit
             const descriptor = { ...shot, bytes: body.size, hash, committedAt: Date.now() };
             await writeFile(dir, name(shot.id, "json"), JSON.stringify(descriptor), true, stillOpen);
             if (!canCommit()) {
-                const written = await readRow(dir, shot.id, limits);
+                const written = await loadRow(dir, shot.id, limits).catch(() => descriptor);
                 if (!written || cancelledAt == null || written.committedAt >= cancelledAt) {
                     throw new DOMException("Capture stopped", "AbortError");
                 }
@@ -181,8 +194,9 @@ export function freezeScreenshots(captureId, meta) {
         if (stop?.screenshotSweepComplete) return ids;
         if (!ids) {
             const cutoff = Math.min(...[meta.stopRequestedAt, meta.stoppedAt].map(Date.parse).filter(Number.isFinite));
-            ids = (await rows(dir, meta.screenshotLimits)).filter(row =>
-                !row.deleted && (!Number.isFinite(cutoff) || row.committedAt <= cutoff)).map(row => row.id);
+            const kept = await rows(dir, meta.screenshotLimits, id => ({ id, offsetMs: 0, unreadable: true }));
+            ids = kept.filter(row => row.unreadable ||
+                (!row.deleted && (!Number.isFinite(cutoff) || row.committedAt <= cutoff))).map(row => row.id);
             ({ retainedScreenshotIds: ids } = await writeCaptureStop(captureId, { retainedScreenshotIds: ids }));
         }
         await sweep(dir, meta.screenshotLimits, new Set(ids));
