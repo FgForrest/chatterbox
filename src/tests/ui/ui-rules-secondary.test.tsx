@@ -13,7 +13,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HelpDrawer } from "@/components/help/help-drawer";
 import { KnownFacts, OtherNames } from "@/components/people/known-facts";
 import { PersonDetail } from "@/components/people/person-detail";
-import { TemplateList } from "@/components/settings/template-list";
 import { SettingsNavSidebar } from "@/components/settings-nav-sidebar";
 import { AccessSection } from "@/components/settings-sections/access-section";
 import { PlaudAccountSection } from "@/components/settings-sections/plaud-account-section";
@@ -164,38 +163,6 @@ it("keeps disconnect neutral at rest and red on hover/focus", async () => {
     expect(trigger.classList.contains("text-destructive")).toBe(false);
     expect(trigger.classList.contains("text-muted-foreground")).toBe(true);
     expect(trigger.classList.contains("hover:text-red-600")).toBe(true);
-    expect(trigger.classList.contains("focus-visible:text-red-600")).toBe(true);
-});
-
-it("keeps template deletion neutral, including the disabled last template", () => {
-    render(
-        <TemplateList
-            field="summaryPrompt"
-            kind={{ presets: {}, fallbackId: "custom" }}
-            presetCopy={{}}
-            initialConfig={{
-                selectedPrompt: "custom",
-                templates: [
-                    {
-                        id: "custom",
-                        name: "Example template",
-                        prompt: "Summarize",
-                        createdAt: "2026-10-01T00:00:00Z",
-                    },
-                ],
-            }}
-            heading="Templates"
-            promptHelp="Instructions"
-        />,
-    );
-    const trigger = screen.getByRole("button", {
-        name: "Delete Example template",
-    });
-    expect(trigger).toHaveProperty("disabled", true);
-    expect(
-        trigger.querySelector("svg")?.classList.contains("text-destructive"),
-    ).toBe(false);
-    expect(trigger.classList.contains("text-muted-foreground")).toBe(true);
     expect(trigger.classList.contains("focus-visible:text-red-600")).toBe(true);
 });
 

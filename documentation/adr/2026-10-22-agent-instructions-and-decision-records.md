@@ -1,7 +1,7 @@
 ---
 title: AGENTS.md stays the single source of agent rules, area rules move to path-scoped files, and decisions are recorded as ADRs with a generated, checked index
 date: 2026-10-22
-updated: 2026-12-18 16:09
+updated: 2026-12-19 19:58
 status: superseded
 kind: process
 issues: []
@@ -24,7 +24,7 @@ a thin `CLAUDE.md` imports `AGENTS.md`; ADRs live in `documentation/adr/` with a
 into records. Merged into `dev` on 2026-10-22 as PR #245.
 
 **Superseded in part:** [No hosted mode](2026-12-18-no-hosted-mode-hosts-allow-list.md) replaces the hosted invariants this record kept in
-the agent rules. The structure of the rules and the conventions for records still hold.
+the agent rules and drops the `riffado/ops` pointer. The structure of the rules and the conventions for records still hold.
 
 ## Why
 

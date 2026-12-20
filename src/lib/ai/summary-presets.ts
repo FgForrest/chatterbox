@@ -12,13 +12,6 @@ export type SummaryPreset =
     | "key-points"
     | "action-items";
 
-export interface SummaryPromptConfig {
-    id: SummaryPreset;
-    name: string;
-    description: string;
-    prompt: string;
-}
-
 /** App-owned skeleton and localized editable parts of a summary prompt. */
 export interface SummaryPromptParts {
     skeleton: Readonly<Record<AppLocale, string>>;
@@ -218,34 +211,20 @@ Odpovězte jediným objektem JSON a ničím jiným. Nevkládejte jej do bloku k�
 /** Summary templates are the shared prompt-template model. */
 export type SummaryPromptConfiguration = TemplateConfiguration;
 
-export const SUMMARY_PRESETS: Record<SummaryPreset, SummaryPromptConfig> = {
+export const SUMMARY_PRESETS: Record<SummaryPreset, { prompt: string }> = {
     general: {
-        id: "general",
-        name: "General Summary",
-        description: "Concise summary of any audio transcription",
         prompt: assembleSummaryPrompt(SUMMARY_PROMPT_PARTS.general, "en"),
     },
     "meeting-notes": {
-        id: "meeting-notes",
-        name: "Meeting Notes",
-        description:
-            "Structured meeting summary with attendees, decisions, and action items",
         prompt: assembleSummaryPrompt(
             SUMMARY_PROMPT_PARTS["meeting-notes"],
             "en",
         ),
     },
     "key-points": {
-        id: "key-points",
-        name: "Key Points",
-        description: "Extract the key points as a bullet list",
         prompt: assembleSummaryPrompt(SUMMARY_PROMPT_PARTS["key-points"], "en"),
     },
     "action-items": {
-        id: "action-items",
-        name: "Action Items",
-        description:
-            "Extract all action items, tasks, and follow-ups mentioned",
         prompt: assembleSummaryPrompt(
             SUMMARY_PROMPT_PARTS["action-items"],
             "en",

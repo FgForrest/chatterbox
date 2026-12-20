@@ -1,5 +1,8 @@
 /**
- * Editable prompt templates, shared by summary and title generation.
+ * Summary, title and topic templates from before processing profiles.
+ *
+ * No screen edits them any more. Settings offer to copy a customized one into
+ * a profile; seeding a person's profiles and generating a summary read them.
  *
  * Every user starts with the built-in presets, seeded under the preset's own
  * id so that stored references ("general", "meeting-notes", the saved default,
@@ -146,101 +149,6 @@ export function resolveTemplate(
         id: kind.fallbackId,
         prompt: kind.presets[kind.fallbackId as keyof typeof kind.presets]
             .prompt,
-    };
-}
-
-/** Built-in presets the user has deleted, in their original order. */
-export function missingPresetIds(
-    config: TemplateConfiguration,
-    kind: TemplateKind,
-): string[] {
-    return presetIds(kind).filter(
-        (id) => !config.templates.some((t) => t.id === id),
-    );
-}
-
-/** Puts the deleted built-ins back, unedited, at the end of the list. */
-export function restoreMissingPresets(
-    config: TemplateConfiguration,
-    kind: TemplateKind,
-): TemplateConfiguration {
-    return {
-        ...config,
-        templates: [
-            ...config.templates,
-            ...missingPresetIds(config, kind).map(seedTemplate),
-        ],
-    };
-}
-
-export interface TemplateEdit {
-    /** Absent for a new template. */
-    id?: string;
-    name: string;
-    prompt: string;
-}
-
-/**
- * Apply an edit from the dialog.
- *
- * For a built-in, text equal to the built-in text is stored as null, and so
- * is a name equal to `builtinName` (the localized name the dialog showed):
- * storing either verbatim would pin the template to today's version.
- */
-export function saveTemplate(
-    config: TemplateConfiguration,
-    edit: TemplateEdit,
-    kind: TemplateKind,
-    options: { newId: () => string; builtinName?: string },
-): TemplateConfiguration {
-    const name = edit.name.trim();
-    const prompt = edit.prompt.trim();
-    const existing = edit.id
-        ? config.templates.find((t) => t.id === edit.id)
-        : undefined;
-    if (!existing) {
-        const created: PromptTemplate = {
-            id: options.newId(),
-            name,
-            prompt,
-            createdAt: new Date().toISOString(),
-        };
-        return { ...config, templates: [...config.templates, created] };
-    }
-    const builtin = isPresetId(kind, existing.id);
-    const updated: PromptTemplate = {
-        ...existing,
-        name: builtin && name === options.builtinName ? null : name,
-        prompt:
-            builtin && prompt === kind.presets[existing.id].prompt.trim()
-                ? null
-                : prompt,
-    };
-    return {
-        ...config,
-        templates: config.templates.map((t) =>
-            t.id === existing.id ? updated : t,
-        ),
-    };
-}
-
-/**
- * Remove a template. The default role cannot be left pointing at nothing,
- * so it moves to the first remaining template. Refuses to remove the last
- * one: generation always needs a template.
- */
-export function deleteTemplate(
-    config: TemplateConfiguration,
-    id: string,
-): TemplateConfiguration {
-    const templates = config.templates.filter((t) => t.id !== id);
-    if (templates.length === 0) return config;
-    return {
-        selectedPrompt:
-            config.selectedPrompt === id
-                ? templates[0].id
-                : config.selectedPrompt,
-        templates,
     };
 }
 

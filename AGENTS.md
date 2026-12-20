@@ -18,7 +18,6 @@ Using AI to write code is fine. Submitting AI-generated code you don't understan
 
 - This repository is public. Never write real people's names (from recordings, screenshots, production data, colleagues), the operating company's name or domain, production hostnames, server paths, ids or content of production records, or private operations content into code, fixtures, tests, docs, ADRs, commit messages, or issue and PR text. Use invented names that keep the property a test needs (`Jitka Dvořáková` for Czech diacritics) and neutral placeholders (`example.com`, `Acme`). Exempt: upstream Riffado attribution, and the repository's own GitHub and image identifiers as they already appear in `package.json` and `docker-compose.yml`.
 - Before committing, check the staged diff and the commit message for the real names in the task's evidence, as a separate step whose hit stops the commit.
-- Hosted production runbooks live in the private `riffado/ops` repository, not in this public repository. This pointer documents only its existence; do not copy private operational content, production identifiers, customer data, preflight evidence, or incident details into public files, issues, commits, or logs. Secrets belong in the deployment secret manager even when working in the private repository. If a hosted operations task requires that repository and access is unavailable, stop and ask the maintainer.
 
 ## Style
 

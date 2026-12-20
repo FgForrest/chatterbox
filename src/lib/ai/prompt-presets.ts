@@ -8,19 +8,8 @@ import {
 
 export type { PromptConfiguration, PromptPreset };
 
-export interface PromptConfig {
-    id: PromptPreset;
-    name: string;
-    description: string;
-    prompt: string;
-}
-
-const ENGLISH_TITLE_PRESETS: Record<PromptPreset, PromptConfig> = {
-    default: {
-        id: "default",
-        name: "Default",
-        description: "General purpose title generation for any recording type",
-        prompt: `You are a title generator for audio recordings. Generate a concise, descriptive title based on the transcription provided.
+const ENGLISH_TITLE_PROMPTS: Record<PromptPreset, string> = {
+    default: `You are a title generator for audio recordings. Generate a concise, descriptive title based on the transcription provided.
 
 RULES (MUST FOLLOW):
 1. Maximum 60 characters (strict limit)
@@ -51,13 +40,7 @@ Transcription:
 {transcription}
 
 Generate the title now:`,
-    },
-    meetings: {
-        id: "meetings",
-        name: "Meetings",
-        description:
-            "Optimized for business meetings, standups, and team discussions",
-        prompt: `You are a title generator for business meeting recordings. Generate a concise, descriptive title that captures the meeting's purpose and key topic.
+    meetings: `You are a title generator for business meeting recordings. Generate a concise, descriptive title that captures the meeting's purpose and key topic.
 
 RULES (MUST FOLLOW):
 1. Maximum 60 characters (strict limit)
@@ -88,13 +71,7 @@ Transcription:
 {transcription}
 
 Generate the title now:`,
-    },
-    lectures: {
-        id: "lectures",
-        name: "Lectures",
-        description:
-            "Designed for educational content, courses, and presentations",
-        prompt: `You are a title generator for lecture and educational recording transcriptions. Generate a concise, descriptive title that captures the main subject or topic covered.
+    lectures: `You are a title generator for lecture and educational recording transcriptions. Generate a concise, descriptive title that captures the main subject or topic covered.
 
 RULES (MUST FOLLOW):
 1. Maximum 60 characters (strict limit)
@@ -125,12 +102,7 @@ Transcription:
 {transcription}
 
 Generate the title now:`,
-    },
-    "phone-calls": {
-        id: "phone-calls",
-        name: "Phone Calls",
-        description: "Tailored for phone conversations and interviews",
-        prompt: `You are a title generator for phone call and interview recordings. Generate a concise, descriptive title that captures the purpose and main topic of the conversation.
+    "phone-calls": `You are a title generator for phone call and interview recordings. Generate a concise, descriptive title that captures the purpose and main topic of the conversation.
 
 RULES (MUST FOLLOW):
 1. Maximum 60 characters (strict limit)
@@ -161,12 +133,7 @@ Transcription:
 {transcription}
 
 Generate the title now:`,
-    },
-    "audio-blog": {
-        id: "audio-blog",
-        name: "Casual Audio Blog",
-        description: "Perfect for personal notes, vlogs, and casual recordings",
-        prompt: `You are a title generator for casual audio blog and personal recording transcriptions. Generate a concise, engaging title that captures the main thought or topic.
+    "audio-blog": `You are a title generator for casual audio blog and personal recording transcriptions. Generate a concise, engaging title that captures the main thought or topic.
 
 RULES (MUST FOLLOW):
 1. Maximum 60 characters (strict limit)
@@ -197,13 +164,7 @@ Transcription:
 {transcription}
 
 Generate the title now:`,
-    },
-    "idea-stormer": {
-        id: "idea-stormer",
-        name: "Idea Stormer",
-        description:
-            "Optimized for brainstorming sessions and creative thinking",
-        prompt: `You are a title generator for brainstorming and idea generation recordings. Generate a concise, descriptive title that captures the main problem, challenge, or creative direction being explored.
+    "idea-stormer": `You are a title generator for brainstorming and idea generation recordings. Generate a concise, descriptive title that captures the main problem, challenge, or creative direction being explored.
 
 RULES (MUST FOLLOW):
 1. Maximum 60 characters (strict limit)
@@ -234,13 +195,12 @@ Transcription:
 {transcription}
 
 Generate the title now:`,
-    },
 };
 
 /** Localized text of every built-in title prompt. */
 export const TITLE_PROMPTS_BY_LOCALE = {
     default: {
-        en: ENGLISH_TITLE_PRESETS.default.prompt,
+        en: ENGLISH_TITLE_PROMPTS.default,
         "cs-CZ": `Jste generátor názvů zvukových nahrávek. Na základě poskytnutého přepisu vytvořte stručný a výstižný název.
 
 PRAVIDLA (MUSÍTE DODRŽET):
@@ -274,7 +234,7 @@ Přepis:
 Nyní vytvořte název:`,
     },
     meetings: {
-        en: ENGLISH_TITLE_PRESETS.meetings.prompt,
+        en: ENGLISH_TITLE_PROMPTS.meetings,
         "cs-CZ": `Jste generátor názvů nahrávek pracovních schůzek. Vytvořte stručný a výstižný název, který zachytí účel schůzky a její hlavní téma.
 
 PRAVIDLA (MUSÍTE DODRŽET):
@@ -308,7 +268,7 @@ Přepis:
 Nyní vytvořte název:`,
     },
     lectures: {
-        en: ENGLISH_TITLE_PRESETS.lectures.prompt,
+        en: ENGLISH_TITLE_PROMPTS.lectures,
         "cs-CZ": `Jste generátor názvů přepisů přednášek a vzdělávacích nahrávek. Vytvořte stručný a výstižný název, který zachytí hlavní probíraný předmět nebo téma.
 
 PRAVIDLA (MUSÍTE DODRŽET):
@@ -342,7 +302,7 @@ Přepis:
 Nyní vytvořte název:`,
     },
     "phone-calls": {
-        en: ENGLISH_TITLE_PRESETS["phone-calls"].prompt,
+        en: ENGLISH_TITLE_PROMPTS["phone-calls"],
         "cs-CZ": `Jste generátor názvů nahrávek telefonních hovorů a rozhovorů. Vytvořte stručný a výstižný název, který zachytí účel a hlavní téma rozhovoru.
 
 PRAVIDLA (MUSÍTE DODRŽET):
@@ -376,7 +336,7 @@ Přepis:
 Nyní vytvořte název:`,
     },
     "audio-blog": {
-        en: ENGLISH_TITLE_PRESETS["audio-blog"].prompt,
+        en: ENGLISH_TITLE_PROMPTS["audio-blog"],
         "cs-CZ": `Jste generátor názvů přepisů neformálních audioblogů a osobních nahrávek. Vytvořte stručný a poutavý název, který zachytí hlavní myšlenku nebo téma.
 
 PRAVIDLA (MUSÍTE DODRŽET):
@@ -410,7 +370,7 @@ Přepis:
 Nyní vytvořte název:`,
     },
     "idea-stormer": {
-        en: ENGLISH_TITLE_PRESETS["idea-stormer"].prompt,
+        en: ENGLISH_TITLE_PROMPTS["idea-stormer"],
         "cs-CZ": `Jste generátor názvů nahrávek brainstormingu a tvorby nápadů. Vytvořte stručný a výstižný název, který zachytí hlavní zkoumaný problém, výzvu nebo tvůrčí směr.
 
 PRAVIDLA (MUSÍTE DODRŽET):
@@ -445,16 +405,12 @@ Nyní vytvořte název:`,
     },
 } satisfies Record<PromptPreset, Record<AppLocale, string>>;
 
-export const PROMPT_PRESETS: Record<PromptPreset, PromptConfig> =
-    Object.fromEntries(
-        Object.entries(ENGLISH_TITLE_PRESETS).map(([id, preset]) => [
-            id,
-            {
-                ...preset,
-                prompt: TITLE_PROMPTS_BY_LOCALE[id as PromptPreset].en,
-            },
-        ]),
-    ) as Record<PromptPreset, PromptConfig>;
+export const PROMPT_PRESETS = Object.fromEntries(
+    Object.entries(TITLE_PROMPTS_BY_LOCALE).map(([id, prompts]) => [
+        id,
+        { prompt: prompts.en },
+    ]),
+) as Record<PromptPreset, { prompt: string }>;
 
 export const TITLE_TEMPLATE_KIND: TemplateKind<PromptPreset> = {
     presets: PROMPT_PRESETS,

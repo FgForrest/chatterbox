@@ -4,11 +4,11 @@ import { ListChecks, Pencil } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { LegacyTemplateList } from "@/components/settings/legacy-template-list";
 import { ProfileEditor } from "@/components/settings/profile-editor";
 import { ProfilesSettingsLink } from "@/components/settings/profiles-settings-link";
 import { ProviderRoleSelect } from "@/components/settings/provider-role-select";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
-import { LegacyTemplateList } from "@/components/settings/template-list";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -25,7 +25,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { useSummaryPresetCopy } from "@/hooks/use-preset-copy";
+import { useSummaryPresetNames } from "@/hooks/use-preset-names";
 import { useSettings } from "@/hooks/use-settings";
 import {
     isPresetId,
@@ -53,7 +53,7 @@ const ROUND_OPTIONS = Array.from(
 
 export function SummarySection() {
     const i18n = useExtracted();
-    const presetCopy = useSummaryPresetCopy();
+    const presetNames = useSummaryPresetNames();
     const { isLoadingSettings, isSavingSettings, setIsLoadingSettings } =
         useSettings();
     const [templates, setTemplates] = useState<TemplateConfiguration>(() =>
@@ -143,8 +143,7 @@ export function SummarySection() {
             ? template.id
             : null;
         const name =
-            template.name ??
-            (builtinId ? presetCopy[builtinId].name : template.id);
+            template.name ?? (builtinId ? presetNames[builtinId] : template.id);
         const settings = defaultProfileSettings("audio");
         const uneditedBuiltin =
             builtinId !== null &&
@@ -225,7 +224,7 @@ export function SummarySection() {
 
             <LegacyTemplateList
                 kind={SUMMARY_TEMPLATE_KIND}
-                presetCopy={presetCopy}
+                presetNames={presetNames}
                 config={templates}
                 heading={i18n("Templates from before profiles")}
                 copyingId={copyingId}
