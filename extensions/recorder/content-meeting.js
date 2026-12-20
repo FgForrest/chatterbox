@@ -66,7 +66,29 @@
         @media(prefers-reduced-motion:reduce) { .dot { animation:none; } }
         .dot-button { display:grid; place-items:center; width:28px; height:28px; padding:0; border:0; }
         .elapsed { font-variant-numeric:tabular-nums; font-weight:650; }
-        .dot-button,.label,.elapsed,#pill-agenda,.stop { flex:none; white-space:nowrap; }
+        .dot-button,.elapsed,#pill-agenda,.stop { flex:none; white-space:nowrap; }
+        .pill .logo { width:18px; height:18px; margin-left:4px; border-radius:5px; }
+        .pill.collapsed .logo { display:none; }
+        .pill-row { gap:6px; }
+        .pill-icon,.pill-row .stop { display:grid; place-items:center; width:30px; height:30px; padding:0; }
+        .pill-icon svg,.screenshot-camera svg { width:16px; height:16px; }
+        .pill-row .stop span { width:10px; height:10px; border-radius:2px; background:currentColor; }
+        .screenshot-segment { display:inline-flex; flex:none; height:30px; border:1px solid var(--border); border-radius:999px; }
+        .screenshot-segment button { background:transparent; border:0; border-radius:999px; padding:0 8px; }
+        .screenshot-segment button:hover { background:var(--muted); }
+        .screenshot-segment .screenshot-camera { display:grid; place-items:center; width:28px; padding:0; }
+        .screenshot-segment:has(#screenshot-count:not([hidden])) .screenshot-camera { border-radius:999px 0 0 999px; }
+        .screenshot-segment #screenshot-count { border-radius:0 999px 999px 0; border-left:1px solid var(--border); font-variant-numeric:tabular-nums; font-weight:650; }
+        .pill #screenshot-feedback { flex:0 0 100%; contain:inline-size; text-align:center; font-size:12px; }
+        .pill #screenshot-feedback:empty,.pill.collapsed #screenshot-feedback { display:none; }
+        .pill:has(#screenshot-feedback:not(:empty)) { flex-wrap:wrap; }
+        #screenshot-feedback button { color:var(--primary); background:none; padding:0; border:0; text-decoration:underline; }
+        .pill-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); }
+        @media(max-width:600px) {
+            .pill .levels,.pill .logo { display:none; }
+            .pill .folder-target { max-width:110px; }
+            .pill-row:has(.screenshot-segment:not([hidden])) .stop { margin-inline-start:12px; }
+        }
         .levels { display:flex; flex:none; align-items:center; gap:4px; color:var(--muted-foreground); }
         .level { display:flex; align-items:center; gap:2px; }
         .level svg { width:12px; height:12px; flex:none; }
@@ -135,7 +157,7 @@
         .folder-status:empty { display:none; }
         .agenda-line { display:flex; flex-wrap:wrap; align-items:center; gap:8px; border-top:1px solid var(--border); padding-top:8px; color:var(--meeting); }
         .confirmation { padding:10px 16px; width:fit-content; }
-        @media(max-width:440px) { .prompt { gap:10px; padding:12px; } .pill,.pill-row { gap:4px; } .folder-target { max-width:130px; } .label { min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; font-size:12px; } .stop { padding-inline:8px; } }
+        @media(max-width:440px) { .prompt { gap:10px; padding:12px; } .pill,.pill-row { gap:4px; } .folder-target { max-width:130px; } }
     `;
     const surface = document.createElement("section");
     surface.setAttribute("role", "dialog");
@@ -154,12 +176,42 @@
     let folderOpen = false;
     let recordingFolder;
     let recordingStop;
+    let screenshotVisibility;
+    let screenshotControls;
+    let screenshotFeedbackTimer;
     let levelPort;
     let levelTimer;
     let levelRetryTimer;
     let levelRetryDelay = 1000;
     const folderMetadata = new Map();
     const el = (id) => root.getElementById(id);
+
+    function suppressScreenshot(lease) {
+        if (lease.deadline <= Date.now()) return;
+        if (!screenshotVisibility) screenshotVisibility = {
+            value: host.style.getPropertyValue("visibility"),
+            priority: host.style.getPropertyPriority("visibility"),
+            // Only a keyboard user gets the focus back: after a mouse click Space belongs to the meeting.
+            focused: root.activeElement?.matches(":focus-visible") ? root.activeElement : null,
+        };
+        host.style.setProperty("visibility", "hidden", "important");
+    }
+
+    function releaseScreenshot() {
+        if (!screenshotVisibility) return;
+        const { value, priority, focused } = screenshotVisibility;
+        host.style.setProperty("visibility", value, priority);
+        screenshotVisibility = null;
+        if ([document.body, host].includes(document.activeElement)) focused?.focus({ preventScroll: true });
+    }
+
+    function screenshotStatus(pill, captureId) {
+        return {
+            hidden: pill === host && host.style.getPropertyValue("visibility") === "hidden" &&
+                (currentView !== "recording" || currentState?.captureId === captureId),
+            stopPending: Boolean(recordingStop?.pending()),
+        };
+    }
 
     function text(id, message) {
         el(id).textContent = message;
@@ -179,6 +231,7 @@
     function hide() {
         clearInterval(timer);
         clearTimeout(hideTimer);
+        clearTimeout(screenshotFeedbackTimer);
         cancelBlinkCopyTimer();
         closeLevels();
         recordingStop?.destroy();
@@ -222,12 +275,14 @@
         return node("button", { id, class: className, type: "button", ...attributes }, children);
     }
 
-    function folderIcon(kind) {
+    function controlIcon(kind) {
         const paths = {
             folder: ["M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"],
             users: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M16 3.128a4 4 0 0 1 0 7.744", "M22 21v-2a4 4 0 0 0-3-3.87"],
             "folder-lock": ["M10 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2.5", "M20 17v-2a2 2 0 1 0-4 0v2"],
             plus: ["M12 10v6", "M9 13h6", "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"],
+            camera: ["M14 4H10L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3Z", "M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"],
+            checklist: ["m3 6 2 2 4-4M13 6h8M3 13l2 2 4-4m4 2h8M3 20l2 2 4-4m4 2h8"],
             x: ["M18 6 6 18", "m6 6 12 12"],
         };
         const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -258,13 +313,15 @@
         const restricted = folderMetadata.get(state.folderId)?.restricted === true;
         surface.classList.toggle("folder-readonly", readOnly);
         el("folder-target").className = `folder-target ${selected ? `folder-chip${restricted ? " restricted" : organization ? " organization" : ""}` : "folder-add"}`;
-        const icon = folderIcon(selected ? restricted ? "folder-lock" : organization ? "users" : "folder" : "plus");
+        const icon = controlIcon(selected ? restricted ? "folder-lock" : organization ? "users" : "folder" : "plus");
         if (selected) icon.classList.add(restricted ? "text-restricted" : organization ? "text-organization" : "text-primary");
         el("folder-toggle").replaceChildren(icon, node("span", { class: "folder-name" }, [selected ? name : t("folderAdd")]));
         el("folder-toggle").title = selected ? path : t("folderAdd");
+        el("folder-toggle").setAttribute("aria-label", el("folder-toggle").title);
         el("folder-toggle").disabled = readOnly;
         el("folder-remove").hidden = readOnly || !selected;
-        el("folder-remove").setAttribute("aria-label", t("folderRemove", name));
+        el("folder-remove").title = t("folderRemove", name);
+        el("folder-remove").setAttribute("aria-label", el("folder-remove").title);
         el("folder-fixed").textContent = t("folderFixedAtStart");
         el("folder-fixed").hidden = !readOnly || collapsed;
         if (readOnly) folderOpen = false;
@@ -517,10 +574,56 @@
             "aria-label",
             t(collapsed ? "meetingPromptExpand" : "meetingPromptCollapse"),
         );
+        el("dot-toggle").title = el("dot-toggle").getAttribute("aria-label");
         el("dot-toggle").setAttribute("aria-expanded", String(!collapsed));
         el("pill-folder").hidden = collapsed || !folderOpen;
         el("folder-toggle").setAttribute("aria-expanded", String(!collapsed && folderOpen));
         updateLevels();
+    }
+
+    function showScreenshotFeedback(reply) {
+        const feedback = el("screenshot-feedback");
+        clearTimeout(screenshotFeedbackTimer);
+        screenshotFeedbackTimer = setTimeout(() => feedback.replaceChildren(), reply.ok ? 4000 : 8000);
+        feedback.classList.toggle("error", !reply.ok);
+        if (!reply.ok) {
+            feedback.textContent = reply.error || t("screenshotTryAgain");
+            text("screenshot-announcement", feedback.textContent);
+            if (reply.code === "screenshotNeedsInvoke" &&
+                (!screenshotControls?.shortcut || reply.error === t("screenshotNeedsShortcut"))) {
+                const change = button("pill-shortcuts", "", [t("shortcutsChange")]);
+                change.addEventListener("click", screenshotClick("open-screenshot-shortcuts"));
+                feedback.append(" ", change);
+            }
+            return;
+        }
+        const seconds = Math.floor(reply.offsetMs / 1000);
+        const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        const show = button("screenshot-show", "", [t("screenshotShow")]);
+        show.addEventListener("click", screenshotClick("open-screenshots"));
+        feedback.replaceChildren(t("screenshotSaved", time), " · ", show);
+        text("screenshot-announcement", t("screenshotTaken", time));
+    }
+
+    function screenshotClick(type) {
+        return async (event) => {
+            if (!event.isTrusted || !currentState?.screenshotEligible) return;
+            const { captureId } = currentState;
+            const reply = await send({ type, captureId, gesture: true }).catch(() => null);
+            if (currentView !== "recording" || currentState.captureId !== captureId || !currentState.screenshotEligible) return;
+            if (reply?.ok && type === "take-screenshot") {
+                updateScreenshotCount(reply.count);
+                showScreenshotFeedback(reply);
+            } else if (!reply?.ok) showScreenshotFeedback(reply ?? {});
+        };
+    }
+
+    function updateScreenshotCount(count) {
+        const button = el("screenshot-count");
+        button.hidden = !count;
+        button.textContent = String(count);
+        button.title = t("screenshotsShowCount", String(count));
+        button.setAttribute("aria-label", button.title);
     }
 
     function renderRecording(state, connection) {
@@ -531,30 +634,36 @@
             surface.className = "surface pill";
             surface.replaceChildren(
                 node("div", { class: "pill-row" }, [
+                    node("img", { class: "logo", src: LOGO_SRC, alt: "", "aria-label": t("meetingPromptRecording", t("appName")), title: t("meetingPromptRecording", t("appName")), role: "img" }),
                     button("dot-toggle", "dot-button", [node("span", { class: "dot", "aria-hidden": "true" })]),
                     node("span", { id: "pill-details", style: "display:contents" }, [
-                        node("span", { id: "recording-label", class: "label" }),
                         node("span", { id: "elapsed", class: "elapsed" }),
                         node("span", { id: "offline-badge", class: "local-badge", hidden: "" }, [t("offlineBadge")]),
                         node("span", { id: "folder-target", class: "folder-target" }, [
                             button("folder-toggle", "folder-button", [], { "aria-controls": "pill-folder", "aria-expanded": "false", "aria-haspopup": "listbox" }),
-                            button("folder-remove", "folder-remove", [folderIcon("x")]),
+                            button("folder-remove", "folder-remove", [controlIcon("x")]),
                         ]),
-                        button("pill-agenda", "", [t("agendaTitle")], { hidden: "" }),
+                        button("pill-agenda", "pill-icon", [controlIcon("checklist")], { hidden: "", "aria-label": t("agendaTitle"), title: t("agendaTitle") }),
+                        node("span", { id: "screenshot-segment", class: "screenshot-segment", hidden: "" }, [
+                            button("screenshot-camera", "screenshot-camera", [controlIcon("camera")], { "aria-label": t("screenshotTake") }),
+                            button("screenshot-count", ""),
+                        ]),
                         node("span", { class: "levels" }, [
                             levelMeter("mic-level", t("meetingMicLevel"), "M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3"),
                             levelMeter("system-level", t("meetingAudioLevel"), "M11 5 6 9H3v6h3l5 4ZM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"),
                         ]),
-                        button("stop", "stop"),
+                        button("stop", "stop", [node("span", { "aria-hidden": "true" })], { "aria-label": t("stopSave"), title: t("stopSave") }),
                     ]),
                 ]),
+                node("p", { id: "screenshot-feedback" }),
+                node("p", { id: "screenshot-announcement", class: "pill-sr-only", "aria-live": "polite" }),
                 node("span", { id: "folder-fixed", class: "hint folder-fixed", hidden: "" }),
                 node("div", { id: "pill-folder", class: "field", hidden: "" }),
                 node("p", { id: "start-folder-notice", class: "error", role: "status", hidden: "" }),
                 node("p", { id: "action-error", class: "error", role: "status" }),
             );
-            text("recording-label", t("meetingPromptRecording", t("appName")));
-            text("stop", t("meetingPromptStop"));
+            el("screenshot-camera").addEventListener("click", screenshotClick("take-screenshot"));
+            el("screenshot-count").addEventListener("click", screenshotClick("open-screenshots"));
             recordingFolder = globalThis.recorderFolders.createRecordingFolder({
                 container: el("pill-folder"),
                 prefix: "meeting-folder",
@@ -604,6 +713,11 @@
             });
         }
         recordingStop.update(state, true);
+        el("screenshot-segment").hidden = !state.screenshotEligible || state.captureMode !== "tab";
+        el("screenshot-camera").title = screenshotControls?.shortcut
+            ? t("screenshotTakeWithShortcut", screenshotControls.shortcut) : t("screenshotTake");
+        updateScreenshotCount(state.screenshotCount ?? 0);
+        if (!state.screenshotEligible) el("screenshot-feedback").replaceChildren();
         el("pill-agenda").hidden = !state.agendas?.length;
         el("offline-badge").hidden = !state.offline;
         surface.classList.toggle("offline", Boolean(state.offline));
@@ -655,9 +769,16 @@
         surface.style.setProperty("--banner-top", top);
         const label = viewLabel(message);
         surface.setAttribute("aria-label", label);
+        if (currentState?.captureId !== message.state?.captureId) {
+            clearTimeout(screenshotFeedbackTimer);
+            el("screenshot-feedback")?.replaceChildren();
+            el("screenshot-announcement")?.replaceChildren();
+        }
         currentState = message.state ?? null;
+        screenshotControls = message.screenshotControls;
         if (message.view !== "recording") {
             clearInterval(timer);
+            clearTimeout(screenshotFeedbackTimer);
             closeLevels();
             recordingStop?.destroy();
         }
@@ -703,6 +824,7 @@
             : message.connection;
         renderConnection(connection, isPrompt ? el("prompt-extra") : surface, isPrompt);
         currentView = message.view;
+        if (globalThis.recorderScreenshotLease) suppressScreenshot(globalThis.recorderScreenshotLease);
         if (!host.isConnected) {
             document.getElementById("recorder-meeting-banner")?.remove();
             document.documentElement.append(host);
@@ -733,6 +855,11 @@
             clearBlinkCopy(message.blinkUntil);
             return false;
         }
+        if (message?.type === "meeting-screenshot-saved" && currentView === "recording" &&
+            currentState?.screenshotEligible && currentState.captureId === message.captureId) {
+            updateScreenshotCount(message.count);
+            showScreenshotFeedback({ ok: true, offsetMs: message.offsetMs });
+        }
         if (message?.type !== "meeting-banner") return false;
         render(message);
         const visible = host.isConnected && currentView === "prompt";
@@ -750,7 +877,7 @@
             .then((response) => { if (!response?.ok) hideIfCurrent(); })
             .catch(hideIfCurrent);
     }
-    globalThis.recorderMeetingBanner = { refresh };
+    globalThis.recorderMeetingBanner = { refresh, suppressScreenshot, releaseScreenshot, screenshotStatus };
     window.addEventListener("pagehide", closeLevels);
     window.addEventListener("pageshow", (event) => {
         if (event.isTrusted === false) return;

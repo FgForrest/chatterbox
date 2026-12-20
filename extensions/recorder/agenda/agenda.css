@@ -273,11 +273,12 @@ button.agenda-option.selected {
 }
 .recorder-controls #view-recording {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
 }
-.recorder-controls #view-recording .status,
+.recorder-controls #view-recording .recording-status-row,
 .recorder-controls #view-recording .meter,
+.recorder-controls #view-recording .screenshots,
 .recorder-controls #upload-status {
     grid-column: 1 / -1;
     margin: 0;
@@ -285,14 +286,6 @@ button.agenda-option.selected {
 .recorder-controls #recording-folder-row {
     grid-column: 1;
     margin: 0;
-    align-self: center;
-}
-.recorder-controls #stop {
-    grid-column: 2;
-    grid-row: 4;
-    width: auto;
-    min-height: 36px;
-    font-weight: 600;
     align-self: center;
 }
 .recorder-controls .field:has(.hint:empty) .hint,

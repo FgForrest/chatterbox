@@ -109,6 +109,12 @@ requires your agreement. See the [extension privacy policy](PRIVACY.md)
 details about the encrypted browser buffer, recorder key, downloads, and the
 responsibilities of the server operator.
 
+## Meeting screenshots (0.12.0)
+
+On a server that supports screenshots, record a browser tab and click the camera or use the shortcut shown in the camera tooltip. Chrome may require the shortcut on the recorded tab to grant temporary access. Check or change both shortcuts in the popup, side panel or Options.
+
+The camera captures one image of the visible part of that tab. Click the pill's count to open the pictures in the side panel. Use the popup or panel to preview screenshots, delete them or undo a deletion. When saving, you can skip screenshots that are still sending. If they make no progress for two minutes while the server is reachable, the recording is saved without them. If pictures remain on the device after saving, discard them from the completion view or Options without removing the saved recording.
+
 ## Install and connect
 
 1. Install [Chatterbox Meeting Recorder from the Chrome Web Store](https://chromewebstore.google.com/detail/chatterbox-meeting-record/pojdfnhpfijfolehkjidbomgjemonkge)
@@ -332,6 +338,7 @@ yourself. Rebuilding with a different key changes the ID, in which case set
 | `offscreen` | Keeps the current tab's capture running while the toolbar popup is closed. |
 | `desktopCapture` | Opens the screen picker to capture system audio. |
 | `tabCapture` | Records the current tab's audio directly, without the screen picker. |
+| `activeTab` | Grants temporary access to capture the visible part of the recorded tab on request. |
 | `sidePanel` | Shows the selected agenda alongside browser tabs after a user click. |
 | `alarms` | Agenda reminders one minute before timed meetings, auto-stop quiet timer, upload retry and completion polling, and the daily server-defaults refresh; survives worker suspension. |
 | `tabs` | Detects meeting URLs, finds marked recorder setup tabs and their titles for connection, tracks the recording tab, and opens a server-confirmed recording in your Chatterbox tab. |

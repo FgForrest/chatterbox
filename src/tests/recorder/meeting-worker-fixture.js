@@ -43,6 +43,9 @@ const h = vi.hoisted(() => {
         recoverSession: vi.fn(),
         listRecordingSessions: vi.fn(async () => []),
         uploadChunk: vi.fn(async () => {}),
+        uploadScreenshot: vi.fn(async () => {}),
+        clearPublishedAudio: vi.fn(async () => {}),
+        sha256Hex: vi.fn(),
         readChunk: vi.fn(async () => new Blob(["encrypted"])),
         listChunkIndices: vi.fn(async () => []),
         listLocalSessions: vi.fn(async () => []),
@@ -127,6 +130,11 @@ const h = vi.hoisted(() => {
             update: vi.fn(async () => ({})),
             onUpdated: event("updated"),
             onRemoved: event("tabRemoved"),
+            onActivated: event("activated"),
+            onAttached: event("attached"),
+            onDetached: event("detached"),
+            onReplaced: event("replaced"),
+            captureVisibleTab: vi.fn(),
         },
         action: {
             setPopup: vi.fn(async () => {}),
@@ -184,6 +192,8 @@ vi.mock("../../../extensions/recorder/lib/token-vault.js", () => ({
     readToken: h.readToken,
 }));
 vi.mock("../../../extensions/recorder/lib/chunk-store.js", () => ({
+    clearPublishedAudio: h.clearPublishedAudio,
+    screenshotBytes: vi.fn(async () => 0),
     createLocalSession: vi.fn(async (id, meta) => h.metas.set(id, meta)),
     deleteLocalSession: h.deleteLocalSession,
     discardLocalAudio: vi.fn(async (id, cleanup) => {
@@ -213,8 +223,9 @@ vi.mock("../../../extensions/recorder/lib/api.js", () => ({
     recoverSession: h.recoverSession,
     setSessionAgenda: h.setSessionAgenda,
     searchRecorderFolders: h.search,
-    sha256Hex: vi.fn(),
+    sha256Hex: h.sha256Hex,
     uploadChunk: h.uploadChunk,
+    uploadScreenshot: h.uploadScreenshot,
     listRecordingSessions: h.listRecordingSessions,
 }));
 import "../../../extensions/recorder/service-worker.js";

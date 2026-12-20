@@ -21,7 +21,7 @@ export async function hasStopConfirm(captureId) {
  * front instead, so pressing the shortcut again never stops the recording.
  */
 export function openStopConfirm(captureId) {
-    const work = opening.catch(() => {}).then(async () => {
+    opening = opening.catch(() => {}).then(async () => {
         const stored = await storedConfirm();
         if (stored?.windowId != null) {
             if (stored.captureId === captureId &&
@@ -42,8 +42,7 @@ export function openStopConfirm(captureId) {
             await chrome.storage.session.set({ [STOP_CONFIRM_KEY]: { captureId, windowId: window.id } });
         }
     });
-    opening = work;
-    return work;
+    return opening;
 }
 
 /** Forget the confirmation once its window `windowId` has closed. */

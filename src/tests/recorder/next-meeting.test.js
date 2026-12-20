@@ -299,3 +299,22 @@ it.each([
     expect(container.hidden).toBe(false);
     card.destroy();
 });
+
+it("offers the next meeting while a saved recording only keeps its notice about left-out screenshots", async () => {
+    await refreshNextMeeting();
+    const container = document.createElement("section");
+    let current = { state: "completed", stopped: true, tabId: null };
+    const card = createNextMeetingCard(container, () => tabs[0], {
+        state: () => current,
+    });
+    await card.render();
+    expect(container.hidden).toBe(true);
+    const screenshots = { outcome: { omitted: { screenshotStalled: 1 } } };
+    current = { ...current, screenshots, tabId: 7 };
+    await card.render();
+    expect(container.hidden).toBe(true);
+    current = { ...current, tabId: null };
+    await card.render();
+    expect(container.hidden).toBe(false);
+    card.destroy();
+});

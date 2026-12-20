@@ -5,6 +5,7 @@
 // there is one.
 
 import { connectionError, reportConnection } from "./server-connection.js";
+import { SCREENSHOT_ID } from "./screenshot-capability.js";
 
 function retryAfterSeconds(response) {
     const value = response.headers.get("Retry-After");
@@ -23,6 +24,10 @@ function responseError(response, body) {
             code: body.code,
             field: typeof body.field === "string" ? body.field :
                 typeof body.details?.field === "string" ? body.details.field : null,
+            ...(response.status === 422 && body.code === "SCREENSHOTS_MISSING" &&
+                Array.isArray(body.details?.missing) && body.details.missing.length <= 100 &&
+                body.details.missing.every(id => typeof id === "string" && SCREENSHOT_ID.test(id))
+                ? { missing: body.details.missing } : {}),
         })
         : connectionError("foreign-response", { httpStatus: response.status });
     const retryAfter = retryAfterSeconds(response);
@@ -192,17 +197,34 @@ export async function uploadChunk(auth, sessionId, index, blob, sha256, signal) 
     );
 }
 
+/** Stage the immutable encrypted picture. The acknowledgement must match its ID. */
+export async function uploadScreenshot(auth, sessionId, shot, body, signal) {
+    await request(auth, `/api/v1/recording-sessions/${encodeURIComponent(sessionId)}/screenshots/${shot.id}`, {
+        method: "PUT",
+        headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Screenshot-Offset-Ms": String(shot.offsetMs),
+            "X-Screenshot-Captured-At": shot.capturedAt,
+            "X-Screenshot-Type": shot.mime,
+            "X-Screenshot-SHA256": shot.hash,
+        },
+        body,
+        redirect: "error",
+        signal,
+    }, 60_000, { observe: false, validate: result => result?.id === shot.id });
+}
+
 /**
  * @param {{serverUrl: string, apiKey: string}} auth
  * @param {string} sessionId
  */
-export async function getSession(auth, sessionId, signal) {
+export async function getSession(auth, sessionId, signal, { observe = true } = {}) {
     const response = await request(
         auth,
         `/api/v1/recording-sessions/${sessionId}`,
         signal ? { signal } : undefined,
         undefined,
-        { validate: (body) => isSessionResponse(body, sessionId) },
+        { observe, validate: (body) => isSessionResponse(body, sessionId) },
     );
     return response.json();
 }
@@ -235,7 +257,7 @@ export async function completeSession(auth, sessionId, body) {
         },
         undefined,
         // Released servers answer with the session; a bare {job_id} keeps the pre-0.9.10 client contract.
-        { validate: (body) => isSessionResponse(body, sessionId) ||
+        { observe: !body.screenshots, validate: (body) => isSessionResponse(body, sessionId) ||
             (body?.id === undefined && body?.status === undefined &&
                 typeof body?.job_id === "string" && Boolean(body.job_id.trim()) &&
                 isValidTruncation(body.truncated_at_chunk)) },
@@ -265,9 +287,10 @@ export async function abortSession(auth, sessionId, signal, { capture = false } 
  * Server-pushed recorder defaults (auto platforms, quiet period, notice).
  * @param {{serverUrl: string, apiKey: string}} auth
  */
-export async function getRecorderConfig(auth, { observe = true } = {}) {
+export async function getRecorderConfig(auth, { observe = true, timeoutMs } = {}) {
     const response = await request(auth, "/api/v1/recorder/config", { cache: "no-store" }, undefined, {
         observe,
+        timeoutMs,
         validate: (body) => typeof body?.encrypted_recording_protocol === "number" &&
             (!("features" in body) || isObject(body.features)) &&
             (!("defaults" in body) || isObject(body.defaults)),

@@ -1,7 +1,14 @@
-import { AUDIO_BITS_PER_SECOND, MAX_CAPTURE_CHUNKS } from "./constants.js";
+import { AUDIO_BITS_PER_SECOND, MAX_CAPTURE_CHUNKS, MAX_CHUNK_BYTES } from "./constants.js";
 
 const persistenceKey = "recorderStoragePersistence";
 const hourOfAudio = AUDIO_BITS_PER_SECOND * 3600 / 8;
+
+/** Keep capacity for an hour of audio and the audio writer's next four envelopes. */
+export async function screenshotHeadroom(bytes) {
+    const estimate = await navigator.storage.estimate?.().catch(() => null);
+    return Number.isFinite(estimate?.quota) && Number.isFinite(estimate?.usage) &&
+        estimate.quota - estimate.usage >= hourOfAudio + 4 * MAX_CHUNK_BYTES + bytes;
+}
 
 /** Request persistence once per profile and retain the browser's current answer. */
 export async function rememberCapturePersistence() {

@@ -8,6 +8,7 @@ import { listPendingCaptures, sessionForIntent, withPairingBinding } from "./cap
 import { SETUP_FLOW_KEY, STORAGE_KEYS } from "./constants.js";
 import { t } from "./i18n.js";
 import { offlineConfig } from "./sealed-recording.js";
+import { screenshotCapability } from "./screenshot-capability.js";
 import { reportConnection, sameConnection } from "./server-connection.js";
 import { getSettings } from "./settings.js";
 import { clearToken, readToken, storeToken } from "./token-vault.js";
@@ -171,9 +172,9 @@ export async function storePairing({
         throw new Error(t("serverAccessDenied"));
     const cleanUrl = String(serverUrl).replace(/\/+$/, "");
     const { previousDefaults, expectedPairing } = await withPairingBinding(async () => {
-        const pending = (await listPendingCaptures()).filter(({ meta }) =>
-            !meta?.pairing?.accountId || !meta.stoppedAt ||
-            (meta.protocol !== 2 && meta.createOutcome === "unknown"));
+        const pending = (await listPendingCaptures()).filter(({ meta }) => !meta?.audioPublished &&
+            (!meta?.pairing?.accountId || !meta.stoppedAt ||
+                (meta.protocol !== 2 && meta.createOutcome === "unknown")));
         const current = await getSettings();
         const currentKey = current.hasApiKey && current.serverUrl === cleanUrl
             ? await readToken().catch(() => null) : null;
@@ -229,7 +230,7 @@ export async function storePairing({
  * Fetch `/api/v1/recorder/config` and store it as `serverDefaults`.
  * @returns {Promise<boolean>} whether a config was stored
  */
-export async function refreshServerConfig({ previousDefaults = null, expectedPairing = null } = {}) {
+export async function refreshServerConfig({ previousDefaults = null, expectedPairing = null, observe = true } = {}) {
     const snapshot = await withPairingBinding(async () => {
         const settings = await getSettings();
         if (
@@ -245,7 +246,7 @@ export async function refreshServerConfig({ previousDefaults = null, expectedPai
         };
         if (!auth.apiKey) return null;
         // Dispatch under the lock and release it before waiting for the response.
-        const pending = getRecorderConfig(auth, { observe: false }).then(
+        const pending = getRecorderConfig(auth, { observe: false, ...(observe ? {} : { timeoutMs: 4000 }) }).then(
             (config) => ({ config }),
             (error) => ({ error }),
         );
@@ -255,7 +256,7 @@ export async function refreshServerConfig({ previousDefaults = null, expectedPai
     const { settings, auth, pending } = snapshot;
     const result = await pending;
     if ("error" in result) {
-        await reportConnection(auth, result.error, { config: true });
+        if (observe) await reportConnection(auth, result.error, { config: true });
         throw result.error;
     }
     const { config } = result;
@@ -281,6 +282,8 @@ export async function refreshServerConfig({ previousDefaults = null, expectedPai
                     agendaRoomProbeAt: latest.serverDefaults.agendaRoomProbeAt,
                 }),
                 roomRecorders: config.features?.roomRecorders === 1 ? 1 : 0,
+                screenshots: config.features?.screenshots === 1 ? 1 : 0,
+                screenshotLimits: screenshotCapability(config.features?.screenshots, config.limits),
                 encryptedRecordingProtocol: config.encrypted_recording_protocol,
                 ...offline,
                 recordingFolderOverride: config.recording_folder_override === true,
@@ -305,6 +308,7 @@ export async function refreshServerConfig({ previousDefaults = null, expectedPai
         return true;
     });
     if (!stored) return false;
+    if (!observe) return true;
     await reportConnection(auth, null, { config: true });
     if (config.features?.agendas === true) void refreshAgendas().catch(() => {});
     else await clearAgendas();
@@ -314,9 +318,9 @@ export async function refreshServerConfig({ previousDefaults = null, expectedPai
 /** Forget the pairing and the server defaults that came with it. */
 export async function clearPairing() {
     await withPairingBinding(async () => {
-        if ((await listPendingCaptures()).some(({ meta }) =>
-            !meta?.stoppedAt || !meta.pairing?.accountId ||
-            (meta.protocol !== 2 && meta.createOutcome === "unknown"))) {
+        if ((await listPendingCaptures()).some(({ meta }) => !meta?.audioPublished &&
+            (!meta?.stoppedAt || !meta.pairing?.accountId ||
+                (meta.protocol !== 2 && meta.createOutcome === "unknown")))) {
             throw new Error(
                 "Finish or discard pending encrypted recordings before disconnecting",
             );

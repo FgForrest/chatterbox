@@ -12,6 +12,27 @@
         let request;
         let dialog;
         let removeDismissListeners;
+        let pendingPort;
+        let reportStop;
+
+        function clearPendingPort() {
+            const port = pendingPort;
+            pendingPort = null;
+            port?.disconnect();
+        }
+
+        function connectPendingPort(attempt, reconnect = true) {
+            if (!reportStop || !attempt.identity.captureId || !globalThis.chrome?.runtime?.connect) return;
+            try {
+                const port = chrome.runtime.connect({ name: `recorder-inline-stop:${attempt.identity.captureId}` });
+                pendingPort = port;
+                port.onDisconnect.addListener(() => {
+                    if (pendingPort !== port) return;
+                    pendingPort = null;
+                    if (reconnect && request === attempt && chrome.runtime?.id) connectPendingPort(attempt, false);
+                });
+            } catch {}
+        }
 
         function closeDialog(restoreFocus = false) {
             if (!dialog) return;
@@ -24,6 +45,7 @@
         function cancel() {
             if (request?.phase !== "choice") return;
             request = null;
+            clearPendingPort();
             stop.disabled = false;
             closeDialog(true);
             onCancel?.();
@@ -136,12 +158,14 @@
                     showDialog({ meetingActive, agendaId });
                 } else {
                     request = null;
+                    clearPendingPort();
                     closeDialog();
                     onStopped?.();
                 }
             } catch (error) {
                 if (request !== attempt) return;
                 request = null;
+                clearPendingPort();
                 stop.disabled = stopping;
                 closeDialog(true);
                 onError?.(error);
@@ -151,6 +175,7 @@
         function begin(fields = {}) {
             if (!target || stopping || request) return false;
             request = { identity: target, phase: "checking" };
+            connectPendingPort(request);
             stop.disabled = true;
             onRequest?.();
             void submit(request, { askAgenda: true, ...fields });
@@ -169,11 +194,15 @@
                 ? (captureId ? { captureId } : sessionId ? { sessionId } : null)
                 : null;
             stopping = state?.captureStopping === true;
+            const wasReporting = reportStop;
+            reportStop = Boolean(state?.screenshots?.limits || state?.screenshotEligible);
             if (next?.captureId !== target?.captureId || next?.sessionId !== target?.sessionId ||
                 (stopping && request?.phase === "choice")) {
                 request = null;
+                clearPendingPort();
                 closeDialog();
             }
+            if (reportStop && !wasReporting && request && !pendingPort) connectPendingPort(request);
             if (stopping) closeDialog();
             target = next;
             stop.disabled = !target || stopping || Boolean(request);
@@ -182,6 +211,7 @@
         return {
             update,
             request: begin,
+            pending: () => request?.phase ?? null,
             destroy() {
                 update(null, false);
                 stop.removeEventListener("click", click);

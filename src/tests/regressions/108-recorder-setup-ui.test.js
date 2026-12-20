@@ -62,6 +62,7 @@ const h = vi.hoisted(() => {
         documentElement: {},
         querySelectorAll: () => [],
         getElementById: node,
+        querySelector: node,
         createElement: () => ({
             ...node(`created-${Math.random()}`),
             dataset: {},
