@@ -228,7 +228,7 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
             label,
             answer: answered,
             actorUserId: OWNER,
-            orgUserId,
+            orgUserId: orgUserId || null,
         });
     }
 
@@ -251,7 +251,7 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
             transcriptionId: id,
             revision,
             actorUserId,
-            orgUserId,
+            orgUserId: orgUserId || null,
             startMs: 10_000,
             endMs: 25_000,
             speakerLabel,
@@ -379,6 +379,28 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
             expect(await changedFactCount(OWNER)).toBe(1);
         });
 
+        it("is listed, kept and dropped the same where there is no Organization", async () => {
+            await db().delete(users).where(eq(users.id, orgUserId));
+            orgUserId = "";
+            await confirm();
+            await write(reworded);
+            expect(await changedFactsFor(OWNER)).toMatchObject({
+                own: { facts: [{ scope: "personal", change: "words" }] },
+                organization: { facts: [], more: 0 },
+            });
+            expect(await changedFactCount(OWNER)).toBe(1);
+            expect(await changedFactCount(MEMBER)).toBe(0);
+
+            await keep();
+            expect(await changedFactCount(OWNER)).toBe(0);
+            expect(await shownFacts(OWNER, { personId: jan })).toHaveLength(1);
+
+            await write(TURNS);
+            await dropChangedFact(OWNER, (await only()).evidenceId);
+            expect(await changedFactCount(OWNER)).toBe(0);
+            expect(await factCount()).toBe(0);
+        });
+
         it("leaves out a fact that another recording still supports, until that goes", async () => {
             await recording(LATER, "2026-06-14T09:00:00Z");
             await confirm();
@@ -479,7 +501,7 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
                 transcriptionId: id,
                 revision,
                 actorUserId: OWNER,
-                orgUserId,
+                orgUserId: orgUserId || null,
                 startMs: 0,
                 endMs: 0,
             });
