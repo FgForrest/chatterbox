@@ -90,12 +90,8 @@ import {
 import type { ArchiveScope } from "@/lib/export/archive-scope";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import { createEntity } from "@/lib/knowledge/entities";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
     createOrgType,
     createPrivateType,
@@ -105,6 +101,10 @@ import {
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { StorageProvider } from "@/lib/storage/types";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import {
+    acceptCorrection,
+    confirmFactFromRecording,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();

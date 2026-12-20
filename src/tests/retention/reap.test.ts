@@ -4,7 +4,6 @@ const deleteTranscriptsForRecording = vi.fn();
 const deleteSummaryForRecording = vi.fn();
 const reapAudioForRecording = vi.fn();
 const reapScreenshotsForRecording = vi.fn();
-const clearReapedMarkers = vi.fn();
 const claimRemoteOriginalReap = vi.fn();
 const releaseRemoteOriginalReapClaim = vi.fn();
 const movePlaudRecordingToTrash = vi.fn();
@@ -18,7 +17,6 @@ vi.mock("@/db/queries/retention", () => ({
         reapAudioForRecording(...args),
     reapScreenshotsForRecording: (...args: unknown[]) =>
         reapScreenshotsForRecording(...args),
-    clearReapedMarkers: (...args: unknown[]) => clearReapedMarkers(...args),
     claimRemoteOriginalReap: (...args: unknown[]) =>
         claimRemoteOriginalReap(...args),
     releaseRemoteOriginalReapClaim: (...args: unknown[]) =>
@@ -34,7 +32,7 @@ vi.mock("@/lib/sharing/notify", () => ({
 }));
 
 import type { ReapCandidate, RetentionPolicy } from "@/db/queries/retention";
-import { reapRecording, unmarkReaped } from "@/lib/retention/reap";
+import { reapRecording } from "@/lib/retention/reap";
 import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
@@ -98,7 +96,6 @@ describe("reapRecording", () => {
                 return true;
             },
         );
-        clearReapedMarkers.mockResolvedValue(undefined);
         claimRemoteOriginalReap.mockResolvedValue(true);
         releaseRemoteOriginalReapClaim.mockResolvedValue(undefined);
         movePlaudRecordingToTrash.mockResolvedValue(undefined);
@@ -387,16 +384,5 @@ describe("reapRecording", () => {
         expect(result.failed.remoteOriginal).toBe(remoteError);
         expect(result.reaped).toEqual(["transcript"]);
         expect(deleteTranscriptsForRecording).toHaveBeenCalled();
-    });
-});
-
-describe("unmarkReaped", () => {
-    beforeEach(() => vi.clearAllMocks());
-
-    it("clears the markers for data that came back", async () => {
-        await unmarkReaped("user-1", "rec-1", ["transcript"]);
-        expect(clearReapedMarkers).toHaveBeenCalledWith("rec-1", "user-1", [
-            "transcript",
-        ]);
     });
 });

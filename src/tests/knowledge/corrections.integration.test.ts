@@ -83,16 +83,13 @@ vi.mock("@/lib/webhooks/emit", () => ({
 
 import { encryptText } from "@/lib/encryption/fields";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
-import {
-    acceptCorrection,
-    listCorrections,
-    revertCorrection,
-} from "@/lib/knowledge/corrections";
+import { listCorrections, revertCorrection } from "@/lib/knowledge/corrections";
 import { deletePerson } from "@/lib/knowledge/people";
 import { confirmedOverlays, correctionOverlay } from "@/lib/learn/llm-input";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();

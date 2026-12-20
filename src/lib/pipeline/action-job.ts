@@ -8,7 +8,7 @@ import {
     waitForReason,
 } from "@/lib/pipeline/outcome";
 import {
-    executeIntendedSharesWithOutcome,
+    executeIntendedShares,
     type IntendedShareOutcome,
 } from "@/lib/pipeline/share-intent";
 import type { PipelineAction } from "@/lib/pipeline/types";
@@ -121,11 +121,10 @@ export const pipelineActionJobHandler: JobHandler<ActionPayload> = {
                 "The share job is no longer running",
                 409,
             );
-        const result = await executeIntendedSharesWithOutcome(
-            userId,
-            payload.itemId,
-            { jobId, claimToken },
-        );
+        const result = await executeIntendedShares(userId, payload.itemId, {
+            jobId,
+            claimToken,
+        });
         const reason = shareWaitReason(result);
         const outcome: StepOutcome = reason
             ? {

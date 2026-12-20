@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, open, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { open, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { type IFormat, parseFile } from "music-metadata";
@@ -273,21 +272,4 @@ export async function cutAudioFile(
         }
     }
     return { output, duration, extension, contentType };
-}
-
-/** In-memory convenience wrapper for small audio inputs. */
-export async function cutAudio(
-    input: Buffer,
-    range: CutRange,
-    signal?: AbortSignal,
-) {
-    const directory = await mkdtemp(path.join(tmpdir(), "chatterbox-cut-"));
-    try {
-        const source = path.join(directory, "source");
-        await writeFile(source, input);
-        const result = await cutAudioFile(source, directory, range, signal);
-        return { ...result, audio: await readFile(result.output) };
-    } finally {
-        await rm(directory, { recursive: true, force: true });
-    }
 }

@@ -86,12 +86,10 @@ import { llmRendering } from "@/lib/learn/llm-input";
 import { finishReview } from "@/lib/learn/review";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
-import {
-    PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
-} from "@/lib/pipeline/trigger";
+import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const OWNER = "topics-owner";
 const ORG = "topics-org";

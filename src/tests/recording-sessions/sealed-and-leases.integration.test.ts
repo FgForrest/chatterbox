@@ -37,7 +37,6 @@ import {
     markRecordingSessionAborted,
     markRecordingSessionCompleting,
     replaceRecordingSession,
-    retireRecordingCaptureKey,
 } from "@/lib/recording-sessions/store";
 import vector from "@/tests/fixtures/recorder-sealed-vectors.json";
 import {
@@ -888,12 +887,17 @@ describe.skipIf(!url)(
                 owner,
                 "user_discard",
                 null,
+                discarded.apiKeyId ?? undefined,
             );
-            await retireRecordingCaptureKey({
-                userId: owner,
-                captureKeyId: discarded.captureKeyId,
-                sessionId: discarded.id,
-            });
+            expect(
+                await database.db
+                    .select({
+                        status: recordingCaptureKeys.status,
+                        encryptedKey: recordingCaptureKeys.encryptedKey,
+                    })
+                    .from(recordingCaptureKeys)
+                    .where(eq(recordingCaptureKeys.id, discarded.captureKeyId)),
+            ).toEqual([{ status: "discarded", encryptedKey: null }]);
             for (const session of [completed, discarded]) {
                 await database.db
                     .update(recordingCaptureKeys)

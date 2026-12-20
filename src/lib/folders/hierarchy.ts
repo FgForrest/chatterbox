@@ -181,18 +181,6 @@ export function exportPlacementFolderIds(
         : [privateRoot.id];
 }
 
-export function relativeFolderPath(
-    folders: RecordingFolder[],
-    rootFolderId: string,
-    placementFolderId: string,
-): string[] | null {
-    return (
-        relativeFolderChain(folders, rootFolderId, placementFolderId)?.map(
-            (folder) => folder.name,
-        ) ?? null
-    );
-}
-
 export function relativeFolderChain(
     folders: RecordingFolder[],
     rootFolderId: string,

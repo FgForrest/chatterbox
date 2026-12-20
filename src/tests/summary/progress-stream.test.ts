@@ -12,7 +12,6 @@ import {
     createStreamEventParser,
     encodeStreamEvent,
     formatElapsed,
-    formatSummaryStatus,
     type SummaryStreamEvent,
 } from "@/lib/summary/progress-stream";
 
@@ -82,37 +81,5 @@ describe("formatElapsed", () => {
         expect(formatElapsed(725_000)).toBe("12:05");
         // A clock that jumped backwards must not render "-1:-3".
         expect(formatElapsed(-5_000)).toBe("0:00");
-    });
-});
-
-describe("formatSummaryStatus", () => {
-    it("still shows a clock with no progress to report", () => {
-        // The single-pass path emits no progress at all. Without the clock,
-        // a slow run is indistinguishable from a hung one.
-        expect(formatSummaryStatus(null, 12_000)).toBe(
-            "Generating summary… · 0:12",
-        );
-    });
-
-    it("counts completed passes", () => {
-        expect(
-            formatSummaryStatus(
-                { phase: "passes", completed: 1, total: 3 },
-                5_000,
-            ),
-        ).toBe("Summarizing — 1/3 passes · 0:05");
-    });
-
-    it("names the merge phase", () => {
-        expect(
-            formatSummaryStatus(
-                { phase: "merging", completed: 3, total: 3 },
-                61_000,
-            ),
-        ).toBe("Merging 3 passes… · 1:01");
-    });
-
-    it("omits the clock before the first tick", () => {
-        expect(formatSummaryStatus(null, 0)).toBe("Generating summary…");
     });
 });

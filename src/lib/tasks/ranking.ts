@@ -282,14 +282,6 @@ export function rankTaskCandidates<T extends TaskRankingCandidate>(
         .map(({ index: _index, ...entry }) => entry);
 }
 
-/** Rank and retain the candidates that fit in one summary prompt. */
-export function topTaskCandidates<T extends TaskRankingCandidate>(
-    input: TaskRankingInput<T>,
-    limit = TASK_CANDIDATE_LIMIT,
-): RankedTaskCandidate<T>[] {
-    return rankTaskCandidates(input).slice(0, limit);
-}
-
 /** Split item content into bounded embedding inputs without losing words. */
 export function taskContentChunks(text: string): string[] {
     const words = text.trim().split(/\s+/u).filter(Boolean);

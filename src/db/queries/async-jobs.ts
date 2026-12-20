@@ -518,33 +518,6 @@ export async function getActiveJob(
     return (row as AsyncJobRow) ?? null;
 }
 
-/**
- * Most recent job for a subject regardless of status, scoped to its owner.
- *
- * Used when a client reattaches: a page reloaded after the work finished
- * needs to learn that it finished (and how), not just that nothing is
- * running.
- */
-export async function getLatestJobForSubject(
-    kind: string,
-    subjectId: string,
-    userId: string,
-): Promise<AsyncJobRow | null> {
-    const [row] = await db
-        .select()
-        .from(asyncJobs)
-        .where(
-            and(
-                eq(asyncJobs.kind, kind),
-                eq(asyncJobs.subjectId, subjectId),
-                eq(asyncJobs.userId, userId),
-            ),
-        )
-        .orderBy(desc(asyncJobs.createdAt))
-        .limit(1);
-    return (row as AsyncJobRow) ?? null;
-}
-
 /** One job by id, scoped to its owner so an id alone grants nothing. */
 export async function getJobForUser(
     jobId: string,

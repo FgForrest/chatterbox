@@ -72,7 +72,6 @@ import {
     failJobAttempt,
     getActiveJob,
     getJobForUser,
-    getLatestJobForSubject,
     heartbeatJob,
     listJobsForUser,
     pruneFinishedJobs,
@@ -745,25 +744,6 @@ describeWithDatabase("async_jobs queue (PostgreSQL)", () => {
                 result: {},
             });
             expect(await getActiveJob("summary", "rec-1")).toBeNull();
-        });
-
-        it("finds the most recent job for a subject whatever its status", async () => {
-            const first = await queue();
-            const [job] = await claimDueJobs("summary", 1);
-            await completeJob({
-                jobId: job.id,
-                claimToken: job.claimToken,
-                result: {},
-            });
-            const second = await queue();
-
-            const latest = await getLatestJobForSubject(
-                "summary",
-                "rec-1",
-                USER,
-            );
-            expect(latest?.id).toBe(second.job.id);
-            expect(latest?.id).not.toBe(first.job.id);
         });
 
         it("lists a user's jobs without leaking anyone else's", async () => {

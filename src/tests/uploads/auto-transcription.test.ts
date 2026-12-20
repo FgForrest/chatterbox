@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
     select: vi.fn(),
     transcribeRecording: vi.fn(),
     allowManualArtifactGeneration: vi.fn(),
-    requestAdvance: vi.fn(),
 }));
 
 vi.mock("@/db", () => ({
@@ -24,9 +23,6 @@ vi.mock("@/lib/transcription/transcribe-recording", () => ({
 }));
 vi.mock("@/lib/recordings/erase", () => ({
     allowManualArtifactGeneration: mocks.allowManualArtifactGeneration,
-}));
-vi.mock("@/lib/pipeline/trigger", () => ({
-    requestAdvance: mocks.requestAdvance,
 }));
 
 import { ErrorCode } from "@/lib/errors";
@@ -67,10 +63,6 @@ describe("automatic upload transcription", () => {
             created: true,
         });
         mocks.allowManualArtifactGeneration.mockResolvedValue(true);
-        mocks.requestAdvance.mockResolvedValue({
-            requestedGeneration: 2,
-            enqueued: true,
-        });
     });
 
     it("deduplicates by recording and wakes the worker", async () => {

@@ -164,7 +164,6 @@ import {
 } from "@/lib/export/job-policy";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { addRecordingToFolder } from "@/lib/folders/folders";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import {
     insertMeetSnapshot,
     lockMeetSource,
@@ -193,6 +192,7 @@ import type { StorageProvider } from "@/lib/storage/types";
 import { readStoredSummaries } from "@/lib/summary/read-summary";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { jpegHeader } from "@/tests/fixtures/recorder-screenshot";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();

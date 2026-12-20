@@ -218,6 +218,42 @@ describe.skipIf(!url)("durable usage ledger (PostgreSQL)", () => {
         });
     });
 
+    it("counts recorded minutes by where the audio came from", async () => {
+        await database.db.delete(chatterItems);
+        const at = new Date();
+        const stored = (
+            deviceSn: string,
+            plaudFileId: string,
+            minutes: number,
+        ) => ({
+            id: `audio-${minutes}`,
+            userId: "owner",
+            deviceSn,
+            plaudFileId,
+            filename: "Example recording",
+            duration: minutes * 60_000,
+            startTime: at,
+            endTime: at,
+            filesize: 10,
+            fileMd5: "a".repeat(32),
+            storageType: "local",
+            storagePath: `audio-${minutes}.opus`,
+            plaudVersion: "1",
+        });
+        await insertRecordings(database.db, [
+            stored("local", "meeting-first", 1),
+            stored("recorder", "meeting-second", 2),
+            stored("recorder", "uploaded-third", 4),
+            stored("local", "fourth", 8),
+            stored("recorder", "fifth", 16),
+        ]);
+        const data = await loadStatistics("owner", "mine", "UTC");
+        expect(total(data, "meeting")).toBe(3);
+        expect(total(data, "upload")).toBe(12);
+        expect(total(data, "plaud")).toBe(16);
+        expect(total(data, "minutes")).toBe(31);
+    });
+
     it.each([
         "audio",
         "mail",

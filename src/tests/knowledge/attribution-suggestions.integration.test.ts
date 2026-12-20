@@ -111,9 +111,7 @@ import {
     copyMatchingSpeakerAttributions,
     insertSuggestionsInTx,
     lockForSpeakerChange,
-    rejectSuggestion,
     type SuggestedSpeaker,
-    setTranscriptSpeaker,
 } from "@/lib/knowledge/attribution";
 import { mergePeople } from "@/lib/knowledge/people";
 import { ensureOrgAccount } from "@/lib/org/account";
@@ -490,16 +488,13 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
             });
             expect(response.status).toBe(409);
             await expect(
-                setTranscriptSpeaker({
-                    userId: ALICE,
-                    transcriptionId: bobs?.id ?? "",
-                    revision: 0,
-                    label: "speaker_0",
-                    personId: null,
-                    source: "user",
-                    status: "confirmed",
-                    markedUnknown: true,
-                }),
+                appDb.transaction((tx) =>
+                    lockForSpeakerChange(tx, {
+                        userId: ALICE,
+                        transcriptionId: bobs?.id ?? "",
+                        revision: 0,
+                    }),
+                ),
             ).rejects.toMatchObject({ statusCode: 404 });
             const rows = await db().select().from(transcriptSpeakers);
             expect(rows).toEqual([]);
@@ -510,12 +505,10 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
         it("never offers a rejected person again for that label", async () => {
             const jana = await person(ALICE, "Jana");
             await suggest([suggestion("speaker_0", jana)]);
-            await rejectSuggestion({
-                userId: ALICE,
-                transcriptionId: transcriptId,
-                revision: 0,
+            await put(ALICE, {
                 label: "speaker_0",
                 personId: jana,
+                reject: true,
             });
             expect(await suggest([suggestion("speaker_0", jana)])).toBe(0);
             expect(await speakerRows()).toEqual([]);
@@ -525,13 +518,7 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
             const jana = await person(ALICE, "Jana");
             const petr = await person(ALICE, "Petr");
             const reject = (personId: string) =>
-                rejectSuggestion({
-                    userId: ALICE,
-                    transcriptionId: transcriptId,
-                    revision: 0,
-                    label: "speaker_0",
-                    personId,
-                });
+                put(ALICE, { label: "speaker_0", personId, reject: true });
 
             await suggest([suggestion("speaker_0", jana)]);
             await reject(jana);
@@ -544,13 +531,12 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
 
         it("only blocks the rejected label", async () => {
             const jana = await person(ALICE, "Jana");
-            await rejectSuggestion({
-                userId: ALICE,
-                transcriptionId: transcriptId,
-                revision: 0,
+            await put(ALICE, {
                 label: "speaker_0",
                 personId: jana,
+                reject: true,
             });
+            expect(await rejections()).toHaveLength(1);
             expect(await suggest([suggestion("speaker_1", jana)])).toBe(1);
         });
 
@@ -584,23 +570,13 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
 
         it("takes a rejection back when a person confirms that name", async () => {
             const jana = await person(ALICE, "Jana");
-            await rejectSuggestion({
-                userId: ALICE,
-                transcriptionId: transcriptId,
-                revision: 0,
+            await put(ALICE, {
                 label: "speaker_0",
                 personId: jana,
+                reject: true,
             });
-            await setTranscriptSpeaker({
-                userId: ALICE,
-                transcriptionId: transcriptId,
-                revision: 0,
-                label: "speaker_0",
-                personId: jana,
-                source: "user",
-                status: "confirmed",
-                confirmedByUserId: ALICE,
-            });
+            expect(await rejections()).toHaveLength(1);
+            await put(ALICE, { label: "speaker_0", personId: jana });
             expect(await rejections()).toEqual([]);
         });
     });
@@ -608,12 +584,10 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
     it("moves rejections onto the person a merge keeps", async () => {
         const jana = await person(ALICE, "Jana");
         const duplicate = await person(ALICE, "J. Nováková");
-        await rejectSuggestion({
-            userId: ALICE,
-            transcriptionId: transcriptId,
-            revision: 0,
+        await put(ALICE, {
             label: "speaker_0",
             personId: duplicate,
+            reject: true,
         });
         await mergePeople(ALICE, jana, duplicate);
         expect(await rejections()).toEqual([
@@ -746,19 +720,11 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
                     .set({ revision: sql`${transcriptions.revision} + 1` })
                     .where(eq(transcriptions.id, transcriptId));
             });
-            const outcome = setTranscriptSpeaker({
-                userId: ALICE,
-                transcriptionId: transcriptId,
+            const outcome = put(ALICE, {
                 revision: 0,
                 label: "speaker_0",
-                personId: null,
-                source: "user",
-                status: "confirmed",
-                markedUnknown: true,
-            }).then(
-                () => "written",
-                (error: { statusCode?: number }) => error.statusCode,
-            );
+                unknown: true,
+            }).then((response) => response.status);
             expect(await stillWaiting(outcome)).toBe(true);
             await rewrite.commit();
             expect(await outcome).toBe(409);
@@ -878,13 +844,12 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
             const jana = await person(ALICE, "Jana");
             const duplicate = await person(ALICE, "J. Nováková");
             await put(ALICE, { label: "speaker_0", personId: jana });
-            await rejectSuggestion({
-                userId: ALICE,
-                transcriptionId: transcriptId,
-                revision: 0,
+            await put(ALICE, {
                 label: "speaker_0",
                 personId: duplicate,
+                reject: true,
             });
+            expect(await rejections()).toHaveLength(1);
             await mergePeople(ALICE, jana, duplicate);
             expect(await rejections()).toEqual([]);
             expect(
@@ -896,12 +861,10 @@ describeWithDatabase("speaker answers and suggestions (PostgreSQL)", () => {
             const jana = await person(ALICE, "Jana");
             const duplicate = await person(ALICE, "J. Nováková");
             await suggest([suggestion("speaker_0", jana)]);
-            await rejectSuggestion({
-                userId: ALICE,
-                transcriptionId: transcriptId,
-                revision: 0,
+            await put(ALICE, {
                 label: "speaker_0",
                 personId: duplicate,
+                reject: true,
             });
             await mergePeople(ALICE, jana, duplicate);
             expect(await speakerRows()).toEqual([]);

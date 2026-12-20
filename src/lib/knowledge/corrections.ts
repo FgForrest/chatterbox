@@ -41,7 +41,6 @@ import {
 } from "@/lib/knowledge/correction-anchors";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import {
-    lockOrgPeopleShared,
     orgOwnedCondition,
     recordingSharedCondition,
 } from "@/lib/knowledge/org-people";
@@ -181,45 +180,18 @@ function cleanReplacement(
  * resolves to its survivor.
  *
  * A `correct` a person confirmed (not pre-ticked) also teaches how the
- * transcription heard the name (`teachHeardAsInTx`). Returns the id.
- */
-export async function acceptCorrection(
-    args: AcceptCorrectionArgs,
-): Promise<string> {
-    return db.transaction(async (tx) => {
-        await lockOrgPeopleShared(tx);
-        const { id, scopeUserId, recordingId } = await acceptInTx(tx, args);
-        // Private for either scope: only the owner's pipeline regenerates the summary.
-        await requestAdvanceInTx(tx, {
-            itemId: recordingId,
-            userId: args.userId,
-            view: "private",
-            reason: "summary-input-changed",
-        });
-        await bumpScopeInTx(tx, [scopeUserId]);
-        return id;
-    });
-}
-
-/**
- * `acceptCorrection` inside a caller's transaction, which took the
- * Organization-people lock (shared) first and bumps the actor's scope
- * once, last, with everything else it changed (a finished review).
+ * transcription heard the name (`teachHeardAsInTx`). The caller took the
+ * Organization-people lock (shared) first, and bumps the actor's scope and
+ * asks for a new summary once, last, with everything else it changed (a
+ * finished review). Returns the id.
  */
 export async function acceptCorrectionInTx(
     tx: Tx,
     args: AcceptCorrectionArgs,
 ): Promise<string> {
-    return (await acceptInTx(tx, args)).id;
-}
-
-async function acceptInTx(
-    tx: Tx,
-    args: AcceptCorrectionArgs,
-): Promise<{ id: string; scopeUserId: string; recordingId: string }> {
     const { anchor, kind, actorUserId } = args;
     const replacement = cleanReplacement(kind, args.replacement, anchor.heard);
-    const { recordingId, revision, turns, language, provider, scopeUserId } =
+    const { revision, turns, language, provider, scopeUserId } =
         await lockTranscriptForChange(tx, args, args);
     if (revision !== args.revision) throw transcriptChanged();
     if (!anchorMatches(anchor, turns)) {
@@ -282,7 +254,7 @@ async function acceptInTx(
             correctionId: id,
         });
     }
-    return { id, scopeUserId, recordingId };
+    return id;
 }
 
 /**

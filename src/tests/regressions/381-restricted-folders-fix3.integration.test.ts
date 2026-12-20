@@ -78,7 +78,7 @@ import { clearJobHandlers, registerJobHandler } from "@/lib/jobs/registry";
 import { tick, waitForIdle } from "@/lib/jobs/worker";
 import { MEETING_TOOLS } from "@/lib/mcp/tools/meetings";
 import { prepareMeeting } from "@/lib/meetings/service";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import { ensureProfiles } from "@/lib/profiles/seed";
 import { resolveRecordingAccess } from "@/lib/sharing/access";
 import { isRecordingShared } from "@/lib/sharing/shared";
@@ -1309,15 +1309,13 @@ suite("restricted folders review 3 (PostgreSQL)", () => {
         ).toMatchObject([
             { folderId: restored.id, confirmedAt: expect.any(Date) },
         ]);
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "restored"))
-                .shared,
-        ).toBe(false);
+        expect((await executeIntendedShares("owner", "restored")).shared).toBe(
+            false,
+        );
         await insertTranscript(database.db, "restored", "owner");
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "restored"))
-                .shared,
-        ).toBe(true);
+        expect((await executeIntendedShares("owner", "restored")).shared).toBe(
+            true,
+        );
         expect(
             await db
                 .select()

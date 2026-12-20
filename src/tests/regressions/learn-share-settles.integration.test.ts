@@ -40,9 +40,7 @@ import {
     encryptText,
 } from "@/lib/encryption/fields";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import { createEntity } from "@/lib/knowledge/entities";
-import { confirmFactFromRecording } from "@/lib/knowledge/facts";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import {
     createPrivateType,
@@ -58,6 +56,10 @@ import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
 import { SUMMARY_JOB_KIND } from "@/lib/summary/summary-job";
 import { TOPICS_JOB_KIND } from "@/lib/topics/topics-job";
+import {
+    acceptCorrection,
+    confirmFactFromRecording,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,

@@ -107,7 +107,7 @@ import {
 } from "@/lib/pipeline/action-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import type { PipelineFacts } from "@/lib/pipeline/types";
 import { requestRecordingCut } from "@/lib/recordings/cut";
 import {
@@ -651,10 +651,7 @@ describe.skipIf(!url)(
                 ).toBe(false);
                 const log = vi.spyOn(console, "info");
                 expect(
-                    await executeIntendedSharesWithOutcome(
-                        "owner",
-                        "recording",
-                    ),
+                    await executeIntendedShares("owner", "recording"),
                 ).toMatchObject({
                     shared: false,
                     remaining: true,
@@ -797,7 +794,7 @@ describe.skipIf(!url)(
             });
             const log = vi.spyOn(console, "info");
             expect(
-                await executeIntendedSharesWithOutcome("owner", "recording"),
+                await executeIntendedShares("owner", "recording"),
             ).toMatchObject({ shared: true, remaining: false });
             expect(log).toHaveBeenCalledWith(
                 "[share] filed item=recording folder=org-folder",
@@ -842,13 +839,12 @@ describe.skipIf(!url)(
             });
             await locked.promise;
             let finished = false;
-            const sharing = executeIntendedSharesWithOutcome(
-                "owner",
-                "recording",
-            ).then((result) => {
-                finished = true;
-                return result;
-            });
+            const sharing = executeIntendedShares("owner", "recording").then(
+                (result) => {
+                    finished = true;
+                    return result;
+                },
+            );
             try {
                 await new Promise((resolve) => setTimeout(resolve, 30));
                 expect(finished).toBe(false);

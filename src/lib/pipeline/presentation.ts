@@ -84,7 +84,7 @@ import {
 import { resolveRecordingLanguageProfile } from "@/lib/recordings/language-metadata";
 import type { StoredTrimProposal } from "@/lib/recordings/trim-proposal";
 import { requestedRecordingView } from "@/lib/sharing/access";
-import { isRecordingShared, sharedItemCondition } from "@/lib/sharing/shared";
+import { sharedItemCondition } from "@/lib/sharing/shared";
 import { type RecordingView, recordingJobSubject } from "@/lib/sharing/view";
 import { assertMayChange } from "@/lib/sharing/writer";
 import { SUMMARY_JOB_KIND } from "@/lib/summary/summary-job";
@@ -310,19 +310,6 @@ export function processingOutdatedReason(
     phases: PipelinePhases,
 ): "profile_changed" | null {
     return processAgainPending(phases) ? "profile_changed" : null;
-}
-
-/** Count the task decisions shown by the review dialog for one item. */
-export async function countItemTaskReviewWaiting(
-    itemId: string,
-    ownerUserId: string,
-    orgUserId: string | null,
-): Promise<number> {
-    const shared = orgUserId
-        ? await isRecordingShared(itemId, orgUserId)
-        : false;
-    const view = shared ? "org" : "private";
-    return (await waitingTaskDecisions(db, itemId, ownerUserId, view)).total;
 }
 
 /** Present a settled task review while its durable phase catches up. */

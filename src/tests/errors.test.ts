@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     AppError,
     apiHandler,
-    createErrorResponse,
     ErrorCode,
     mapErrorToAppError,
 } from "@/lib/errors";
@@ -165,16 +164,6 @@ describe("mapErrorToAppError", () => {
         const outer = Object.assign(new Error("wrapped"), { cause: inner });
         const r = mapErrorToAppError(outer);
         expect(r.code).toBe(ErrorCode.UNIQUE_CONSTRAINT_VIOLATION);
-    });
-});
-
-describe("createErrorResponse (legacy shape)", () => {
-    it("returns { body, status } and shares the mapping path", () => {
-        const r = createErrorResponse(
-            new AppError(ErrorCode.NOT_FOUND, "gone", 404),
-        );
-        expect(r.status).toBe(404);
-        expect(r.body).toEqual({ error: "gone", code: ErrorCode.NOT_FOUND });
     });
 });
 

@@ -1,6 +1,5 @@
 import {
     claimRemoteOriginalReap,
-    clearReapedMarkers,
     deleteSummaryForRecording,
     deleteTranscriptsForRecording,
     type ReapCandidate,
@@ -208,18 +207,4 @@ async function reapDueKinds(
             skipped.summary = "no summary to remove";
         }
     }
-}
-
-/**
- * Drop the markers for kinds whose data is present again. Call this from
- * the paths that legitimately restore data -- a re-run transcription, a
- * regenerated summary, a re-downloaded blob -- so the sweep's bookkeeping
- * never outlives the condition it describes.
- */
-export async function unmarkReaped(
-    userId: string,
-    recordingId: string,
-    kinds: readonly RetentionKind[],
-): Promise<void> {
-    await clearReapedMarkers(recordingId, userId, kinds);
 }

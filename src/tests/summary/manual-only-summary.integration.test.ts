@@ -44,19 +44,13 @@ import {
 } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { ensureRootFolders } from "@/lib/folders/folders";
-import {
-    acceptCorrection,
-    revertCorrection,
-} from "@/lib/knowledge/corrections";
+import { revertCorrection } from "@/lib/knowledge/corrections";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
-import {
-    type PipelineAdvanceReason,
-    requestAdvance,
-} from "@/lib/pipeline/trigger";
+import type { PipelineAdvanceReason } from "@/lib/pipeline/trigger";
 import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
 import { bindPlacementProfileInTx } from "@/lib/profiles/placement-binding";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
@@ -70,6 +64,8 @@ import {
     upsertEnhancement,
     upsertTranscription,
 } from "@/lib/transcription/persist";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { localActor } from "@/tests/helpers/session-actor";
 import { insertRecordings } from "@/tests/integration/items";
 import {

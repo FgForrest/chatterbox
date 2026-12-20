@@ -409,15 +409,6 @@ export async function listEntities(
     return rows.map((row) => toEntity(row, notes.get(row.id)));
 }
 
-/** Rename an entity the actor may change. */
-export async function renameEntity(
-    actorUserId: string,
-    entityId: string,
-    name: string,
-): Promise<void> {
-    await updateEntity(actorUserId, entityId, { name });
-}
-
 /**
  * Change an entity's name, type and description at once, all or nothing.
  * A member's description of an Organization entity is their private
@@ -609,20 +600,11 @@ async function factNotFittingInTx(
 }
 
 /**
- * Describe an entity. The actor's own entity (the organization account's
- * being the Organization's) gets its description; an Organization entity
- * described by a member gets that member's private notes instead. Null or
- * blank clears it.
+ * Describe an entity the caller read under the lock. The actor's own entity
+ * (the organization account's being the Organization's) gets its
+ * description; an Organization entity described by a member gets that
+ * member's private notes instead. Null clears it.
  */
-export async function describeEntity(
-    actorUserId: string,
-    entityId: string,
-    description: string | null,
-): Promise<void> {
-    await updateEntity(actorUserId, entityId, { description });
-}
-
-/** `describeEntity` on a row the caller read under the lock. */
 async function describeEntityInTx(
     tx: Tx,
     actorUserId: string,

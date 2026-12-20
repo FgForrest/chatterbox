@@ -14,7 +14,6 @@ import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvanceInTx: vi.fn().mockResolvedValue(null),
-    requestAdvance: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/db", () => ({

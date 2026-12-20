@@ -116,18 +116,6 @@ export async function recordIntendedPlacementInTx(
     return "intended";
 }
 
-/**
- * Execute all intended Organization placements whose share gate passes.
- * A refused gate leaves every remaining intent in place and returns its problems.
- */
-export async function executeIntendedShares(
-    ownerUserId: string,
-    itemId: string,
-): Promise<ShareGateProblem[]> {
-    return (await executeIntendedSharesWithOutcome(ownerUserId, itemId))
-        .problems;
-}
-
 export interface IntendedShareOutcome {
     problems: ShareGateProblem[];
     shared: boolean;
@@ -137,8 +125,12 @@ export interface IntendedShareOutcome {
     waitingForTrim?: boolean;
 }
 
-/** Execute intended shares and report whether an intent was fulfilled or remains. */
-export async function executeIntendedSharesWithOutcome(
+/**
+ * Execute all intended Organization placements whose share gate passes, and
+ * report whether an intent was fulfilled or remains. A refused gate leaves
+ * every remaining intent in place and returns its problems.
+ */
+export async function executeIntendedShares(
     ownerUserId: string,
     itemId: string,
     claim?: { jobId: string; claimToken: string },

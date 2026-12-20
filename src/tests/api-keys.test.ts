@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { crc32 } from "node:zlib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
@@ -30,10 +31,19 @@ import {
     getApiKeyPrefix,
     hashApiKey,
     isApiKeyActive,
-    maskApiKey,
     normalizeApiKeyScopes,
-    validateApiKeyFormat,
 } from "@/lib/auth-request";
+
+const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/** The first four base62 digits of the CRC32, as a secret scanner checks them. */
+function expectedChecksum(text: string): string {
+    let digits = "";
+    for (let rest = crc32(text); rest > 0; rest = Math.floor(rest / 62)) {
+        digits = `${BASE62[rest % 62]}${digits}`;
+    }
+    return digits.padStart(4, "0").slice(0, 4);
+}
 
 describe("API keys", () => {
     beforeEach(() => {
@@ -48,39 +58,7 @@ describe("API keys", () => {
         expect(key).toMatch(/^op_[0-9A-Za-z]{34}$/);
         expect(key).toHaveLength(37);
         expect(getApiKeyPrefix(key)).toBe(key.slice(0, 12));
-        expect(validateApiKeyFormat(key)).toBe(true);
-    });
-
-    it("rejects keys whose checksum does not match the payload", () => {
-        const key = createApiKey();
-        // Flip one payload character (anything in position 5 that is base62
-        // but not equal to the original).
-        const original = key[5];
-        const swapped = original === "a" ? "b" : "a";
-        const tampered = `${key.slice(0, 5)}${swapped}${key.slice(6)}`;
-
-        expect(tampered).not.toBe(key);
-        expect(validateApiKeyFormat(tampered)).toBe(false);
-    });
-
-    it("rejects legacy nanoid-shaped keys via validateApiKeyFormat", () => {
-        // Strict format check: legacy `op_` + nanoid keys (which may include
-        // `-` / `_` and carry no checksum) are not valid under the new scheme.
-        // Authentication still accepts them — it looks up by HMAC hash —
-        // this helper is intentionally stricter.
-        expect(validateApiKeyFormat("op_abc-def_ghijklmnopqrstuv")).toBe(false);
-        expect(validateApiKeyFormat("not-an-op-key")).toBe(false);
-        expect(validateApiKeyFormat("op_short")).toBe(false);
-    });
-
-    it("masks a full key while preserving prefix and checksum", () => {
-        const key = createApiKey();
-        const masked = maskApiKey(key);
-
-        expect(masked.startsWith(key.slice(0, 12))).toBe(true);
-        expect(masked.endsWith(key.slice(-4))).toBe(true);
-        expect(masked).toHaveLength(key.length);
-        expect(masked).not.toBe(key);
+        expect(key.slice(-4)).toBe(expectedChecksum(key.slice(0, -4)));
     });
 
     it("hashes keys deterministically without storing the raw key", () => {

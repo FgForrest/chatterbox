@@ -185,7 +185,7 @@ import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { loadPrivateCategorizationPanel } from "@/lib/pipeline/categorization-presentation";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import {
-    executeIntendedSharesWithOutcome,
+    executeIntendedShares,
     recordIntendedPlacementInTx,
 } from "@/lib/pipeline/share-intent";
 import { resolveChannelDefaultProfile } from "@/lib/profiles/resolve-for-placement";
@@ -555,7 +555,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         });
         await makeShareable();
         const result = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             () =>
                 operation === "remove"
                     ? removeRecordingFromFolder({
@@ -607,7 +607,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         );
         await makeShareable();
         const result = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             () =>
                 removeRecordingFromFolder({
                     userId: "owner",
@@ -733,7 +733,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             .from(mailPendingShares)
             .where(eq(mailPendingShares.itemId, "recording"));
         const outcome = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             async () => {
                 const response = await call(
                     categorizePost,
@@ -752,10 +752,9 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             },
         );
         expect(outcome).toMatchObject({ value: { shared: true } });
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .shared,
-        ).toBe(false);
+        expect((await executeIntendedShares("owner", "recording")).shared).toBe(
+            false,
+        );
     });
     it.each([
         "lift",
@@ -2385,8 +2384,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             ]);
             await makeShareable();
             expect(
-                (await executeIntendedSharesWithOutcome("owner", "recording"))
-                    .shared,
+                (await executeIntendedShares("owner", "recording")).shared,
             ).toBe(true);
         }
         expect(
@@ -2418,10 +2416,9 @@ suite("restricted Organization folders (PostgreSQL)", () => {
                 .where(eq(mailPendingShares.itemId, "recording")),
         ).toMatchObject([{ confirmedAt: expect.any(Date) }]);
         await makeShareable();
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .shared,
-        ).toBe(true);
+        expect((await executeIntendedShares("owner", "recording")).shared).toBe(
+            true,
+        );
     }, 30000);
     it("keeps tasks and agenda sources with the audience after removing their owner", async () => {
         await insertTask(database.db, {
@@ -2693,10 +2690,9 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             }),
         ).toEqual([]);
         await makeShareable();
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .shared,
-        ).toBe(true);
+        expect((await executeIntendedShares("owner", "recording")).shared).toBe(
+            true,
+        );
         expect(await isRecordingShared("recording", "org")).toBe(true);
     });
     it("re-restricts with the chosen audience while retaining contributors", async () => {

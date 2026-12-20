@@ -122,7 +122,6 @@ import {
     enqueueJob,
     prepareClaimedPipelineJob,
 } from "@/db/queries/async-jobs";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import {
     LEARN_CORRECT_JOB_KIND,
     LEARN_CORRECT_TIMEOUT_MS,
@@ -165,6 +164,7 @@ import {
     upsertEnhancement,
     upsertTranscription,
 } from "@/lib/transcription/persist";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
 
 vi.mock("openai", () => ({
     OpenAI: class {

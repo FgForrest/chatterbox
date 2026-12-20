@@ -13,7 +13,6 @@ const pipelineMocks = vi.hoisted(() => ({
     completeProcessingGenerationInTx: vi.fn(),
     gatherFacts: vi.fn(),
     readProcessing: vi.fn(),
-    requestAdvance: vi.fn(),
     requestAdvanceInTx: vi.fn(),
     updatePhaseInTx: vi.fn(),
 }));
@@ -87,7 +86,6 @@ vi.mock("@/lib/pipeline/state", () => ({
 
 vi.mock("@/lib/pipeline/trigger", () => ({
     PIPELINE_ADVANCE_JOB_KIND: "pipeline.advance",
-    requestAdvance: pipelineMocks.requestAdvance,
     requestAdvanceInTx: pipelineMocks.requestAdvanceInTx,
 }));
 
@@ -395,10 +393,6 @@ describe("Auto-summarize integration with transcribeRecording", () => {
         (enqueueSummaryJob as Mock).mockImplementation(async (input) => {
             scheduled = await input.schedule({});
             return { job: { id: "job-1" }, created: true };
-        });
-        pipelineMocks.requestAdvance.mockResolvedValue({
-            requestedGeneration: 1,
-            enqueued: true,
         });
         pipelineMocks.requestAdvanceInTx.mockResolvedValue({
             requestedGeneration: 1,

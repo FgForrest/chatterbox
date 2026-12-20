@@ -153,6 +153,7 @@ export async function loadStatistics(
     const shotCreatedAt = sql`(${recordingScreenshots.createdAt} at time zone 'UTC')`;
 
     const statements = {
+        // The meeting recorder stores its files as uploads do, so its prefix decides first.
         recordingMinutes: sql`select ${day(chatterItems.occurredAt)} as day,
             case when left(${recordings.plaudFileId}, 8) = 'meeting-' then 'meeting'
                 when ${recordings.deviceSn} = 'local' or left(${recordings.plaudFileId}, 9) = 'uploaded-' then 'upload' else 'plaud' end as metric,

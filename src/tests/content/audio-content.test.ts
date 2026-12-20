@@ -8,7 +8,6 @@ vi.mock("@/lib/env", () => ({
 }));
 
 import { audioContentFrom } from "@/lib/content/audio-content";
-import { isSubstantive, isValidAnchor, textAt } from "@/lib/content/types";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 
 describe("audio content", () => {
@@ -88,80 +87,5 @@ describe("audio content", () => {
         expect(content.participants).toEqual([]);
         expect(content.segments).toHaveLength(1);
         expect(content.segments[0]?.participantRef).toBeNull();
-    });
-});
-
-describe("content anchors", () => {
-    const content = {
-        segments: [
-            {
-                index: 0,
-                role: "body" as const,
-                participantRef: "p1",
-                depth: 0,
-                at: null,
-                text: "We answer by Friday.",
-            },
-        ],
-    };
-
-    it("checks the form of both anchor kinds", () => {
-        expect(isValidAnchor({ kind: "time", startMs: 0, endMs: 0 })).toBe(
-            true,
-        );
-        expect(isValidAnchor({ kind: "time", startMs: 5, endMs: 1 })).toBe(
-            false,
-        );
-        expect(
-            isValidAnchor({
-                kind: "text",
-                segmentIndex: 0,
-                charStart: 3,
-                charEnd: 3,
-            }),
-        ).toBe(false);
-    });
-
-    it("reads the words a text anchor covers, and nothing past its segment", () => {
-        expect(
-            textAt(content, {
-                kind: "text",
-                segmentIndex: 0,
-                charStart: 13,
-                charEnd: 19,
-            }),
-        ).toBe("Friday");
-        expect(
-            textAt(content, {
-                kind: "text",
-                segmentIndex: 0,
-                charStart: 13,
-                charEnd: 99,
-            }),
-        ).toBeNull();
-        expect(
-            textAt(content, {
-                kind: "text",
-                segmentIndex: 1,
-                charStart: 0,
-                charEnd: 1,
-            }),
-        ).toBeNull();
-    });
-
-    it("counts only what was said or written as substantive", () => {
-        const roles = [
-            "spoken",
-            "body",
-            "quoted",
-            "signature",
-            "quoted_signature",
-            "disclaimer",
-        ] as const;
-        expect(
-            roles.filter((role) =>
-                isSubstantive({ ...content.segments[0], role }),
-            ),
-        ).toEqual(["spoken", "body", "quoted"]);
     });
 });

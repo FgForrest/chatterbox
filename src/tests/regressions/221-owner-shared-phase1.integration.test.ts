@@ -62,14 +62,13 @@ import { planAdvance } from "@/lib/pipeline/plan";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import {
     confirmIntendedPlacements,
-    executeIntendedSharesWithOutcome,
+    executeIntendedShares,
 } from "@/lib/pipeline/share-intent";
 import {
     markSummaryStepDoneInTx,
     readProcessing,
     updatePhaseInTx,
 } from "@/lib/pipeline/state";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import type { PipelinePhases } from "@/lib/pipeline/types";
 import * as placementBinding from "@/lib/profiles/placement-binding";
 import { bindPlacementProfileInTx } from "@/lib/profiles/placement-binding";
@@ -79,6 +78,7 @@ import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { storeGeneratedTitle } from "@/lib/recordings/generated-title";
 import { taskFingerprint } from "@/lib/tasks/proposals";
 import { upsertEnhancement } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -1504,9 +1504,10 @@ const content = {
             await db()
                 .insert(mailPendingShares)
                 .values({ itemId: ITEM, userId: OWNER, folderId: "org-other" });
-            expect(
-                await executeIntendedSharesWithOutcome(OWNER, ITEM),
-            ).toMatchObject({ confirmationRequired: true, shared: false });
+            expect(await executeIntendedShares(OWNER, ITEM)).toMatchObject({
+                confirmationRequired: true,
+                shared: false,
+            });
             expect(await confirmIntendedPlacements(OWNER, ITEM)).toBe(1);
         });
 

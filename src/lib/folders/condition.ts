@@ -20,8 +20,6 @@ import {
     recordingFolders,
     recordings,
 } from "@/db/schema";
-import { userCuratesOrganizationNow } from "@/lib/authz/curator";
-import { listFolderOrganization } from "@/lib/folders/folders";
 import { descendantFolderIds } from "@/lib/folders/hierarchy";
 import type { FolderOrganization } from "@/types/folder";
 
@@ -123,25 +121,4 @@ export function folderRecordingCondition(
             ),
         ),
     ) as SQL;
-}
-
-/**
- * A folder filter: the recordings filed in it or below, as `userId` sees
- * the tree; nothing for a folder they do not see.
- */
-export async function folderCondition(
-    userId: string,
-    folderId: string,
-    item?: { id: AnyColumn; userId: AnyColumn },
-): Promise<SQL> {
-    const organization = await listFolderOrganization(userId);
-    return (
-        folderRecordingCondition(
-            organization,
-            userId,
-            folderId,
-            item,
-            await userCuratesOrganizationNow(userId),
-        ) ?? sql`false`
-    );
 }

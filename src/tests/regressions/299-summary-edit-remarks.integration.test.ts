@@ -202,7 +202,6 @@ import {
 } from "@/lib/knowledge/speaker-references";
 import { refreshSummaryAfterCorrections } from "@/lib/learn/summary-refresh";
 import { planAdvance } from "@/lib/pipeline/plan";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import * as profilesModule from "@/lib/profiles/resolve";
 import * as manualProfilesModule from "@/lib/profiles/resolve-manual";
 import { buildSeedProfiles } from "@/lib/profiles/seed";
@@ -220,6 +219,7 @@ import {
     upsertTranscription,
 } from "@/lib/transcription/persist";
 import { storeBrowserTranscription } from "@/lib/transcription/transcribe-recording";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 function testProfile() {
     const profile = buildSeedProfiles(

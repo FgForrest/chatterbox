@@ -767,49 +767,6 @@ export async function deleteSummaryForRecording(
     });
 }
 
-/**
- * Clear markers for data that has legitimately come back -- a re-run
- * transcription, a regenerated summary, a Plaud version bump that
- * re-downloads the audio. Leaving a stale marker set would make the UI
- * claim the data is gone while it is sitting right there, and would keep
- * auto-transcribe skipping a recording that now wants transcribing.
- */
-export async function clearReapedMarkers(
-    recordingId: string,
-    userId: string,
-    kinds: readonly RetentionKind[],
-): Promise<void> {
-    if (kinds.length === 0) return;
-
-    if (kinds.includes("audio")) {
-        await db
-            .update(recordings)
-            .set({ audioReapedAt: null })
-            .where(
-                and(
-                    eq(recordings.id, recordingId),
-                    eq(recordings.userId, userId),
-                ),
-            );
-    }
-    if (kinds.includes("transcript") || kinds.includes("summary")) {
-        await db
-            .update(chatterItems)
-            .set({
-                ...(kinds.includes("transcript")
-                    ? { contentReapedAt: null }
-                    : {}),
-                ...(kinds.includes("summary") ? { summaryReapedAt: null } : {}),
-            })
-            .where(
-                and(
-                    eq(chatterItems.id, recordingId),
-                    eq(chatterItems.userId, userId),
-                ),
-            );
-    }
-}
-
 async function markItemReapedInTx(
     tx: Tx,
     itemId: string,

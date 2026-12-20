@@ -3,7 +3,6 @@ import {
     audioExtension,
     buildDownloadFilename,
     buildRecordingStorageFilename,
-    buildRecordingStoragePath,
     contentDispositionAttachment,
     isAudioDownloadRequest,
     MAX_RECORDING_TITLE_LENGTH,
@@ -100,9 +99,6 @@ describe("recording storage filenames", () => {
         expect(
             buildRecordingStorageFilename("Můj titulek nahrávky", ".MP3"),
         ).toBe("Muj_titulek_nahravky.mp3");
-        expect(
-            buildRecordingStoragePath("user-1", "Můj titulek nahrávky", "mp3"),
-        ).toBe("user-1/Muj_titulek_nahravky.mp3");
     });
 
     it("adds a numeric suffix only for collisions", () => {

@@ -265,17 +265,6 @@ export function tickIndices(length: number, width: number): number[] {
     return Array.from({ length: Math.ceil(length / step) }, (_, i) => i * step);
 }
 
-/** Meeting Recorder uses the local upload path, so its file prefix takes precedence over deviceSn. */
-export function recordingSource(
-    deviceSn: string,
-    plaudFileId: string,
-): "upload" | "meeting" | "plaud" {
-    if (plaudFileId.startsWith("meeting-")) return "meeting";
-    return deviceSn === "local" || plaudFileId.startsWith("uploaded-")
-        ? "upload"
-        : "plaud";
-}
-
 /** Weighted percentile of second-resolution latency counts, preserving the distribution across daily and weekly buckets. */
 export function latencyPercentile(
     rows: StatisticsData["latency"],

@@ -2630,18 +2630,10 @@ export async function removeRecordingFromFolder(input: {
  * organization account (a withdrawal from the Organization's side). Like
  * removing its last Organization folder, it needs `withdraw` (409
  * WITHDRAW_UNCONFIRMED otherwise), sent once the owner's retention warning
- * was seen: an API client is asked as the app is.
+ * was seen: an API client is asked as the app is. Returns whether the
+ * recording was shared when the request committed.
  */
 export async function unshareRecording(
-    userId: string,
-    recordingId: string,
-    options?: { withdraw?: boolean },
-): Promise<void> {
-    await unshareRecordingWithOutcome(userId, recordingId, options);
-}
-
-/** Withdraw the item and report whether it was shared when the request committed. */
-export async function unshareRecordingWithOutcome(
     userId: string,
     recordingId: string,
     { withdraw = false }: { withdraw?: boolean } = {},
