@@ -1,11 +1,11 @@
 ---
 title: The recorder side panel keeps its whole recording block and adds a strip with Stop once the block scrolls away
 date: 2026-12-20
-updated: 2026-12-20 22:12
+updated: 2026-12-20 22:14
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [590]
 areas: [extensions/recorder/lib/recording-controls.js, extensions/recorder/lib/recording-stop.js, extensions/recorder/agenda]
 supersedes: []
 superseded-by: []
