@@ -667,6 +667,7 @@
             );
             el("screenshot-camera").addEventListener("click", screenshotClick("take-screenshot"));
             el("screenshot-count").addEventListener("click", screenshotClick("open-screenshots"));
+            let pickingByPointer = false;
             recordingFolder = globalThis.recorderFolders.createRecordingFolder({
                 container: el("pill-folder"),
                 prefix: "meeting-folder",
@@ -682,16 +683,18 @@
                 send,
                 onPick: () => {
                     if (currentView !== "recording") return;
+                    // Read before the focus moves: leaving the picker resets it.
+                    const pickedByPointer = pickingByPointer;
                     folderOpen = false;
                     updateCollapsed();
                     el("folder-toggle").focus();
+                    // Chrome shows a ring on every focus that comes from a text field, also when the folder was picked with the mouse.
+                    el("folder-toggle").classList.toggle("picked-by-pointer", pickedByPointer);
                 },
             });
-            // Chrome shows a ring on every focus that comes from a text field, also when the folder was picked with the mouse.
-            const markPickedByPointer = (value) => el("folder-toggle").classList.toggle("picked-by-pointer", value);
-            el("pill-folder").addEventListener("pointerdown", () => markPickedByPointer(true));
-            el("pill-folder").addEventListener("keydown", () => markPickedByPointer(false));
-            for (const type of ["blur", "keydown"]) el("folder-toggle").addEventListener(type, () => markPickedByPointer(false));
+            el("pill-folder").addEventListener("pointerdown", () => { pickingByPointer = true; });
+            for (const type of ["focusout", "keydown"]) el("pill-folder").addEventListener(type, () => { pickingByPointer = false; });
+            for (const type of ["blur", "keydown"]) el("folder-toggle").addEventListener(type, () => el("folder-toggle").classList.remove("picked-by-pointer"));
             el("dot-toggle").addEventListener("click", () => {
                 collapsed = !collapsed;
                 updateCollapsed();

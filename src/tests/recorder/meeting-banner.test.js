@@ -978,6 +978,18 @@ describe("Chrome-check banner fixes", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(root.activeElement).toBe(el("folder-toggle"));
         expect(ringHidden()).toBe(false);
+
+        // Clicked into the picker, left it without a pick, then went on with the keyboard.
+        el("folder-toggle").click();
+        pointer(input);
+        el("folder-remove").focus();
+        el("folder-toggle").focus();
+        expect(ringHidden()).toBe(false);
+        el("folder-remove").focus();
+        el("folder-remove").click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(root.activeElement).toBe(el("folder-toggle"));
+        expect(ringHidden()).toBe(false);
     });
     it.each([
         "Private / Aurora / Weekly planning",
