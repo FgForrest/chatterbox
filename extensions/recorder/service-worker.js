@@ -3008,11 +3008,13 @@ async function handleAgendaMessageNow(message, sender, requestedState = null) {
             (edit.path !== "/text" && !/^\/(?:points|tasks)\/[^/?#]+$/.test(edit.path)) ||
             !edit.body || typeof edit.body !== "object")
             throw new Error(t("agendaFailed"));
-        saveDraft = () => saveAgendaEdit(message.agendaId, edit.path, edit.body);
+        if (message.connection && !sameConnection(settings, message.connection)) throw new Error(t("agendaFailed"));
+        saveDraft = () => saveAgendaEdit(message.agendaId, edit.path, edit.body, message.connection && settings);
         const state = await getState();
-        const canLink = state.agendaId
+        const chosenSince = message.expectedAgendaId !== undefined && message.expectedAgendaId !== (state.agendaId ?? null);
+        const canLink = !chosenSince && (state.agendaId
             ? state.agendaId !== message.agendaId && !state.agendaOwn
-            : !state.agendaExplicit;
+            : !state.agendaExplicit);
         if (!canLink || !wasQueuedDuringCapture(requestedState, state) ||
             !controlMatchesCapture(state, message) || message.tabId !== state.tabId) return { ok: true, saveDraft };
     }

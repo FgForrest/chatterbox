@@ -53,7 +53,9 @@ const el = (id) =>
     document.getElementById(id === "retry" ? "agenda-retry" : id);
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
-function saveAgendaEdit(id, path, body) {
+async function saveAgendaEdit(id, path, body, paired) {
+    if (paired && !sameConnection(settings, paired))
+        throw new Error("agendaUnsupported");
     return request(`/${id}${path}`, {
         method: path === "/text" ? "POST" : "PATCH",
         body: JSON.stringify(body),
@@ -832,6 +834,409 @@ describe("agenda side panel", () => {
     });
 });
 
+describe("saving ticks", () => {
+    const boxes = () => [
+        ...el("points").querySelectorAll('input[type="checkbox"]'),
+    ];
+    const look = () => ({
+        links: el("agenda").querySelectorAll(".link").length,
+        grey: el("points").querySelectorAll("input:disabled").length,
+        rows: el("agenda").querySelectorAll(".point, .task").length,
+    });
+    /** Compared by identity: toEqual() takes two equal copies of an element for the same one. */
+    const same = (before, after) =>
+        before.length === after.length &&
+        before.every((node, index) => node === after[index]);
+    /** A server that keeps versions and answers each save only when told to. */
+    function slowServer() {
+        const waiting = [];
+        const saves = [];
+        const read = request.getMockImplementation();
+        request.mockImplementation(async (path, init) => {
+            if (init?.method !== "PATCH") return read(path, init);
+            const body = JSON.parse(init.body);
+            saves.push([path.split("/").at(-1), body]);
+            await new Promise((resolve) => waiting.push(resolve));
+            const item = [
+                ...data.points,
+                ...data.taskGroups.flatMap((group) => group.tasks),
+            ].find((row) => path.endsWith(`/${row.id}`));
+            if (item.version !== body.version)
+                throw Object.assign(new Error("changed"), { status: 409 });
+            item.version += 1;
+            if ("discussed" in body)
+                item.discussedAt = body.discussed
+                    ? new Date().toISOString()
+                    : null;
+            if ("status" in body) item.status = body.status;
+            return structuredClone(item);
+        });
+        return {
+            saves,
+            answer: async () => {
+                await settle();
+                waiting.shift()?.();
+                await settle();
+            },
+        };
+    }
+
+    it("changes nothing but the ticked row while a tick is being saved", async () => {
+        settings.serverDefaults = { agendaText: 1 };
+        data.textProtocol = 1;
+        await start();
+        const server = slowServer();
+        const before = look();
+        const ticks = boxes();
+        expect(before.links).toBeGreaterThan(2);
+        ticks[0].focus();
+        ticks[0].click();
+        for (const moment of ["saving", "saved"]) {
+            expect(look(), moment).toEqual(before);
+            expect(same(ticks, boxes()), moment).toBe(true);
+            expect(document.activeElement, moment).toBe(ticks[0]);
+            expect(ticks[0].checked, moment).toBe(true);
+            expect(el("point-count").textContent).toBe("Discussed 1 of 1");
+            await server.answer();
+        }
+        expect(server.saves).toHaveLength(1);
+    });
+    it("saves every tick made before the server answers, each with its item's version", async () => {
+        await start();
+        const server = slowServer();
+        const before = look();
+        boxes()[0].click();
+        boxes()[1].click();
+        boxes()[0].click();
+        el("tasks").querySelector("input").click();
+        expect(boxes().map((box) => box.checked)).toEqual([false, true]);
+        expect(look()).toMatchObject({ links: before.links, grey: 0 });
+        for (let i = 0; i < 4; i++) await server.answer();
+        expect(server.saves).toEqual([
+            ["p1", { version: 2, discussed: true }],
+            ["p2", { version: 0, discussed: true }],
+            ["p1", { version: 3, discussed: false }],
+            ["task-one", { version: 3, status: "done" }],
+        ]);
+        expect(boxes().map((box) => box.checked)).toEqual([false, true]);
+        expect(el("tasks").querySelector("input").checked).toBe(true);
+        expect(el("agenda-error").hidden).toBe(true);
+    });
+    it("takes back a refused tick with the later ones on the same point and keeps the others", async () => {
+        await start();
+        const server = slowServer();
+        data.points[0].version = 7;
+        boxes()[0].click();
+        boxes()[0].click();
+        boxes()[0].click();
+        boxes()[1].click();
+        await server.answer();
+        expect(boxes().map((box) => box.checked)).toEqual([false, true]);
+        expect(el("status").textContent).toContain("Someone changed");
+        await server.answer();
+        expect(server.saves.map(([id]) => id)).toEqual(["p1", "p2"]);
+        expect(boxes().map((box) => box.checked)).toEqual([false, true]);
+        expect(el("agenda-error").hidden).toBe(false);
+        boxes()[0].click();
+        await server.answer();
+        expect(server.saves.at(-1)).toEqual([
+            "p1",
+            { version: 7, discussed: true },
+        ]);
+        expect(el("agenda-error").hidden).toBe(true);
+    });
+    it("keeps a saved tick on the screen when the next one is refused", async () => {
+        await start();
+        const server = slowServer();
+        data.points[0].version = 7;
+        boxes()[1].click();
+        boxes()[0].click();
+        el("tasks").querySelector("input").click();
+        await server.answer();
+        await server.answer();
+        expect(server.saves).toHaveLength(3);
+        expect(boxes().map((box) => box.checked)).toEqual([false, true]);
+        await server.answer();
+        expect(el("tasks").querySelector("input").checked).toBe(true);
+    });
+    it("does not let an answer from before a tick undo it", async () => {
+        settings.serverDefaults = { agendaLive: true };
+        await start();
+        const server = slowServer();
+        const old = structuredClone(data);
+        const { promise, resolve } = Promise.withResolvers();
+        request.mockImplementationOnce(() => promise);
+        const refresh = subscription.invalidate();
+        await settle();
+        boxes()[0].click();
+        resolve(old);
+        await refresh;
+        await settle();
+        expect(boxes()[0].checked).toBe(true);
+        await server.answer();
+        expect(boxes()[0].checked).toBe(true);
+    });
+    it("keeps the rows and the focus when a colleague's change arrives", async () => {
+        settings.serverDefaults = { agendaLive: true };
+        await start();
+        const ticks = boxes();
+        ticks[1].focus();
+        data.points[0].discussedAt = "2026-10-27T09:10:00Z";
+        data.points[0].text = "New schedule";
+        data.points.push({ id: "p3", text: "Budget", parentId: null });
+        await subscription.invalidate();
+        await settle();
+        expect(same(ticks, boxes().slice(0, 2))).toBe(true);
+        expect(boxes().map((box) => box.checked)).toEqual([true, false, false]);
+        expect(document.activeElement).toBe(ticks[1]);
+        expect(el("points").textContent).toContain("New schedule");
+        data.points.splice(0, 2);
+        await subscription.invalidate();
+        await settle();
+        expect(el("points").querySelectorAll(".point")).toHaveLength(1);
+    });
+    it("never sends a waiting tick to a server paired in the meantime", async () => {
+        await start();
+        const server = slowServer();
+        boxes()[0].click();
+        boxes()[1].click();
+        await settle();
+        settings = { ...settings, serverUrl: "https://other.example.com" };
+        await server.answer();
+        await server.answer();
+        expect(server.saves.map(([id]) => id)).toEqual(["p1"]);
+    });
+    it("keeps a waiting tick away from a recording started after it", async () => {
+        const recording = { state: "recording", tabId: 7, agendaId: null };
+        session.recordingState = { ...recording, sessionId: "session-1" };
+        await start();
+        const server = slowServer();
+        boxes()[0].click();
+        boxes()[1].click();
+        await settle();
+        controlOptions.onState({ ...recording, sessionId: "session-2" });
+        await server.answer();
+        await server.answer();
+        expect(server.saves.map(([id]) => id)).toEqual(["p1", "p2"]);
+        expect(
+            chrome.runtime.sendMessage.mock.calls
+                .filter(([message]) => message.type === "edit-agenda")
+                .map(([message]) => message.sessionId),
+        ).toEqual(["session-1"]);
+    });
+    it("reports a lost tick even when its agenda is not shown any more", async () => {
+        await start();
+        const read = request.getMockImplementation();
+        const failures = [];
+        request.mockImplementation(
+            () => new Promise((_, reject) => failures.push(reject)),
+        );
+        await vi.advanceTimersByTimeAsync(15000);
+        boxes()[0].click();
+        await settle();
+        const [loading, saving] = failures;
+        loading(Object.assign(new Error("gone"), { status: 404 }));
+        await settle();
+        expect(el("title").textContent).toBe(messages.agendaNone.message);
+        request.mockImplementation(read);
+        saving(Object.assign(new Error("gone"), { status: 404 }));
+        await settle();
+        expect(el("status").textContent).toBe(messages.agendaDraftLost.message);
+        expect(el("agenda-error").hidden).toBe(false);
+    });
+    it("warns before the panel closes with ticks that were not sent", async () => {
+        await start();
+        const server = slowServer();
+        const warned = () => {
+            const event = new Event("beforeunload", { cancelable: true });
+            window.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        boxes()[0].click();
+        expect(warned()).toBe(false);
+        boxes()[1].click();
+        expect(warned()).toBe(true);
+        await server.answer();
+        await server.answer();
+        expect(warned()).toBe(false);
+    });
+    it("shows no other agenda while ticks of this one are being saved, then follows the room", async () => {
+        settings.serverDefaults = { agendas: true, agendaRooms: 1 };
+        settings.dataUseAcknowledgedAt = "now";
+        settings.hasApiKey = true;
+        session[agendaPanelKey(7)] = {
+            tabId: 7,
+            agendaIds: [],
+            roomAutomatic: true,
+        };
+        let matched = { id: "agenda-one" };
+        let match = Promise.resolve();
+        chrome.runtime.sendMessage.mockImplementation(async ({ type }) => {
+            if (type !== "room-agendas")
+                return { ok: true, retryAfterMs: 20000 };
+            await match;
+            return {
+                ok: true,
+                data: [matched],
+                restricted: false,
+                invitations: [],
+            };
+        });
+        const read = request.getMockImplementation();
+        request.mockImplementation((path, init) =>
+            path.endsWith("/people")
+                ? Promise.resolve({ data: [] })
+                : read(path, init),
+        );
+        await start();
+        const server = slowServer();
+        const { promise, resolve } = Promise.withResolvers();
+        match = promise;
+        await vi.advanceTimersByTimeAsync(15000);
+        boxes()[0].click();
+        boxes()[1].click();
+        const one = data;
+        data = { ...structuredClone(data), id: "agenda-two", title: "Next" };
+        matched = { id: "agenda-two" };
+        resolve();
+        await settle();
+        expect(el("title").textContent).toBe("Acme review");
+        const two = data;
+        data = one;
+        await server.answer();
+        data = two;
+        data.points = structuredClone(one.points);
+        await server.answer();
+        expect(server.saves.map(([id]) => id)).toEqual(["p1", "p2"]);
+        expect(el("title").textContent).toBe("Next");
+    });
+    it("does not show an answer asked for before a tick, even when it comes after the tick was saved", async () => {
+        await start();
+        const server = slowServer();
+        const save = request.getMockImplementation();
+        const answers = [];
+        request.mockImplementation((path, init) => {
+            if (init?.method === "PATCH" || !path.startsWith("/agenda-one"))
+                return save(path, init);
+            const answer = structuredClone(data);
+            return new Promise((resolve) =>
+                answers.push(() => resolve(answer)),
+            );
+        });
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(answers).toHaveLength(1);
+        boxes()[0].click();
+        await settle();
+        await chrome.storage.session.set({
+            [agendaPanelKey(7)]: { ...session[agendaPanelKey(7)] },
+        });
+        await server.answer();
+        expect(data.points[0].discussedAt).toBeTruthy();
+        answers.shift()();
+        await settle();
+        expect(boxes()[0].checked).toBe(true);
+        expect(answers).toHaveLength(1);
+    });
+    it("opens the chooser asked for during a save once the save ends", async () => {
+        await start();
+        const server = slowServer();
+        boxes()[0].click();
+        await settle();
+        await chrome.storage.session.set({
+            [agendaPanelKey(7)]: {
+                ...session[agendaPanelKey(7)],
+                choose: true,
+            },
+        });
+        await settle();
+        await server.answer();
+        expect(el("choices").hidden).toBe(false);
+        expect(
+            el("choice-list").querySelectorAll(".agenda-option").length,
+        ).toBeGreaterThan(1);
+    });
+    it("survives a note that saves itself while its row is being removed", async () => {
+        await start();
+        el("points").querySelector(".link").click();
+        const note = el("points").querySelector("textarea");
+        note.value = "Typed before Stop";
+        // Chromium fires change on a focused field that leaves the page; jsdom does not.
+        const row = note.closest(".point");
+        row.remove = () => {
+            note.dispatchEvent(new Event("change"));
+            Element.prototype.remove.call(row);
+        };
+        controlOptions.onState({ state: "recording", stopped: true });
+        await settle();
+        expect(el("task-section").hidden).toBe(true);
+        expect(el("points").querySelectorAll(".point")).toHaveLength(2);
+        expect(el("points").textContent).toContain("Typed before Stop");
+        expect(request).toHaveBeenCalledWith(
+            "/agenda-one/points/p1",
+            expect.objectContaining({
+                body: JSON.stringify({ version: 2, note: "Typed before Stop" }),
+            }),
+        );
+    });
+    it("does not show ticks as saved when the connection drops before they are sent", async () => {
+        await start();
+        const server = slowServer();
+        boxes()[0].click();
+        boxes()[1].click();
+        await settle();
+        controlOptions.onConnection(true);
+        await server.answer();
+        expect(server.saves.map(([id]) => id)).toEqual(["p1"]);
+        expect(
+            [...el("points").querySelectorAll(".point")].map((row) =>
+                row.classList.contains("discussed"),
+            ),
+        ).toEqual([true, false]);
+        expect(el("status").textContent).toBe(messages.agendaDraftLost.message);
+        expect(el("agenda-error").hidden).toBe(false);
+    });
+    it("shows the time and the note link beside the text, and a word only for a dropped task", async () => {
+        data.points[0].discussedAt = "2026-10-27T09:10:00Z";
+        data.taskGroups[0].tasks.push({
+            id: "dropped",
+            text: "Dropped task",
+            status: "dropped",
+            version: 1,
+        });
+        await start();
+        const time = new Date(data.points[0].discussedAt).toLocaleTimeString(
+            document.documentElement.lang || undefined,
+            { hour: "2-digit", minute: "2-digit", hourCycle: "h23" },
+        );
+        const beside = [...el("agenda").querySelectorAll(".row-line")].map(
+            (line) =>
+                [...line.querySelectorAll(".row-meta > *")].map(
+                    (node) => node.textContent,
+                ),
+        );
+        expect(beside).toEqual([
+            [time, "Note"],
+            ["00:00", "Note"],
+            [],
+            [],
+            ["Dropped"],
+        ]);
+        const times = [...el("points").querySelectorAll(".row-time")];
+        expect(times[0].title).toBe(`Discussed ${time}`);
+        // The second one only keeps the place free, so a tick moves nothing.
+        expect(times.map((node) => node.classList.contains("unset"))).toEqual([
+            false,
+            true,
+        ]);
+    });
+    it("keeps the progress in the header, which stays in view over the tasks", async () => {
+        await start();
+        const header = document.querySelector(".agenda-header");
+        for (const id of ["title", "point-count", "point-progress"])
+            expect(header.contains(el(id)), id).toBe(true);
+    });
+});
+
 describe("live panel collaboration", () => {
     it("uses live invalidations with the last detail cursor and falls back to polling when down", async () => {
         settings.serverDefaults = { agendaLive: true };
@@ -915,6 +1320,11 @@ describe("live panel collaboration", () => {
             sessionId: "session-one",
             tabId: 7,
             edit: { path: "/points/p1", body: { version: 2, discussed: true } },
+            connection: {
+                serverUrl: settings.serverUrl,
+                connectionId: settings.connectionId,
+            },
+            expectedAgendaId: null,
         });
     });
     it("shows the live note when Stop makes the agenda read-only during a save", async () => {

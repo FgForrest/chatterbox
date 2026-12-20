@@ -1260,6 +1260,60 @@ describe("banner selection regressions", () => {
 });
 
 describe("0.9 agenda toolbar and session linking", () => {
+    it("links an edit that waited only while the recording has the agenda it had at the tick", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.serverDefaults.sessionAgenda = true;
+        h.local.agendaBanner = false;
+        h.local.autoModeAcknowledgedAt = "now";
+        await start();
+        const agendas = {
+            "agenda-own": { own: true },
+            "agenda-shared": { own: false },
+        };
+        h.request.mockImplementation(async (_settings, path) => {
+            const id = path.split("/").at(-1);
+            return {
+                json: async () => ({
+                    id,
+                    title: id,
+                    permissions: { edit: true },
+                    ...agendas[id],
+                }),
+            };
+        });
+        const send = (type, agendaId, fields) =>
+            message(
+                { type, tabId: 7, agendaId, sessionId: "session-1", ...fields },
+                {
+                    id: "test",
+                    url: "chrome-extension://test/agenda/agenda.html?tab=7",
+                },
+            );
+        const tick = (fields) =>
+            send("edit-agenda", "agenda-own", {
+                edit: {
+                    path: "/points/p1",
+                    body: { version: 1, discussed: true },
+                },
+                ...fields,
+            });
+        const linked = () => h.session.recordingState.agendaId;
+        await send("select-agenda", "agenda-shared");
+        expect(await tick({ expectedAgendaId: null })).toMatchObject({
+            ok: true,
+            saved: { id: "p1" },
+        });
+        expect(linked()).toBe("agenda-shared");
+        expect(
+            await tick({
+                expectedAgendaId: "agenda-shared",
+                connection: { serverUrl: "https://other.example.com" },
+            }),
+        ).toMatchObject({ ok: false });
+        expect(linked()).toBe("agenda-shared");
+        await tick({ expectedAgendaId: "agenda-shared" });
+        expect(linked()).toBe("agenda-own");
+    });
     it.each([
         "panel",
         "fallback",

@@ -15,58 +15,79 @@ body {
 .recorder-controls > section:last-child {
     margin-bottom: 0;
 }
-.agenda-section {
-    margin-top: 16px;
-    padding-top: 14px;
-    border-top: 1px solid var(--border);
+html {
+    scroll-padding-top: 100px;
 }
+.agenda-section {
+    margin-top: 10px;
+}
+/* The title and the progress stay in view over a long agenda. */
 .agenda-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -16px;
+    padding: 8px 16px 4px;
+    background: var(--background);
+}
+.agenda-title {
     display: flex;
-    align-items: flex-start;
+    align-items: baseline;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: 12px;
 }
-.eyebrow {
-    margin: 0 0 2px;
-    color: var(--muted-foreground);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-}
-.agenda-header > div {
-    min-width: 0;
-}
-.agenda-header h2 {
+.agenda-title h2 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
     margin: 0;
-    font-size: 17px;
+    min-width: 0;
+    font-size: 15px;
     font-weight: 650;
     line-height: 1.25;
     overflow-wrap: anywhere;
 }
-.agenda-header .hint {
-    margin: 2px 0 0;
-}
-.agenda-header > button {
+.agenda-title > button {
     flex: none;
     white-space: nowrap;
-    margin-top: 16px;
 }
-#agenda > section {
-    margin-top: 18px;
+.agenda-facts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 12px;
+    margin: 1px 0 6px;
+}
+.agenda-section:has(#agenda[hidden]) :is(#point-count, #point-progress) {
+    display: none;
+}
+#room-chosen-by {
+    margin: 6px 0 0;
+}
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+#task-section {
+    margin-top: 12px;
 }
 .section-heading {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-    padding-bottom: 6px;
+    padding-bottom: 4px;
     border-bottom: 1px solid var(--border);
 }
 .section-heading h3 {
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
 }
 .section-heading .hint {
@@ -77,7 +98,6 @@ body {
     border-radius: 2px;
     background: var(--muted);
     overflow: hidden;
-    margin-bottom: 2px;
 }
 .agenda-progress > div {
     height: 100%;
@@ -85,17 +105,26 @@ body {
 }
 .point,
 .task {
-    padding: 8px 0;
+    padding: 4px 0;
     border-bottom: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     gap: 4px;
 }
+/* The note link shares the line with the text and moves under it only in a narrow panel. */
+.row-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0 10px;
+}
 .check-row {
     display: flex;
     align-items: flex-start;
+    flex: 1 1 130px;
+    min-width: 0;
     gap: 10px;
-    min-height: 24px;
+    padding: 2px 0;
     overflow-wrap: anywhere;
 }
 .check-row > span:last-child {
@@ -104,7 +133,7 @@ body {
 .check-row input[type="checkbox"] {
     width: 16px;
     height: 16px;
-    margin: 2px 0 0;
+    margin: 1.5px 0 0;
     accent-color: var(--meeting);
     flex: none;
     cursor: pointer;
@@ -118,17 +147,24 @@ body {
     color: var(--muted-foreground);
     text-decoration: line-through;
 }
-.point-meta,
-.task-meta {
+.row-meta {
     display: flex;
-    gap: 12px;
+    flex: none;
+    gap: 8px;
     align-items: center;
-    margin-inline-start: 26px;
+    min-height: 23px;
+    margin-inline-start: auto;
     font-size: 11.5px;
     color: var(--muted-foreground);
 }
-.point-meta:empty {
+.row-meta:empty {
     display: none;
+}
+.row-time {
+    font-variant-numeric: tabular-nums;
+}
+.row-time.unset {
+    visibility: hidden;
 }
 .agenda-note {
     box-sizing: border-box;
@@ -170,7 +206,7 @@ body {
 .group {
     font-size: 12px;
     font-weight: 600;
-    margin: 12px 0 2px;
+    margin: 8px 0 0;
 }
 .status-icon {
     width: 16px;
@@ -195,7 +231,7 @@ body {
 }
 #away-hint,
 #after-hint {
-    margin: 18px 0 0;
+    margin: 12px 0 0;
 }
 #choice-list {
     margin-top: 14px;
@@ -327,10 +363,6 @@ button.join-meet {
 .agenda-error .error {
     font-weight: 600;
 }
-.agenda-header #time:empty {
-    display: none;
-}
-
 :root { --person-share: oklch(0.5 0.15 322); }
 @media (prefers-color-scheme: dark) { :root { --person-share: oklch(0.74 0.13 322); } }
 #room-cards { display: flex; flex-direction: column; gap: 12px; }

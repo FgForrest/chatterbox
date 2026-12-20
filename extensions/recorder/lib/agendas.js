@@ -113,28 +113,33 @@ function agendaResponseValidator(path) {
     }
 }
 
-/** Save a panel edit using the same agenda routes inside and outside a capture. */
-export function saveAgendaEdit(id, path, body) {
+/**
+ * Save a panel edit using the same agenda routes inside and outside a capture. With `settings`, only
+ * to the server paired in them: an edit that waited must not reach one paired since.
+ */
+export function saveAgendaEdit(id, path, body, settings) {
     const text = path === "/text";
     if (!text && !/^\/(?:points|tasks)\/[^/?#]+$/.test(path)) throw new Error(t("agendaFailed"));
+    const isTextAnswer = (result) => result?.field === body.field &&
+        typeof result.update === "string" && typeof result.stateVector === "string" &&
+        Number.isSafeInteger(result.version);
     return agendaRequest(`/${encodeURIComponent(id)}${path}`, {
         method: text ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-    }, text ? { validate: result => result?.field === body.field &&
-        typeof result.update === "string" && typeof result.stateVector === "string" &&
-        Number.isSafeInteger(result.version) } : undefined);
+    }, { pairingOnly: true, ...(text && { validate: isTextAnswer }) }, settings);
 }
 
 /**
  * Call an agenda route only after capability detection. `expectedRoomSettings` pins the call to
  * that pairing and match scope: the answer rejects with `agendaUnsupported` when either differs
- * once it arrives. People lookups add `?roomIds=1` on canonical-room servers.
+ * once it arrives; `pairingOnly` leaves the match scope out. People lookups add `?roomIds=1` on
+ * canonical-room servers.
  */
-export async function agendaRequest(path = "", init = {}, options, expectedRoomSettings) {
+export async function agendaRequest(path = "", init = {}, { pairingOnly = false, ...options } = {}, expectedRoomSettings) {
     const settings = expectedRoomSettings ?? await getSettings();
     const supported = (value) => supportsAgendaPath(value, path) &&
-        (!expectedRoomSettings || agendaMatchScope(value) === agendaMatchScope(expectedRoomSettings));
+        (!expectedRoomSettings || pairingOnly || agendaMatchScope(value) === agendaMatchScope(expectedRoomSettings));
     if (!supported(settings)) throw new Error(t("agendaUnsupported"));
     const peoplePath = /^\/[^/]+\/people$/.test(path) && supportsAgendaRoomIds(settings)
         ? `${path}?roomIds=1` : path;
