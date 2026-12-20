@@ -103,6 +103,7 @@ it("persists panel port and native open/close events, preserving a disconnect th
             id: "test",
             url: "chrome-extension://test/agenda/agenda.html?tab=7",
         },
+        onMessage: { addListener: () => {} },
         onDisconnect: {
             addListener: (fn) => {
                 disconnect = fn;

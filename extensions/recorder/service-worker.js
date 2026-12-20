@@ -216,6 +216,11 @@ function openAgendaPanel(context = {}, agendaIds = []) {
 
 chrome.runtime.onConnect?.addListener((port) => {
     if (port.name !== "agenda-panel" || port.sender?.id !== chrome.runtime.id || port.sender.url?.split("?")[0] !== chrome.runtime.getURL("agenda/agenda.html")) return;
+    let waitingEdits = [];
+    port.onMessage.addListener((message) => { waitingEdits = message.waitingEdits; });
+    port.onDisconnect.addListener(() => {
+        for (const edit of waitingEdits) void handleAgendaMessage(edit, port.sender).catch(() => {});
+    });
     const id = Number(new URL(port.sender.url).searchParams.get("tab"));
     if (!Number.isInteger(id) || !new URL(port.sender.url).searchParams.has("tab")) return;
     void setAgendaPanelOpen(id, true).catch(() => {});
@@ -3008,11 +3013,13 @@ async function handleAgendaMessageNow(message, sender, requestedState = null) {
             (edit.path !== "/text" && !/^\/(?:points|tasks)\/[^/?#]+$/.test(edit.path)) ||
             !edit.body || typeof edit.body !== "object")
             throw new Error(t("agendaFailed"));
-        saveDraft = () => saveAgendaEdit(message.agendaId, edit.path, edit.body);
+        if (message.connection && !sameConnection(settings, message.connection)) throw new Error(t("agendaFailed"));
+        saveDraft = () => saveAgendaEdit(message.agendaId, edit.path, edit.body, message.connection && settings);
         const state = await getState();
-        const canLink = state.agendaId
+        const chosenSince = message.expectedAgendaId !== undefined && message.expectedAgendaId !== (state.agendaId ?? null);
+        const canLink = !chosenSince && (state.agendaId
             ? state.agendaId !== message.agendaId && !state.agendaOwn
-            : !state.agendaExplicit;
+            : !state.agendaExplicit);
         if (!canLink || !wasQueuedDuringCapture(requestedState, state) ||
             !controlMatchesCapture(state, message) || message.tabId !== state.tabId) return { ok: true, saveDraft };
     }

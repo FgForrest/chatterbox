@@ -18,6 +18,7 @@ import {
     supportsAgendas,
 } from "../../../extensions/recorder/lib/agendas.js";
 import { refreshServerConfig } from "../../../extensions/recorder/lib/pairing.js";
+import { getSettings } from "../../../extensions/recorder/lib/settings.js";
 
 vi.mock("../../../extensions/recorder/lib/token-vault.js", () => ({
     readToken: vi.fn(async () => "test-token"),
@@ -667,6 +668,28 @@ describe("point and task edits", () => {
             saveAgendaEdit("one", path, { version: 2 }),
         ).rejects.toMatchObject({ kind: "unreachable" });
     });
+});
+
+it("sends an edit that waited only to the server it was made for", async () => {
+    local.encryptedApiKey.nonce = [1, 2, 3];
+    const made = await getSettings();
+    fetch.mockImplementation(async () => Response.json({ id: "p1" }));
+    await saveAgendaEdit("one", "/points/p1", { version: 2 }, made);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    // The room format may change under the save: the answer still belongs to this edit.
+    fetch.mockImplementation(async () => {
+        local.serverDefaults.agendaRooms =
+            local.serverDefaults.agendaRoomIds = 1;
+        return Response.json({ id: "p1", version: 3 });
+    });
+    await expect(
+        saveAgendaEdit("one", "/points/p1", { version: 2 }, made),
+    ).resolves.toEqual({ id: "p1", version: 3 });
+    local.encryptedApiKey.nonce = [4, 5, 6];
+    await expect(
+        saveAgendaEdit("one", "/points/p1", { version: 2 }, made),
+    ).rejects.toThrow("agendaUnsupported");
+    expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it("gates each text request independently and stops using it after a capability downgrade", async () => {
