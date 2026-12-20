@@ -571,7 +571,7 @@ describe("agenda side panel", () => {
             [first, "agenda-one"],
             [second, "agenda-two"],
         ]) {
-            doc.querySelector("#points .link").click();
+            doc.querySelector("#points .note-icon").click();
             const note = doc.querySelector(
                 '#points textarea[data-field="point:p1:note"]',
             );
@@ -655,7 +655,7 @@ describe("agenda side panel", () => {
                 body: JSON.stringify({ version: 2, discussed: true }),
             }),
         );
-        el("points").querySelector(".link").click();
+        el("points").querySelector(".note-icon").click();
         const note = el("points").querySelector(
             'textarea[data-field="point:p1:note"]',
         );
@@ -839,7 +839,7 @@ describe("saving ticks", () => {
         ...el("points").querySelectorAll('input[type="checkbox"]'),
     ];
     const look = () => ({
-        links: el("agenda").querySelectorAll(".link").length,
+        links: el("agenda").querySelectorAll(".note-icon").length,
         grey: el("points").querySelectorAll("input:disabled").length,
         rows: el("agenda").querySelectorAll(".point, .task").length,
     });
@@ -1199,7 +1199,7 @@ describe("saving ticks", () => {
     });
     it("survives a note that saves itself while its row is being removed", async () => {
         await start();
-        el("points").querySelector(".link").click();
+        el("points").querySelector(".note-icon").click();
         const note = el("points").querySelector("textarea");
         note.value = "Typed before Stop";
         // Chromium fires change on a focused field that leaves the page; jsdom does not.
@@ -1256,8 +1256,8 @@ describe("saving ticks", () => {
         );
         const beside = [...el("agenda").querySelectorAll(".row-line")].map(
             (line) =>
-                [...line.querySelectorAll(".row-meta > *")].map(
-                    (node) => node.textContent,
+                [...line.querySelectorAll(".row-meta > *")].map((node) =>
+                    node.matches(".note-icon") ? node.title : node.textContent,
                 ),
         );
         expect(beside).toEqual([
@@ -1267,6 +1267,14 @@ describe("saving ticks", () => {
             [],
             ["Dropped"],
         ]);
+        const note = el("points").querySelector(".note-icon");
+        expect(note.textContent).toBe("");
+        expect(note.querySelector("svg").getAttribute("aria-hidden")).toBe(
+            "true",
+        );
+        expect(note.getAttribute("aria-label")).toBe(
+            `Note for ${data.points[0].text}`,
+        );
         const times = [...el("points").querySelectorAll(".row-time")];
         expect(times[0].title).toBe(`Discussed ${time}`);
         // The second one only keeps the place free, so a tick moves nothing.
@@ -1308,7 +1316,7 @@ describe("live panel collaboration", () => {
         settings.serverDefaults = { agendas: true };
         data.textProtocol = 1;
         await start();
-        el("points").querySelector(".link").click();
+        el("points").querySelector(".note-icon").click();
         const note = el("points").querySelector(
             'textarea[data-field="point:p1:note"]',
         );
@@ -1467,7 +1475,7 @@ describe("live panel collaboration", () => {
             return base(path, init);
         });
         await start();
-        el("points").querySelector(".link").click();
+        el("points").querySelector(".note-icon").click();
         const note = el("points").querySelector(
             'textarea[data-field="point:p1:note"]',
         );
@@ -1553,7 +1561,7 @@ it("#386 changes from the away outline to a checklist and back without editing p
     });
     expect(el("points").querySelector("input[type=checkbox]")).not.toBeNull();
     expect(el("points").querySelector("input[type=text]")).toBeNull();
-    expect(el("points").querySelector(".link").textContent).toBe("Note");
+    expect(el("points").querySelector(".note-icon").title).toBe("Note");
     controlOptions.onState({
         state: "recording",
         sessionId: "one",
@@ -2642,7 +2650,7 @@ it.each([
         return base(path, init);
     });
     await start();
-    el("points").querySelector(".link").click();
+    el("points").querySelector(".note-icon").click();
     const note = el("points").querySelector(
         'textarea[data-field="point:p1:note"]',
     );
@@ -2723,7 +2731,7 @@ it.each([
     });
     try {
         await start();
-        el("points").querySelector(".link").click();
+        el("points").querySelector(".note-icon").click();
         await settle();
         const note = el("points").querySelector("textarea");
         note.value = "Save this to the first agenda";

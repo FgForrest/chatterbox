@@ -325,14 +325,12 @@ describe("panel links and growing notes", () => {
     it("opens a blank note from Note, and collapses it again on blur", async () => {
         detail.points[0].note = null;
         await start();
-        document.querySelector("#points .link").click();
+        document.querySelector("#points .note-icon").click();
         expect(pointNote().hidden).toBe(false);
         pointNote().blur();
         await settle();
         expect(pointNote()).toBeNull();
-        expect(document.querySelector("#points .link").textContent).toBe(
-            "Note",
-        );
+        expect(document.querySelector("#points .note-icon").title).toBe("Note");
     });
 
     it("supports keyboard editing and restores linked text when focus leaves", async () => {

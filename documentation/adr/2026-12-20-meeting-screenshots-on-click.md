@@ -1,7 +1,7 @@
 ---
 title: A meeting screenshot is taken only on a click, travels encrypted beside the audio, and never holds the recording back
 date: 2026-12-20
-updated: 2026-12-20 14:30
+updated: 2026-12-20 22:10
 status: superseded
 kind: feature
 issues: [547]
@@ -9,7 +9,7 @@ prs: [550, 555, 557, 580, 584]
 areas: [extensions/recorder, src/lib/recording-sessions, src/app/api/v1/recording-sessions, src/app/api/v1/recorder/config, src/db/queries/recording-screenshots.ts, src/db/queries/storage-deletions.ts, src/db/schema.ts]
 supersedes: [2026-10-22-meeting-recorder-banner, 2026-11-11-recorder-panel-recording-block]
 superseded-by: [2026-12-20-recording-and-screenshots-as-one]
-relates: [2026-11-28-recorder-sealed-offline, 2026-12-14-recorder-confirms-stop-while-meeting-runs]
+relates: [2026-11-28-recorder-sealed-offline, 2026-12-14-recorder-confirms-stop-while-meeting-runs, 2026-12-20-recorder-panel-strip-while-scrolled]
 ---
 
 # A meeting screenshot is taken only on a click, travels encrypted beside the audio, and never holds the recording back
@@ -188,6 +188,8 @@ strip of previews.
 - [The recorder confirms Stop while the meeting runs](2026-12-14-recorder-confirms-stop-while-meeting-runs.md) declined
   `activeTab` for its dialog because it adds a permission. Pictures need it for another reason; the dialog for the
   shortcut stays in its own window. No picture is taken while that question is open.
+- [The recorder side panel adds a strip with Stop](2026-12-20-recorder-panel-strip-while-scrolled.md) keeps this
+  shared block and adds, in the panel only, a strip with the time, the camera, the levels and Stop once the block scrolls away.
 
 ## Timeline
 

@@ -411,6 +411,237 @@ describe.each(["popup", "panel"])("%s screenshot controls", (variant) => {
     });
 });
 
+describe("panel recording strip", () => {
+    let observers;
+    const strip = () => query(".recording-strip");
+    const part = (selector) => strip().querySelector(selector);
+    const page = document.documentElement;
+    const on = () => page.classList.contains("recording-strip-on");
+    const off = () => strip().hasAttribute("inert");
+    const place = (above) => {
+        el("stop").parentElement.getBoundingClientRect = () => ({
+            height: 40,
+            bottom: above ? -8 : 60,
+        });
+    };
+    const scroll = (above) => {
+        place(above);
+        for (const observer of observers) observer.callback([]);
+    };
+    const scrolledTo = () =>
+        Element.prototype.scrollIntoView.mock.contexts.at(-1);
+
+    beforeEach(() => {
+        observers = [];
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(callback) {
+                    this.callback = callback;
+                    this.targets = [];
+                    observers.push(this);
+                }
+                observe(target) {
+                    this.targets.push(target);
+                }
+                disconnect() {
+                    this.targets = [];
+                }
+            },
+        );
+        Element.prototype.scrollIntoView = vi.fn();
+    });
+
+    afterEach(() => {
+        delete Element.prototype.scrollIntoView;
+    });
+
+    it("is only in the panel", async () => {
+        await mount("popup");
+        expect(strip()).toBeNull();
+    });
+
+    it("shows the time, the camera with its count, the levels and Stop once the block is scrolled away", async () => {
+        state.startedAt = new Date(Date.now() - 754000).toISOString();
+        setTiles([dot(firstId)]);
+        await mount("panel");
+        expect(off()).toBe(true);
+        expect(on()).toBe(false);
+        expect(observers.map((observer) => observer.targets)).toEqual([
+            [el("stop").parentElement],
+        ]);
+        scroll(true);
+        expect(on()).toBe(true);
+        expect(off()).toBe(false);
+        expect(page.style.getPropertyValue("--recording-strip-height")).toBe(
+            "0px",
+        );
+        expect(part(".recording-strip-time").textContent).toBe(
+            el("elapsed").textContent,
+        );
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(part(".recording-strip-time").textContent).toBe("12:35");
+        expect(part(".recording-strip-count").textContent).toBe("1");
+        expect(part(".recording-strip-camera").title).toBe(
+            el("take-screenshot").title,
+        );
+        expect(
+            part(".recording-strip-camera").getAttribute("aria-describedby"),
+        ).toBe(part(".recording-strip-count").id);
+        receive({ type: "levels", captureId, micDb: 0, systemDb: -60 });
+        expect(
+            [...strip().querySelectorAll(".recording-strip-fill")].map(
+                (fill) => fill.style.width,
+            ),
+        ).toEqual(["100%", "0%"]);
+        expect([...strip().children].map((child) => child.className)).toEqual([
+            "status",
+            "recording-strip-camera",
+            "recording-strip-levels",
+            "recording-icon recording-strip-stop",
+        ]);
+        expect(part(".recording-strip-stop").getAttribute("aria-label")).toBe(
+            "Stop and save",
+        );
+        scroll(false);
+        expect(on()).toBe(false);
+        scroll(true);
+        await update({ state: "error", error: "Example upload problem" });
+        expect(el("view-recording").hidden).toBe(false);
+        expect(on()).toBe(true);
+        await update({ state: "recording", error: undefined });
+        await update({ captureStopping: true });
+        expect(part(".recording-strip-camera").hidden).toBe(true);
+        expect(part(".recording-strip-stop").disabled).toBe(true);
+        await update({ captureStopping: false, captureMode: "desktop" });
+        expect(part(".recording-strip-camera").hidden).toBe(true);
+        expect(part(".recording-strip-stop").disabled).toBe(false);
+        await update({ stopped: true });
+        expect(el("view-recording").hidden).toBe(true);
+        expect(on()).toBe(false);
+        expect(off()).toBe(true);
+        await update({ state: "error", stopped: true, error: "Example" });
+        expect(el("view-error").hidden).toBe(false);
+        expect(on()).toBe(false);
+        widget.destroy();
+        widget = undefined;
+        expect(strip()).toBeNull();
+        expect(observers[0].targets).toEqual([]);
+        expect(page.style.getPropertyValue("--recording-strip-height")).toBe(
+            "",
+        );
+    });
+
+    it("appears when the recording starts while the panel is already scrolled", async () => {
+        const recording = state;
+        state = { state: "idle" };
+        await mount("panel");
+        place(true);
+        expect(on()).toBe(false);
+        await update(recording);
+        expect(el("view-recording").hidden).toBe(false);
+        expect(on()).toBe(true);
+        expect(off()).toBe(false);
+    });
+
+    it("hands the focus to the block's control when the strip goes away", async () => {
+        await mount("panel");
+        scroll(true);
+        part(".recording-strip-camera").focus();
+        scroll(false);
+        expect(document.activeElement).toBe(el("take-screenshot"));
+        scroll(true);
+        part(".recording-strip-stop").focus();
+        scroll(false);
+        expect(document.activeElement).toBe(el("stop"));
+    });
+
+    it("takes a picture only from a trusted click and shows a refusal in the block", async () => {
+        const original = send.getMockImplementation();
+        send.mockImplementation((message) =>
+            message.type === "take-screenshot"
+                ? Promise.resolve({ ok: false, error: "Example refusal" })
+                : original(message),
+        );
+        await mount("panel");
+        scroll(true);
+        await dispatchClick(part(".recording-strip-camera"), false);
+        expect(messages("take-screenshot")).toEqual([]);
+        el("screenshots").scrollIntoView.mockClear();
+        await dispatchClick(part(".recording-strip-camera"));
+        expect(messages("take-screenshot")).toEqual([
+            { type: "take-screenshot", captureId, gesture: true },
+        ]);
+        expect(el("screenshot-error-text").textContent).toBe("Example refusal");
+        expect(el("screenshots").scrollIntoView).toHaveBeenCalledWith({
+            block: "nearest",
+        });
+    });
+
+    it("stops through the block's Stop check and gives the focus back to the strip, or to the block once the strip is gone", async () => {
+        const original = send.getMockImplementation();
+        send.mockImplementation((message) =>
+            message.type === "stop-recording"
+                ? Promise.resolve({
+                      ok: true,
+                      meetingActive:
+                          !message.reason || message.askAgenda === true,
+                  })
+                : original(message),
+        );
+        await mount("panel");
+        scroll(true);
+        const halt = part(".recording-strip-stop");
+        halt.focus();
+        await dispatchClick(halt);
+        expect(messages("stop-recording")).toEqual([
+            {
+                type: "stop-recording",
+                reason: "user",
+                captureId,
+                askAgenda: true,
+            },
+        ]);
+        await tick();
+        expect(el("stop").disabled).toBe(true);
+        expect(halt.disabled).toBe(true);
+        query(".stop-dialog-keep").click();
+        await tick();
+        expect(query(".stop-dialog")).toBeNull();
+        expect(document.activeElement).toBe(halt);
+        expect(halt.disabled).toBe(false);
+        await dispatchClick(halt);
+        await tick();
+        scroll(false);
+        query(".stop-dialog-keep").click();
+        await tick();
+        expect(document.activeElement).toBe(el("stop"));
+    });
+
+    it("scrolls back to the block after a Stop from the strip, and after its error", async () => {
+        const original = send.getMockImplementation();
+        let reply = { ok: true };
+        send.mockImplementation((message) =>
+            message.type === "stop-recording"
+                ? Promise.resolve(reply)
+                : original(message),
+        );
+        await mount("panel");
+        scroll(true);
+        await dispatchClick(part(".recording-strip-stop"));
+        await tick();
+        expect(scrolledTo()).toBe(document.body);
+        Element.prototype.scrollIntoView.mockClear();
+        reply = { ok: false, error: "Example failure" };
+        await update({ captureId: "another-capture" });
+        await dispatchClick(part(".recording-strip-stop"));
+        await tick();
+        expect(query(".stop-error").textContent).toBe("Example failure");
+        expect(query(".stop-error").hidden).toBe(false);
+        expect(scrolledTo()).toBe(el("stop").parentElement);
+    });
+});
+
 it.each([
     "screenshotBusy",
     "screenshotImageLimit",
