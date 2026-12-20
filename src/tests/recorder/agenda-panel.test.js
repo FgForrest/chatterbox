@@ -1050,7 +1050,11 @@ describe("saving ticks", () => {
             const port = {
                 postMessage: vi.fn(),
                 disconnect: vi.fn(),
-                onDisconnect: { addListener: (fn) => (port.break = fn) },
+                onDisconnect: {
+                    addListener: (fn) => {
+                        port.break = fn;
+                    },
+                },
             };
             ports.push(port);
             return port;

@@ -1277,8 +1277,16 @@ describe("0.9 agenda toolbar and session linking", () => {
                 id: "test",
                 url: "chrome-extension://test/agenda/agenda.html?tab=7",
             },
-            onMessage: { addListener: (fn) => (port.post = fn) },
-            onDisconnect: { addListener: (fn) => (port.close ??= fn) },
+            onMessage: {
+                addListener: (fn) => {
+                    port.post = fn;
+                },
+            },
+            onDisconnect: {
+                addListener: (fn) => {
+                    port.close ??= fn;
+                },
+            },
         };
         for (const connect of h.listeners.connect) connect(port);
         const edit = (id) => ({
