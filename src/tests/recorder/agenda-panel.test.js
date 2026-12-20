@@ -1044,21 +1044,59 @@ describe("saving ticks", () => {
         expect(el("status").textContent).toBe(messages.agendaDraftLost.message);
         expect(el("agenda-error").hidden).toBe(false);
     });
-    it("warns before the panel closes with ticks that were not sent", async () => {
+    it("tells the worker what waits, so that it can finish for a panel that is gone", async () => {
+        const ports = [];
+        chrome.runtime.connect = vi.fn(() => {
+            const port = {
+                postMessage: vi.fn(),
+                disconnect: vi.fn(),
+                onDisconnect: { addListener: (fn) => (port.break = fn) },
+            };
+            ports.push(port);
+            return port;
+        });
         await start();
         const server = slowServer();
-        const warned = () => {
-            const event = new Event("beforeunload", { cancelable: true });
-            window.dispatchEvent(event);
-            return event.defaultPrevented;
-        };
+        const waiting = (port = ports.at(-1)) =>
+            port.postMessage.mock.lastCall[0].waitingEdits.map(
+                ({ edit, ...message }) => {
+                    expect(message).toEqual({
+                        type: "edit-agenda",
+                        agendaId: "agenda-one",
+                        sessionId: undefined,
+                        tabId: 7,
+                        connection: {
+                            serverUrl: settings.serverUrl,
+                            connectionId: settings.connectionId,
+                        },
+                        expectedAgendaId: null,
+                    });
+                    return [edit.path, edit.body.version, edit.body.discussed];
+                },
+            );
         boxes()[0].click();
-        expect(warned()).toBe(false);
         boxes()[1].click();
-        expect(warned()).toBe(true);
+        boxes()[0].click();
+        // The first one is under way and may not arrive; its version tells the server whether it did.
+        expect(waiting()).toEqual([
+            ["/points/p1", 2, true],
+            ["/points/p2", 0, true],
+        ]);
         await server.answer();
+        expect(waiting()).toEqual([
+            ["/points/p2", 0, true],
+            ["/points/p1", 3, false],
+        ]);
+        ports[0].postMessage.mockImplementation(() => {
+            throw new Error("disconnected port");
+        });
+        ports[0].break();
         await server.answer();
-        expect(warned()).toBe(false);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(waiting(ports[1])).toEqual([["/points/p1", 3, false]]);
+        await server.answer();
+        expect(waiting()).toEqual([]);
+        expect(server.saves).toHaveLength(3);
     });
     it("shows no other agenda while ticks of this one are being saved, then follows the room", async () => {
         settings.serverDefaults = { agendas: true, agendaRooms: 1 };
@@ -1162,11 +1200,15 @@ describe("saving ticks", () => {
         note.value = "Typed before Stop";
         // Chromium fires change on a focused field that leaves the page; jsdom does not.
         const row = note.closest(".point");
+        let removals = 0;
         row.remove = () => {
-            note.dispatchEvent(new Event("change"));
+            removals += 1;
+            if (removals === 1) note.dispatchEvent(new Event("change"));
             Element.prototype.remove.call(row);
         };
         controlOptions.onState({ state: "recording", stopped: true });
+        // Twice would mean a second render in the middle of the first one, which Chromium refuses.
+        expect(removals).toBe(1);
         await settle();
         expect(el("task-section").hidden).toBe(true);
         expect(el("points").querySelectorAll(".point")).toHaveLength(2);

@@ -191,6 +191,7 @@ function connectPanel() {
     panelPort.onDisconnect.addListener(() => {
         if (!closed) portRetry = setTimeout(connectPanel, 1000);
     });
+    if (edits.length) reportWaitingEdits();
 }
 connectPanel();
 
@@ -241,21 +242,26 @@ async function flushText() {
     ).every(Boolean);
 }
 
-async function saveEdit(id, path, body, { connection, sessionId, expectedAgendaId } = {}) {
-    const newRecording = sessionId !== undefined && sessionId !== (state.sessionId ?? null);
-    if (!recording() || state.tabId !== context.tabId || newRecording)
-        return saveAgendaEdit(id, path, body, connection);
-    const response = await chrome.runtime.sendMessage({
+function editMessage(id, path, body, sessionId, { connection, expectedAgendaId } = {}) {
+    return {
         type: "edit-agenda",
         agendaId: id,
-        sessionId: state.sessionId,
+        sessionId,
         tabId: context.tabId,
         edit: { path, body },
         ...(connection && {
             connection: { serverUrl: connection.serverUrl, connectionId: connection.connectionId },
             expectedAgendaId,
         }),
-    });
+    };
+}
+
+// `made` is the server and the recording at the moment of an edit that may have waited.
+async function saveEdit(id, path, body, made) {
+    const newRecording = made && made.sessionId !== state.sessionId;
+    if (!recording() || state.tabId !== context.tabId || newRecording)
+        return saveAgendaEdit(id, path, body, made?.connection);
+    const response = await chrome.runtime.sendMessage(editMessage(id, path, body, state.sessionId, made));
     if (!response?.ok) throw Object.assign(new Error(t("agendaFailed")), {
         kind: response?.kind,
         status: response?.status,
@@ -383,9 +389,17 @@ function itemVersion(edit) {
     return Math.max(version, ...noted);
 }
 
+function editBody(edit) {
+    return { version: itemVersion(edit), ...edit.body };
+}
+
+function sameItem(one, other) {
+    return one.kind === other.kind && one.id === other.id;
+}
+
 function editItem(kind, id, body, change) {
-    const recordingThen = { sessionId: state.sessionId ?? null, expectedAgendaId: state.agendaId ?? null };
-    const edit = { kind, id, body, change, recordingThen };
+    const made = { connection: settings, sessionId: state.sessionId, expectedAgendaId: state.agendaId ?? null };
+    const edit = { kind, id, path: `/${kind}/${encodeURIComponent(id)}`, body, change, made };
     const item = detail && agendaItem(detail, edit);
     if (unavailable || !item) return;
     if (!saving) confirmed = structuredClone(detail);
@@ -393,17 +407,31 @@ function editItem(kind, id, body, change) {
     edition += 1;
     Object.assign(item, change);
     render();
+    reportWaitingEdits();
     if (!saving) void saveEdits();
 }
 
 // Later edits of the same item go too: they built on the refused one.
 function dropEdit(edit, agendaId) {
-    const others = edits.filter((other) => other.kind !== edit.kind || other.id !== edit.id);
-    edits.splice(0, edits.length, ...others);
+    edits.splice(0, edits.length, ...edits.filter((other) => !sameItem(other, edit)));
     if (detail?.id !== agendaId) return;
     detail = structuredClone(confirmed);
-    for (const other of others) Object.assign(agendaItem(detail, other), other.change);
+    for (const other of edits) Object.assign(agendaItem(detail, other), other.change);
     render();
+}
+
+async function sendEdit(edit, agendaId) {
+    try {
+        if (unavailable || !(await flushText())) throw new Error(t("agendaFailed"));
+        const saved = await saveEdit(agendaId, edit.path, editBody(edit), edit.made);
+        edits.shift();
+        const item = Object.assign(agendaItem(confirmed, edit), edit.change);
+        if (Number.isSafeInteger(saved?.version)) item.version = saved.version;
+    } catch (error) {
+        dropEdit(edit, agendaId);
+        if (unavailable || isConnectionError(error) || detail?.id !== agendaId) showDraftLost();
+        else showError(error);
+    }
 }
 
 // One by one: a second edit of an item needs the version the first one left.
@@ -415,30 +443,32 @@ async function saveEdits() {
     draftLost = false;
     el("status").textContent = "";
     el("agenda-error").hidden = true;
-    while (edits.length) {
-        const edit = edits[0];
-        try {
-            if (unavailable || !(await flushText())) throw new Error(t("agendaFailed"));
-            const saved = await saveEdit(
-                agendaId,
-                `/${edit.kind}/${encodeURIComponent(edit.id)}`,
-                { version: itemVersion(edit), ...edit.body },
-                { connection: scope.settings, ...edit.recordingThen },
-            );
-            edits.shift();
-            const item = Object.assign(agendaItem(confirmed, edit), edit.change);
-            if (Number.isSafeInteger(saved?.version)) item.version = saved.version;
-        } catch (error) {
-            dropEdit(edit, agendaId);
-            if (unavailable || isConnectionError(error) || detail?.id !== agendaId) showDraftLost();
-            else showError(error);
+    try {
+        while (edits.length) {
+            await sendEdit(edits[0], agendaId);
+            reportWaitingEdits();
         }
+    } finally {
+        edits.length = 0;
+        saving = false;
     }
-    saving = false;
     const moved = rematchPending || choosing || version !== generation || currentAgendaId() !== agendaId;
     reloadPending = rematchPending = false;
     if (moved) await restore();
     else await loadDetail(agendaId, false, scope);
+}
+
+// Chrome closes a side panel without telling its page. The worker knows what waits and sends it when the
+// port breaks; an edit the server already has is refused there for its old version.
+function reportWaitingEdits() {
+    const first = edits.filter((edit, index) => edits.findIndex((other) => sameItem(other, edit)) === index);
+    const waitingEdits = first.map((edit) =>
+        editMessage(confirmed.id, edit.path, editBody(edit), edit.made.sessionId, edit.made));
+    try {
+        panelPort?.postMessage({ waitingEdits });
+    } catch {
+        // The port is being replaced; connectPanel() reports again.
+    }
 }
 
 function statusIcon(status) {
@@ -1350,8 +1380,7 @@ function resizeNotes() {
 }
 window.addEventListener("resize", resizeNotes);
 function warnPendingDraft(event) {
-    // The first waiting edit is on its way already, the others would be lost.
-    if (!hasPendingDraft() && edits.length < 2) return;
+    if (!hasPendingDraft()) return;
     event.preventDefault();
     event.returnValue = true;
 }

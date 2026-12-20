@@ -216,6 +216,11 @@ function openAgendaPanel(context = {}, agendaIds = []) {
 
 chrome.runtime.onConnect?.addListener((port) => {
     if (port.name !== "agenda-panel" || port.sender?.id !== chrome.runtime.id || port.sender.url?.split("?")[0] !== chrome.runtime.getURL("agenda/agenda.html")) return;
+    let waitingEdits = [];
+    port.onMessage.addListener((message) => { waitingEdits = message.waitingEdits; });
+    port.onDisconnect.addListener(() => {
+        for (const edit of waitingEdits) void handleAgendaMessage(edit, port.sender).catch(() => {});
+    });
     const id = Number(new URL(port.sender.url).searchParams.get("tab"));
     if (!Number.isInteger(id) || !new URL(port.sender.url).searchParams.has("tab")) return;
     void setAgendaPanelOpen(id, true).catch(() => {});
