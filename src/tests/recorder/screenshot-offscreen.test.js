@@ -136,3 +136,35 @@ it("rejects a discarded capture before opening a port", () => {
     });
     expect(fixture.connect).not.toHaveBeenCalled();
 });
+
+it("lets every step of a picture use its own time limit", async () => {
+    const { nonce } = bootstrap(worker);
+    const scope = { captureId, requestId, nonce };
+    let saved;
+    fixture.host.save.mockImplementationOnce(
+        () =>
+            new Promise((resolve) => {
+                saved = resolve;
+            }),
+    );
+    await vi.advanceTimersByTimeAsync(3000);
+    await fixture.emit({ ...scope, type: "admit" });
+    await vi.advanceTimersByTimeAsync(1500);
+    await fixture.emit({ ...scope, type: "mark" });
+    const saving = fixture.emit({ ...scope, type: "frame", frame: "" });
+    await vi.advanceTimersByTimeAsync(9900);
+    saved({ id: "example-shot" });
+    await saving;
+    expect(fixture.port.disconnect).not.toHaveBeenCalled();
+    expect(fixture.port.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ replyTo: "frame", ok: true }),
+    );
+});
+
+it("ends a request whose worker went silent", async () => {
+    const { nonce } = bootstrap(worker);
+    await fixture.emit({ captureId, requestId, nonce, type: "admit" });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(fixture.port.disconnect).toHaveBeenCalledOnce();
+    expect(fixture.host.begin.mock.calls[0][0].signal.aborted).toBe(true);
+});

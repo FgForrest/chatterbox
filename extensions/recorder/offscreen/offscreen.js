@@ -18,7 +18,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const nonce = crypto.randomUUID();
         const port = chrome.runtime.connect({ name: `recorder-screenshot:${requestId}` });
         const controller = new AbortController();
-        const timeout = setTimeout(() => { controller.abort(); port.disconnect(); }, 12000);
+        // Longer than the limits of all steps of one picture together (14.5 s), so the slow step fails by its own limit.
+        const timeout = setTimeout(() => { controller.abort(); port.disconnect(); }, 20000);
         port.onDisconnect.addListener(() => { clearTimeout(timeout); controller.abort(); });
         let next = operation === "take" ? "admit" : operation;
         let mark;

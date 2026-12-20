@@ -4334,6 +4334,7 @@ async function screenshotReady(state, meta, settings) {
         !settings.hasApiKey || !settings.dataUseAcknowledgedAt ||
         !screenshotCapabilityCurrent(meta, settings)) throw new Error("screenshotUnavailable");
     const captureId = state.captureId;
+    // Checked on both sides of the await: a Stop decision can end or begin while the confirmation is read.
     if (state.captureStopping || stopRequests.has(captureId) || stopDecisions.has(captureId) ||
         await hasStopConfirm(captureId) || stopDecisions.has(captureId)) {
         throw new Error("screenshotStopPending");

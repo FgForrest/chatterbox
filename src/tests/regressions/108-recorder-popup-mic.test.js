@@ -54,7 +54,7 @@ const h = vi.hoisted(() => {
             append: vi.fn(),
         }),
     };
-    globalThis.window = { close: vi.fn() };
+    globalThis.window = { close: vi.fn(), addEventListener: vi.fn() };
     Object.defineProperty(globalThis, "navigator", {
         configurable: true,
         value: {

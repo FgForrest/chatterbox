@@ -49,6 +49,7 @@ function setupPopup(tabUrl, folderId = null, folderLabel = null) {
                 append(...children) {
                     this.children.push(...children);
                 },
+                before: vi.fn(),
             });
         }
         return nodes.get(id);
@@ -68,7 +69,7 @@ function setupPopup(tabUrl, folderId = null, folderLabel = null) {
         querySelectorAll: () => [],
         createElement: () => node(Symbol()),
     });
-    vi.stubGlobal("window", { close });
+    vi.stubGlobal("window", { close, addEventListener: vi.fn() });
     const storageSet = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("chrome", {
         i18n: {
