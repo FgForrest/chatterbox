@@ -1751,14 +1751,24 @@ describeWithDatabase("mail through the MCP server (PostgreSQL)", () => {
                 .where(eq(mailContents.itemId, "search-wrong-owner"));
             await db()
                 .insert(mailParticipants)
-                .values({
-                    itemId: "search-wrong-owner",
-                    userId: READER,
-                    ref: "p3",
-                    roles: ["from"],
-                    name: encryptText("Wrongsender"),
-                    personId: readerPerson,
-                });
+                .values([
+                    {
+                        itemId: "search-wrong-owner",
+                        userId: READER,
+                        ref: "p3",
+                        roles: ["from"],
+                        name: encryptText("Wrongsender"),
+                        personId: readerPerson,
+                    },
+                    {
+                        itemId: "search-wrong-owner",
+                        userId: READER,
+                        ref: "p4",
+                        roles: ["to"],
+                        addressHash:
+                            participantAddressHash("eva@client.example"),
+                    },
+                ]);
             await db()
                 .insert(aiEnhancements)
                 .values({

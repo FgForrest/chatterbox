@@ -13,7 +13,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
     chatterItems,
@@ -21,6 +21,7 @@ import {
     knowledgeAliases,
     knowledgeEntityTypes,
     knowledgeFactEvidence,
+    knowledgeFacts,
     knowledgeRelationTypes,
     recordingFolderAssignments,
     recordingFolders,
@@ -28,6 +29,7 @@ import {
     restrictedFolderMembers,
     transcriptCorrections,
     transcriptions,
+    transcriptSpeakers,
     users,
 } from "@/db/schema";
 import {
@@ -1772,11 +1774,10 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
             ).toBeGreaterThan(atlas ?? 0);
         });
 
-        it("counts a recording once for all its transcripts, and only its owner's", async () => {
+        it("counts a recording once for all its transcripts", async () => {
             const martin = () =>
                 usedOne(alice(READ_RECORDINGS), "person", ids.martinD);
-            for (const id of ["two-a", "two-b"])
-                await insertRecording(db(), { id, userId: ALICE });
+            await insertRecording(db(), { id: "two-a", userId: ALICE });
             const first = await insertTranscript(db(), "two-a", ALICE);
             await attributeSpeaker(db(), {
                 userId: ALICE,
@@ -1802,14 +1803,75 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                 label: "speaker_0",
                 personId: ids.martinD ?? "",
             });
-            const stray = await insertTranscript(db(), "two-b", BOB);
-            await attributeSpeaker(db(), {
-                userId: BOB,
-                transcriptionId: stray,
-                label: "speaker_0",
-                personId: ids.martinD ?? "",
-            });
-            expect((await martin())?.recordings).toBe(1);
+        });
+
+        it.each([
+            ["a speaker", "transcript"],
+            ["a speaker", "row"],
+            ["a correction", "transcript"],
+            ["evidence", "row"],
+        ])("does not count %s whose %s is stored under the wrong owner", async (what, wrong) => {
+            const uses = async () =>
+                (await usedOne(alice(READ_RECORDINGS), "person", ids.martinE))
+                    ?.recordings;
+            const before = await uses();
+            const id = `stray-${what}-${wrong}`.replaceAll(" ", "-");
+            await insertRecording(db(), { id, userId: ALICE });
+            const transcriptionId = await insertTranscript(
+                db(),
+                id,
+                wrong === "transcript" ? BOB : ALICE,
+            );
+            const userId = wrong === "row" ? BOB : ALICE;
+            const personId = ids.martinE ?? "";
+            if (what === "a speaker") {
+                await db().insert(transcriptSpeakers).values({
+                    userId,
+                    transcriptionId,
+                    label: "speaker_0",
+                    personId,
+                    source: "user",
+                    status: "confirmed",
+                });
+            } else if (what === "a correction") {
+                await db()
+                    .insert(transcriptCorrections)
+                    .values({
+                        userId,
+                        transcriptionId,
+                        transcriptRevision: 0,
+                        turnIndex: 0,
+                        charStart: 0,
+                        charEnd: 5,
+                        heard: encryptText("Hello"),
+                        heardHmac: domainLookupHash(
+                            "correction-heard",
+                            "Hello",
+                        ),
+                        kind: "link",
+                        targetPersonId: personId,
+                    });
+            } else {
+                const [fact] = await db()
+                    .select({ id: knowledgeFacts.id })
+                    .from(knowledgeFacts)
+                    .where(
+                        and(
+                            eq(knowledgeFacts.subjectPersonId, personId),
+                            eq(knowledgeFacts.userId, orgUserId),
+                        ),
+                    )
+                    .limit(1);
+                await addEvidence(
+                    fact?.id ?? "",
+                    userId,
+                    id,
+                    transcriptionId,
+                    0,
+                    "Hello.",
+                );
+            }
+            expect(await uses()).toBe(before);
         });
 
         it("counts a spelling once, however many corrections taught it", async () => {
