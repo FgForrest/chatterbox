@@ -942,22 +942,42 @@ describe("Chrome-check banner fixes", () => {
         expect(el("pill-folder").hidden).toBe(true);
         expect(root.activeElement).toBe(el("folder-toggle"));
     });
-    it("leaves the keyboard to the meeting after a folder was picked with the mouse", async () => {
+    it("hides the focus ring after a mouse pick until the keyboard is used", async () => {
+        const option = () => el("meeting-folder-listbox").children[0];
+        const pointer = (node) =>
+            node.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        const ringHidden = () =>
+            el("folder-toggle").classList.contains("picked-by-pointer");
+        const key = (node, name) =>
+            node.dispatchEvent(
+                new KeyboardEvent("keydown", { key: name, bubbles: true }),
+            );
         render("recording", { state });
         el("folder-toggle").click();
+        pointer(option());
+        option().click();
         await vi.advanceTimersByTimeAsync(0);
-        el("meeting-folder-listbox").children[0].dispatchEvent(
-            new MouseEvent("click", { bubbles: true, detail: 1 }),
-        );
+        expect(root.activeElement).toBe(el("folder-toggle"));
+        expect(ringHidden()).toBe(true);
+        key(el("folder-toggle"), "Shift");
+        expect(ringHidden()).toBe(false);
+
+        el("folder-toggle").click();
+        pointer(option());
+        option().click();
         await vi.advanceTimersByTimeAsync(0);
-        expect(send).toHaveBeenCalledWith(
-            expect.objectContaining({
-                type: "set-recording-folder",
-                folderId: null,
-            }),
-        );
-        expect(el("pill-folder").hidden).toBe(true);
-        expect(root.activeElement).not.toBe(el("folder-toggle"));
+        expect(ringHidden()).toBe(true);
+        el("folder-remove").focus();
+        expect(ringHidden()).toBe(false);
+
+        el("folder-toggle").click();
+        const input = el("meeting-folder-picker");
+        pointer(input);
+        key(input, "ArrowDown");
+        key(input, "Enter");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(root.activeElement).toBe(el("folder-toggle"));
+        expect(ringHidden()).toBe(false);
     });
     it.each([
         "Private / Aurora / Weekly planning",

@@ -111,7 +111,7 @@
                     node.addEventListener("mousedown", (event) =>
                         event.preventDefault(),
                     );
-                    node.addEventListener("click", (event) => pick(option, event.detail > 0));
+                    node.addEventListener("click", () => pick(option));
                     return node;
                 }),
             );
@@ -150,10 +150,10 @@
             render();
         }
 
-        function pick(option, byMouse = false) {
+        function pick(option) {
             remembered = option.id ? option : null;
             selectionVersion += 1;
-            const saved = persist().then(() => onPick?.(byMouse));
+            const saved = persist().then(() => onPick?.());
             void saved.catch(() => {});
             close();
             return saved;

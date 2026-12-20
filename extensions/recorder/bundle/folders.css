@@ -41,6 +41,8 @@
 }
 .recorder-folder-target { display: flex; min-width: 0; align-items: center; }
 .recorder-folder-target > span { max-width: 100%; box-sizing: border-box; }
+/* The options and agenda pages give every button a margin or a height that does not fit the chip. */
+.recorder-folder-target > span > button { margin: 0; min-height: 0; }
 .recorder-folder-target > span > button:first-child { min-width: 0; }
 .recorder-folder-target > span > button > svg { flex-shrink: 0; }
 /* The chip clips its content, so a ring outside the buttons would leave only a stray line between them. */
