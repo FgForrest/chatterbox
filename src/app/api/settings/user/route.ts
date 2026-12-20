@@ -2,16 +2,11 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { userSettings, users } from "@/db/schema";
-import { isValidTitlePromptConfig } from "@/lib/ai/prompt-presets";
-import {
-    isValidSummaryPromptConfig,
-    normalizeAiOutputLanguage,
-} from "@/lib/ai/summary-presets";
+import { normalizeAiOutputLanguage } from "@/lib/ai/summary-presets";
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import {
     decryptJsonField,
     decryptText,
-    encryptJsonField,
     encryptText,
 } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
@@ -29,7 +24,6 @@ import {
     clampRounds,
     MULTI_PASS_ROUNDS_DEFAULT,
 } from "@/lib/summary/multi-pass";
-import { isValidTopicPromptConfig } from "@/lib/topics/topic-presets";
 
 // Enum allowlists. DB columns are `varchar`, not pg enums, so validation
 // must happen here.
@@ -458,76 +452,10 @@ export const PUT = apiHandler(async (request: Request) => {
         }
     }
 
-    if (body.titleGenerationPrompt !== undefined) {
-        if (
-            body.titleGenerationPrompt !== null &&
-            !isValidTitlePromptConfig(body.titleGenerationPrompt)
-        ) {
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                "Invalid titleGenerationPrompt value",
-                400,
-                { field: "titleGenerationPrompt" },
-            );
-        }
-        const encrypted =
-            body.titleGenerationPrompt === null
-                ? null
-                : encryptJsonField(body.titleGenerationPrompt);
-        updateData.titleGenerationPrompt = encrypted;
-        insertData.titleGenerationPrompt = encrypted;
-    } else if (!existing) {
-        insertData.titleGenerationPrompt = null;
-    }
-
-    if (body.summaryPrompt !== undefined) {
-        if (
-            body.summaryPrompt !== null &&
-            !isValidSummaryPromptConfig(body.summaryPrompt)
-        ) {
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                "Invalid summaryPrompt value",
-                400,
-                { field: "summaryPrompt" },
-            );
-        }
-        const encrypted =
-            body.summaryPrompt === null
-                ? null
-                : encryptJsonField(body.summaryPrompt);
-        updateData.summaryPrompt = encrypted;
-        insertData.summaryPrompt = encrypted;
-    } else if (!existing) {
-        insertData.summaryPrompt = null;
-    }
-
-    if (body.topicPrompt !== undefined) {
-        if (
-            body.topicPrompt !== null &&
-            !isValidTopicPromptConfig(body.topicPrompt)
-        ) {
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                "Invalid topicPrompt value",
-                400,
-                { field: "topicPrompt" },
-            );
-        }
-        const encrypted =
-            body.topicPrompt === null
-                ? null
-                : encryptJsonField(body.topicPrompt);
-        updateData.topicPrompt = encrypted;
-        insertData.topicPrompt = encrypted;
-    } else if (!existing) {
-        insertData.topicPrompt = null;
-    }
-
     // User-authored prose that can name people, clients and projects, so it
-    // is encrypted at rest like the summary prompts. Blank means "use the
-    // built-in merge prompt" and is stored as NULL rather than an empty
-    // string, so there is one representation of "not set".
+    // is encrypted at rest. Blank means "use the built-in merge prompt" and is
+    // stored as NULL rather than an empty string, so there is one
+    // representation of "not set".
     if (body.summaryMergePrompt !== undefined) {
         const trimmed =
             typeof body.summaryMergePrompt === "string"

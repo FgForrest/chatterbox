@@ -1,11 +1,9 @@
 /**
  * `PUT /api/settings/user` for the topic fields: the switch is stored as
- * sent, and the template list is validated against the topic built-ins and
- * encrypted before it lands.
+ * sent. The template lists that profiles replaced can no longer be written.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { normalizeTopicPromptConfig } from "@/lib/topics/topic-presets";
 
 vi.mock("@/lib/env", () => ({ env: {} }));
 
@@ -45,8 +43,6 @@ vi.mock("@/lib/encryption/fields", () => ({
     decryptText: (v: string) => v,
     encryptText: (v: string) => `enc(${v})`,
     decryptJsonField: <T>(v: T) => v,
-    // Tagged so a test can tell an encrypted write from a raw one.
-    encryptJsonField: <T>(v: T) => ({ encrypted: v }),
 }));
 
 const { updates } = vi.hoisted(() => ({
@@ -95,28 +91,21 @@ describe("PUT /api/settings/user — topic fields", () => {
         expect(updates.at(-1)).toHaveProperty("autoDetectTopics", true);
     });
 
-    it("encrypts a valid topic template list", async () => {
-        const config = normalizeTopicPromptConfig(null);
-        const res = await put({ topicPrompt: config });
-        expect(res.status).toBe(200);
-        expect(updates.at(-1)?.topicPrompt).toEqual({ encrypted: config });
-    });
-
-    it("rejects a list whose unedited built-in is not a topic built-in", async () => {
+    it("leaves the template lists from before profiles as they are", async () => {
+        const template = { selectedPrompt: "general", templates: [] };
         const res = await put({
-            topicPrompt: {
-                selectedPrompt: "general",
-                templates: [
-                    {
-                        id: "general",
-                        name: null,
-                        prompt: null,
-                        createdAt: new Date(0).toISOString(),
-                    },
-                ],
-            },
+            autoDetectTopics: true,
+            summaryPrompt: template,
+            titleGenerationPrompt: template,
+            topicPrompt: null,
         });
-        expect(res.status).toBe(400);
-        expect(updates).toHaveLength(0);
+        expect(res.status).toBe(200);
+        for (const field of [
+            "summaryPrompt",
+            "titleGenerationPrompt",
+            "topicPrompt",
+        ]) {
+            expect(updates.at(-1)).not.toHaveProperty(field);
+        }
     });
 });

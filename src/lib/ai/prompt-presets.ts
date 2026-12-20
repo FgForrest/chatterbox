@@ -1,10 +1,6 @@
 import type { AppLocale } from "@/lib/i18n/config";
 import type { PromptConfiguration, PromptPreset } from "@/types/ai";
-import {
-    isValidTemplateConfig,
-    normalizeTemplateConfig,
-    type TemplateKind,
-} from "./prompt-templates";
+import { normalizeTemplateConfig, type TemplateKind } from "./prompt-templates";
 
 export type { PromptConfiguration, PromptPreset };
 
@@ -420,9 +416,4 @@ export const TITLE_TEMPLATE_KIND: TemplateKind<PromptPreset> = {
 /** Read a stored (decrypted) `titleGenerationPrompt`; see normalizeTemplateConfig. */
 export function normalizeTitlePromptConfig(raw: unknown): PromptConfiguration {
     return normalizeTemplateConfig(raw, TITLE_TEMPLATE_KIND);
-}
-
-/** Validate an untrusted `titleGenerationPrompt`; see isValidTemplateConfig. */
-export function isValidTitlePromptConfig(value: unknown): boolean {
-    return isValidTemplateConfig(value, TITLE_TEMPLATE_KIND);
 }

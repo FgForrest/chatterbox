@@ -9,7 +9,6 @@
  */
 
 import {
-    isValidTemplateConfig,
     normalizeTemplateConfig,
     type TemplateConfiguration,
     type TemplateKind,
@@ -72,9 +71,4 @@ export function normalizeTopicPromptConfig(
     raw: unknown,
 ): TemplateConfiguration {
     return normalizeTemplateConfig(raw, TOPIC_TEMPLATE_KIND);
-}
-
-/** Validate an untrusted `topicPrompt`; see isValidTemplateConfig. */
-export function isValidTopicPromptConfig(value: unknown): boolean {
-    return isValidTemplateConfig(value, TOPIC_TEMPLATE_KIND);
 }
