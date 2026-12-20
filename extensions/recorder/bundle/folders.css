@@ -43,6 +43,10 @@
 .recorder-folder-target > span { max-width: 100%; box-sizing: border-box; }
 .recorder-folder-target > span > button:first-child { min-width: 0; }
 .recorder-folder-target > span > button > svg { flex-shrink: 0; }
+/* The chip clips its content, so a ring outside the buttons would leave only a stray line between them. */
+.recorder-folder-target > span > button:focus-visible { outline-offset: -2px; }
+.recorder-folder-target > span > button:first-child { border-start-start-radius: 999px; border-end-start-radius: 999px; }
+.recorder-folder-target > span > button:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
 
 :root { --restricted: #647119; }
 @media (prefers-color-scheme: dark) { :root { --restricted: #b7c86b; } }

@@ -117,15 +117,17 @@
         .folder-chip.organization { --folder-color:var(--organization); }
         .folder-chip.restricted { --folder-color:var(--restricted); }
         .folder-target button { display:inline-flex; align-items:center; height:100%; border:0; border-radius:0; background:transparent; font-size:inherit; line-height:inherit; padding:0; }
-        .folder-target .folder-button { gap:6px; padding:0 10px; min-width:0; color:var(--foreground); }
+        /* The chip clips its content, so a ring outside the buttons would leave only a stray line between them. */
+        .folder-target button:focus-visible { outline-offset:-2px; }
+        .folder-target .folder-button { gap:6px; padding:0 10px; min-width:0; color:var(--foreground); border-radius:999px 0 0 999px; }
         .folder-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .folder-target svg { width:14px; height:14px; flex:none; }
         .folder-chip .folder-button svg { color:var(--folder-color); }
         .folder-chip .folder-button:hover:not(:disabled) { background:color-mix(in oklab,var(--folder-color) 10%,transparent); }
-        .folder-target .folder-remove { flex:none; padding:0 6px; color:var(--muted-foreground); border-left:1px solid color-mix(in oklab,var(--folder-color) 15%,transparent); }
+        .folder-target .folder-remove { flex:none; padding:0 6px; color:var(--muted-foreground); border-radius:0 999px 999px 0; border-left:1px solid color-mix(in oklab,var(--folder-color) 15%,transparent); }
         .folder-target .folder-remove:hover { background:color-mix(in oklab,var(--error) 10%,transparent); color:var(--error); }
         .folder-add { border-style:dashed; }
-        .folder-add .folder-button { gap:4px; color:var(--muted-foreground); }
+        .folder-add .folder-button { gap:4px; color:var(--muted-foreground); border-radius:999px; }
         .folder-add .folder-button:hover { color:var(--foreground); }
         .folder-target button:disabled { cursor:default; opacity:1; }
         .folder-readonly { flex-wrap:wrap; }
@@ -677,11 +679,12 @@
                     return response;
                 },
                 send,
-                onPick: () => {
+                onPick: (byMouse) => {
                     if (currentView !== "recording") return;
                     folderOpen = false;
                     updateCollapsed();
-                    el("folder-toggle").focus();
+                    // After a mouse click the keyboard belongs to the meeting.
+                    if (!byMouse) el("folder-toggle").focus();
                 },
             });
             el("dot-toggle").addEventListener("click", () => {

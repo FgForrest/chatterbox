@@ -942,6 +942,23 @@ describe("Chrome-check banner fixes", () => {
         expect(el("pill-folder").hidden).toBe(true);
         expect(root.activeElement).toBe(el("folder-toggle"));
     });
+    it("leaves the keyboard to the meeting after a folder was picked with the mouse", async () => {
+        render("recording", { state });
+        el("folder-toggle").click();
+        await vi.advanceTimersByTimeAsync(0);
+        el("meeting-folder-listbox").children[0].dispatchEvent(
+            new MouseEvent("click", { bubbles: true, detail: 1 }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        expect(send).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: "set-recording-folder",
+                folderId: null,
+            }),
+        );
+        expect(el("pill-folder").hidden).toBe(true);
+        expect(root.activeElement).not.toBe(el("folder-toggle"));
+    });
     it.each([
         "Private / Aurora / Weekly planning",
         "مشروعات / أورورا / اجتماعات",
