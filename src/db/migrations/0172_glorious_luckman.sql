@@ -1,0 +1,1 @@
+ALTER TABLE "knowledge_facts" ADD COLUMN "earlier_wordings" jsonb;

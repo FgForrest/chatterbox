@@ -49,6 +49,7 @@ const relations: PageRelation[] = [
                 other: { kind: "entity", id: "orion", text: "Orion" },
                 scope: "org",
                 origin: "recording",
+                earlierWordings: [],
                 evidence: [
                     {
                         recordingId: "rec-2",
@@ -84,6 +85,7 @@ const relations: PageRelation[] = [
                 other: { kind: "person", id: "pavel", text: "Pavel" },
                 scope: "personal",
                 origin: "manual",
+                earlierWordings: [],
                 evidence: [],
             },
         ],
@@ -122,6 +124,41 @@ describe("KnownFacts", () => {
         ).toBe("/dashboard?recording=rec-1&playFrom=724000");
     });
 
+    it("says how relations merged into this one had worded a fact, if otherwise", () => {
+        const [leads] = relations;
+        const [fact] = leads?.facts ?? [];
+        if (!leads || !fact) throw new Error("no fact");
+        const { container } = render(
+            <KnownFacts
+                name="Jan"
+                relations={[
+                    {
+                        ...leads,
+                        facts: [
+                            {
+                                ...fact,
+                                id: "f-merged",
+                                earlierWordings: ["manages", "leads", "runs"],
+                            },
+                            {
+                                ...fact,
+                                id: "f-same",
+                                earlierWordings: ["leads"],
+                            },
+                            fact,
+                        ],
+                    },
+                ]}
+            />,
+        );
+        expect(
+            container.textContent?.match(/Original wording: /g),
+        ).toHaveLength(1);
+        expect(
+            screen.getByText("Original wording: manages, runs"),
+        ).toBeDefined();
+    });
+
     it("links a mail to the pile, and marks words quoted from an earlier writer", () => {
         render(
             <KnownFacts
@@ -137,6 +174,7 @@ describe("KnownFacts", () => {
                                 other: { kind: "literal", text: "CFO" },
                                 scope: "personal",
                                 origin: "mail",
+                                earlierWordings: [],
                                 evidence: [
                                     {
                                         recordingId: "mail-1",

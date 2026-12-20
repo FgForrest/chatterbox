@@ -67,6 +67,7 @@ import {
 } from "@/lib/knowledge/care-archive";
 import { careCount } from "@/lib/knowledge/care-summary";
 import { createEntity } from "@/lib/knowledge/entities";
+import { storedWordings } from "@/lib/knowledge/fact-wordings";
 import { folderCareFor } from "@/lib/knowledge/folder-care";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import {
@@ -76,7 +77,11 @@ import {
 } from "@/lib/knowledge/people";
 import { restoreCareArchive } from "@/lib/knowledge/restore-care";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
-import { shareEventInTx } from "@/lib/knowledge/share-provenance";
+import {
+    shareEventInTx,
+    shareFingerprint,
+    shareRowsInTx,
+} from "@/lib/knowledge/share-provenance";
 import { undoShareAdditions } from "@/lib/knowledge/share-review";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -894,6 +899,35 @@ withDatabase("Care queue with Organization provenance", () => {
         await expect(
             fixCareProblem("curator", problem.key, "keep", "missing"),
         ).rejects.toMatchObject({ statusCode: 409 });
+    });
+    it("still knows facts it fingerprinted before they could carry earlier wordings", async () => {
+        const { a, problem } = await conflict();
+        // As read by a version whose table had no such column.
+        const before = (
+            await db().select().from(knowledgeFacts).orderBy(knowledgeFacts.id)
+        ).map(({ earlierWordings, ...row }) => {
+            expect(earlierWordings).toBeNull();
+            return row;
+        });
+        expect(problem.key).toBe(
+            shareFingerprint({ kind: "fact_conflict", facts: before }),
+        );
+        const shared = async () =>
+            (await shareRowsInTx(db(), "org", { factId: a.id }))[0]
+                ?.fingerprint;
+        expect(await shared()).toBe(
+            shareFingerprint({
+                fact: before.find((row) => row.id === a.id),
+                evidence: [],
+            }),
+        );
+
+        const plain = await shared();
+        await db()
+            .update(knowledgeFacts)
+            .set({ earlierWordings: storedWordings(["stands for"]) })
+            .where(eq(knowledgeFacts.id, a.id));
+        expect(await shared()).not.toBe(plain);
     });
     it("detects two-way corrections, excludes private aliases, and keeps only the selected target", async () => {
         const transcript = await audio();

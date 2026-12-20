@@ -25,6 +25,7 @@ import {
     EmbeddingUnavailable,
     embeddingClient,
 } from "@/lib/knowledge/embeddings";
+import { readWordings } from "@/lib/knowledge/fact-wordings";
 import {
     KnowledgeMemoryStore,
     type KnownFact,
@@ -127,6 +128,7 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
                 objectEntityId: knowledgeFacts.objectEntityId,
                 objectLiteral: knowledgeFacts.objectLiteral,
                 origin: knowledgeFacts.origin,
+                earlierWordings: knowledgeFacts.earlierWordings,
             })
             .from(knowledgeFacts)
             .where(
@@ -194,6 +196,9 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
             ? { literal: decryptText(row.objectLiteral) }
             : nodeOf(row.objectPersonId, row.objectEntityId),
         origin: row.origin,
+        ...(row.earlierWordings
+            ? { earlierWordings: readWordings(row.earlierWordings) }
+            : {}),
     }));
     return { items, names, notes, facts, vectors: await loadVectors(scope) };
 }

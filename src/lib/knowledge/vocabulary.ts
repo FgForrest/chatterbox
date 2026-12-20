@@ -1134,6 +1134,7 @@ async function mergeableTypesInTx(
     const query = tx
         .select({
             key: table.key,
+            label: table.label,
             userId: table.userId,
             adoptedAsKey: table.adoptedAsKey,
             adoptionRefusedAt: table.adoptionRefusedAt,
@@ -1159,6 +1160,7 @@ async function mergeableTypesInTx(
 
 type MergeableRow = {
     key: string;
+    label: string;
     userId: string | null;
     adoptedAsKey: string | null;
     adoptionRefusedAt: Date | null;
@@ -1192,7 +1194,8 @@ export async function typeMergeCount(
  * (maintainer, 2026-09-29).
  *
  * Of a relation type, every account's facts of it move to `into`,
- * combined where they then say the same; those `into` does not take go.
+ * combined where they then say the same, each keeping the name of `from`
+ * as its earlier wording; those `into` does not take go.
  * Of an entity type, every account's entities of it take `into`, an
  * entity joining one of `into` its owner has under the same name (as
  * merging two entities does), and the relation types relating `from`
@@ -1249,9 +1252,15 @@ export async function mergeOwnTypes(
             await lockRecordingsNaming(tx, {
                 factIds: facts.map((row) => row.id),
             });
+            const wording = decryptText(rows.from.label);
             for (const [owner, ids] of plan.dropping) {
                 await deleteFactsInTx(tx, ids);
-                await rekeyRelationInTx(tx, { userId: owner, from, to: into });
+                await rekeyRelationInTx(tx, {
+                    userId: owner,
+                    from,
+                    to: into,
+                    wording,
+                });
             }
         } else {
             const entities = await tx

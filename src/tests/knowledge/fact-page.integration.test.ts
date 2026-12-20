@@ -77,7 +77,11 @@ import { addRecordingToFolder } from "@/lib/folders/folders";
 import { createEntity } from "@/lib/knowledge/entities";
 import { factsForPage } from "@/lib/knowledge/fact-page";
 import { confirmManualFact } from "@/lib/knowledge/facts";
-import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+import {
+    createPrivateType,
+    mergeOwnTypes,
+    seedCoreVocabulary,
+} from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { confirmFactFromRecording } from "@/tests/helpers/knowledge";
@@ -235,6 +239,28 @@ describeWithDatabase("facts on the pages (PostgreSQL)", () => {
             direction: "object",
             other: { kind: "person", id: jan, text: "Jan Novotný" },
         });
+    });
+
+    it("says how relations merged into a fact's own had worded it", async () => {
+        const steers = await createPrivateType(ALICE, {
+            kind: "relation",
+            label: "steers",
+            subjectTypes: ["person"],
+            objectTypes: ["project"],
+            objectKind: "entity",
+            cardinality: "many",
+        });
+        await confirmManualFact(ALICE, {
+            subject: { personId: jan },
+            relationKey: steers,
+            object: { entityId: orion },
+        });
+        await mergeOwnTypes(ALICE, "relation", steers, "leads", 0);
+
+        const [leads] = await factsForPage(ALICE, orgUserId, {
+            personId: jan,
+        });
+        expect(leads?.facts).toMatchObject([{ earlierWordings: ["steers"] }]);
     });
 
     it("shows no one else the owner's facts, and everyone the shared ones with their evidence", async () => {

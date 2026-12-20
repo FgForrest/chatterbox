@@ -91,11 +91,13 @@ import type { ArchiveScope } from "@/lib/export/archive-scope";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
 import { createEntity } from "@/lib/knowledge/entities";
+import { readWordings } from "@/lib/knowledge/fact-wordings";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
     createOrgType,
     createPrivateType,
     deleteOwnType,
+    mergeOwnTypes,
     seedCoreVocabulary,
 } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
@@ -520,6 +522,54 @@ describeWithDatabase("knowledge through sharing (PostgreSQL)", () => {
             .from(knowledgeEntityTypes)
             .where(eq(knowledgeEntityTypes.userId, OWNER));
         expect(supplier).toEqual({ adoptedAsKey: null, refused: null });
+    });
+
+    it("publishes a fact without the name of a private relation merged into its own", async () => {
+        const steers = await createPrivateType(OWNER, {
+            kind: "relation",
+            label: "steers",
+            subjectTypes: ["person"],
+            objectTypes: ["project"],
+            objectKind: "entity",
+            cardinality: "many",
+        });
+        await confirmFactFromRecording({
+            subject: { personId: jan },
+            relationKey: steers,
+            object: { entityId: orion },
+            ownerUserId: OWNER,
+            transcriptionId: transcriptId,
+            revision: 0,
+            actorUserId: OWNER,
+            orgUserId,
+            startMs: 0,
+            endMs: 12_000,
+            speakerLabel: "speaker_0",
+        });
+        await mergeOwnTypes(OWNER, "relation", steers, "leads", 0);
+
+        await share();
+
+        const leads = await db()
+            .select({
+                userId: knowledgeFacts.userId,
+                earlierWordings: knowledgeFacts.earlierWordings,
+            })
+            .from(knowledgeFacts)
+            .where(eq(knowledgeFacts.relationKey, "leads"));
+        expect(
+            new Map(
+                leads.map((fact) => [
+                    fact.userId,
+                    readWordings(fact.earlierWordings),
+                ]),
+            ),
+        ).toEqual(
+            new Map([
+                [OWNER, ["steers"]],
+                [orgUserId, []],
+            ]),
+        );
     });
 
     it("does not overwrite what the Organization knows of a single-valued relation", async () => {

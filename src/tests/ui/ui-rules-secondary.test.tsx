@@ -91,6 +91,7 @@ it.each([
                             other: { kind: "literal", text: "Example" },
                             scope: "personal",
                             origin: "recording",
+                            earlierWordings: [],
                             evidence: [
                                 {
                                     recordingId: "recording",

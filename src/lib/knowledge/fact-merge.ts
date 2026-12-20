@@ -10,8 +10,9 @@
  * person changed last current (`settleSingleValuedInTx`); moving a fact
  * here is not a change by a person, so it leaves `updatedAt` alone.
  *
- * Imports nothing beyond schema and drizzle, so `people.ts` and
- * `entities.ts` can both use it.
+ * Both facts' earlier wordings stay with the one kept.
+ *
+ * Imports neither `people.ts` nor `entities.ts`, so both can use it.
  */
 
 import { and, eq, isNotNull, ne, notExists, or } from "drizzle-orm";
@@ -23,6 +24,7 @@ import {
     settleSingleValuedInTx,
 } from "@/lib/knowledge/fact-chains";
 import { type FactNode, nodeKey } from "@/lib/knowledge/fact-rules";
+import { readWordings, storedWordings } from "@/lib/knowledge/fact-wordings";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -50,6 +52,7 @@ export async function moveFactsInTx(
             objectKey: knowledgeFacts.objectKey,
             origin: knowledgeFacts.origin,
             replacedByFactId: knowledgeFacts.replacedByFactId,
+            earlierWordings: knowledgeFacts.earlierWordings,
         })
         .from(knowledgeFacts)
         .where(
@@ -67,8 +70,8 @@ export async function moveFactsInTx(
         const [same] = await tx
             .select({
                 id: knowledgeFacts.id,
-                origin: knowledgeFacts.origin,
                 replacedByFactId: knowledgeFacts.replacedByFactId,
+                earlierWordings: knowledgeFacts.earlierWordings,
             })
             .from(knowledgeFacts)
             .where(
@@ -106,7 +109,11 @@ export async function moveFactsInTx(
             continue;
         }
 
-        await combineFactsInTx(tx, fact, same);
+        await combineFactsInTx(
+            tx,
+            { ...fact, wordings: readWordings(fact.earlierWordings) },
+            same,
+        );
         touched.add(factGroupOf({ ...fact, subjectKey }));
     }
 
@@ -116,13 +123,22 @@ export async function moveFactsInTx(
 /**
  * `fact` now says what `same` says (same scope, subject, relation and
  * object): keep `same`, give it what `fact` had (its evidence, manual
- * origin and place in the chain of replacements), and delete `fact`. The
- * caller settles the group.
+ * origin, earlier wordings and place in the chain of replacements), and
+ * delete `fact`. The caller settles the group.
  */
 async function combineFactsInTx(
     tx: Tx,
-    fact: { id: string; origin: string; replacedByFactId: string | null },
-    same: { id: string; replacedByFactId: string | null },
+    fact: {
+        id: string;
+        origin: string;
+        replacedByFactId: string | null;
+        wordings: readonly string[];
+    },
+    same: {
+        id: string;
+        replacedByFactId: string | null;
+        earlierWordings: unknown;
+    },
 ): Promise<void> {
     const kept = alias(knowledgeFactEvidence, "kept");
     await tx
@@ -202,7 +218,11 @@ async function combineFactsInTx(
                 ne(knowledgeFacts.id, same.id),
             ),
         );
-    if (fact.origin === "manual" || pointer !== same.replacedByFactId) {
+    if (
+        fact.origin === "manual" ||
+        pointer !== same.replacedByFactId ||
+        fact.wordings.length > 0
+    ) {
         await tx
             .update(knowledgeFacts)
             .set({
@@ -210,6 +230,10 @@ async function combineFactsInTx(
                     ? { origin: "manual" as const }
                     : {}),
                 replacedByFactId: pointer,
+                earlierWordings: storedWordings([
+                    ...readWordings(same.earlierWordings),
+                    ...fact.wordings,
+                ]),
             })
             .where(eq(knowledgeFacts.id, same.id));
     }
@@ -218,13 +242,19 @@ async function combineFactsInTx(
 
 /**
  * Move a scope's facts of relation `from` to relation `to`, combining
- * those that then say the same: a member's private relation type taking
- * back the facts stated with the Organization's type it had been adopted
- * as.
+ * those that then say the same: a merge of the two, each fact keeping
+ * `wording`, the name of `from`; or, without one, a member's private
+ * relation type taking back the facts stated with the Organization's type
+ * it had been adopted as.
  */
 export async function rekeyRelationInTx(
     tx: Tx,
-    { userId, from, to }: { userId: string; from: string; to: string },
+    {
+        userId,
+        from,
+        to,
+        wording,
+    }: { userId: string; from: string; to: string; wording?: string },
 ): Promise<void> {
     const facts = await tx
         .select({
@@ -234,6 +264,7 @@ export async function rekeyRelationInTx(
             objectKey: knowledgeFacts.objectKey,
             origin: knowledgeFacts.origin,
             replacedByFactId: knowledgeFacts.replacedByFactId,
+            earlierWordings: knowledgeFacts.earlierWordings,
         })
         .from(knowledgeFacts)
         .where(
@@ -244,10 +275,15 @@ export async function rekeyRelationInTx(
         );
     const touched = new Set<string>();
     for (const fact of facts) {
+        const wordings = [
+            ...readWordings(fact.earlierWordings),
+            ...(wording === undefined ? [] : [wording]),
+        ];
         const [same] = await tx
             .select({
                 id: knowledgeFacts.id,
                 replacedByFactId: knowledgeFacts.replacedByFactId,
+                earlierWordings: knowledgeFacts.earlierWordings,
             })
             .from(knowledgeFacts)
             .where(
@@ -260,11 +296,14 @@ export async function rekeyRelationInTx(
             )
             .limit(1);
         if (same) {
-            await combineFactsInTx(tx, fact, same);
+            await combineFactsInTx(tx, { ...fact, wordings }, same);
         } else {
             await tx
                 .update(knowledgeFacts)
-                .set({ relationKey: to })
+                .set({
+                    relationKey: to,
+                    earlierWordings: storedWordings(wordings),
+                })
                 .where(eq(knowledgeFacts.id, fact.id));
         }
         touched.add(factGroupOf({ ...fact, relationKey: to }));

@@ -20,6 +20,7 @@ import {
 import { decryptText } from "@/lib/encryption/fields";
 import type { KnowledgeTarget } from "@/lib/knowledge/aliases";
 import { entitiesVisibleTo } from "@/lib/knowledge/entities";
+import { readWordings } from "@/lib/knowledge/fact-wordings";
 import {
     orgOwnedCondition,
     visibleOwnerCondition,
@@ -62,6 +63,8 @@ export interface PageFact {
     other: FactSide;
     scope: "personal" | "org";
     origin: "recording" | "mail" | "manual";
+    /** The names of relations since merged into this one that stated it. */
+    earlierWordings: string[];
     evidence: PageEvidence[];
 }
 
@@ -104,6 +107,7 @@ export async function factsForPage(
             objectEntityId: knowledgeFacts.objectEntityId,
             objectLiteral: knowledgeFacts.objectLiteral,
             origin: knowledgeFacts.origin,
+            earlierWordings: knowledgeFacts.earlierWordings,
         })
         .from(knowledgeFacts)
         .where(
@@ -275,6 +279,7 @@ export async function factsForPage(
             other: otherSide,
             scope: fact.ownerIsOrg ? "org" : "personal",
             origin: fact.origin,
+            earlierWordings: readWordings(fact.earlierWordings),
             evidence: evidenceList.sort((a, b) =>
                 b.recordedAt.localeCompare(a.recordedAt),
             ),

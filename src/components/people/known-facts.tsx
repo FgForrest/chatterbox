@@ -170,8 +170,9 @@ export function KnownFacts({
             <Plus className="size-4" /> {i18n("Add a fact")}
         </Button>
     );
-    const groups = relations.flatMap((relation) =>
-        (["subject", "object"] as const).flatMap((direction) => {
+    const groups = relations.flatMap((relation) => {
+        const label = labels.relation(relation.key, relation.label);
+        return (["subject", "object"] as const).flatMap((direction) => {
             const facts = relation.facts.filter(
                 (fact) => fact.direction === direction,
             );
@@ -180,18 +181,16 @@ export function KnownFacts({
                 : [
                       {
                           key: `${relation.key}|${direction}`,
+                          label,
                           heading:
                               direction === "subject"
-                                  ? labels.relation(
-                                        relation.key,
-                                        relation.label,
-                                    )
-                                  : `${labels.relation(relation.key, relation.label)} ${name}`,
+                                  ? label
+                                  : `${label} ${name}`,
                           facts,
                       },
                   ];
-        }),
-    );
+        });
+    });
 
     if (groups.length === 0) {
         return (
@@ -233,6 +232,9 @@ export function KnownFacts({
                                     .map((item) => item.recordingId),
                             ).size;
                             const latest = fact.evidence[0];
+                            const wordings = fact.earlierWordings.filter(
+                                (wording) => wording !== group.label,
+                            );
                             return (
                                 <li
                                     key={fact.id}
@@ -339,6 +341,17 @@ export function KnownFacts({
                                                 ),
                                             })}`}
                                     </p>
+                                    {wordings.length > 0 && (
+                                        <p className="mt-1 text-xs text-muted-foreground">
+                                            {i18n(
+                                                "Original wording: {wordings}",
+                                                {
+                                                    wordings:
+                                                        wordings.join(", "),
+                                                },
+                                            )}
+                                        </p>
+                                    )}
                                     {fact.evidence.length > 0 && (
                                         <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
                                             {fact.evidence.map((evidence) => (

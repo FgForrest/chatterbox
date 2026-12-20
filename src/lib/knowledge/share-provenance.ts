@@ -62,9 +62,19 @@ export async function shareEventInTx(
     return { id, scope };
 }
 
-/** Keyed fingerprint of ciphertext and structural metadata, never a content snapshot. */
+/**
+ * Keyed fingerprint of ciphertext and structural metadata, never a content
+ * snapshot. Fingerprints are stored (share provenance, dismissed Care
+ * problems) and compared with those of whole rows read later, so a column
+ * added since must not count while it is null.
+ */
 export function shareFingerprint(value: unknown): string {
-    return domainLookupHash("almanac-share-state", JSON.stringify(value));
+    return domainLookupHash(
+        "almanac-share-state",
+        JSON.stringify(value, (key, field) =>
+            key === "earlierWordings" && field === null ? undefined : field,
+        ),
+    );
 }
 
 /** Read only Organization rows directly affected by a publication. */

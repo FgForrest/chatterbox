@@ -66,7 +66,7 @@ U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu ne
 
 ## Slovník
 
-**Slovník** zobrazuje druhy věcí a vztahů, které jste vytvořili nad rámec základních. Zde je můžete spravovat—ponechat, přejmenovat, sloučit nebo smazat. V Organizaci zde účet organizace rozhoduje o vztazích, které navrhli členové.
+**Slovník** zobrazuje druhy věcí a vztahů, které jste vytvořili nad rámec základních. Zde je můžete spravovat—ponechat, přejmenovat, sloučit nebo smazat. Když sloučíte jeden vztah do druhého, přesunutý fakt si ponechá název dřívějšího vztahu jako **Původní znění**; fakta, která druhý vztah nepřipouští, se smažou, na což upozorní potvrzení. V Organizaci zde účet organizace rozhoduje o vztazích, které navrhli členové.
 
 <span id="review" />
 
