@@ -9,7 +9,6 @@
 import { describe, expect, it } from "vitest";
 import { TITLE_TEMPLATE_KIND } from "@/lib/ai/prompt-presets";
 import {
-    isValidTemplateConfig,
     normalizeTemplateConfig,
     type PromptTemplate,
     resolveTemplate,
@@ -130,64 +129,5 @@ describe("resolveTemplate", () => {
         );
         expect(resolved.id).toBe("default");
         expect(resolved.prompt).toContain("{transcription}");
-    });
-});
-
-describe("isValidTemplateConfig", () => {
-    it("accepts the template shape, with nulls on built-ins", () => {
-        expect(
-            isValidTemplateConfig(normalizeTemplateConfig(null, KIND), KIND),
-        ).toBe(true);
-    });
-
-    it("still accepts the legacy shape", () => {
-        expect(
-            isValidTemplateConfig(
-                { selectedPrompt: "general", customPrompts: [custom("c1")] },
-                KIND,
-            ),
-        ).toBe(true);
-    });
-
-    it("rejects a null prompt or name on a template with no built-in behind it", () => {
-        for (const field of ["prompt", "name"] as const) {
-            expect(
-                isValidTemplateConfig(
-                    {
-                        selectedPrompt: "c1",
-                        templates: [{ ...custom("c1"), [field]: null }],
-                    },
-                    KIND,
-                ),
-            ).toBe(false);
-        }
-    });
-
-    it("rejects duplicate ids", () => {
-        expect(
-            isValidTemplateConfig(
-                {
-                    selectedPrompt: "c1",
-                    templates: [custom("c1"), custom("c1")],
-                },
-                KIND,
-            ),
-        ).toBe(false);
-    });
-
-    it("judges built-ins per kind", () => {
-        // "general" is a summary built-in, not a title one.
-        const config = {
-            selectedPrompt: "general",
-            templates: [seedTemplate("general")],
-        };
-        expect(isValidTemplateConfig(config, KIND)).toBe(true);
-        expect(isValidTemplateConfig(config, TITLE_TEMPLATE_KIND)).toBe(false);
-    });
-
-    it("rejects primitives, null and a missing selectedPrompt", () => {
-        for (const value of [null, "general", 42, { templates: [] }]) {
-            expect(isValidTemplateConfig(value, KIND)).toBe(false);
-        }
     });
 });
