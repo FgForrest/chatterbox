@@ -117,6 +117,7 @@ import {
     adoptPhrase,
     createOrgType,
     createPrivateType,
+    deleteOwnType,
     listVocabularyProposals,
     proposePhrase,
     renameOwnType,
@@ -916,6 +917,35 @@ describeWithDatabase(
             expect(await factsOf(ORG)).toMatchObject([
                 { id: coached, relationKey: coaches },
             ]);
+        });
+
+        it("does not make a new relation for a type of thing deleted since the merge was proposed", async () => {
+            const crew = await createOrgType(CURATOR, {
+                kind: "entity",
+                label: "crew",
+            });
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            // The new relation also takes crews; no relation relates them yet.
+            const receipt = await propose([
+                {
+                    op: "merge_relations",
+                    from: [mentors],
+                    into: { label: "develops", subjectTypes: ["person", crew] },
+                    reason: "Teams mentor too",
+                },
+            ]);
+            await deleteOwnType(CURATOR, "entity", crew, 0);
+            const [decided] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(decided?.outcome).toMatchObject({
+                state: "stale",
+                reason: "conflict",
+            });
+            expect(await relationKeys()).toEqual([mentors]);
         });
 
         it("merges into an existing relation, combining what says the same, keeps and renames; history reads as proposed", async () => {
