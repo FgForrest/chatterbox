@@ -102,7 +102,7 @@ export function ItemHeader({
             className={cn(
                 "flex min-w-0 items-start justify-between gap-4 px-1",
                 kind === "meeting" &&
-                    "rounded-r-lg border-l-2 border-meeting bg-meeting/5 py-2 pr-2 pl-3",
+                    "rounded-r-lg border-l-2 border-meeting bg-meeting/5 py-2 pr-2 pl-3 max-sm:flex-wrap",
                 organization &&
                     kind !== "meeting" &&
                     "rounded-r-lg border-l-2 border-organization bg-organization/5 py-2 pr-2 pl-3",
@@ -116,7 +116,12 @@ export function ItemHeader({
                         : "border-person-share bg-person-share/5"),
             )}
         >
-            <div className="min-w-0 flex-1">
+            <div
+                className={cn(
+                    "min-w-0 flex-1",
+                    kind === "meeting" && "max-sm:basis-full",
+                )}
+            >
                 <h1 className="min-w-0">
                     {kind === "meeting" ? (
                         <span className="text-xl font-semibold tracking-tight sm:text-2xl">

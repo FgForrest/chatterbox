@@ -584,3 +584,91 @@ it.each([
     );
     expect(screen.getByRole("link", { name: "example.com/task" })).toBeTruthy();
 });
+
+describe("compact row", () => {
+    function compact(value: TaskView, showAssignee = true) {
+        const onChange = vi.fn();
+        const view = render(
+            <TaskRow
+                task={value}
+                compact
+                statusOnly
+                notesReadOnly
+                showAssignee={showAssignee}
+                organizationOnly
+                onChange={onChange}
+                actions={<button type="button">Pencil</button>}
+                badges={<span>Badge</span>}
+            />,
+        );
+        return { ...view, onChange };
+    }
+
+    it("puts text, assignee, a set due date and always-visible actions on one line", () => {
+        const { container, onChange } = compact(
+            task({ canClose: true, dueDate: "2026-11-20" }),
+        );
+        const line = screen.getByText("Send the draft").closest("li")
+            ?.firstElementChild?.nextElementSibling?.firstElementChild;
+        expect(line?.textContent).toContain("Karel Kratochvíl");
+        expect(line?.textContent).toContain("2026-11-20");
+        expect(
+            line?.contains(screen.getByRole("button", { name: "Pencil" })),
+        ).toBe(true);
+        for (const selector of [
+            ".task-row-pills",
+            ".task-row-actions",
+            ".task-row-hover-actions",
+        ])
+            expect(container.querySelector(selector)).toBeNull();
+        expect(screen.queryByText("Badge")).toBeNull();
+        expect(screen.queryByLabelText("Due date")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Drop" })).toBeNull();
+        fireEvent.click(screen.getByRole("checkbox", { name: "Done" }));
+        expect(onChange).toHaveBeenCalledWith(
+            { status: "done" },
+            { status: "done" },
+        );
+        expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
+    });
+
+    it("leaves out an empty due date, a hidden assignee and the evidence link", () => {
+        compact(task({ evidenceItemId: "other" }), false);
+        expect(screen.queryByText("No date")).toBeNull();
+        expect(screen.queryByText("Karel Kratochvíl")).toBeNull();
+        expect(screen.queryByRole("link")).toBeNull();
+    });
+
+    it.each([
+        [
+            { source: "personal", assignee: null, assigneeHasEmail: false },
+            "Only you",
+        ],
+        [
+            {
+                source: "direct",
+                canEdit: true,
+                assignee: { personId: "person-1", name: "Dana Nováková" },
+            },
+            "You and Dana Nováková",
+        ],
+    ] as const)("marks who sees an itemless task with an icon: %s", (overrides, label) => {
+        compact(
+            task({ recordingId: null, evidenceItemId: null, ...overrides }),
+        );
+        const mark = screen.getByRole("img", { name: label });
+        expect(mark.textContent).toBe("");
+        expect(mark.title).toBe(label);
+        expect(screen.queryByText("Own task", { exact: false })).toBeNull();
+    });
+
+    it("keeps the assignee's note and the close reason", async () => {
+        compact(task({ note: "Sent on Monday", assignee: null }));
+        expect(screen.getByText("Sent on Monday")).toBeTruthy();
+        const mark = screen.getByRole("img", { name: "Open" });
+        act(() => mark.focus());
+        expect((await screen.findByRole("tooltip")).textContent).toBe(
+            "Nobody is assigned yet. Only the recording's owner or a curator can mark it done.",
+        );
+    });
+});
