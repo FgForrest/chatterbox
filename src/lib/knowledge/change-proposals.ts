@@ -226,8 +226,11 @@ function storedChanges(changes: readonly StoredChange[]) {
     );
 }
 
+/** `outcomes` as stored, checked against the format it is read back with. */
 function storedOutcomes(outcomes: readonly (ChangeOutcome | null)[]) {
-    return encryptJsonField({ version: FORMAT_VERSION, outcomes });
+    return encryptJsonField(
+        storedOutcomesSchema.parse({ version: FORMAT_VERSION, outcomes }),
+    );
 }
 
 /** The relations a change changes, and the one it merges into. */
@@ -1188,10 +1191,9 @@ export async function decideProposalChanges(
 ): Promise<{ index: number; outcome: ChangeOutcome }[]> {
     const decided: { index: number; outcome: ChangeOutcome }[] = [];
     for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
-        const orgUserId = await requireCareCurator(actorId);
         const outcome = await db.transaction(async (tx) => {
             if (decision === "apply") await lockOrgPeople(tx);
-            await requireCareCurator(actorId);
+            const orgUserId = await requireCareCurator(actorId);
             const [row] = await tx
                 .select()
                 .from(almanacChangeProposals)

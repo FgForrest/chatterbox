@@ -1001,7 +1001,7 @@ describeWithDatabase(
             });
         });
 
-        it("restores a merge into a new relation with its types and relations keyed anew", async () => {
+        it("restores merges into a new relation with their types, relations and the relation made keyed anew", async () => {
             const team = await createOrgType(CURATOR, {
                 kind: "entity",
                 label: "crew",
@@ -1011,6 +1011,10 @@ describeWithDatabase(
                 label: "serves in",
                 objectTypes: [team],
             });
+            const advises = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "advises",
+            });
             await propose([
                 {
                     op: "merge_relations",
@@ -1019,6 +1023,22 @@ describeWithDatabase(
                     reason: "Clearer",
                 },
             ]);
+            const applied = await propose([
+                {
+                    op: "merge_relations",
+                    from: [advises],
+                    into: { label: "counsels" },
+                    reason: "Clearer",
+                },
+            ]);
+            const [merged] = await decideProposalChanges(
+                CURATOR,
+                applied.id,
+                "apply",
+                [0],
+            );
+            const counsels = merged?.outcome.into ?? "";
+            expect(counsels).toMatch(/^o_/);
             const archive = await collectCareArchive({
                 kind: "organization",
                 orgUserId: ORG,
@@ -1032,10 +1052,24 @@ describeWithDatabase(
                     duplicates: [],
                     problems: [],
                 },
-                { [team]: "o_restored_team", [memberOf]: "o_restored_rel" },
+                {
+                    [team]: "o_restored_team",
+                    [memberOf]: "o_restored_rel",
+                    [advises]: "o_restored_advises",
+                    [counsels]: "o_restored_counsels",
+                },
             );
-            expect(restored.proposals).toBe(1);
-            const [view] = await listChangeProposals(CURATOR);
+            expect(restored.proposals).toBe(2);
+            const views = await listChangeProposals(CURATOR);
+            const view = views.find((proposal) => proposal.id !== applied.id);
+            expect(
+                views.find((proposal) => proposal.id === applied.id)
+                    ?.changes[0],
+            ).toMatchObject({
+                state: "applied",
+                relations: [{ key: "o_restored_advises", label: "advises" }],
+                into: { key: "o_restored_counsels", label: "counsels" },
+            });
             expect(view?.changes[0]).toMatchObject({
                 state: "stale",
                 staleReason: "restored",
