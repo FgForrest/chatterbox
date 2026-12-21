@@ -20,9 +20,14 @@ import { CareQueue } from "@/components/almanac/care-queue";
 import { EntityActions } from "@/components/almanac/entity-actions";
 import { mergeLikelihoods } from "@/components/almanac/merge-likelihoods";
 import { MergeTargetPicker } from "@/components/almanac/merge-target-picker";
+import { ConfirmDialogProvider } from "@/components/confirm-dialog";
 import { PersonActions } from "@/components/people/person-actions";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { messagesForLocale } from "@/lib/i18n/messages";
+import type {
+    ChangeView,
+    ProposalView,
+} from "@/lib/knowledge/change-proposals";
 import type { DuplicateComparison } from "@/lib/knowledge/duplicate-comparison";
 import {
     type DuplicateCandidate,
@@ -81,10 +86,15 @@ vi.mock("@/lib/knowledge/duplicates", () => ({
         limited: false,
     })),
 }));
+vi.mock("@/lib/knowledge/change-proposals", () => ({
+    listChangeProposals: vi.fn(async () => []),
+}));
 vi.mock("@/components/learn/review-events", () => ({
     usePendingReviews: () => 0,
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({
+    toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
 
 globalThis.ResizeObserver ??= class {
     observe() {}
@@ -208,7 +218,9 @@ describe("Almanac curator care", () => {
     });
     it("refuses a member opening the page directly", async () => {
         vi.mocked(userCuratesOrganizationNow).mockResolvedValueOnce(false);
-        await expect(CarePage()).rejects.toThrow("Not found");
+        await expect(
+            CarePage({ searchParams: Promise.resolve({}) }),
+        ).rejects.toThrow("Not found");
     });
     it("shows paired records, evidence and amber contrary signals, then remembers Not the same", async () => {
         const fetch = respond();
@@ -328,7 +340,7 @@ describe("Almanac curator care", () => {
         expect(screen.getByRole("dialog")).toBeTruthy();
     });
     it("loads only people on the server and provides a route loading state", async () => {
-        const page = await CarePage();
+        const page = await CarePage({ searchParams: Promise.resolve({}) });
         expect(listDuplicateCandidates).toHaveBeenCalledWith("curator", {
             kind: "person",
         });
@@ -719,5 +731,209 @@ describe("Almanac curator care", () => {
         );
         expect(screen.getAllByText("Initiative")).toHaveLength(2);
         expect(screen.queryByText("o_internal")).toBeNull();
+    });
+
+    describe("agent proposals", () => {
+        const merge: ChangeView = {
+            index: 0,
+            op: "merge_relations",
+            relations: [
+                {
+                    key: "o_works_on",
+                    label: "works on",
+                    layer: "org",
+                    orgFacts: 3,
+                },
+                {
+                    key: "o_busy_with",
+                    label: "busy with",
+                    layer: "org",
+                    orgFacts: 2,
+                },
+            ],
+            into: {
+                key: null,
+                label: "contributes to",
+                layer: "new",
+                subjectTypes: [{ key: "person", label: "person" }],
+                objectTypes: [{ key: "project", label: "project" }],
+                objectKind: "entity",
+            },
+            reason: "Same meaning",
+            state: "open",
+            staleReason: null,
+            decidedAt: null,
+            decidedBy: null,
+        };
+        const reject: ChangeView = {
+            index: 1,
+            op: "reject_relation",
+            relations: [
+                {
+                    key: "o_likes",
+                    label: "likes",
+                    layer: "org",
+                    orgFacts: 4,
+                },
+            ],
+            reason: "Not useful",
+            state: "open",
+            staleReason: null,
+            decidedAt: null,
+            decidedBy: null,
+        };
+        const proposal: ProposalView = {
+            id: "proposal-1",
+            title: "Tidy the relations",
+            authorUserId: "curator",
+            authorName: "Dana Nováková",
+            clientId: "claude",
+            createdAt: "2026-12-20T10:00:00.000Z",
+            openChanges: 2,
+            changes: [merge, reject],
+        };
+        function decide(outcome: "applied" | "declined") {
+            const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+                const body = JSON.parse(String(init?.body)) as {
+                    changes: number[];
+                };
+                return Response.json({
+                    decided: body.changes.map((index) => ({
+                        index,
+                        outcome: {
+                            state: outcome,
+                            at: "2026-12-21T09:00:00.000Z",
+                            by: "curator",
+                        },
+                    })),
+                });
+            });
+            vi.stubGlobal("fetch", fetch);
+            return fetch;
+        }
+        function renderQueue(proposals: ProposalView[]) {
+            render(
+                <ConfirmDialogProvider>
+                    <CareQueue
+                        initial={initial}
+                        sessionKey="curator"
+                        proposals={proposals}
+                    />
+                </ConfirmDialogProvider>,
+            );
+        }
+
+        it("opens on open proposals with every change selected and the impact of each", () => {
+            renderQueue([proposal]);
+            expect(
+                screen.getByRole("button", { name: /Agent proposals \(2\)/ }),
+            ).toBeTruthy();
+            expect(screen.getByText("Tidy the relations")).toBeTruthy();
+            expect(
+                (screen.getAllByRole("checkbox") as HTMLInputElement[]).map(
+                    (box) => box.checked,
+                ),
+            ).toEqual([true, true]);
+            expect(
+                screen.getByText(/Moves 5 facts of the Organization/),
+            ).toBeTruthy();
+            expect(
+                screen.getByText(/Deletes the relation and 4 facts/),
+            ).toBeTruthy();
+            expect(
+                screen.getByText("Agent's reason: Same meaning"),
+            ).toBeTruthy();
+        });
+
+        it("applies only the selected changes without a confirmation when nothing is deleted", async () => {
+            const fetch = decide("applied");
+            renderQueue([proposal]);
+            fireEvent.click(screen.getAllByRole("checkbox")[1]);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (1)" }),
+            );
+            await waitFor(() =>
+                expect(fetch).toHaveBeenCalledWith(
+                    "/api/knowledge/change-proposals/proposal-1",
+                    expect.objectContaining({
+                        method: "POST",
+                        body: JSON.stringify({
+                            decision: "apply",
+                            changes: [0],
+                        }),
+                    }),
+                ),
+            );
+            await waitFor(() =>
+                expect(screen.getAllByRole("checkbox")).toHaveLength(1),
+            );
+        });
+
+        it("asks before applying a rejection, which deletes facts", async () => {
+            const fetch = decide("applied");
+            renderQueue([proposal]);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (2)" }),
+            );
+            const dialog = await screen.findByRole("alertdialog");
+            expect(dialog.textContent).toContain("deletes its facts");
+            expect(fetch).not.toHaveBeenCalled();
+            fireEvent.click(
+                within(dialog).getByRole("button", { name: "Apply" }),
+            );
+            await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+        });
+
+        it("declines without asking", async () => {
+            const fetch = decide("declined");
+            renderQueue([proposal]);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Decline selected (2)" }),
+            );
+            await waitFor(() =>
+                expect(fetch).toHaveBeenCalledWith(
+                    "/api/knowledge/change-proposals/proposal-1",
+                    expect.objectContaining({
+                        body: JSON.stringify({
+                            decision: "decline",
+                            changes: [0, 1],
+                        }),
+                    }),
+                ),
+            );
+            expect(await screen.findAllByText(/^Declined/)).toHaveLength(2);
+        });
+
+        it("shows decided proposals only as history and starts on duplicates", () => {
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 0,
+                    changes: [
+                        {
+                            ...merge,
+                            state: "stale",
+                            staleReason: "changed",
+                            decidedAt: "2026-12-21T09:00:00.000Z",
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText("Ondřej Kalous")).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: /Agent proposals/ }),
+            );
+            expect(screen.queryByRole("checkbox")).toBeNull();
+            expect(
+                screen.getByText(/the relations or their facts changed/),
+            ).toBeTruthy();
+        });
+
+        it("hides the section when no proposal exists", () => {
+            renderQueue([]);
+            expect(
+                screen.queryByRole("button", { name: /Agent proposals/ }),
+            ).toBeNull();
+        });
     });
 });

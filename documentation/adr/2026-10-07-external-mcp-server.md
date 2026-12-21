@@ -1,14 +1,14 @@
 ---
 title: External MCP server in the app, gated by Keycloak client roles from the SSO realm
 date: 2026-10-07
-updated: 2026-12-12 09:17
+updated: 2026-12-21 09:45
 status: superseded
 kind: feature
 issues: []
 prs: [98]
 areas: [src/app/api/mcp/route.ts, src/lib/mcp, src/app/.well-known/oauth-protected-resource, content/docs/self-hosting/mcp.mdx, e2e/keycloak/riffado-e2e-realm.json]
 supersedes: []
-superseded-by: [2026-10-11-claude-connector-through-sso-realm, 2026-10-14-identity-provider-authorization, 2026-11-07-attended-recordings-for-time-reporting]
+superseded-by: [2026-10-11-claude-connector-through-sso-realm, 2026-10-14-identity-provider-authorization, 2026-11-07-attended-recordings-for-time-reporting, 2026-12-21-almanac-changes-proposed-over-mcp]
 relates: [2026-10-06-oidc-single-sign-on, 2026-10-20-mail-search-respects-visibility, 2026-10-18-inbound-mail, 2026-10-22-assignee-task-list, 2026-10-22-security-assessment-hardening, 2026-12-12-mcp-transcript-chapters]
 ---
 
@@ -29,7 +29,10 @@ key id, allowed clients, MCP token type, service clients) changed with
 [Attended recordings for time reporting](2026-11-07-attended-recordings-for-time-reporting.md)
 partially reverses “An external role must never widen what a person sees in the app”: only
 `list_attended_recordings` may disclose title, start and duration through confirmed speaker email
-matching without read access. The rest still holds.
+matching without read access.
+[Almanac changes proposed over MCP](2026-12-21-almanac-changes-proposed-over-mcp.md) reverses the
+rejection of knowledge writes: a curator's client may propose changes to the Organization's
+vocabulary, which a curator applies in the app. The rest still holds.
 
 ## Why
 
@@ -197,6 +200,7 @@ app.
   extends the bounded scan to mail.
 - [2026-10-18-inbound-mail](2026-10-18-inbound-mail/README.md): mail tools and the `mail:read` role added to this server.
 - [2026-10-14-identity-provider-authorization](2026-10-14-identity-provider-authorization.md): later changed MCP token rules (unknown key id, allowed clients); supersedes them.
+- [2026-12-21-almanac-changes-proposed-over-mcp](2026-12-21-almanac-changes-proposed-over-mcp.md): supersedes the rejection of knowledge writes; they come as proposals a curator applies in the app.
 
 ## Timeline
 

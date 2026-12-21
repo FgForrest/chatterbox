@@ -87,11 +87,15 @@ import {
     deleteEntity,
     mergeEntities,
 } from "@/lib/knowledge/entities";
-import { deleteFact } from "@/lib/knowledge/facts";
+import { confirmManualFact, deleteFact } from "@/lib/knowledge/facts";
 import { lockOrgPeople, lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { deletePerson, mergePeople } from "@/lib/knowledge/people";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
-import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+import {
+    createOrgType,
+    mergeRelationsInTx,
+    seedCoreVocabulary,
+} from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import {
@@ -449,6 +453,71 @@ describeWithDatabase(
                 await waitsForRewrite(() => deleteEntity(ALICE, orion)),
             ).toBe(true);
             expect(await db().select().from(knowledgeFacts)).toEqual([]);
+        });
+
+        it("merging relations waits for a rewrite of a recording with evidence of a fact that moves, or that one joins", async () => {
+            const spec = {
+                kind: "relation" as const,
+                subjectTypes: ["person"],
+                objectTypes: ["project"],
+                objectKind: "entity" as const,
+                cardinality: "many" as const,
+            };
+            const steers = await createOrgType(orgUserId, {
+                ...spec,
+                label: "steers",
+            });
+            const drives = await createOrgType(orgUserId, {
+                ...spec,
+                label: "drives",
+            });
+            const runs = await createOrgType(orgUserId, {
+                ...spec,
+                label: "runs",
+            });
+            const jan = await person("Jan Novotný");
+            const evidenced = (relationKey: string) =>
+                confirmFactFromRecording({
+                    subject: { personId: jan },
+                    relationKey,
+                    object: { entityId: orion },
+                    ownerUserId: ALICE,
+                    transcriptionId: transcriptId,
+                    revision: 0,
+                    actorUserId: ALICE,
+                    orgUserId,
+                    startMs: 0,
+                    endMs: 10_000,
+                });
+            const merge = (from: string, into: string) => () =>
+                db().transaction(async (tx) => {
+                    await lockOrgPeople(tx as never);
+                    return mergeRelationsInTx(tx as never, {
+                        orgUserId,
+                        actorUserId: orgUserId,
+                        from: [from],
+                        into,
+                    });
+                });
+
+            // The fact that moves has evidence on the recording.
+            const moving = await evidenced(steers);
+            expect(await waitsForRewrite(merge(steers, drives))).toBe(true);
+            // It now joins: a fact of a relation merged into it, stated by
+            // hand, has evidence nowhere; the one it joins has it there.
+            await confirmManualFact(ALICE, {
+                subject: { personId: jan },
+                relationKey: runs,
+                object: { entityId: orion },
+            });
+            expect(await waitsForRewrite(merge(runs, drives))).toBe(true);
+            const facts = await db()
+                .select({
+                    id: knowledgeFacts.id,
+                    relationKey: knowledgeFacts.relationKey,
+                })
+                .from(knowledgeFacts);
+            expect(facts).toEqual([{ id: moving, relationKey: drives }]);
         });
 
         /** Whether `act` waits while another transaction holds the Organization-people lock. */

@@ -1212,6 +1212,13 @@
       "when": 1797784042814,
       "tag": "0172_glorious_luckman",
       "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1797840314784,
+      "tag": "0173_common_captain_stacy",
+      "breakpoints": true
     }
   ]
 }

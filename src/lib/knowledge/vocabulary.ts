@@ -98,6 +98,11 @@ const LABEL_DOMAIN: Record<TypeKind, string> = {
 };
 const PHRASE_DOMAIN = "vocabulary-phrase";
 
+/** The lookup key of a type's name (`cleanTypeLabel` first). */
+export function typeLabelHmac(kind: TypeKind, label: string): string {
+    return domainLookupHash(LABEL_DOMAIN[kind], label);
+}
+
 function tableOf(kind: TypeKind) {
     return kind === "entity" ? knowledgeEntityTypes : knowledgeRelationTypes;
 }
@@ -302,7 +307,11 @@ export async function vocabularyVisibleTo(
     };
 }
 
-function cleanLabel(label: string): string {
+/**
+ * A type's name as stored: trimmed, spaces collapsed, at most
+ * {@link MAX_TYPE_LABEL_LENGTH} characters and no denied topic (400 otherwise).
+ */
+export function cleanTypeLabel(label: string): string {
     const clean = label.trim().replace(/\s+/g, " ");
     if (!clean) {
         throw new AppError(
@@ -431,7 +440,7 @@ async function insertTypeInTx(
     keyPrefix: "u" | "o",
     spec: NewTypeSpec,
 ): Promise<string> {
-    const label = cleanLabel(spec.label);
+    const label = cleanTypeLabel(spec.label);
     const labelHmac = domainLookupHash(LABEL_DOMAIN[spec.kind], label);
     await assertLabelFree(tx, spec.kind, ownerUserId, labelHmac);
     const key = `${keyPrefix}_${nanoid(12)}`;
@@ -479,7 +488,6 @@ async function insertTypeInTx(
             createdByUserId: actorUserId,
         });
     }
-    await bumpVocabularyVersionInTx(tx);
     return key;
 }
 
@@ -533,6 +541,7 @@ export async function createPrivateType(
     if (await isOrgAccount(userId)) throw organizationOnly();
     return db.transaction(async (tx) => {
         const key = await insertTypeInTx(tx, userId, userId, "u", spec);
+        await bumpVocabularyVersionInTx(tx);
         await bumpScopeInTx(tx, [userId]);
         return key;
     });
@@ -552,6 +561,7 @@ export async function createOrgType(
             "o",
             spec,
         );
+        await bumpVocabularyVersionInTx(tx);
         await bumpScopeInTx(tx, [ownerUserId]);
         return key;
     });
@@ -592,29 +602,42 @@ export async function renameOwnType(
     newLabel: string,
 ): Promise<void> {
     const userId = await manageableTypeOwner(actorUserId, kind, key);
-    await db.transaction(async (tx) => {
-        const { id } = await lockOwnType(tx, kind, userId, key);
-        const label = cleanLabel(newLabel);
-        const labelHmac = domainLookupHash(LABEL_DOMAIN[kind], label);
-        await assertLabelFree(tx, kind, userId, labelHmac, key);
-        const table = tableOf(kind);
-        await tx
-            .update(table)
-            .set({
-                label: encryptText(label),
-                labelHmac,
-                // Named by its owner now, so no longer only as a share made it.
-                adoptedFromShare: false,
-                updatedAt: new Date(),
-            })
-            .where(eq(table.id, id));
-        await bumpVocabularyVersionInTx(tx);
-        // Everyone whose entities or facts read with the old name.
-        await bumpScopeInTx(tx, [
-            userId,
-            ...(await scopesUsingTypeInTx(tx, kind, key)),
-        ]);
-    });
+    await db.transaction((tx) =>
+        renameTypeInTx(tx, { ownerUserId: userId, kind, key, label: newLabel }),
+    );
+}
+
+/** `renameOwnType` inside the caller's transaction, the owner checked. */
+export async function renameTypeInTx(
+    tx: Tx,
+    {
+        ownerUserId,
+        kind,
+        key,
+        label: newLabel,
+    }: { ownerUserId: string; kind: TypeKind; key: string; label: string },
+): Promise<void> {
+    const { id } = await lockOwnType(tx, kind, ownerUserId, key);
+    const label = cleanTypeLabel(newLabel);
+    const labelHmac = domainLookupHash(LABEL_DOMAIN[kind], label);
+    await assertLabelFree(tx, kind, ownerUserId, labelHmac, key);
+    const table = tableOf(kind);
+    await tx
+        .update(table)
+        .set({
+            label: encryptText(label),
+            labelHmac,
+            // Named by its owner now, so no longer only as a share made it.
+            adoptedFromShare: false,
+            updatedAt: new Date(),
+        })
+        .where(eq(table.id, id));
+    await bumpVocabularyVersionInTx(tx);
+    // Everyone whose entities or facts read with the old name.
+    await bumpScopeInTx(tx, [
+        ownerUserId,
+        ...(await scopesUsingTypeInTx(tx, kind, key)),
+    ]);
 }
 
 /** One of an account's own types, as it tends them (`listOwnTypes`). */
@@ -712,15 +735,27 @@ export async function keepAdoptedType(
     key: string,
 ): Promise<void> {
     const userId = await manageableTypeOwner(actorUserId, kind, key);
-    await db.transaction(async (tx) => {
-        const { id } = await lockOwnType(tx, kind, userId, key);
-        const table = tableOf(kind);
-        await tx
-            .update(table)
-            .set({ adoptedFromShare: false, updatedAt: new Date() })
-            .where(eq(table.id, id));
-        if (kind === "relation") await bumpVocabularyVersionInTx(tx);
-    });
+    await db.transaction((tx) =>
+        keepTypeInTx(tx, { ownerUserId: userId, kind, key }),
+    );
+}
+
+/** `keepAdoptedType` inside the caller's transaction, the owner checked. */
+export async function keepTypeInTx(
+    tx: Tx,
+    {
+        ownerUserId,
+        kind,
+        key,
+    }: { ownerUserId: string; kind: TypeKind; key: string },
+): Promise<void> {
+    const { id } = await lockOwnType(tx, kind, ownerUserId, key);
+    const table = tableOf(kind);
+    await tx
+        .update(table)
+        .set({ adoptedFromShare: false, updatedAt: new Date() })
+        .where(eq(table.id, id));
+    if (kind === "relation") await bumpVocabularyVersionInTx(tx);
 }
 
 /**
@@ -796,141 +831,165 @@ export async function deleteOwnType(
     const userId = await manageableTypeOwner(actorUserId, kind, key);
     await db.transaction(async (tx) => {
         await lockOrgPeople(tx);
-        const { id, labelHmac } = await lockOwnType(tx, kind, userId, key);
-        // Of an entity type, the relation types relating it lose it: the
-        // type rows, in id order, before anything else.
-        const relating =
-            kind === "entity" ? await relationTypesRelatingInTx(tx, key) : [];
-        const count = await usesOfType(tx, kind, userId, key);
-        if (count !== confirmCount) {
-            throw new AppError(
-                ErrorCode.CONFLICT,
-                "The number of things using this type has changed",
-                409,
-                { count },
+        await deleteTypeInTx(tx, {
+            ownerUserId: userId,
+            kind,
+            key,
+            confirmCount,
+        });
+    });
+}
+
+/**
+ * `deleteOwnType` inside the caller's transaction, which holds the
+ * Organization-people lock, the owner checked. `confirmCount` null skips
+ * the count, for a caller that checked what goes another way (a proposal
+ * applied in Care compares the facts it was made on).
+ */
+export async function deleteTypeInTx(
+    tx: Tx,
+    {
+        ownerUserId: userId,
+        kind,
+        key,
+        confirmCount,
+    }: {
+        ownerUserId: string;
+        kind: TypeKind;
+        key: string;
+        confirmCount: number | null;
+    },
+): Promise<void> {
+    const { id, labelHmac } = await lockOwnType(tx, kind, userId, key);
+    // Of an entity type, the relation types relating it lose it: the
+    // type rows, in id order, before anything else.
+    const relating =
+        kind === "entity" ? await relationTypesRelatingInTx(tx, key) : [];
+    const count = await usesOfType(tx, kind, userId, key);
+    if (confirmCount !== null && count !== confirmCount) {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "The number of things using this type has changed",
+            409,
+            { count },
+        );
+    }
+    // Read before the delete: the owner's entities of the type take
+    // everyone's aliases, notes, facts and corrections naming them.
+    const scopes = await scopesUsingTypeInTx(tx, kind, key);
+    scopes.add(userId);
+    const organization = await isOrgAccount(userId);
+    if (kind === "relation") {
+        const facts = await tx
+            .select({ id: knowledgeFacts.id })
+            .from(knowledgeFacts)
+            .where(
+                organization
+                    ? eq(knowledgeFacts.relationKey, key)
+                    : usesOfTypeCondition(kind, userId, key),
             );
+        await lockRecordingsNaming(tx, {
+            factIds: facts.map((row) => row.id),
+        });
+    }
+    if (organization) {
+        const table = tableOf(kind);
+        // The curator refused the members' types adopted as it: a share
+        // adopts them no more (`adoptTypesForShareInTx`).
+        const now = new Date();
+        const adopters = await tx
+            .update(table)
+            .set({
+                adoptedAsKey: null,
+                adoptionRefusedAt: now,
+                adoptionRefusedAs: labelHmac,
+                updatedAt: now,
+            })
+            .where(
+                and(
+                    eq(table.adoptedAsKey, key),
+                    sql`${table.userId} is not null`,
+                ),
+            )
+            .returning({ userId: table.userId, key: table.key });
+        for (const adopter of adopters) {
+            if (!adopter.userId) continue;
+            scopes.add(adopter.userId);
+            if (kind === "relation") {
+                // What the member stated with the Organization's shape
+                // and their own type does not take goes; the rest
+                // returns to their type.
+                await deleteFactsInTx(
+                    tx,
+                    await factsNotFittingInTx(tx, {
+                        userId: adopter.userId,
+                        relationKey: key,
+                        shapeKey: adopter.key,
+                    }),
+                );
+                await rekeyRelationInTx(tx, {
+                    userId: adopter.userId,
+                    from: key,
+                    to: adopter.key,
+                });
+            }
         }
-        // Read before the delete: the owner's entities of the type take
-        // everyone's aliases, notes, facts and corrections naming them.
-        const scopes = await scopesUsingTypeInTx(tx, kind, key);
-        scopes.add(userId);
-        const organization = await isOrgAccount(userId);
         if (kind === "relation") {
-            const facts = await tx
+            await reopenProposalsInTx(tx, key);
+            const left = await tx
                 .select({ id: knowledgeFacts.id })
                 .from(knowledgeFacts)
                 .where(
-                    organization
-                        ? eq(knowledgeFacts.relationKey, key)
-                        : usesOfTypeCondition(kind, userId, key),
-                );
-            await lockRecordingsNaming(tx, {
-                factIds: facts.map((row) => row.id),
-            });
-        }
-        if (organization) {
-            const table = tableOf(kind);
-            // The curator refused the members' types adopted as it: a share
-            // adopts them no more (`adoptTypesForShareInTx`).
-            const now = new Date();
-            const adopters = await tx
-                .update(table)
-                .set({
-                    adoptedAsKey: null,
-                    adoptionRefusedAt: now,
-                    adoptionRefusedAs: labelHmac,
-                    updatedAt: now,
-                })
-                .where(
                     and(
-                        eq(table.adoptedAsKey, key),
-                        sql`${table.userId} is not null`,
+                        eq(knowledgeFacts.relationKey, key),
+                        ne(knowledgeFacts.userId, userId),
                     ),
-                )
-                .returning({ userId: table.userId, key: table.key });
-            for (const adopter of adopters) {
-                if (!adopter.userId) continue;
-                scopes.add(adopter.userId);
-                if (kind === "relation") {
-                    // What the member stated with the Organization's shape
-                    // and their own type does not take goes; the rest
-                    // returns to their type.
-                    await deleteFactsInTx(
-                        tx,
-                        await factsNotFittingInTx(tx, {
-                            userId: adopter.userId,
-                            relationKey: key,
-                            shapeKey: adopter.key,
-                        }),
-                    );
-                    await rekeyRelationInTx(tx, {
-                        userId: adopter.userId,
-                        from: key,
-                        to: adopter.key,
-                    });
-                }
-            }
-            if (kind === "relation") {
-                await reopenProposalsInTx(tx, key);
-                const left = await tx
-                    .select({ id: knowledgeFacts.id })
-                    .from(knowledgeFacts)
-                    .where(
-                        and(
-                            eq(knowledgeFacts.relationKey, key),
-                            ne(knowledgeFacts.userId, userId),
-                        ),
-                    );
-                await deleteFactsInTx(
-                    tx,
-                    left.map((row) => row.id),
                 );
-            }
+            await deleteFactsInTx(
+                tx,
+                left.map((row) => row.id),
+            );
         }
-        // An Organization entity type takes every account's entities of it
-        // (maintainer, 2026-09-29): a member's entity of a type that is gone
-        // has nothing to be. Counted as the Organization's own only.
-        const entitiesGoing =
-            kind === "entity" && organization
-                ? eq(knowledgeEntities.typeKey, key)
-                : usesOfTypeCondition(kind, userId, key);
-        if (kind === "entity") {
-            const doomed = await tx
-                .select({ id: knowledgeEntities.id })
-                .from(knowledgeEntities)
-                .where(entitiesGoing);
-            await lockRecordingsNaming(tx, {
-                entityIds: doomed.map((row) => row.id),
-            });
-            for (const scope of await scopesNamingInTx(tx, {
-                entityIds: doomed.map((row) => row.id),
-            })) {
-                scopes.add(scope);
-            }
-            // Before the cascade would, keeping chains whole.
-            await deleteFactsNamingInTx(tx, {
-                entityIds: doomed.map((row) => row.id),
-            });
-        }
-        if (kind === "entity") {
-            await tx.delete(knowledgeEntities).where(entitiesGoing);
-        } else if (count > 0) {
-            await tx
-                .delete(knowledgeFacts)
-                .where(usesOfTypeCondition(kind, userId, key));
-        }
-        const table = tableOf(kind);
-        for (const scope of await dropFromRelationShapesInTx(
-            tx,
-            relating,
-            key,
-        )) {
+    }
+    // An Organization entity type takes every account's entities of it
+    // (maintainer, 2026-09-29): a member's entity of a type that is gone
+    // has nothing to be. Counted as the Organization's own only.
+    const entitiesGoing =
+        kind === "entity" && organization
+            ? eq(knowledgeEntities.typeKey, key)
+            : usesOfTypeCondition(kind, userId, key);
+    if (kind === "entity") {
+        const doomed = await tx
+            .select({ id: knowledgeEntities.id })
+            .from(knowledgeEntities)
+            .where(entitiesGoing);
+        await lockRecordingsNaming(tx, {
+            entityIds: doomed.map((row) => row.id),
+        });
+        for (const scope of await scopesNamingInTx(tx, {
+            entityIds: doomed.map((row) => row.id),
+        })) {
             scopes.add(scope);
         }
-        await tx.delete(table).where(eq(table.id, id));
-        await bumpVocabularyVersionInTx(tx);
-        await bumpScopeInTx(tx, scopes);
-    });
+        // Before the cascade would, keeping chains whole.
+        await deleteFactsNamingInTx(tx, {
+            entityIds: doomed.map((row) => row.id),
+        });
+    }
+    if (kind === "entity") {
+        await tx.delete(knowledgeEntities).where(entitiesGoing);
+    } else if (count > 0) {
+        await tx
+            .delete(knowledgeFacts)
+            .where(usesOfTypeCondition(kind, userId, key));
+    }
+    const table = tableOf(kind);
+    for (const scope of await dropFromRelationShapesInTx(tx, relating, key)) {
+        scopes.add(scope);
+    }
+    await tx.delete(table).where(eq(table.id, id));
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, scopes);
 }
 
 type RelatingRow = {
@@ -1357,6 +1416,248 @@ export async function mergeOwnTypes(
     });
 }
 
+/** At most this many relations merge into one at once (`mergeRelationsInTx`). */
+export const MAX_MERGE_SOURCES = 10;
+
+/** A relation a merge makes to take the facts of the others. */
+export interface NewMergeTarget {
+    label: string;
+    /** Default: every subject type of the relations merged. */
+    subjectTypes?: string[];
+    /** Default: every object type of the relations merged. */
+    objectTypes?: string[];
+}
+
+/** Why a relation cannot take every fact of the relations merged into it. */
+export type MergeRefusal =
+    | "object_kind"
+    | "single_valued"
+    | "subject_types"
+    | "object_types";
+
+type MergeShape = Pick<
+    RelationType,
+    "subjectTypes" | "objectTypes" | "objectKind" | "cardinality"
+>;
+
+/**
+ * Why `into` cannot take every fact the relations `from` may state, with the
+ * relation of `from` it fails on, or null when it can: the same kind of
+ * object, many values, and every subject and object type of each. The
+ * shapes are declared, so the answer tells nothing about anyone's facts.
+ */
+export function mergeRefusal(
+    from: readonly (MergeShape & { key: string })[],
+    into: MergeShape,
+): { reason: MergeRefusal; relation?: string } | null {
+    if (into.cardinality !== "many") return { reason: "single_valued" };
+    for (const source of from) {
+        if (source.objectKind !== into.objectKind) {
+            return { reason: "object_kind", relation: source.key };
+        }
+        if (!source.subjectTypes.every((t) => into.subjectTypes.includes(t))) {
+            return { reason: "subject_types", relation: source.key };
+        }
+        if (!source.objectTypes.every((t) => into.objectTypes.includes(t))) {
+            return { reason: "object_types", relation: source.key };
+        }
+    }
+    return null;
+}
+
+/** The shape a new merge target takes: the given types, else the sources'. */
+export function newTargetShape(
+    from: readonly MergeShape[],
+    into: NewMergeTarget,
+): MergeShape {
+    const union = (side: "subjectTypes" | "objectTypes") => [
+        ...new Set(from.flatMap((source) => source[side])),
+    ];
+    return {
+        subjectTypes: into.subjectTypes ?? union("subjectTypes"),
+        objectTypes: into.objectTypes ?? union("objectTypes"),
+        objectKind: from[0]?.objectKind ?? "entity",
+        cardinality: "many",
+    };
+}
+
+function relationNotFound(key: string): AppError {
+    return new AppError(ErrorCode.NOT_FOUND, "Relation not found", 404, {
+        relation: key,
+    });
+}
+
+/**
+ * Merge Organization relations (`from`, 1 to {@link MAX_MERGE_SOURCES})
+ * into one that takes every fact they may state (`mergeRefusal`): a core
+ * or Organization relation, or a new Organization relation `into`
+ * describes, made here so a refused merge leaves none behind. Returns the
+ * key the facts now use.
+ *
+ * Nothing is deleted: every account's facts of the sources move, combined
+ * where they then say the same, each keeping its source's name as an
+ * earlier wording, a fact its relation no longer took included. Members'
+ * types adopted as a source are adopted as `into`, suggestions adopted as
+ * one point at it, and the sources go.
+ *
+ * Inside the caller's transaction, under the Organization-people lock: the
+ * relation rows (in id order), the recordings with evidence of the facts
+ * that move or that they join, then the vocabulary's version and the
+ * scopes. `actorUserId` is the author of a new relation.
+ */
+export async function mergeRelationsInTx(
+    tx: Tx,
+    {
+        orgUserId,
+        actorUserId,
+        from,
+        into,
+    }: {
+        orgUserId: string;
+        actorUserId: string;
+        from: readonly string[];
+        into: string | NewMergeTarget;
+    },
+): Promise<string> {
+    const sourceKeys = [...new Set(from)];
+    if (sourceKeys.length === 0 || sourceKeys.length > MAX_MERGE_SOURCES) {
+        throw new AppError(
+            ErrorCode.INVALID_INPUT,
+            `A merge takes 1 to ${MAX_MERGE_SOURCES} relations`,
+            400,
+            { field: "from" },
+        );
+    }
+    if (typeof into === "string" && sourceKeys.includes(into)) {
+        throw new AppError(
+            ErrorCode.INVALID_INPUT,
+            "A relation cannot be merged into itself",
+            400,
+            { field: "into", relation: into },
+        );
+    }
+    const rows = await tx
+        .select({
+            id: knowledgeRelationTypes.id,
+            key: knowledgeRelationTypes.key,
+            userId: knowledgeRelationTypes.userId,
+            label: knowledgeRelationTypes.label,
+            subjectTypes: knowledgeRelationTypes.subjectTypes,
+            objectTypes: knowledgeRelationTypes.objectTypes,
+            objectKind: knowledgeRelationTypes.objectKind,
+            cardinality: knowledgeRelationTypes.cardinality,
+        })
+        .from(knowledgeRelationTypes)
+        .where(
+            and(
+                inArray(knowledgeRelationTypes.key, [
+                    ...sourceKeys,
+                    ...(typeof into === "string" ? [into] : []),
+                ]),
+                or(
+                    isNull(knowledgeRelationTypes.userId),
+                    eq(knowledgeRelationTypes.userId, orgUserId),
+                ),
+                eq(knowledgeRelationTypes.status, "active"),
+            ),
+        )
+        .orderBy(asc(knowledgeRelationTypes.id))
+        .for("update");
+    const sources = sourceKeys.map((key) => {
+        const row = rows.find(
+            (candidate) =>
+                candidate.key === key && candidate.userId === orgUserId,
+        );
+        if (!row) throw relationNotFound(key);
+        return row;
+    });
+    const existing =
+        typeof into === "string"
+            ? rows.find((candidate) => candidate.key === into)
+            : undefined;
+    if (typeof into === "string" && !existing) throw relationNotFound(into);
+    const shape = existing ?? newTargetShape(sources, into as NewMergeTarget);
+    const refusal = mergeRefusal(sources, shape);
+    if (refusal) {
+        throw new AppError(
+            ErrorCode.INVALID_INPUT,
+            "The relation merged into cannot take every fact of the others",
+            400,
+            { field: "into", ...refusal },
+        );
+    }
+    const targetKey =
+        existing?.key ??
+        (await insertTypeInTx(tx, orgUserId, actorUserId, "o", {
+            kind: "relation",
+            label: (into as NewMergeTarget).label,
+            ...shape,
+        }));
+
+    // Retention deleting the last evidence of a fact a source fact joins
+    // would take the joined fact with it: its recordings are held too.
+    const source = alias(knowledgeFacts, "source");
+    const moving = await tx
+        .select({ id: knowledgeFacts.id })
+        .from(knowledgeFacts)
+        .where(inArray(knowledgeFacts.relationKey, sourceKeys));
+    const joined = await tx
+        .selectDistinct({ id: knowledgeFacts.id })
+        .from(knowledgeFacts)
+        .innerJoin(
+            source,
+            and(
+                inArray(source.relationKey, sourceKeys),
+                eq(source.userId, knowledgeFacts.userId),
+                eq(source.subjectKey, knowledgeFacts.subjectKey),
+                eq(source.objectKey, knowledgeFacts.objectKey),
+            ),
+        )
+        .where(eq(knowledgeFacts.relationKey, targetKey));
+    await lockRecordingsNaming(tx, {
+        factIds: [...moving, ...joined].map((row) => row.id),
+    });
+
+    const scopes = new Set<string>([orgUserId]);
+    for (const relation of sources) {
+        const wording = decryptText(relation.label);
+        for (const owner of await scopesUsingTypeInTx(
+            tx,
+            "relation",
+            relation.key,
+        )) {
+            scopes.add(owner);
+            await rekeyRelationInTx(tx, {
+                userId: owner,
+                from: relation.key,
+                to: targetKey,
+                wording,
+            });
+        }
+    }
+    const adopters = await tx
+        .update(knowledgeRelationTypes)
+        .set({ adoptedAsKey: targetKey, updatedAt: new Date() })
+        .where(inArray(knowledgeRelationTypes.adoptedAsKey, sourceKeys))
+        .returning({ userId: knowledgeRelationTypes.userId });
+    for (const adopter of adopters) {
+        if (adopter.userId) scopes.add(adopter.userId);
+    }
+    await tx
+        .update(knowledgeVocabularyProposals)
+        .set({ adoptedAsKey: targetKey, updatedAt: new Date() })
+        .where(inArray(knowledgeVocabularyProposals.adoptedAsKey, sourceKeys));
+    await tx.delete(knowledgeRelationTypes).where(
+        inArray(
+            knowledgeRelationTypes.id,
+            sources.map((relation) => relation.id),
+        ),
+    );
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, scopes);
+    return targetKey;
+}
+
 /**
  * The ids of `userId`'s facts of `relationKey` that the relation type
  * `shapeKey` (theirs, the Organization's or the core's) does not take
@@ -1466,7 +1767,7 @@ export async function proposePhraseInTx(
     userId: string,
     phrase: string,
 ): Promise<void> {
-    const clean = cleanLabel(phrase);
+    const clean = cleanTypeLabel(phrase);
     const phraseHmac = domainLookupHash(PHRASE_DOMAIN, clean);
     const [proposal] = await tx
         .insert(knowledgeVocabularyProposals)
@@ -1570,7 +1871,7 @@ export async function adoptPhrase(
         // names the new relation.
         const labelHmac = domainLookupHash(
             LABEL_DOMAIN.relation,
-            cleanLabel(phrase),
+            cleanTypeLabel(phrase),
         );
         // The members' types of that name first, as renaming or deleting
         // one takes it before the vocabulary's version: the type rows,
@@ -1622,6 +1923,7 @@ export async function adoptPhrase(
                     ),
                 );
         }
+        await bumpVocabularyVersionInTx(tx);
         await bumpScopeInTx(tx, [
             ownerUserId,
             ...adopters.map((row) => row.userId),
@@ -1681,7 +1983,7 @@ export async function mapPhrase(
         }
         const labelHmac = domainLookupHash(
             LABEL_DOMAIN.relation,
-            cleanLabel(decryptText(proposal.phrase)),
+            cleanTypeLabel(decryptText(proposal.phrase)),
         );
         const adopters = await tx
             .select({

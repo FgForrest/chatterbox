@@ -28,25 +28,30 @@ function actor(...capabilities: string[]): Pick<ActorContext, "capabilities"> {
 }
 
 describe("authorization catalog", () => {
-    it("names three capabilities and six MCP permissions", () => {
+    it("names three capabilities and seven MCP permissions", () => {
         expect([...CAPABILITIES]).toEqual([
             "use",
             "org.curate",
             "access.manage",
         ]);
-        expect(MCP_PERMISSIONS).toHaveLength(6);
+        expect(MCP_PERMISSIONS).toHaveLength(7);
         expect(isGrant("tasks:write")).toBe(true);
         expect(isGrant("realm-admin")).toBe(false);
         expect(isCapability("tasks:read")).toBe(false);
     });
 
-    it("implies tasks:read from tasks:write and nothing else", () => {
+    it("implies tasks:read from tasks:write, knowledge:read from knowledge:curate and nothing else", () => {
         expect(IMPLICATIONS).toEqual([
             { from: "tasks:write", to: "tasks:read" },
+            { from: "knowledge:curate", to: "knowledge:read" },
         ]);
         expect([...expandGrants(["tasks:write"])].sort()).toEqual([
             "tasks:read",
             "tasks:write",
+        ]);
+        expect([...expandGrants(["knowledge:curate"])].sort()).toEqual([
+            "knowledge:curate",
+            "knowledge:read",
         ]);
         expect([...expandGrants(["access.manage"])]).toEqual(["access.manage"]);
         expect([...expandGrants(["org.curate"])]).toEqual(["org.curate"]);

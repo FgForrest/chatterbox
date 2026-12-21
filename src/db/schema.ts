@@ -5547,6 +5547,55 @@ export const almanacShareChanges = pgTable(
     }),
 );
 
+// Changes to the Organization's vocabulary a curator's agent proposed over
+// MCP. Nothing changes until a curator applies a change in Care; the row
+// stays as the history of what was proposed and decided.
+export const almanacChangeProposals = pgTable(
+    "almanac_change_proposals",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        // The organization account.
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        // The curator whose agent proposed it; set null so the history
+        // outlives the account.
+        authorUserId: text("author_user_id").references(() => users.id, {
+            onDelete: "set null",
+        }),
+        // The MCP client it came through: the token's `azp`, else
+        // `client_id`.
+        clientId: text("client_id"),
+        // Encrypted.
+        title: text("title").notNull(),
+        // Encrypted: a format version and the changes, each with its reason,
+        // its effect counted when proposed and the state it was proposed on.
+        changes: jsonb("changes").$type<EncryptedJsonEnvelope>().notNull(),
+        // Encrypted: what became of each decided change, and who decided.
+        outcomes: jsonb("outcomes").$type<EncryptedJsonEnvelope>(),
+        // Changes nobody decided yet; the Care badge counts them.
+        openChanges: integer("open_changes").notNull(),
+        createdAt: timestamp("created_at").notNull().defaultNow(),
+        updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    },
+    (table) => ({
+        scopeOpenIdx: index("almanac_change_proposals_scope_open_idx").on(
+            table.userId,
+            table.openChanges,
+            table.createdAt,
+        ),
+        authorIdx: index("almanac_change_proposals_author_user_id_idx")
+            .on(table.authorUserId)
+            .where(sql`${table.authorUserId} is not null`),
+        openCheck: check(
+            "almanac_change_proposals_open_check",
+            sql`${table.openChanges} >= 0`,
+        ),
+    }),
+);
+
 export const storageDailySnapshots = pgTable(
     "storage_daily_snapshots",
     {

@@ -61,6 +61,9 @@ vi.mock("@/lib/export/meetings", () => ({
 vi.mock("@/lib/export/learn-seen-names", () => ({
     collectSeenNameArchive: vi.fn().mockResolvedValue(null),
 }));
+vi.mock("@/lib/knowledge/care-archive", () => ({
+    collectCareArchive: vi.fn().mockResolvedValue(null),
+}));
 vi.mock("@/lib/mail/archive", () => ({
     collectArchivedMail: vi.fn().mockResolvedValue([]),
 }));

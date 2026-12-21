@@ -1444,7 +1444,11 @@ withDatabase("Care queue with Organization provenance", () => {
         await db().delete(almanacDuplicateDismissals);
         const response = await call(restore, "curator", { archive });
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ restored: 496, skipped: 0 });
+        expect(await response.json()).toEqual({
+            restored: 496,
+            skipped: 0,
+            proposals: 0,
+        });
         expect(
             await collectCareArchive({
                 kind: "organization",
@@ -1478,7 +1482,11 @@ withDatabase("Care queue with Organization provenance", () => {
         expect(bytes).toBeLessThan(CARE_RESTORE_MAX_BYTES);
         const accepted = await call(restore, "curator", { archive });
         expect(accepted.status).toBe(200);
-        expect(await accepted.json()).toEqual({ restored: 0, skipped: 1 });
+        expect(await accepted.json()).toEqual({
+            restored: 0,
+            skipped: 1,
+            proposals: 0,
+        });
         const rejected = await restore(
             new Request("http://localhost/api/knowledge/care/restore", {
                 method: "POST",
@@ -1738,6 +1746,7 @@ withDatabase("Care queue with Organization provenance", () => {
         expect(await restoreCareArchive("curator", archive)).toEqual({
             restored: 1,
             skipped: 0,
+            proposals: 0,
         });
         expect(await openCareProblems("curator")).toEqual([]);
     });
@@ -1807,7 +1816,11 @@ withDatabase("Care queue with Organization provenance", () => {
         };
         const response = await call(restore, "curator", { archive, idMap });
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ restored: 2, skipped: 2 });
+        expect(await response.json()).toEqual({
+            restored: 2,
+            skipped: 2,
+            proposals: 0,
+        });
         const [pair] = await db()
             .select()
             .from(almanacDuplicateDismissals)
@@ -2039,7 +2052,11 @@ withDatabase("Care queue with Organization provenance", () => {
                 problems: [],
             },
         });
-        expect(await response.json()).toEqual({ restored: 0, skipped: 1 });
+        expect(await response.json()).toEqual({
+            restored: 0,
+            skipped: 1,
+            proposals: 0,
+        });
     });
     it("flags recent share additions for every displayed record", async () => {
         const records = await db()
@@ -2116,7 +2133,11 @@ withDatabase("Care queue with Organization provenance", () => {
         await db().delete(almanacDuplicateDismissals);
         const response = await call(restore, "org", { archive });
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ restored: 1, skipped: 0 });
+        expect(await response.json()).toEqual({
+            restored: 1,
+            skipped: 0,
+            proposals: 0,
+        });
         expect(await openCareProblems("curator")).toEqual([]);
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "curator" },
