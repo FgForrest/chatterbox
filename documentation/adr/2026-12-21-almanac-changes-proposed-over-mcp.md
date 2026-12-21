@@ -1,11 +1,11 @@
 ---
 title: A curator's agent proposes Almanac changes over MCP, and a curator applies them in the app
 date: 2026-12-21
-updated: 2026-12-21 09:40
+updated: 2026-12-21 10:20
 status: partially-implemented
 kind: feature
 issues: []
-prs: []
+prs: [592]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
 superseded-by: []
