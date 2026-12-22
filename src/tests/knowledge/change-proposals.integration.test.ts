@@ -28,6 +28,7 @@ import {
     knowledgeFactEvidence,
     knowledgeFacts,
     knowledgeRelationTypes,
+    knowledgeScopeGenerations,
     knowledgeVocabularyProposals,
     people,
     transcriptions,
@@ -105,21 +106,36 @@ vi.mock("@/lib/auth-server", async () => {
 
 import { GET as proposalFactsRoute } from "@/app/api/knowledge/change-proposals/[id]/facts/route";
 import { POST as decideRoute } from "@/app/api/knowledge/change-proposals/[id]/route";
+import { DELETE as allowRoute } from "@/app/api/knowledge/rejected-things/[id]/route";
 
-import { collectCareArchive } from "@/lib/knowledge/care-archive";
+import {
+    careArchiveSchema,
+    collectCareArchive,
+} from "@/lib/knowledge/care-archive";
 import { proposalFacts } from "@/lib/knowledge/change-proposal-facts";
 import {
     decideProposalChanges,
     listChangeProposals,
     MAX_OPEN_PROPOSALS,
+    MAX_REJECTED_FACTS,
     openChangeCount,
     type ProposedChange,
     proposeAlmanacChanges,
 } from "@/lib/knowledge/change-proposals";
-import { createEntity } from "@/lib/knowledge/entities";
+import {
+    createEntity,
+    entityNameHmac,
+    mergeEntities,
+    promoteEntityInTx,
+    updateEntity,
+} from "@/lib/knowledge/entities";
 import { readWordings } from "@/lib/knowledge/fact-wordings";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { deletePerson, updatePerson } from "@/lib/knowledge/people";
+import {
+    isNameRejected,
+    listRejectedThings,
+} from "@/lib/knowledge/rejected-things";
 import { restoreCareArchive } from "@/lib/knowledge/restore-care";
 import {
     adoptPhrase,
@@ -1745,6 +1761,433 @@ describeWithDatabase(
                 expect((await read(MEMBER, jan)).status).toBe(403);
             });
 
+            const reject = (record: string): ProposedChange => ({
+                op: "reject_record",
+                kind: "entity",
+                record,
+                reason: "A misheard word",
+            });
+            const rejected = (name: string) =>
+                isNameRejected(db(), ORG, entityNameHmac(name));
+            async function generation() {
+                const [row] = await db()
+                    .select({ now: knowledgeScopeGenerations.generation })
+                    .from(knowledgeScopeGenerations)
+                    .where(eq(knowledgeScopeGenerations.userId, ORG));
+                return row?.now ?? 0;
+            }
+
+            it("rejects a thing for good: it goes with its facts, its names are remembered, members keep their own", async () => {
+                const id = await thing(ORG, "project", "Atlsa", "Noise");
+                const folded = await thing(ORG, "project", "Atlasa");
+                await mergeEntities(CURATOR, id, folded);
+                const own = await thing(MEMBER, "project", "Atlsa");
+                const ota = await person(ORG, "Ota Zelinka");
+                for (const actor of [ORG, MEMBER]) {
+                    await confirmManualFact(actor, {
+                        subject: { personId: ota },
+                        relationKey: "leads",
+                        object: { entityId: id },
+                    });
+                }
+                const before = await generation();
+                const receipt = await propose([reject(id)]);
+                expect(await generation()).toBe(before);
+                expect(await thingRow(id)).toBeDefined();
+                expect(await rejected("Atlsa")).toBe(false);
+
+                const [decided] = await decideProposalChanges(
+                    CURATOR,
+                    receipt.id,
+                    "apply",
+                    [0],
+                );
+                expect(decided?.outcome.state).toBe("applied");
+                expect(await generation()).toBeGreaterThan(before);
+                expect(await thingRow(id)).toBeUndefined();
+                expect(await thingRow(own)).toBeDefined();
+                expect(await factsOf(ORG)).toEqual([]);
+                expect(await factsOf(MEMBER)).toEqual([]);
+                expect(await rejected(" atlsa ")).toBe(true);
+                expect(await rejected("Atlasa")).toBe(true);
+                expect(
+                    (await listRejectedThings(CURATOR)).map(
+                        ({ name, typeKey, rejectedBy }) => [
+                            name,
+                            typeKey,
+                            rejectedBy,
+                        ],
+                    ),
+                ).toEqual(
+                    expect.arrayContaining([
+                        ["Atlsa", "project", "Dana Nováková"],
+                        ["Atlasa", "project", "Dana Nováková"],
+                    ]),
+                );
+                // Encrypted at rest, and history still says what it was.
+                expect(
+                    JSON.stringify(
+                        await db().select().from(almanacDuplicateDismissals),
+                    ),
+                ).not.toContain("Atlsa");
+                const [view] = await listChangeProposals(CURATOR);
+                expect(view?.changes[0]).toMatchObject({
+                    state: "applied",
+                    subjects: [{ label: "Atlsa", layer: "gone" }],
+                });
+
+                // Sharing does not bring it back, a curator by hand does.
+                await expect(
+                    db().transaction((tx) => promoteEntityInTx(tx, own, ORG)),
+                ).rejects.toMatchObject({
+                    details: { reason: "entityRejected" },
+                });
+                await thing(ORG, "product", "Atlsa");
+                expect(await rejected("Atlsa")).toBe(false);
+                expect(await rejected("Atlasa")).toBe(true);
+            });
+
+            it("does not reject a thing that has facts the proposal did not know, nor one renamed since", async () => {
+                const ota = await person(ORG, "Ota Zelinka");
+                const [a, b] = [
+                    await thing(ORG, "project", "Alpha"),
+                    await thing(ORG, "project", "Beta"),
+                ];
+                const receipt = await propose([reject(a), reject(b)]);
+                await confirmManualFact(ORG, {
+                    subject: { personId: ota },
+                    relationKey: "leads",
+                    object: { entityId: a },
+                });
+                await apply({
+                    op: "update_record",
+                    kind: "entity",
+                    record: b,
+                    name: "Beta 2",
+                    reason: "Clearer",
+                });
+                const decided = await decideProposalChanges(
+                    CURATOR,
+                    receipt.id,
+                    "apply",
+                    [0, 1],
+                );
+                expect(
+                    decided.map(({ outcome }) => [
+                        outcome.state,
+                        outcome.reason,
+                    ]),
+                ).toEqual([
+                    ["stale", "changed"],
+                    ["stale", "changed"],
+                ]);
+                expect(await thingRow(a)).toBeDefined();
+                expect(await rejected("Alpha")).toBe(false);
+            });
+
+            it("rejects the survivor's own name too when a merge took the other's", async () => {
+                const [a, b] = [
+                    await thing(ORG, "project", "Atlsa"),
+                    await thing(ORG, "project", "Atlasa"),
+                ];
+                const merged = await apply({
+                    op: "merge_records",
+                    kind: "entity",
+                    from: [b],
+                    into: a,
+                    nameFrom: b,
+                    keepFacts: [],
+                    reason: "Same",
+                });
+                expect(merged.outcome?.state).toBe("applied");
+                await propose([reject(a)]);
+                const views = await listChangeProposals(CURATOR);
+                expect(
+                    views
+                        .flatMap((view) => view.changes)
+                        .find((change) => change.op === "reject_record"),
+                ).toMatchObject({
+                    subjects: [{ label: "Atlasa" }],
+                    alsoNamed: ["Atlsa"],
+                });
+                await apply(reject(a));
+                expect(await rejected("Atlsa")).toBe(true);
+                expect(await rejected("Atlasa")).toBe(true);
+            });
+
+            it("does not reject a thing another was merged into since", async () => {
+                const [a, b] = [
+                    await thing(ORG, "project", "Alpha"),
+                    await thing(ORG, "project", "Beta"),
+                ];
+                const receipt = await propose([reject(a)]);
+                await mergeEntities(CURATOR, a, b);
+                const [decided] = await decideProposalChanges(
+                    CURATOR,
+                    receipt.id,
+                    "apply",
+                    [0],
+                );
+                expect(decided?.outcome).toMatchObject({
+                    state: "stale",
+                    reason: "changed",
+                });
+                expect(await rejected("Beta")).toBe(false);
+            });
+
+            it("gives no rejected name on an agent's proposal, before or after the rejection, but by hand", async () => {
+                const [a, b] = [
+                    await thing(ORG, "project", "Atlsa"),
+                    await thing(ORG, "product", "Beta"),
+                ];
+                const rename: ProposedChange = {
+                    op: "update_record",
+                    kind: "entity",
+                    record: b,
+                    name: "atlsa",
+                    reason: "Clearer",
+                };
+                for (const changes of [
+                    [reject(a), rename],
+                    [rename, reject(a)],
+                ]) {
+                    expect(
+                        (await refusal(propose(changes)))?.details?.issues,
+                    ).toMatchObject([
+                        {
+                            change: changes.indexOf(rename),
+                            reason: "target_changed",
+                        },
+                    ]);
+                }
+                const early = await propose([rename]);
+                await apply(reject(a));
+                const [decided] = await decideProposalChanges(
+                    CURATOR,
+                    early.id,
+                    "apply",
+                    [0],
+                );
+                expect(decided?.outcome).toMatchObject({
+                    state: "stale",
+                    reason: "conflict",
+                });
+                expect(await refusal(propose([rename]))).not.toBeNull();
+                expect(await rejected("Atlsa")).toBe(true);
+
+                // A member's own thing of that name allows nothing.
+                const own = await thing(MEMBER, "project", "Atlsa");
+                await updateEntity(MEMBER, own, { name: "Atlsa 2" });
+                await updateEntity(MEMBER, own, { name: "Atlsa" });
+                expect(await rejected("Atlsa")).toBe(true);
+                await updateEntity(CURATOR, b, { name: "Atlsa" });
+                expect(await rejected("Atlsa")).toBe(false);
+            });
+
+            it("keeps no name of a thing whose rejection was declined, and counts earlier values it would delete", async () => {
+                const status = await createOrgType(CURATOR, {
+                    ...mentorsSpec,
+                    label: "led by",
+                    subjectTypes: ["project"],
+                    cardinality: "one",
+                });
+                const id = await thing(ORG, "project", "Atlsa");
+                let expectedCurrentFactId: string | null = null;
+                for (const name of ["Ota Zelinka", "Eva Malá"]) {
+                    expectedCurrentFactId = await confirmManualFact(ORG, {
+                        subject: { entityId: id },
+                        relationKey: status,
+                        object: { personId: await person(ORG, name) },
+                        expectedCurrentFactId,
+                    });
+                }
+                const receipt = await propose([reject(id)]);
+                expect(receipt.changes[0]?.orgFacts).toBe(2);
+                const [open] = await listChangeProposals(CURATOR);
+                expect(open?.changes[0]?.subjects[0]?.orgFacts).toBe(2);
+                await decideProposalChanges(
+                    CURATOR,
+                    receipt.id,
+                    "decline",
+                    [0],
+                );
+                expect(
+                    JSON.stringify(
+                        await collectCareArchive({
+                            kind: "organization",
+                            orgUserId: ORG,
+                        }),
+                    ),
+                ).not.toContain("Atlsa");
+            });
+
+            it("refuses to reject a thing with too many facts", async () => {
+                const id = await thing(ORG, "project", "Atlsa");
+                const ota = await person(ORG, "Ota Zelinka");
+                await confirmManualFact(ORG, {
+                    subject: { personId: ota },
+                    relationKey: "leads",
+                    object: { entityId: id },
+                });
+                const [fact] = await db().select().from(knowledgeFacts);
+                if (!fact) throw new Error("no fact");
+                await db()
+                    .insert(knowledgeFacts)
+                    .values(
+                        Array.from(
+                            { length: MAX_REJECTED_FACTS },
+                            (_, index) => ({
+                                ...fact,
+                                id: `copy-${index}`,
+                                objectKey: `copy-${index}`,
+                                replacedByFactId: fact.id,
+                            }),
+                        ),
+                    );
+                expect(
+                    (await refusal(propose([reject(id)])))?.details?.issues,
+                ).toMatchObject([{ reason: "refused" }]);
+            });
+
+            it("rejects two things that share a fact in one proposal", async () => {
+                const [a, b] = [
+                    await thing(ORG, "project", "Alpha"),
+                    await thing(ORG, "project", "Beta"),
+                ];
+                const relation = await createOrgType(CURATOR, {
+                    ...mentorsSpec,
+                    label: "builds on",
+                    subjectTypes: ["project"],
+                    objectTypes: ["project"],
+                });
+                await confirmManualFact(ORG, {
+                    subject: { entityId: a },
+                    relationKey: relation,
+                    object: { entityId: b },
+                });
+                const receipt = await propose([reject(a), reject(b)]);
+                const decided = await decideProposalChanges(
+                    CURATOR,
+                    receipt.id,
+                    "apply",
+                    [0, 1],
+                );
+                expect(decided.map(({ outcome }) => outcome.state)).toEqual([
+                    "applied",
+                    "applied",
+                ]);
+            });
+
+            it("refuses a rejection another change of the proposal gets in the way of, and one of a person or a member's thing", async () => {
+                const ota = await person(ORG, "Ota Zelinka");
+                const [a, b] = [
+                    await thing(ORG, "project", "Alpha"),
+                    await thing(ORG, "project", "Beta"),
+                ];
+                const relation = await createOrgType(CURATOR, {
+                    ...mentorsSpec,
+                    label: "watches",
+                    objectTypes: ["project"],
+                });
+                await confirmManualFact(ORG, {
+                    subject: { personId: ota },
+                    relationKey: relation,
+                    object: { entityId: a },
+                });
+                const reasons = async (changes: ProposedChange[]) =>
+                    (await refusal(propose(changes)))?.details?.issues?.map(
+                        ({ reason }) => reason,
+                    ) ?? [];
+                const merge = (from: string, into: string): ProposedChange => ({
+                    op: "merge_records",
+                    kind: "entity",
+                    from: [from],
+                    into,
+                    nameFrom: null,
+                    keepFacts: [],
+                    reason: "Same",
+                });
+                const others: ProposedChange[] = [
+                    reject(a),
+                    {
+                        op: "update_record",
+                        kind: "entity",
+                        record: a,
+                        name: "Gamma",
+                        reason: "Clearer",
+                    },
+                    merge(a, b),
+                    merge(b, a),
+                    {
+                        op: "not_duplicates",
+                        kind: "entity",
+                        records: [a, b],
+                        reason: "Two things",
+                    },
+                    {
+                        op: "reject_relation",
+                        relation,
+                        reason: "Not useful",
+                    } as ProposedChange,
+                ];
+                for (const other of others) {
+                    expect(await reasons([reject(a), other])).not.toEqual([]);
+                }
+                const own = await thing(MEMBER, "project", "Private");
+                expect(await reasons([reject(own)])).not.toEqual([]);
+                expect(await reasons([reject(ota)])).not.toEqual([]);
+            });
+
+            it("carries rejected things through a backup, and lets a curator only allow one again", async () => {
+                const id = await thing(ORG, "project", "Atlsa");
+                await apply(reject(id));
+                const archive = careArchiveSchema.parse(
+                    JSON.parse(
+                        JSON.stringify(
+                            await collectCareArchive({
+                                kind: "organization",
+                                orgUserId: ORG,
+                            }),
+                        ),
+                    ),
+                );
+                expect(archive.rejectedThings).toMatchObject([
+                    { name: "Atlsa", typeKey: "project" },
+                ]);
+                expect(archive.problems).toEqual([]);
+                await db().delete(almanacDuplicateDismissals);
+                expect(await rejected("Atlsa")).toBe(false);
+                // Archives made before rejections carry none.
+                const { rejectedThings: _none, ...older } = archive;
+                await restoreCareArchive(
+                    CURATOR,
+                    careArchiveSchema.parse(older),
+                );
+                expect(await rejected("Atlsa")).toBe(false);
+                const ids = { project: "o_restored" };
+                await restoreCareArchive(CURATOR, archive, ids);
+                await restoreCareArchive(CURATOR, archive, ids);
+                expect(await rejected("Atlsa")).toBe(true);
+
+                const [row, ...more] = await listRejectedThings(CURATOR);
+                expect(more).toEqual([]);
+                expect(row?.typeKey).toBe("o_restored");
+                const params = { id: row?.id ?? "" };
+                expect(
+                    (await call(allowRoute, MEMBER, "DELETE", params)).status,
+                ).toBe(403);
+                expect(await rejected("Atlsa")).toBe(true);
+                const before = await generation();
+                expect(
+                    (await call(allowRoute, CURATOR, "DELETE", params)).status,
+                ).toBe(200);
+                expect(await rejected("Atlsa")).toBe(false);
+                expect(await generation()).toBeGreaterThan(before);
+                expect(
+                    (await call(allowRoute, CURATOR, "DELETE", params)).status,
+                ).toBe(404);
+            });
+
             it("takes record changes over MCP, an empty description clearing it", async () => {
                 const id = await thing(ORG, "project", "Atlas", "Old");
                 const curator = {
@@ -1782,6 +2225,23 @@ describeWithDatabase(
                     [0],
                 );
                 expect((await thingRow(id))?.description).toBeNull();
+
+                const rejection = (kind: string) =>
+                    callTool(curator, "propose_almanac_changes", {
+                        title: "Tidy",
+                        changes: [
+                            {
+                                op: "reject_record",
+                                kind,
+                                record: id,
+                                reason: "A misheard word",
+                            },
+                        ],
+                    });
+                expect(await rejection("entity")).toMatchObject({
+                    changes: [{ index: 0, op: "reject_record", org_facts: 0 }],
+                });
+                await expect(rejection("person")).rejects.toThrow();
             });
 
             it("refuses people as a type to merge into", async () => {

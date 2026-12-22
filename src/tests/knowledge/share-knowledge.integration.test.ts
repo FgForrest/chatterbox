@@ -22,6 +22,7 @@ import {
     vi,
 } from "vitest";
 import {
+    almanacDuplicateDismissals,
     knowledgeAliases,
     knowledgeEntities,
     knowledgeEntityTypes,
@@ -90,9 +91,10 @@ import {
 import type { ArchiveScope } from "@/lib/export/archive-scope";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
-import { createEntity } from "@/lib/knowledge/entities";
+import { createEntity, entityNameHmac } from "@/lib/knowledge/entities";
 import { readWordings } from "@/lib/knowledge/fact-wordings";
 import { confirmManualFact } from "@/lib/knowledge/facts";
+import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import {
     createOrgType,
     createPrivateType,
@@ -850,6 +852,42 @@ describeWithDatabase("knowledge through sharing (PostgreSQL)", () => {
         expect(await scopeOf(toAcme)).toBe(OWNER);
         expect(await orgFacts()).toEqual([]);
         expect(await orgTypes()).toEqual([]);
+    });
+
+    it("keeps a thing a curator rejected private, and what relates it, and still shares", async () => {
+        await db()
+            .insert(almanacDuplicateDismissals)
+            .values(
+                rejectionRow(orgUserId, orgUserId, entityNameHmac("Orion"), {
+                    name: "Orion",
+                    typeKey: "product",
+                }),
+            );
+        const toOrion = await correct(
+            "Orion",
+            { entityId: orion },
+            OWNER,
+            "Orionu",
+        );
+        await confirmFactFromRecording({
+            subject: { personId: jan },
+            relationKey: "leads",
+            object: { entityId: orion },
+            ownerUserId: OWNER,
+            transcriptionId: transcriptId,
+            revision: 0,
+            actorUserId: OWNER,
+            orgUserId,
+            startMs: 0,
+            endMs: 12_000,
+        });
+
+        await share();
+
+        expect(await owners(knowledgeEntities, orion)).toBe(OWNER);
+        expect(await owners(people, jan)).toBe(orgUserId);
+        expect(await scopeOf(toOrion)).toBe(OWNER);
+        expect(await orgFacts()).toEqual([]);
     });
 
     it("uses the Organization's type of the same name and shape, and names a copy of another shape apart", async () => {

@@ -162,6 +162,7 @@ describe("Learn speaker measurement", () => {
             "already_exists",
             "changed",
             "no_longer_fits",
+            "rejected_by_curator",
             "record_not_added",
         ] as const;
         const inactive = [

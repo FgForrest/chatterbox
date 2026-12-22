@@ -553,6 +553,24 @@ describe("Learn's new records", () => {
         expect(result.dropped).toMatchObject({ dismissed: 1, unknownRef: 1 });
     });
 
+    it("does not propose a thing a curator rejected, whatever its type or word form, nor what refers to it", () => {
+        const newRecords = [record("n1", "Veltrix", "0:00")];
+        const facts = [worksFor({ personId: "p-marek" }, { newRef: "n1" })];
+        const rejected = (rejectedThings: string[]) =>
+            validateLearnProposals(
+                output({ newRecords, facts }),
+                frame({
+                    rejectedThings,
+                    newRecordMemory: remembering(["Veltrix"]),
+                }),
+            );
+        const kept = rejected(["Something else"]);
+        expect(kinds(kept)).toContain("new_record");
+        const result = rejected(["VELTRIX"]);
+        expect(result.items).toEqual([]);
+        expect(result.dropped).toMatchObject({ dismissed: 1, unknownRef: 1 });
+    });
+
     it(`keeps at most ${MAX_NEW_RECORDS}`, () => {
         const text = Array.from(
             { length: MAX_NEW_RECORDS + 2 },

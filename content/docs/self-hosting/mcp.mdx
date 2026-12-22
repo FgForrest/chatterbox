@@ -120,6 +120,8 @@ to the Organization's Almanac:
   offered.
 - **People and things**: merge duplicates, mark a pair as not duplicates,
   correct the name of a person, or the name, description or type of a thing.
+- **Things that do not belong**: reject a thing for good, such as a misheard
+  word. People cannot be rejected.
 
 The client needs `knowledge:curate`. The tools appear only while
 the person holds `org.curate`, checked on every call, and never to a service
@@ -151,6 +153,13 @@ since the proposal, it is not applied and is marked out of date.
   proposal has to say which fact stays. Tasks assigned to merged people move
   too, and with them the access to tasks assigned directly; Care says so before
   a curator applies the merge.
+- Rejecting a thing deletes it as **Delete** on its page does, with everyone's
+  facts, notes, nicknames and corrections about it. Its name, and the names of
+  records merged into it, are remembered whatever the type: Learn does not
+  suggest the thing for the Organization again and sharing does not add it.
+  Things members keep for themselves stay. Not applied if the thing gained a
+  fact since the proposal; one with over 500 facts is refused. A curator can
+  allow it again in Care.
 - Built-in relations and types do not change.
 - Members' private facts and things are never counted, and a record that is not
   the Organization's is refused the same way whether or not it exists.

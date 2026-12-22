@@ -5393,9 +5393,13 @@ export const almanacDuplicateDismissals = pgTable(
                 | "fact_conflict"
                 | "correction_conflict"
                 | "thin"
+                | "rejected_entity"
             >()
             .notNull(),
+        // Of a rejected thing, the keyed hash of its name (`entityNameHmac`):
+        // the thing itself is deleted, so nothing references it.
         problemKey: varchar("problem_key", { length: 64 }),
+        // Encrypted.
         problemData: jsonb("problem_data"),
         leftPersonId: text("left_person_id").references(() => people.id, {
             onDelete: "cascade",
@@ -5456,7 +5460,7 @@ export const almanacDuplicateDismissals = pgTable(
                 and ${table.leftPersonId} collate "C" < ${table.rightPersonId} collate "C" and ${table.leftEntityId} is null and ${table.rightEntityId} is null)
             or (${table.kind} = 'entity' and ${table.leftEntityId} is not null and ${table.rightEntityId} is not null
                 and ${table.leftEntityId} collate "C" < ${table.rightEntityId} collate "C" and ${table.leftPersonId} is null and ${table.rightPersonId} is null)
-            or (${table.kind} in ('fact_conflict', 'correction_conflict', 'thin') and ${table.problemKey} is not null
+            or (${table.kind} in ('fact_conflict', 'correction_conflict', 'thin', 'rejected_entity') and ${table.problemKey} is not null
                 and num_nonnulls(${table.leftPersonId}, ${table.rightPersonId}, ${table.leftEntityId}, ${table.rightEntityId}) = 0)
         `,
         ),

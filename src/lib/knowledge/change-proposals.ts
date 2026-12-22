@@ -48,6 +48,7 @@ import {
     type OrgRecord,
     orgEntityTypesOf,
     orgFactCountsOfRecords,
+    orgFactsNamingThings,
     orgRecordsOf,
     orgThingCounts,
     type RecordChange,
@@ -57,6 +58,7 @@ import {
     recordIdsOf,
     relationsOfFacts,
     thingsJoinedByTypes,
+    thingsMergedInto,
 } from "@/lib/knowledge/change-proposal-records";
 import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
 import {
@@ -107,6 +109,7 @@ export const CHANGE_OPS = [
     "merge_records",
     "not_duplicates",
     "update_record",
+    "reject_record",
 ] as const;
 
 /** A change to the Organization's relations. Keys are relation keys. */
@@ -147,7 +150,8 @@ function isRecordChange(change: ProposedChange): change is RecordChange {
     return (
         change.op === "merge_records" ||
         change.op === "not_duplicates" ||
-        change.op === "update_record"
+        change.op === "update_record" ||
+        change.op === "reject_record"
     );
 }
 
@@ -179,6 +183,9 @@ const MAX_TARGET_TYPES = MAX_MERGE_SOURCES * 20;
 
 /** Most facts a merge of records chooses, one per relation that keeps one value. */
 export const MAX_KEPT_FACTS = 50;
+
+/** Most facts of the Organization's a thing to reject may have: one with more is no mistake. */
+export const MAX_REJECTED_FACTS = 500;
 
 const kindSchema = z.enum(["person", "entity"]);
 const keySchema = z.string().min(1).max(100);
@@ -267,16 +274,33 @@ const changeSchema = z.discriminatedUnion("op", [
         type: keySchema.optional(),
         reason: reasonSchema,
     }),
+    z.object({
+        op: z.literal("reject_record"),
+        kind: z.literal("entity"),
+        record: keySchema,
+        reason: reasonSchema,
+    }),
 ]);
 
 const storedChangeSchema = z.object({
     change: changeSchema,
-    /** The names of relations and types when proposed, by key: history outlives them. Never those of records. */
-    labels: z.record(keySchema, labelSchema),
+    /** The names of relations and types when proposed, and of a thing once it is rejected, by key: history outlives them. Never those of other records. */
+    labels: z.record(
+        keySchema,
+        z
+            .string()
+            .max(Math.max(MAX_TYPE_LABEL_LENGTH, MAX_ALMANAC_NAME_LENGTH)),
+    ),
     /** What the Organization had of each when proposed: facts of a relation or record, things of a type. */
     orgFacts: z.record(keySchema, z.number().int().min(0)),
     /** The state it was proposed on (`changeFingerprint`). */
     fingerprint: z.string().max(128),
+    /**
+     * Of a rejected thing, the Organization's facts it had. Beside the
+     * fingerprint, since another change of the proposal may delete some of
+     * them first; only a fact added since makes the rejection stale.
+     */
+    factIds: z.array(keySchema).max(MAX_REJECTED_FACTS).optional(),
 });
 
 const outcomeSchema = z.object({
@@ -362,6 +386,7 @@ function keysOf(change: ProposedChange): {
         case "not_duplicates":
             return { subjects: change.records, target: null };
         case "update_record":
+        case "reject_record":
             return { subjects: [change.record], target: null };
         default:
             return { subjects: [change.relation], target: null };
@@ -673,6 +698,8 @@ async function checkTypeOrRecordChange(
     change: TypeChange | RecordChange,
     types: ReadonlyMap<string, OrgEntityType>,
     records: ReadonlyMap<string, OrgRecord>,
+    /** The facts other changes of the proposal delete by rejecting things. */
+    rejectedFacts: ReadonlySet<string>,
 ): Promise<ProposalIssue[] | string> {
     const issues: ProposalIssue[] = [];
     if (isTypeChange(change)) {
@@ -774,6 +801,15 @@ async function checkTypeOrRecordChange(
         );
         const kept = new Set(change.keepFacts);
         for (const clash of clashes) {
+            if (clash.factIds.some((id) => rejectedFacts.has(id))) {
+                issues.push({
+                    change: index,
+                    reason: "target_changed",
+                    relation: clash.relation,
+                    message:
+                        "Another change rejects a thing the records disagree on; propose the merge once that is decided",
+                });
+            }
             const chosen = clash.factIds.filter((id) => kept.delete(id));
             if (chosen.length !== 1) {
                 issues.push({
@@ -857,7 +893,8 @@ function clashesBetweenTypeChanges(
 
 /**
  * Changes to things that would not survive another change of the proposal:
- * a thing of a type it merges, or two things given one name and type.
+ * a thing of a type it merges, or two things given one name and type. The
+ * facts a rejection deletes are looked at in `clashesWithRejections`.
  */
 function clashesBetweenRecordChanges(
     changes: readonly ProposedChange[],
@@ -886,7 +923,9 @@ function clashesBetweenRecordChanges(
                     "Another change merges this type of thing; propose the changes to its things once that is decided",
             });
         }
-        if (change.op === "not_duplicates") continue;
+        if (change.op === "not_duplicates" || change.op === "reject_record") {
+            continue;
+        }
         const survivor = records.get(
             change.op === "merge_records" ? change.into : change.record,
         );
@@ -909,10 +948,86 @@ function clashesBetweenRecordChanges(
     return issues;
 }
 
-/** Whether one of `changes` merges the record `id` into another. */
-function mergedAway(changes: readonly ProposedChange[], id: string): boolean {
+/**
+ * Rejections of things that cannot be decided as proposed: one with too many
+ * facts, one deleting facts of a relation the proposal deletes too, which
+ * would make that deletion out of date, or one of a name the proposal gives
+ * to another thing.
+ */
+function clashesWithRejections(
+    changes: readonly ProposedChange[],
+    facts: Awaited<ReturnType<typeof orgFactsNamingThings>>,
+    records: ReadonlyMap<string, OrgRecord>,
+    merged: Awaited<ReturnType<typeof thingsMergedInto>>,
+): ProposalIssue[] {
+    const issues: ProposalIssue[] = [];
+    const rejectedRelations = new Set(
+        changes.flatMap((change) =>
+            change.op === "reject_relation" ? [change.relation] : [],
+        ),
+    );
+    for (const [index, change] of changes.entries()) {
+        if (change.op !== "reject_record") continue;
+        const own = facts.filter((fact) => fact.things.includes(change.record));
+        if (own.length > MAX_REJECTED_FACTS) {
+            issues.push({
+                change: index,
+                reason: "refused",
+                record: change.record,
+                message: `The Organization has more than ${MAX_REJECTED_FACTS} facts about this thing; a curator deletes such a thing on its page`,
+            });
+        }
+        const names = new Set(
+            [
+                records.get(change.record)?.name ?? "",
+                ...(merged.get(change.record) ?? []).map(({ name }) => name),
+            ].map(entityNameHmac),
+        );
+        const given = changes.findIndex(
+            (other) =>
+                other.op === "update_record" &&
+                other.kind === "entity" &&
+                other.name !== undefined &&
+                names.has(entityNameHmac(other.name)),
+        );
+        if (given >= 0) {
+            issues.push({
+                change: given,
+                reason: "target_changed",
+                record: change.record,
+                message: "Another change rejects things of this name for good",
+            });
+        }
+        const relation = own.find((fact) =>
+            rejectedRelations.has(fact.relationKey),
+        )?.relationKey;
+        if (relation) {
+            issues.push({
+                change: index,
+                reason: "target_changed",
+                record: change.record,
+                relation,
+                message:
+                    "Another change deletes a relation this thing has facts of; propose rejecting the thing once that is decided",
+            });
+        }
+    }
+    return issues;
+}
+
+/** The things `changes` reject. */
+function thingsRejectedBy(changes: readonly ProposedChange[]): string[] {
+    return changes.flatMap((change) =>
+        change.op === "reject_record" ? [change.record] : [],
+    );
+}
+
+/** Whether one of `changes` merges the record `id` into another or rejects it. */
+function goesAway(changes: readonly ProposedChange[], id: string): boolean {
     return changes.some(
-        (change) => change.op === "merge_records" && change.from.includes(id),
+        (change) =>
+            (change.op === "merge_records" && change.from.includes(id)) ||
+            (change.op === "reject_record" && change.record === id),
     );
 }
 
@@ -972,13 +1087,13 @@ async function checkProposal(
         const { subjects, target } = keysOf(change);
         if (change.op === "not_duplicates") {
             for (const key of subjects) {
-                if (!mergedAway(changes, key)) continue;
+                if (!goesAway(changes, key)) continue;
                 issueOn(
                     index,
                     change,
                     key,
                     "target_changed",
-                    "A record merged away by this proposal cannot be kept apart from another",
+                    "A record this proposal merges away or rejects cannot be kept apart from another",
                 );
             }
             continue;
@@ -1008,6 +1123,7 @@ async function checkProposal(
 
     issues.push(...clashesBetweenTypeChanges(changes));
 
+    const rejectedThings = thingsRejectedBy(changes);
     const allKeys = changes.flatMap(relationKeysOf);
     const newTypes = changes.flatMap(newTargetTypesOf);
     const typeKeys = changes.flatMap(typeKeysOf);
@@ -1022,6 +1138,8 @@ async function checkProposal(
         thingCounts,
         records,
         recordCounts,
+        rejectedFacts,
+        mergedNames,
     ] = await Promise.all([
         relationsOf(db, orgUserId, allKeys),
         orgFactCounts(db, orgUserId, allKeys),
@@ -1046,8 +1164,14 @@ async function checkProposal(
         orgThingCounts(db, orgUserId, typeKeys),
         orgRecordsOf(db, orgUserId, recordIds),
         orgFactCountsOfRecords(db, orgUserId, recordIds),
+        orgFactsNamingThings(db, orgUserId, rejectedThings),
+        thingsMergedInto(db, orgUserId, rejectedThings),
     ]);
-    issues.push(...clashesBetweenRecordChanges(changes, records));
+    issues.push(
+        ...clashesBetweenRecordChanges(changes, records),
+        ...clashesWithRejections(changes, rejectedFacts, records, mergedNames),
+    );
+    const rejectedFactIds = new Set(rejectedFacts.map((fact) => fact.id));
     const knownTypes = new Set(entityTypes.map((row) => row.key));
 
     const orgRelation = (index: number, key: string) => {
@@ -1116,6 +1240,7 @@ async function checkProposal(
         const orgFacts: Record<string, number> = {};
         let ready: ProposedChange = change;
         let fingerprint: string | null = null;
+        let factIds: string[] | undefined;
         if (isTypeChange(change) || isRecordChange(change)) {
             const found = await checkTypeOrRecordChange(
                 orgUserId,
@@ -1124,6 +1249,7 @@ async function checkProposal(
                 change,
                 types,
                 records,
+                rejectedFactIds,
             );
             if (typeof found === "string") fingerprint = found;
             else issues.push(...found);
@@ -1134,6 +1260,14 @@ async function checkProposal(
             const counted = isTypeChange(change) ? thingCounts : recordCounts;
             for (const key of keysOf(change).subjects) {
                 orgFacts[key] = counted.get(key) ?? 0;
+            }
+            if (change.op === "reject_record") {
+                const { record } = change;
+                factIds = rejectedFacts
+                    .filter((fact) => fact.things.includes(record))
+                    .map((fact) => fact.id);
+                // All it deletes, replaced facts included.
+                orgFacts[record] = factIds.length;
             }
         } else if (change.op === "merge_relations") {
             const sources = change.from.flatMap((key) => {
@@ -1222,6 +1356,7 @@ async function checkProposal(
             orgFacts,
             fingerprint:
                 fingerprint ?? (await changeFingerprint(db, orgUserId, ready)),
+            ...(factIds ? { factIds } : {}),
         });
     }
     if (issues.length > 0) throw refused(issues);
@@ -1374,6 +1509,8 @@ export interface ChangeView {
     kept?: KeptFact[];
     /** Of an open merge of types, how many of the Organization's things it joins into another. */
     joined?: number;
+    /** Of an open rejection, the names of records merged into the thing, rejected with it. */
+    alsoNamed?: string[];
     /** Of an update, what the record would read; `from` while it is open. */
     update?: {
         name?: { from: string | null; to: string };
@@ -1540,6 +1677,7 @@ async function viewsOf(
             .filter((_, index) => !outcomes[index])
             .map(({ change }) => change),
     );
+    const rejectedThings = thingsRejectedBy(openChanges);
     const [
         relations,
         counts,
@@ -1548,6 +1686,8 @@ async function viewsOf(
         thingCounts,
         keptRelations,
         names,
+        rejectedFacts,
+        mergedNames,
     ] = await Promise.all([
         relationsOf(db, orgUserId, keys),
         orgFactCounts(db, orgUserId, keys),
@@ -1577,6 +1717,8 @@ async function viewsOf(
                   .from(users)
                   .where(inArray(users.id, people))
             : [],
+        orgFactsNamingThings(db, orgUserId, rejectedThings),
+        thingsMergedInto(db, orgUserId, rejectedThings),
     ]);
     const nameOf = new Map(
         names.map((user) => [user.id, user.name || user.email]),
@@ -1617,15 +1759,19 @@ async function viewsOf(
         changes: changes.map(({ change, labels, orgFacts }, index) => {
             const outcome = outcomes[index] ?? null;
             const open = outcome === null;
+            // A rejection deletes replaced facts too.
+            const openFacts = (id: string) =>
+                change.op === "reject_record"
+                    ? rejectedFacts.filter((fact) => fact.things.includes(id))
+                          .length
+                    : (recordCounts.get(id) ?? 0);
             const recordView = (id: string): ChangeSubjectView => {
                 const now = records.get(id);
                 return {
                     key: id,
-                    label: now?.name ?? "",
+                    label: now?.name ?? labels[id] ?? "",
                     layer: now && (now.live || !open) ? "org" : "gone",
-                    orgFacts: open
-                        ? (recordCounts.get(id) ?? 0)
-                        : (orgFacts[id] ?? 0),
+                    orgFacts: open ? openFacts(id) : (orgFacts[id] ?? 0),
                     ...(now?.typeKey ? { type: typeOf(now.typeKey) } : {}),
                 };
             };
@@ -1731,6 +1877,13 @@ async function viewsOf(
                     : {}),
                 ...(change.op === "merge_types" && open
                     ? { joined: live.joined.get(change) ?? 0 }
+                    : {}),
+                ...(change.op === "reject_record" && open
+                    ? {
+                          alsoNamed: (mergedNames.get(change.record) ?? []).map(
+                              ({ name }) => name,
+                          ),
+                      }
                     : {}),
                 ...(change.op === "update_record"
                     ? {
@@ -2004,6 +2157,18 @@ async function lockTypes(
         .for("update");
 }
 
+/** Whether a rejection would delete a fact the Organization gained since it was proposed. */
+async function rejectsNewFacts(
+    tx: Tx,
+    orgUserId: string,
+    { change, factIds = [] }: StoredChange,
+): Promise<boolean> {
+    if (change.op !== "reject_record") return false;
+    const seen = new Set(factIds);
+    const now = await orgFactsNamingThings(tx, orgUserId, [change.record]);
+    return now.some((fact) => !seen.has(fact.id));
+}
+
 /**
  * Apply one stored change if the state it was proposed on still holds:
  * stale (`changed`) if not, stale (`conflict`) if the vocabulary refuses
@@ -2020,7 +2185,9 @@ async function applyStoredChangeInTx(
     await lockRelations(tx, orgUserId, relationKeysOf(change));
     await lockTypes(tx, orgUserId, typeKeysOf(change));
     if (
-        (await changeFingerprint(tx, orgUserId, change)) !== stored.fingerprint
+        (await changeFingerprint(tx, orgUserId, change)) !==
+            stored.fingerprint ||
+        (await rejectsNewFacts(tx, orgUserId, stored))
     ) {
         return {
             outcome: { state: "stale", at, by: actorId, reason: "changed" },
@@ -2097,9 +2264,15 @@ export async function decideProposalChanges(
             const now = new Date();
             const at = now.toISOString();
             let outcome: ChangeOutcome;
+            let rejectedName: string | undefined;
             if (decision === "decline") {
                 outcome = { state: "declined", at, by: actorId };
             } else {
+                if (stored.change.op === "reject_record") {
+                    const { record } = stored.change;
+                    const records = await orgRecordsOf(tx, orgUserId, [record]);
+                    rejectedName = records.get(record)?.name;
+                }
                 ({ outcome, replan } = await applyStoredChangeInTx(
                     tx,
                     orgUserId,
@@ -2112,6 +2285,21 @@ export async function decideProposalChanges(
             await tx
                 .update(almanacChangeProposals)
                 .set({
+                    // The thing is gone and its name remembered: history says it.
+                    ...(stored.change.op === "reject_record" &&
+                    outcome.state === "applied" &&
+                    rejectedName
+                        ? {
+                              changes: storedChanges(
+                                  changes.with(index, {
+                                      ...stored,
+                                      labels: {
+                                          [stored.change.record]: rejectedName,
+                                      },
+                                  }),
+                              ),
+                          }
+                        : {}),
                     outcomes: storedOutcomes(outcomes),
                     openChanges: outcomes.filter((entry) => !entry).length,
                     updatedAt: now,
@@ -2238,6 +2426,8 @@ export async function restoreProposalsInTx(
                 };
             case "not_duplicates":
                 return { ...change, records: change.records.map(mapId) };
+            case "reject_record":
+                return { ...change, record: mapId(change.record) };
             case "update_record":
                 return {
                     ...change,
@@ -2258,7 +2448,8 @@ export async function restoreProposalsInTx(
         clientId: proposal.clientId,
         title: encryptText(proposal.title),
         changes: storedChanges(
-            proposal.changes.map((stored) => ({
+            // Nothing restored is applied, so the facts seen are not needed.
+            proposal.changes.map(({ factIds: _factIds, ...stored }) => ({
                 ...stored,
                 change: mapChange(stored.change as ProposedChange),
                 labels: Object.fromEntries(

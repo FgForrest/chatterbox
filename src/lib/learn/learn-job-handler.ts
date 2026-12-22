@@ -58,6 +58,7 @@ import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { findPersonByEmail } from "@/lib/knowledge/people";
+import { rejectedThingNames } from "@/lib/knowledge/rejected-things";
 import { readableScopes } from "@/lib/knowledge/scope";
 import { learnGuessRowId } from "@/lib/knowledge/speaker-label-rules";
 import { detectLanguage } from "@/lib/knowledge/stemming/detect-language";
@@ -637,6 +638,7 @@ async function knowledgeFrame(run: AnyRun) {
         foreignFacts,
         currentFacts,
         dismissed: new Set(dismissed.map((row) => row.hmac)),
+        rejectedThings: await rejectedThingNames(db, run.scopeUserId),
         fingerprintKey: learnFingerprintHmac,
         literalKey,
     };

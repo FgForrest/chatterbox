@@ -3,9 +3,10 @@
  * MCP names them (`change-proposals.ts`): reading them, the state a change
  * was proposed on, and applying one.
  *
- * Names are read when shown, not stored with a proposal. The new name an
- * update proposes is the exception; erasing the person takes it out
- * (`forgetProposedNamesInTx`).
+ * Names are read when shown, not stored with a proposal. Two are: the new
+ * name an update proposes, which erasing the person takes out
+ * (`forgetProposedNamesInTx`), and that of a thing once it is rejected,
+ * which is remembered anyway (`rejected-things.ts`).
  */
 
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
@@ -23,11 +24,14 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
 import { dismissDuplicateInTx } from "@/lib/knowledge/duplicates";
 import {
+    entityNameHmac,
     mergeOrgEntitiesInTx,
+    rejectOrgEntityInTx,
     updateEntityInTx,
 } from "@/lib/knowledge/entities";
 import { mergeState } from "@/lib/knowledge/merge-choices";
 import { mergeOrgPeopleInTx, updatePersonInTx } from "@/lib/knowledge/people";
+import { isNameRejected } from "@/lib/knowledge/rejected-things";
 import {
     accountsNamingEntities,
     accountsNamingPeople,
@@ -64,6 +68,13 @@ export type RecordChange =
           description?: string | null;
           /** Of a thing. */
           type?: string;
+          reason: string;
+      }
+    | {
+          op: "reject_record";
+          /** People are erased on their own page, never rejected. */
+          kind: "entity";
+          record: string;
           reason: string;
       };
 
@@ -174,6 +185,72 @@ export async function orgFactCountsOfRecords(
     return new Map(rows.map((row) => [row.key.slice(2), row.count]));
 }
 
+/**
+ * Every fact of the Organization's naming one of these things, replaced ones
+ * included: what rejecting the things deletes.
+ */
+export async function orgFactsNamingThings(
+    executor: Executor,
+    orgUserId: string,
+    ids: readonly string[],
+): Promise<{ id: string; relationKey: string; things: string[] }[]> {
+    if (ids.length === 0) return [];
+    const wanted = [...new Set(ids)];
+    const rows = await executor
+        .select({
+            id: knowledgeFacts.id,
+            relationKey: knowledgeFacts.relationKey,
+            subject: knowledgeFacts.subjectEntityId,
+            object: knowledgeFacts.objectEntityId,
+        })
+        .from(knowledgeFacts)
+        .where(
+            and(
+                eq(knowledgeFacts.userId, orgUserId),
+                or(
+                    inArray(knowledgeFacts.subjectEntityId, wanted),
+                    inArray(knowledgeFacts.objectEntityId, wanted),
+                ),
+            ),
+        );
+    return rows.map(({ id, relationKey, subject, object }) => ({
+        id,
+        relationKey,
+        things: wanted.filter((thing) => thing === subject || thing === object),
+    }));
+}
+
+/** The Organization's records merged into each of these things: their names are rejected with it. */
+export async function thingsMergedInto(
+    executor: Executor,
+    orgUserId: string,
+    ids: readonly string[],
+): Promise<Map<string, { id: string; name: string }[]>> {
+    const merged = new Map<string, { id: string; name: string }[]>();
+    if (ids.length === 0) return merged;
+    const rows = await executor
+        .select({
+            id: knowledgeEntities.id,
+            name: knowledgeEntities.name,
+            into: knowledgeEntities.mergedIntoId,
+        })
+        .from(knowledgeEntities)
+        .where(
+            and(
+                eq(knowledgeEntities.userId, orgUserId),
+                inArray(knowledgeEntities.mergedIntoId, [...new Set(ids)]),
+            ),
+        )
+        .orderBy(knowledgeEntities.id);
+    for (const { id, name, into } of rows) {
+        if (!into) continue;
+        const known = merged.get(into) ?? [];
+        known.push({ id, name: decryptText(name) });
+        merged.set(into, known);
+    }
+    return merged;
+}
+
 /** A built-in type of thing or one of the Organization's. */
 export interface OrgEntityType {
     key: string;
@@ -252,6 +329,7 @@ export function recordIdsOf(change: RecordChange): string[] {
         case "not_duplicates":
             return change.records;
         case "update_record":
+        case "reject_record":
             return [change.record];
     }
 }
@@ -356,8 +434,9 @@ export async function relationsOfFacts(
  * The state a record change acts on, for its fingerprint. Of a merge: what
  * each record is called, its type and the facts that clash; a fact that
  * merely moves along loses nothing, so new ones do not make it stale. Of an
- * update: everything it may overwrite. Of a pair kept apart: that both are
- * there.
+ * update or a rejection: everything of the record it may overwrite or
+ * delete, and of a rejection the names it takes along (the facts it deletes
+ * are stored with it instead). Of a pair kept apart: that both are there.
  */
 export async function recordChangeState(
     executor: Executor,
@@ -374,9 +453,15 @@ export async function recordChangeState(
             id,
             row.name,
             row.typeKey,
-            ...(change.op === "update_record" ? [row.description] : []),
+            ...(change.op === "update_record" || change.op === "reject_record"
+                ? [row.description]
+                : []),
         ];
     });
+    if (change.op === "reject_record") {
+        const merged = await thingsMergedInto(executor, orgUserId, ids);
+        return { state, merged: [...merged.values()] };
+    }
     if (change.op !== "merge_records" || state.some((row) => row[1] === null)) {
         return { state };
     }
@@ -464,6 +549,24 @@ export async function applyRecordChangeInTx(
                     404,
                 );
             }
+            // By hand, such a name allows the thing again; an agent may not.
+            if (
+                change.kind === "entity" &&
+                change.name &&
+                entityNameHmac(change.name) !== entityNameHmac(record.name) &&
+                (await isNameRejected(
+                    tx,
+                    orgUserId,
+                    entityNameHmac(change.name),
+                ))
+            ) {
+                throw new AppError(
+                    ErrorCode.CONFLICT,
+                    "A curator rejected things of this name; allow it again in Care first",
+                    409,
+                    { reason: "entityRejected" },
+                );
+            }
             const scopes = await (change.kind === "person"
                 ? updatePersonInTx(tx, actorId, change.record, {
                       displayName: change.name,
@@ -473,6 +576,15 @@ export async function applyRecordChangeInTx(
                       typeKey: change.type,
                       description: change.description,
                   }));
+            return [...scopes, ...named];
+        }
+        case "reject_record": {
+            const scopes = await rejectOrgEntityInTx(
+                tx,
+                actorId,
+                orgUserId,
+                change.record,
+            );
             return [...scopes, ...named];
         }
     }

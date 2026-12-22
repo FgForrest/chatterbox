@@ -89,13 +89,17 @@ Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte n
 
 ## Péče: návrhy od agenta
 
-Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil Almanach Organizace. Může navrhnout sloučení, smazání, ponechání nebo přejmenování vztahů, sloučení, ponechání nebo přejmenování typů věcí, sloučení dvakrát zapsaných lidí nebo věcí, označení dvojice, že nejde o duplicity, a opravu jména osoby nebo názvu, popisu či typu věci. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají.
+Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil Almanach Organizace. Může navrhnout sloučení, smazání, ponechání nebo přejmenování vztahů, sloučení, ponechání nebo přejmenování typů věcí, sloučení dvakrát zapsaných lidí nebo věcí, označení dvojice, že nejde o duplicity, opravu jména osoby nebo názvu, popisu či typu věci a odmítnutí věcí, které do Almanachu nepatří. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají.
 
 Každý návrh vypisuje změny podle druhu, s důvodem agenta a s tím, co změna udělá s fakty Organizace. **Zobrazit fakta** je ukáže i s nahrávkami a e-maily, ze kterých pocházejí, pokud je smíte otevřít. Na začátku jsou vybrané všechny změny; zrušte výběr těch, které nechcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Smazání vztahu smaže i jeho fakta, včetně faktů členů, proto se Klepna před provedením zeptá.
 
 Při provedení se každá změna znovu ověří. Pokud se od návrhu změnilo to, čeho se týká, nebo fakta Organizace, která by smazání vzalo, nebo změna už do Almanachu nezapadá (název mezitím někdo použil), neprovede se a uvede proč. Sloučení vztahů nic neztratí: fakta všech účtů se přesunou do cílového vztahu a staré jméno si ponechají jako původní znění. Soukromá fakta členů se nikdy nepočítají ani nezobrazují. Rozhodnuté změny zůstávají jako historie, kterou čte i agent.
 
 Sloučení lidí nebo věcí dělá totéž co **Sloučit…** níže, a to až pro deset záznamů najednou, a nejde vrátit. Když se záznamy neshodují v něčem, co má jednu hodnotu, změna to uvede a **Zobrazit fakta** označí fakt, který zůstane. Přesunou se i úkoly přiřazené slučovaným lidem a s nimi přístup k přímo zadaným úkolům, proto sloučení proveďte jen u záznamů téhož člověka.
+
+Odmítnutí je pro věci, které v Almanachu nemají být vůbec, například přeslechnuté slovo. Smaže věc se všemi fakty, poznámkami, přezdívkami a opravami, které se jí týkají, včetně těch od členů, proto se Klepna před provedením zeptá. Její název si pak zapamatuje: Učení ji pro Organizaci znovu nenavrhne a sdílení nahrávky nebo e-mailu ji nepřidá. Věci, které si členové vedou jen pro sebe, zůstanou, a co o odmítnuté věci říká sdílená položka, zůstane soukromé.
+
+**Almanach → Péče → Odmítnuté věci** je vypisuje. **Znovu povolit** dovolí Učení a sdílení věc vrátit; co se smazalo, tím neobnovíte. Věc povolíte i tím, že ručně přejmenujete na tento název jinou věc Organizace; agent takový název navrhnout nemůže.
 
 <span id="care-possible-duplicates" />
 
@@ -122,9 +126,9 @@ Odznak **Péče** počítá otevřené dvojice duplicit, rozporná fakta, opravy
 - **Opravy dvěma směry** najdou přeslechnutou podobu odkazující na různé záznamy Organizace. Ponechte správný cíl, čímž odstraníte opravy vedoucí k ostatním, nebo problém zamítněte.
 - **Slabé záznamy** mají přesně jednu zmínku v položce, žádná fakta v obou směrech a nebyly 120 dní použity ani upraveny. **Smazat** ponechá záznam, pokud by smazání zasáhlo soukromé znalosti nebo jiný zdroj. Záznamy se soukromými návaznostmi, přiřazenými úkoly nebo historií sloučení se nenabízejí; **Ponechat** problém zamítne. Chybějící e-mail nikdy není druhem problému.
 
-Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená.
+Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů, odmítnuté věci a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená.
 
-Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates`, `problems` a `proposals`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
+Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates`, `problems`, `rejectedThings` a `proposals`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
 
 <span id="folder-knowledge" />
 

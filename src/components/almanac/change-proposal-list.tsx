@@ -26,6 +26,7 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
     "merge_records",
     "not_duplicates",
     "update_record",
+    "reject_record",
     "merge_types",
     "rename_type",
     "keep_type",
@@ -90,17 +91,28 @@ function ProposalCard({
 
     async function decide(decision: "apply" | "decline") {
         if (chosen.length === 0 || busy) return;
+        const deletions = [
+            chosen.some((change) => change.op === "reject_relation") &&
+                i18n(
+                    "Rejecting a relation deletes its facts, members' facts included.",
+                ),
+            chosen.some((change) => change.op === "reject_record") &&
+                i18n(
+                    "Rejecting a thing deletes it with all facts, notes, nicknames and corrections about it, members' included.",
+                ),
+        ].filter((sentence) => sentence !== false);
         if (
             decision === "apply" &&
-            chosen.some((change) => change.op === "reject_relation") &&
+            deletions.length > 0 &&
             !(await confirm({
                 title: i18n(
                     "Apply {count, plural, one {# change} other {# changes}}?",
                     { count: chosen.length },
                 ),
-                description: i18n(
-                    "Rejecting a relation deletes its facts, members' facts included. This cannot be undone.",
-                ),
+                description: [
+                    ...deletions,
+                    i18n("This cannot be undone."),
+                ].join(" "),
                 confirmLabel: i18n("Apply"),
                 destructive: true,
                 onConfirm: () => {},
@@ -233,6 +245,8 @@ function ProposalCard({
                 return i18n("Not duplicates");
             case "update_record":
                 return i18n("Edit people and things");
+            case "reject_record":
+                return i18n("Reject things for good");
         }
     }
     return (
@@ -470,6 +484,30 @@ function ChangeRow({
                 )}
             </div>
         );
+    } else if (change.op === "reject_record") {
+        summary = first && recordName(first);
+        impact = (
+            <div className="space-y-1 text-xs text-muted-foreground">
+                <p className={open ? "font-medium text-destructive" : ""}>
+                    {i18n(
+                        "Deletes the thing and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization, earlier values included. Members' facts and notes about it, its nicknames and the corrections in transcripts that link to it are deleted too.",
+                        { count: orgFacts },
+                    )}
+                </p>
+                <p>
+                    {i18n(
+                        "Its name is remembered: neither Learn nor sharing adds it to the Organization again, until a curator allows it in Care. Things members keep for themselves stay.",
+                    )}
+                </p>
+                {change.alsoNamed && change.alsoNamed.length > 0 && (
+                    <p>
+                        {i18n("So are the names merged into it: {names}.", {
+                            names: change.alsoNamed.join(", "),
+                        })}
+                    </p>
+                )}
+            </div>
+        );
     } else if (change.op === "merge_types" && change.into) {
         summary = mergeLine(
             (subject) => (
@@ -619,6 +657,7 @@ function ChangeRow({
     const unfolded: { key: string; label: string }[] =
         change.op === "merge_relations" ||
         change.op === "reject_relation" ||
+        change.op === "reject_record" ||
         change.op === "merge_records"
             ? change.subjects.filter(
                   (subject) => subject.layer !== "gone" && subject.orgFacts > 0,

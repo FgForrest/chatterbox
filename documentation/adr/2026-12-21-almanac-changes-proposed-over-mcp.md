@@ -1,12 +1,12 @@
 ---
 title: A curator's agent proposes Almanac changes over MCP, and a curator applies them in the app
 date: 2026-12-21
-updated: 2026-12-22 15:00
+updated: 2026-12-22 19:30
 status: partially-implemented
 kind: feature
 issues: []
 prs: [592, 596]
-areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
+areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/rejected-things.ts, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
 superseded-by: []
 relates: [2026-10-14-identity-provider-authorization]
@@ -16,13 +16,13 @@ relates: [2026-10-14-identity-provider-authorization]
 
 A person who curates the Organization can let their AI client propose changes to the Organization's
 Almanac over MCP: merge, delete, keep or rename relations; merge, keep or rename types of thing;
-merge, tell apart or correct people and things. The client needs the new `knowledge:curate`
+merge, tell apart or correct people and things; reject a thing for good. The client needs the new `knowledge:curate`
 permission, and the tools exist only for a person who curates at that moment. A proposal changes
 nothing. It is stored encrypted in `almanac_change_proposals`, and a curator applies or declines its
 changes under **Almanac → Care → Agent proposals**. Each change is checked again when it is applied;
 one whose relations or Organization facts changed since the proposal is not applied and says so.
-Relations shipped first (#592); types of thing, people and things follow the same path, except
-deleting a type or a record.
+Relations shipped first (#592); types of thing, people and things follow the same path (#596), then
+rejecting things. Deleting a type of thing or a person is not offered.
 
 ## Why
 
@@ -139,6 +139,20 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
   pass that locks every recording before it bumps any scope (`mergeEntityTypesInTx`).
 - Changes of one proposal that would make each other stale (a thing of a type it merges, two merges
   into one target, one name given twice) are refused when proposed.
+- A rejected thing is deleted and its name kept as a `rejected_entity` row of
+  `almanac_duplicate_dismissals` (migration 0175 widens its check): the keyed name hash to find it,
+  name and type encrypted for Care and the backup, which carries names because the hash is keyed by
+  the instance. The name counts whatever the type, since Learn may hear the same word as another
+  type. Names of records merged into the thing are kept too; its nicknames are not, as one may be
+  another thing's proper name. A merge that takes the loser's name leaves the survivor's on the
+  loser's record, so no former name is lost. `planEntityPromotionInTx` treats such a name as not shareable, so
+  every way of sharing obeys; Learn's validation and finishing a review check it for the
+  Organization's runs only, word forms included; sharing compares the name itself. Renaming a thing
+  by hand (or creating one as the Organization account) lifts it: a person decided. An agent's
+  proposal cannot give a rejected name. Only things are rejected: a person of that name may come.
+- A rejected thing's name joins the proposal's history only once the rejection is applied.
+- A rejection stores the ids of the facts it was proposed on instead of putting them in the
+  fingerprint: two rejected things may share a fact, and only an added one makes it stale.
 - A value whose recording or mail the caller cannot open is not shown, to the agent or in Care; the
   change says that there is one.
 - Impact counts and the facts shown are the Organization's only. Members' private facts are never
@@ -171,8 +185,10 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
 - A merge of people moves access to directly assigned tasks; Care says so on the change.
 - Deleting an entity type is not offered: it deletes members' things of the type, which a curator
   cannot see, and merging it covers the cleanup (decided 2026-12-22, for now).
-- Rejecting a thing for good, so that neither Learn nor a share brings it back, follows with a
-  migration.
+- People are not rejected: a person is erased on their page, and remembering the name of someone
+  erased would undo the erasure.
+- A member who shares an item naming a rejected thing is not told which part stayed private because
+  of it; the count of what stays private includes it.
 - An administrator adds the `knowledge:curate` client scope (or role in local mode) to MCP clients
   in Keycloak; without it nothing changes.
 - Proposals do not expire with time, only when the state they describe changes.
@@ -191,5 +207,5 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
 
 - **2026-12-20**: design reviewed and decided with the Organization's owner; reading tools and
   earlier wordings merged first (#586, #588).
-- **2026-12-22**: types of thing, people and things added.
+- **2026-12-22**: types of thing, people and things added; then rejecting things.
 - **2026-12-21**: proposals, the Care section and `knowledge:curate` implemented.

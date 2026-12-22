@@ -82,6 +82,7 @@ import {
     recordingSharedCondition,
 } from "@/lib/knowledge/org-people";
 import { createPersonInTx } from "@/lib/knowledge/people";
+import { rejectedThingNames } from "@/lib/knowledge/rejected-things";
 import { readableScopes } from "@/lib/knowledge/scope";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import {
@@ -123,7 +124,10 @@ import {
 } from "@/lib/learn/review-policy";
 import { filterStoredSpeakerCandidates } from "@/lib/learn/speaker-candidate-visibility";
 import type { ReviewCandidate } from "@/lib/learn/validate";
-import type { NewRecordPayload } from "@/lib/learn/validate-new-records";
+import {
+    type NewRecordPayload,
+    sameInflectedThingName,
+} from "@/lib/learn/validate-new-records";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
 import { assertOwnScopeWritable, getOrgUserId } from "@/lib/org/config";
 import { gatherFacts } from "@/lib/pipeline/facts";
@@ -910,6 +914,8 @@ export type SkipCode =
     | "already_exists"
     | "changed"
     | "no_longer_fits"
+    /** A curator rejected the thing for good since the run looked. */
+    | "rejected_by_curator"
     /** It refers to a new record that was not added. */
     | "record_not_added";
 
@@ -1666,7 +1672,8 @@ function finishInTx(
             personNames.length > 0
                 ? await peopleNamedInTx(tx, readScopes)
                 : new Map<string, string[]>();
-        /** The transcript's language, read once a nickname may be kept. */
+        const rejectedNames = await rejectedThingNames(tx, scopeUserId);
+        /** The transcript's language, read once names are compared by it. */
         let language: string | null | undefined;
         for (const item of records) {
             const payload = item.payload as NewRecordPayload;
@@ -1741,6 +1748,22 @@ function finishInTx(
             if (payload.kind === "entity" && !typeKey) {
                 skip(item.id, "no_longer_fits", "A thing needs a type");
                 continue;
+            }
+            if (payload.kind === "entity" && rejectedNames.length > 0) {
+                language ??= await source.language();
+                const stemming = stemmingLanguage(language);
+                if (
+                    rejectedNames.some((rejected) =>
+                        sameInflectedThingName(name, rejected, stemming),
+                    )
+                ) {
+                    skip(
+                        item.id,
+                        "rejected_by_curator",
+                        "Rejected by a curator",
+                    );
+                    continue;
+                }
             }
             const made: { target?: RecordTarget } = {};
             const added = await attempt(item.id, async (sp) => {

@@ -126,6 +126,8 @@ Organizace:
 - **Typy věcí**: sloučit, ponechat nebo přejmenovat. Smazání typu se nenabízí.
 - **Lidé a věci**: sloučit duplicity, označit dvojici, že nejde o duplicity,
   opravit jméno osoby nebo název, popis či typ věci.
+- **Věci, které do Almanachu nepatří**: odmítnout věc natrvalo, například
+  přeslechnuté slovo. Osoby odmítnout nejde.
 
 Klient potřebuje `knowledge:curate`. Nástroje se zobrazí jen
 osobě, která právě má `org.curate` (kontroluje se při každém volání), a nikdy
@@ -158,6 +160,13 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   musí návrh určit, který fakt zůstane. Přejdou i úkoly přiřazené slučovaným
   lidem a s nimi přístup k přímo zadaným úkolům; Péče to řekne dřív, než
   kurátor sloučení provede.
+- Odmítnutí věci ji smaže stejně jako **Smazat** na její stránce, s fakty,
+  poznámkami, přezdívkami a opravami všech, které se jí týkají. Klepna si
+  zapamatuje její název i názvy záznamů do ní sloučených, bez ohledu na typ:
+  Učení ji pro Organizaci znovu nenavrhne a sdílení ji nepřidá. Věci, které si
+  členové vedou jen pro sebe, zůstanou. Neprovede se, pokud věci od návrhu
+  přibyl fakt; věc s více než 500 fakty nelze takto odmítnout. Kurátor ji může
+  v Péči znovu povolit.
 - Vestavěné vztahy a typy se nemění.
 - Soukromá fakta a věci členů se nikdy nepočítají. Záznam, který nepatří
   Organizaci, je odmítnut stejně, ať existuje, nebo ne.

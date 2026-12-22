@@ -64,6 +64,8 @@ export function useSkipReason(): (code: string | undefined) => string {
                 return i18n("it exists already");
             case "changed":
                 return i18n("it changed since Learn ran");
+            case "rejected_by_curator":
+                return i18n("a curator keeps it out of the Almanac");
             case "record_not_added":
                 return i18n("a person or thing it needs was not added");
             default:

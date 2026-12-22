@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { CareProblemList } from "@/components/almanac/care-problem-list";
 import { ChangeProposalList } from "@/components/almanac/change-proposal-list";
 import { DuplicateFixCard } from "@/components/almanac/duplicate-fix-card";
+import { RejectedThingsList } from "@/components/almanac/rejected-things-list";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import type { CareProblemKind } from "@/lib/knowledge/care-types";
@@ -16,18 +17,22 @@ import type {
     DuplicateCandidate,
     DuplicatePage,
 } from "@/lib/knowledge/duplicates";
+import type { RejectedThingView } from "@/lib/knowledge/rejected-things";
 
 /** Extensible curator queue: problem types on the left and actionable evidence cards on the right. */
 export function CareQueue({
     initial,
     sessionKey,
     proposals = [],
+    rejected: listedRejected = [],
     focusProposal,
 }: {
     initial?: DuplicatePage;
     sessionKey: string;
     /** Changes curators' agents proposed, open first; the section shows while any exist. */
     proposals?: ProposalView[];
+    /** Things rejected for good; the section shows while any exist. */
+    rejected?: RejectedThingView[];
     /** The proposal a link named: its section opens on it. */
     focusProposal?: string | null;
 }) {
@@ -37,7 +42,7 @@ export function CareQueue({
         0,
     );
     const [section, setSection] = useState<
-        "proposals" | "duplicates" | CareProblemKind
+        "proposals" | "duplicates" | "rejected" | CareProblemKind
     >(
         openChanges > 0 ||
             (focusProposal &&
@@ -45,6 +50,8 @@ export function CareQueue({
             ? "proposals"
             : "duplicates",
     );
+    const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
+    const rejected = listedRejected.filter((thing) => !allowed.has(thing.id));
     const [page, setPage] = useState<DuplicatePage>(
         initial ?? { candidates: [], nextCursor: null, limited: false },
     );
@@ -188,6 +195,16 @@ export function CareQueue({
             label: i18n("Thin records"),
             hint: i18n("One mention, no facts, unused for 120 days"),
         },
+        // Stays while it is open, also once its last thing is allowed again.
+        ...(rejected.length > 0 || section === "rejected"
+            ? [
+                  {
+                      id: "rejected",
+                      label: i18n("Rejected things"),
+                      hint: i18n("Kept out of the Almanac for good"),
+                  } as const,
+              ]
+            : []),
     ] as const;
     const cards = page.candidates.filter(
         (candidate) => !hidden.has(candidate.key),
@@ -218,6 +235,13 @@ export function CareQueue({
                     <ChangeProposalList
                         proposals={proposals}
                         focus={focusProposal}
+                    />
+                ) : section === "rejected" ? (
+                    <RejectedThingsList
+                        things={rejected}
+                        onAllowed={(id) =>
+                            setAllowed((current) => new Set(current).add(id))
+                        }
                     />
                 ) : section !== "duplicates" ? (
                     <CareProblemList key={section} kind={section} />

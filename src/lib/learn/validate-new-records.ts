@@ -116,6 +116,8 @@ export interface NewRecordsFrame {
     >;
     /** The types a new thing may take in the run's scope. */
     entityTypes?: ReadonlySet<string>;
+    /** Names of things a curator rejected in the run's scope. */
+    rejectedThings?: readonly string[];
     /** The transcript's language: names are compared in their forms. */
     language?: string | null;
     newRecordMemory?: {
@@ -723,6 +725,16 @@ export function validateNewRecords(
         }
         const identity = newRecordNameIdentity(classified);
         if (discarded.has(identity)) continue;
+        if (
+            record.kind === "entity" &&
+            frame.rejectedThings?.some((name) =>
+                sameInflectedThingName(record.name, name, language),
+            )
+        ) {
+            drop("dismissed");
+            discarded.add(identity);
+            continue;
+        }
         const fingerprint = newRecordFingerprint(
             record.kind,
             typeKey,

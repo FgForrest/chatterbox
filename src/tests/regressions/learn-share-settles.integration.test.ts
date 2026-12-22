@@ -11,6 +11,7 @@ import {
 import { completeJob } from "@/db/queries/async-jobs";
 import {
     aiEnhancements,
+    almanacDuplicateDismissals,
     apiCredentials,
     asyncJobs,
     chatterItems,
@@ -40,7 +41,8 @@ import {
     encryptText,
 } from "@/lib/encryption/fields";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
-import { createEntity } from "@/lib/knowledge/entities";
+import { createEntity, entityNameHmac } from "@/lib/knowledge/entities";
+import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import {
     createPrivateType,
@@ -1171,6 +1173,46 @@ describeWithDatabase("finished private Learn at share (PostgreSQL)", () => {
                     .where(eq(knowledgeAliases.personId, contactId))
             )[0]?.userId,
         ).toBe(OWNER);
+    });
+
+    it("keeps a standalone thing private whose name a curator rejected", async () => {
+        const entity = await createEntity(OWNER, {
+            typeKey: "project",
+            name: "Swift Hangar",
+        });
+        await db()
+            .insert(almanacDuplicateDismissals)
+            .values(
+                rejectionRow(
+                    orgUserId,
+                    orgUserId,
+                    entityNameHmac("Swift Hangar"),
+                    { name: "Swift Hangar", typeKey: "project" },
+                ),
+            );
+        const source = await run({ stats: { kept_new_record: 1 } });
+        await db()
+            .insert(learnReviewItems)
+            .values({
+                runId: source.id,
+                userId: OWNER,
+                kind: "new_record",
+                fingerprintHmac: "rejected-entity",
+                outcome: "applied",
+                decision: "accepted",
+                payload: encryptJsonField({
+                    kind: "entity",
+                    name: "Swift Hangar",
+                    typeKey: "project",
+                }),
+            });
+        await share();
+        const [row] = await db()
+            .select()
+            .from(knowledgeEntities)
+            .where(eq(knowledgeEntities.id, entity.id));
+        expect(row?.userId).toBe(OWNER);
+        expect(await orgRuns()).toHaveLength(1);
     });
 
     it("publishes standalone records from older runs and derives their stored outcome counts", async () => {
