@@ -261,6 +261,21 @@ export async function mountRecordingControls(
             levels.append(level);
             return fill;
         });
+        // Between the levels and Stop: when it appears only the levels shrink, the camera and Stop stay in place.
+        const warning = node("button", "recording-icon recording-strip-warning");
+        warning.type = "button";
+        warning.hidden = true;
+        warning.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+        let warningTarget;
+        // The text of the warning takes the focus: Stop is the wrong place for a second press of Enter or Space.
+        function focusWarning() {
+            warningTarget.tabIndex = -1;
+            warningTarget.focus({ preventScroll: true });
+        }
+        warning.addEventListener("click", () => {
+            focusWarning();
+            warningTarget.scrollIntoView({ block: "nearest" });
+        });
         const halt = node("button", "recording-icon recording-strip-stop");
         halt.type = "button";
         const square = node("span", "");
@@ -269,7 +284,7 @@ export async function mountRecordingControls(
         labelIcon(halt, t("stopSave"));
         halt.addEventListener("click", () => recordingStop.request({}, halt));
         recordingStop.link(halt);
-        strip.append(status, shot, levels, halt);
+        strip.append(status, shot, levels, warning, halt);
         root.before(strip);
 
         const row = stop.parentElement;
@@ -283,8 +298,8 @@ export async function mountRecordingControls(
             if (on) {
                 page.style.setProperty("--recording-strip-height", `${strip.offsetHeight}px`);
             } else if (strip.contains(document.activeElement)) {
-                const counterpart = document.activeElement === shot ? camera : stop;
-                counterpart.focus({ preventScroll: true });
+                if (document.activeElement === warning) focusWarning();
+                else (document.activeElement === shot ? camera : stop).focus({ preventScroll: true });
             }
             page.classList.toggle("recording-strip-on", on);
             strip.toggleAttribute("inert", !on);
@@ -305,6 +320,12 @@ export async function mountRecordingControls(
             },
             levels(widths) {
                 for (const [index, width] of widths.entries()) bars[index].style.width = width;
+            },
+            warnings(shown) {
+                warning.hidden = !shown.length;
+                if (!shown.length) return;
+                warningTarget = shown[0].element;
+                labelIcon(warning, t("recordingStripWarning", shown.map(({ text }) => text).join(" ")));
             },
             screenshots(kept, hidden) {
                 count.textContent = kept;
@@ -598,6 +619,22 @@ export async function mountRecordingControls(
             !reminder || !state.withoutMicrophone || Boolean(state.micWarning);
     }
 
+    function renderStripWarnings() {
+        if (!recordingStrip) return;
+        const warnings = [];
+        if (!el("mic-warning").hidden) {
+            const element = el("mic-warning-text");
+            warnings.push({ element, text: element.textContent });
+        }
+        for (const id of ["offline-badge", "local-storage-warning", "source-ended-notice"]) {
+            const element = el(id);
+            if (!element.hidden) warnings.push({ element, text: element.textContent });
+        }
+        const uploadError = currentState.state === STATE.error ? currentState.error : currentState.uploadNotice;
+        if (uploadError) warnings.push({ element: el("upload-status"), text: uploadError });
+        recordingStrip.warnings(warnings);
+    }
+
     function show(name) {
         for (const [key, node] of Object.entries(views)) {
             node.hidden = key !== name;
@@ -607,6 +644,7 @@ export async function mountRecordingControls(
         if (name !== "idle") folderCombobox.close();
         if (name !== "recording" && (name !== "error" || !currentState.completionFolderRefused)) recordingFolder.close();
         if (name !== "recording" && stopError) stopError.hidden = true;
+        renderStripWarnings();
         recordingStrip?.update();
     }
 
@@ -1162,6 +1200,7 @@ export async function mountRecordingControls(
     el("dismiss-mic").addEventListener("click", async () => {
         await saveSettings({ micReminderDismissed: true });
         await renderMicrophoneWarning(currentState);
+        renderStripWarnings();
         await sendMessage({ type: "reevaluate-tabs" });
     });
 

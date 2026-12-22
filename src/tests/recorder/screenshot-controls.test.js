@@ -498,6 +498,7 @@ describe("panel recording strip", () => {
             "status",
             "recording-strip-camera",
             "recording-strip-levels",
+            "recording-icon recording-strip-warning",
             "recording-icon recording-strip-stop",
         ]);
         expect(part(".recording-strip-stop").getAttribute("aria-label")).toBe(
@@ -554,6 +555,83 @@ describe("panel recording strip", () => {
         part(".recording-strip-stop").focus();
         scroll(false);
         expect(document.activeElement).toBe(el("stop"));
+    });
+
+    it.each([
+        [
+            "microphone",
+            { micWarning: "Example microphone problem" },
+            "mic-warning-text",
+            "Example microphone problem",
+        ],
+        [
+            "storage",
+            { localStorageWarning: true },
+            "local-storage-warning",
+            en.offlineStorageWarning.message,
+        ],
+        [
+            "ended source",
+            { sourceEndedAt: 1 },
+            "source-ended-notice",
+            en.sourceEndedNotice.message,
+        ],
+        [
+            "upload notice",
+            { uploadNotice: "Example upload problem" },
+            "upload-status",
+            "Example upload problem",
+        ],
+        [
+            "upload error",
+            { state: "error", error: "Example upload error" },
+            "upload-status",
+            "Example upload error",
+        ],
+    ])("marks the %s warning and leads to its text", async (_name, patch, id, text) => {
+        await mount("panel");
+        // The simulated page has no microphone permission; the plain reminder is dismissed here.
+        local.micReminderDismissed = true;
+        await update();
+        scroll(true);
+        const mark = part(".recording-strip-warning");
+        expect(mark.hidden).toBe(true);
+        await update(patch);
+        expect(mark.hidden).toBe(false);
+        expect(mark.getAttribute("aria-label")).toBe(
+            `Show the warning: ${text}`,
+        );
+        mark.focus();
+        mark.click();
+        expect(scrolledTo()).toBe(el(id));
+        expect(document.activeElement).toBe(el(id));
+        await update({
+            state: "recording",
+            error: null,
+            ...Object.fromEntries(
+                Object.keys(patch)
+                    .filter((key) => key !== "state")
+                    .map((key) => [key, null]),
+            ),
+        });
+        expect(mark.hidden).toBe(true);
+    });
+
+    it("names every warning at once and hands the focus to the first one, never to Stop", async () => {
+        await mount("panel");
+        local.micReminderDismissed = true;
+        await update({
+            localStorageWarning: true,
+            uploadNotice: "Example upload problem",
+        });
+        scroll(true);
+        const mark = part(".recording-strip-warning");
+        expect(mark.title).toBe(
+            `Show the warning: ${en.offlineStorageWarning.message} Example upload problem`,
+        );
+        mark.focus();
+        scroll(false);
+        expect(document.activeElement).toBe(el("local-storage-warning"));
     });
 
     it("takes a picture only from a trusted click and shows a refusal in the block", async () => {
