@@ -1,11 +1,11 @@
 ---
 title: The recorder side panel keeps its whole recording block and adds a strip with Stop once the block scrolls away
 date: 2026-12-20
-updated: 2026-12-20 22:14
+updated: 2026-12-22 12:10
 status: accepted
 kind: feature
 issues: []
-prs: [590]
+prs: [590, 593]
 areas: [extensions/recorder/lib/recording-controls.js, extensions/recorder/lib/recording-stop.js, extensions/recorder/agenda]
 supersedes: []
 superseded-by: []
@@ -93,6 +93,11 @@ two lines instead of three).
   finished Stop and a Stop error scroll back to the block.
 - The strip keeps the pill's order (the levels between the camera and Stop). Below 330 px the levels
   go, as on a narrow page in the pill, and Stop keeps its distance at the end of the strip.
+- One warning mark stands between the levels and Stop while the block shows a microphone, storage or
+  ended-source warning, the offline badge or an upload error. When it appears only the levels shrink, so the
+  camera and Stop do not move under the pointer. Its name and tooltip carry the texts of the warnings; a
+  click scrolls to the first one and moves the focus to its text, not to Stop, so a second press of a key
+  cannot stop the recording.
 
 ## Verification
 
@@ -112,13 +117,17 @@ two lines instead of three).
   moved the focus from the strip's camera and Stop to the block's, and Keep after the strip had gone
   focused the block's Stop.
 
+- The warning mark: `screenshot-controls.test.js` covers each stored warning, several at once and the focus. In a
+  real Chromium side panel with the server cut off, the mark appeared and went once the server was back, a
+  click led to the offline badge, and the full row fitted 360 and 320 px (the camera shown by hand, because
+  the test server offered no pictures).
+
 ## Consequences & open follow-ups
 
 - The agenda of a running meeting in the web app should get the same look (header with progress, notes
   behind an icon); that is a separate change.
-- The strip shows no warnings. While the block is scrolled away, an upload error during the recording,
-  the offline badge, an ended source and the storage and microphone warnings show only in the block
-  (the pill carries the offline badge). Whether the strip should carry a mark for them is open.
+- The strip marks only the warnings listed above. A refused start folder still shows only
+  in the block and in the pill.
 
 ## Related work
 
@@ -131,3 +140,4 @@ two lines instead of three).
 ## Timeline
 
 - **2026-12-20**: options shown on live copies of the panel; the maintainer chose B with the note as an icon; implemented.
+- **2026-12-22**: the open question whether the strip should mark warnings was decided: one mark that leads back to the block.

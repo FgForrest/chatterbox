@@ -88,6 +88,19 @@ button.recording-strip-camera {
     height: 100%;
     background: var(--primary);
 }
+button.recording-strip-warning {
+    width: 32px;
+    height: 32px;
+    margin-inline-start: auto;
+    color: var(--error);
+}
+.recording-strip-warning svg {
+    width: 18px;
+    height: 18px;
+}
+.recording-strip-warning:not([hidden]) + .recording-strip-stop {
+    margin-inline-start: 0;
+}
 button.recording-strip-stop {
     width: 40px;
     height: 40px;
@@ -106,6 +119,9 @@ button.recording-strip-stop {
 @media (max-width: 330px) {
     .recording-strip-levels {
         display: none;
+    }
+    .recording-strip:has(.recording-strip-warning:not([hidden])) {
+        gap: 6px;
     }
 }
 @media (prefers-reduced-motion: reduce) {
