@@ -5,7 +5,7 @@ updated: 2026-12-22 15:00
 status: partially-implemented
 kind: feature
 issues: []
-prs: [592]
+prs: [592, 596]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
 superseded-by: []
