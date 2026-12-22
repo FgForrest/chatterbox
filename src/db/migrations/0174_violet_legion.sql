@@ -1,0 +1,1 @@
+ALTER TABLE "plaud_connections" ADD COLUMN "connect_method" text;

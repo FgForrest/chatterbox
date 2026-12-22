@@ -774,6 +774,7 @@ describe("POST /api/plaud/auth/verify stores refresh tokens", () => {
         );
         expect(response.status).toBe(200);
         const row = connectionInsert(values);
+        expect(row.connectMethod).toBe("email");
         expect(row.accessExpiresAt).toEqual(new Date(expires * 1000));
         if (refreshable) {
             const end = (row.sessionExpiresAt as Date).getTime();
@@ -1416,6 +1417,7 @@ describe("refresh persistence against a stored row", () => {
                 }),
                 apiBase: API_BASE,
                 plaudEmail: null,
+                connectMethod: null,
             });
             return jsonResponse({
                 status: 0,
@@ -1731,6 +1733,7 @@ describe("sync invalidation against a stored row", () => {
                     }),
                     apiBase: API_BASE,
                     plaudEmail: null,
+                    connectMethod: null,
                 });
                 return rejectedRefresh();
             },
@@ -3138,8 +3141,52 @@ it.each([
         invalidatedAt: null,
         sessionExpiresAt: expected,
         updatedAt: row.updatedAt,
+        previousSignIn: expect.objectContaining({ method: null }),
     });
     expect(db.update).not.toHaveBeenCalled();
+});
+
+it.each([
+    ["email", "https://api-euc1.plaud.ai", "email", "eu", undefined],
+    [
+        "token",
+        "https://api-test.plaud.ai",
+        "token",
+        "custom",
+        "https://api-test.plaud.ai",
+    ],
+    ["unknown", "https://api.plaud.ai", null, "global", undefined],
+])("reports the last sign-in for reconnecting: %s on %s", async (stored, storedBase, method, server, apiBase) => {
+    const exp = nowSec() + DAY;
+    authedSession();
+    installConnectionStore({
+        ...storedConnectionRow({
+            accessToken: makeUserToken(exp),
+            refreshToken: makeRefreshToken(exp),
+            accessExpiresAt: null,
+            sessionExpiresAt: null,
+        }),
+        plaudEmail: "jitka@example.com",
+        connectMethod: stored,
+        apiBase: storedBase,
+    });
+
+    const response = await connectionGET(
+        new Request("http://localhost/api/plaud/connection"),
+    );
+    const body = await response.json();
+    expect(body).toMatchObject({
+        plaudEmail: "jitka@example.com",
+        connectMethod: method,
+        server,
+    });
+    expect(body.apiBase).toBe(apiBase);
+    expect((await getPlaudConnection(USER_ID))?.previousSignIn).toEqual({
+        method,
+        email: "jitka@example.com",
+        server,
+        ...(apiBase && { apiBase }),
+    });
 });
 
 // ── Dashboard banner predicate ──────────────────────────────────────────────

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { plaudConnections, plaudDevices } from "@/db/schema";
 import { requireApiSession } from "@/lib/auth-server";
 import { apiHandler } from "@/lib/errors";
+import { parsePlaudConnectMethod } from "@/lib/plaud/connect-method";
 import { serverKeyFromApiBase } from "@/lib/plaud/servers";
 import { getPlaudTokenExpiries } from "@/lib/plaud/stored-expiries";
 
@@ -33,6 +34,7 @@ export const GET = apiHandler(async (request: Request) => {
         connected: true,
         server,
         plaudEmail: connection.plaudEmail ?? null,
+        connectMethod: parsePlaudConnectMethod(connection.connectMethod),
         needsReconnect,
         ...expiries,
         autoRenews,

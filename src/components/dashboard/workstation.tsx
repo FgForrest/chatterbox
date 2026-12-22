@@ -104,6 +104,7 @@ import {
     invalidateItemProcessing,
     onAnyItemProcessingInvalidated,
 } from "@/lib/pipeline/item-processing-events";
+import type { PlaudPreviousSignIn } from "@/lib/plaud/connect-method";
 import {
     applyFilenameOverrides,
     reconcileFilenameOverrides,
@@ -167,6 +168,7 @@ interface WorkstationProps {
     plaudNeedsReconnect: boolean;
     plaudSessionExpiresAt?: string | null;
     plaudConnectionUpdatedAt?: string | null;
+    plaudPreviousSignIn?: PlaudPreviousSignIn | null;
     /** The instance receives mail and the viewer may have addresses. */
     mailEnabled?: boolean;
     exportProviders: ExportProvidersAvailability;
@@ -189,6 +191,7 @@ export function Workstation({
     plaudNeedsReconnect,
     plaudSessionExpiresAt = null,
     plaudConnectionUpdatedAt = null,
+    plaudPreviousSignIn = null,
     mailEnabled = false,
     exportProviders,
     initialFolderOrganization,
@@ -2526,6 +2529,7 @@ export function Workstation({
                         show={showReconnect}
                         sessionExpiresAt={plaudSessionExpiresAt}
                         connectionUpdatedAt={plaudConnectionUpdatedAt}
+                        previousSignIn={plaudPreviousSignIn}
                         onReconnected={handleReconnected}
                     />
                     <div

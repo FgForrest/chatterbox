@@ -415,6 +415,10 @@ export const plaudConnections = pgTable(
         // Email of the linked Plaud account (captured during OTP flow). Null for
         // legacy connections created via the bearer-token paste flow.
         plaudEmail: text("plaud_email"),
+        // How the user signed in last ("connector", "email" or "token"), so that
+        // reconnecting opens the same way. Null when not known (older
+        // connections, callers that do not send it).
+        connectMethod: text("connect_method"),
         // Plaud workspace ID (e.g. ws_xxxxxxxxxxxx) used to mint short-lived
         // workspace tokens (WT) from the user token (UT). The WT is
         // required by recording endpoints (/file/simple/web, /device/list, ...)

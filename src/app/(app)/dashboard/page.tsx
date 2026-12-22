@@ -313,6 +313,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                 connectionRow?.sessionExpiresAt?.toISOString() ?? null,
             plaudConnectionUpdatedAt:
                 connectionRow?.updatedAt?.toISOString() ?? null,
+            plaudPreviousSignIn: connectionRow?.previousSignIn ?? null,
             mailEnabled: isMailEnabled() && !viewerIsOrgAccount,
             canCurate,
             exportProviders: exportProvidersAvailability(),
