@@ -76,6 +76,8 @@ export default async function EntityPage({ params }: Params) {
                     relations: almanac.relations,
                     typeLabels: almanac.typeLabels,
                     canCurateOrganization: organization,
+                    addsOrganizationFacts:
+                        organization && entity.scope === "org",
                 }}
             />
         </div>

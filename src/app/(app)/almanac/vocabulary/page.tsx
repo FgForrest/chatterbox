@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getExtracted, getLocale } from "next-intl/server";
+import { TypeCreator } from "@/components/people/type-creator";
 import { VocabularyList } from "@/components/people/vocabulary-list";
 import { requireAuth } from "@/lib/auth-server";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
@@ -10,7 +11,7 @@ import { getOrgUserId } from "@/lib/org/config";
 export const dynamic = "force-dynamic";
 
 /**
- * The viewer's own knowledge types to tend: a member's private ones, the
+ * The viewer's own knowledge types to add and tend: a member's private ones, the
  * Organization's for its account, where those a share adopted from a
  * member come first until kept, renamed or merged (maintainer, 2026-09-29).
  * Each merges into another of its kind the viewer has, or a core one.
@@ -50,6 +51,29 @@ export default async function VocabularyPage({
             core: type.layer === "core",
         }))
         .sort((a, b) => collator.compare(a.label, b.label));
+    // The Organization's types use nothing private. A private type the
+    // Organization adopted gives way to the Organization's.
+    const usable = [
+        ...vocabulary.entityTypes,
+        ...vocabulary.relationTypes,
+    ].filter((type) =>
+        organization ? type.layer !== "private" : !type.adoptedAsKey,
+    );
+    const names = usable.map((type) => ({
+        kind: type.kind,
+        key: type.key,
+        label:
+            type.kind === "entity"
+                ? labels.entityType(type.key, type.label)
+                : labels.relation(type.key, type.label),
+    }));
+    const relatable = names
+        .filter((type) => type.kind === "entity")
+        .sort(
+            (a, b) =>
+                Number(b.key === "person") - Number(a.key === "person") ||
+                collator.compare(a.label, b.label),
+        );
     const entityTypeLabels = Object.fromEntries(
         vocabulary.entityTypes.map((type) => [
             type.key,
@@ -91,6 +115,13 @@ export default async function VocabularyPage({
                           )}
                 </p>
             </section>
+            <TypeCreator
+                // A draft for one vocabulary never lands in the other.
+                key={ownLayer}
+                organization={organization}
+                entityTypes={relatable}
+                names={names}
+            />
             <VocabularyList
                 types={types}
                 targets={targets}

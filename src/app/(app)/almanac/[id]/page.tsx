@@ -118,6 +118,8 @@ export default async function PersonPage({ params }: Params) {
                     relations: almanac.relations,
                     typeLabels: almanac.typeLabels,
                     canCurateOrganization: organization,
+                    addsOrganizationFacts:
+                        organization && person.scope === "org",
                 }}
                 appearances={appearances
                     .map((row) => ({

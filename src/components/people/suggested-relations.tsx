@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { getApiErrorMessage } from "@/lib/api-errors";
+import { relationObject, TEXT_OBJECT } from "@/lib/knowledge/relation-object";
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 
 export interface SuggestedPhrase {
@@ -89,8 +90,9 @@ function PhraseRow({
     const [busy, setBusy] = useState(false);
     const [mapTo, setMapTo] = useState(relationTypes[0]?.key ?? "");
     const [label, setLabel] = useState(phrase.phrase);
-    const [subject, setSubject] = useState("person");
-    // An entity type, or "" for a text value.
+    // Neither is preselected: what a relation relates cannot be changed later.
+    const [subject, setSubject] = useState("");
+    // An entity type, or `TEXT_OBJECT`.
     const [object, setObject] = useState("");
     const [cardinality, setCardinality] = useState<"one" | "many">("many");
 
@@ -184,6 +186,9 @@ function PhraseRow({
                     value={subject}
                     onChange={(event) => setSubject(event.target.value)}
                 >
+                    <option value="" disabled>
+                        {i18n("Choose…")}
+                    </option>
                     {entityTypes.map((type) => (
                         <option key={type.key} value={type.key}>
                             {labels.entityType(type.key, type.label)}
@@ -197,7 +202,10 @@ function PhraseRow({
                     value={object}
                     onChange={(event) => setObject(event.target.value)}
                 >
-                    <option value="">{i18n("a text")}</option>
+                    <option value="" disabled>
+                        {i18n("Choose…")}
+                    </option>
+                    <option value={TEXT_OBJECT}>{i18n("a text")}</option>
                     {entityTypes.map((type) => (
                         <option key={type.key} value={type.key}>
                             {labels.entityType(type.key, type.label)}
@@ -219,15 +227,14 @@ function PhraseRow({
                 </NativeSelect>
                 <Button
                     size="sm"
-                    disabled={busy || !label.trim()}
+                    disabled={busy || !label.trim() || !subject || !object}
                     onClick={() =>
                         void decide({
                             action: "create",
                             spec: {
                                 label: label.trim(),
                                 subjectTypes: [subject],
-                                objectTypes: object ? [object] : [],
-                                objectKind: object ? "entity" : "literal",
+                                ...relationObject(object),
                                 cardinality,
                             },
                         })

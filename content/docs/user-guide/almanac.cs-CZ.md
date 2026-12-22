@@ -66,7 +66,16 @@ U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu ne
 
 ## Slovník
 
-**Slovník** zobrazuje druhy věcí a vztahů, které jste vytvořili nad rámec základních. Zde je můžete spravovat—ponechat, přejmenovat, sloučit nebo smazat. Když sloučíte jeden vztah do druhého, přesunutý fakt si ponechá název dřívějšího vztahu jako **Původní znění**; fakta, která druhý vztah nepřipouští, se smažou, na což upozorní potvrzení. V Organizaci zde účet organizace rozhoduje o vztazích, které navrhli členové.
+Na kartě **Slovník** si vytváříte vlastní druhy věcí a vztahy nad rámec vestavěných a také je přejmenováváte, slučujete nebo mažete.
+
+- **Přidat druh věci** vytvoří druh, například *Dodavatel*. Pak ho můžete vybrat ve formuláři **Přidat věc**.
+- **Přidat vztah** vytvoří vztah, například *mentoruje*. Pojmenujte ho tak, jak se čte mezi oběma stranami, a vyberte, o kom nebo o čem je, k čemu se vztahuje (k osobě, druhu věci nebo textu) a jestli může mít více hodnot, nebo vždy jen jednu. Formulář ukáže, jak se vztah bude číst. Později půjde změnit jen název. Vztah se pak nabízí přes **Přidat fakt** na stránce osoby nebo věci, o které je. Fakt, který kurátor přidá k osobě nebo věci Organizace, patří Organizaci, proto se tam nabízejí jen vestavěné vztahy a vztahy Organizace.
+
+Co tu vytvoříte, je jen Vaše. Když sdílíte nahrávku, která to používá, dostane Organizace vlastní kopii. Učení může navrhovat nové věci Vašich druhů, ale fakta navrhuje jen s některými vestavěnými vztahy a se vztahy Organizace. Fakta s Vašimi vlastními vztahy přidáváte sami.
+
+Kurátoři Organizace přepínají mezi **slovníkem Organizace**, který může používat celá Organizace, a **svým slovníkem**. Druhy a vztahy označené **Ze sdílení** přišly s nahrávkou nebo e-mailem některého člena: ponechte je, přejmenujte, slučte nebo smažte.
+
+Když sloučíte jeden vztah do druhého, přesunutý fakt si ponechá název dřívějšího vztahu jako **Původní znění**; fakta, která druhý vztah nepřipouští, se smažou, na což upozorní potvrzení.
 
 <span id="review" />
 
