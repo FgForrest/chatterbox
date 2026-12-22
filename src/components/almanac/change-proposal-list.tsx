@@ -14,13 +14,21 @@ import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import type {
     ChangeOutcome,
+    ChangeSubjectView,
     ChangeView,
+    KeptFact,
     ProposalView,
 } from "@/lib/knowledge/change-proposals";
 import type { RelationPageFact } from "@/lib/knowledge/fact-page";
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 
 const GROUP_ORDER: readonly ChangeView["op"][] = [
+    "merge_records",
+    "not_duplicates",
+    "update_record",
+    "merge_types",
+    "rename_type",
+    "keep_type",
     "merge_relations",
     "reject_relation",
     "rename_relation",
@@ -213,6 +221,18 @@ function ProposalCard({
                 return i18n("Rename relations");
             case "keep_relation":
                 return i18n("Keep relations");
+            case "merge_types":
+                return i18n("Merge types of things");
+            case "rename_type":
+                return i18n("Rename types of things");
+            case "keep_type":
+                return i18n("Keep types of things");
+            case "merge_records":
+                return i18n("Merge people and things");
+            case "not_duplicates":
+                return i18n("Not duplicates");
+            case "update_record":
+                return i18n("Edit people and things");
         }
     }
     return (
@@ -293,34 +313,231 @@ function ChangeRow({
     const open = change.state === "open";
     const relationName = (relation: { key: string; label: string }) =>
         labels.relation(relation.key, relation.label);
+    const typeName = (type: { key: string; label: string }) =>
+        labels.entityType(type.key, type.label);
     const typeNames = (types: readonly { key: string; label: string }[]) =>
-        types.map((type) => labels.entityType(type.key, type.label)).join(", ");
-    const orgFacts = change.relations.reduce(
-        (sum, relation) => sum + relation.orgFacts,
+        types.map(typeName).join(", ");
+    const orgFacts = change.subjects.reduce(
+        (sum, subject) => sum + subject.orgFacts,
         0,
     );
     const inputId = `change-${proposalId}-${change.index}`;
 
-    let summary: ReactNode;
-    let impact: ReactNode = null;
-    if (change.op === "merge_relations" && change.into) {
-        const into = change.into;
-        summary = (
+    const [first] = change.subjects;
+    function recordName(subject: ChangeSubjectView): ReactNode {
+        return (
+            <SubjectName
+                label={
+                    subject.type
+                        ? i18n("{name} ({type})", {
+                              name: subject.label,
+                              type: typeName(subject.type),
+                          })
+                        : subject.label
+                }
+                gone={subject.layer === "gone" && open}
+            />
+        );
+    }
+    function keptLine(kept: KeptFact): string {
+        const hidden = i18n("a value you cannot open");
+        const relation = kept.relation ? relationName(kept.relation) : "";
+        if (kept.value === undefined) {
+            return i18n("{relation}: one value was chosen to stay.", {
+                relation,
+            });
+        }
+        return i18n("{relation}: {value} stays; kept as earlier: {replaced}.", {
+            relation,
+            value: kept.value ?? hidden,
+            replaced: (kept.replaced ?? [])
+                .map((value) => value ?? hidden)
+                .join(", "),
+        });
+    }
+    function mergeLine(
+        nameOf: (subject: ChangeSubjectView) => ReactNode,
+        into: ReactNode,
+    ): ReactNode {
+        return (
             <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                {change.relations.map((relation, position) => (
-                    <span key={relation.key}>
-                        <RelationName
-                            label={relationName(relation)}
-                            gone={relation.layer === "gone" && open}
-                        />
-                        {position < change.relations.length - 1 && ","}
+                {change.subjects.map((subject, position) => (
+                    <span key={subject.key}>
+                        {nameOf(subject)}
+                        {position < change.subjects.length - 1 && ","}
                     </span>
                 ))}
                 <ArrowRight
                     className="size-3.5 text-muted-foreground"
                     aria-label={i18n("into")}
                 />
-                <RelationName
+                {into}
+            </span>
+        );
+    }
+
+    let summary: ReactNode;
+    let impact: ReactNode = null;
+    if (change.op === "merge_records" && change.into) {
+        summary = mergeLine(
+            recordName,
+            recordName({
+                key: change.into.key ?? "",
+                label: change.into.label,
+                type: change.into.type,
+                layer: change.into.layer === "gone" ? "gone" : "org",
+                orgFacts: 0,
+            }),
+        );
+        impact = (
+            <div className="space-y-1 text-xs text-muted-foreground">
+                {change.label && (
+                    <p>
+                        {i18n("It will be called {name}.", {
+                            name: change.label,
+                        })}
+                    </p>
+                )}
+                <p>
+                    {i18n(
+                        "Moves {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Other names, recordings, mail and members' own facts and notes move too. This cannot be undone.",
+                        { count: orgFacts },
+                    )}
+                </p>
+                {change.recordKind === "person" && (
+                    <p className="font-medium text-foreground">
+                        {i18n(
+                            "Tasks assigned to the merged people move as well, and with them the access to tasks assigned directly. Merge only records of the same person.",
+                        )}
+                    </p>
+                )}
+                {change.kept && change.kept.length > 0 && (
+                    <div>
+                        <p>{i18n("The records disagree:")}</p>
+                        <ul className="list-disc pl-4 text-foreground">
+                            {change.kept.map((kept) => (
+                                <li key={kept.factId}>{keptLine(kept)}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+            </div>
+        );
+    } else if (change.op === "not_duplicates") {
+        summary = (
+            <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                {change.subjects.map((subject, position) => (
+                    <span key={subject.key}>
+                        {recordName(subject)}
+                        {position < change.subjects.length - 1 && ","}
+                    </span>
+                ))}
+            </span>
+        );
+        impact = (
+            <p className="text-xs text-muted-foreground">
+                {i18n(
+                    "Both stay, and Care no longer offers them as duplicates.",
+                )}
+            </p>
+        );
+    } else if (change.op === "update_record") {
+        const { name, description, type } = change.update ?? {};
+        summary = first && recordName(first);
+        impact = (
+            <div className="space-y-1 text-xs">
+                {name && <p>{i18n("New name: {name}", { name: name.to })}</p>}
+                {type && (
+                    <p>
+                        {i18n("New type: {type}", { type: typeName(type.to) })}
+                    </p>
+                )}
+                {description && (
+                    <p className="whitespace-pre-wrap">
+                        {description.to
+                            ? i18n("New description: {description}", {
+                                  description: description.to,
+                              })
+                            : i18n("The description is removed.")}
+                    </p>
+                )}
+                {description?.from && (
+                    <p className="whitespace-pre-wrap text-muted-foreground">
+                        {i18n("Description now: {description}", {
+                            description: description.from,
+                        })}
+                    </p>
+                )}
+            </div>
+        );
+    } else if (change.op === "merge_types" && change.into) {
+        summary = mergeLine(
+            (subject) => (
+                <SubjectName
+                    label={typeName(subject)}
+                    gone={subject.layer === "gone" && open}
+                />
+            ),
+            <SubjectName
+                label={typeName({
+                    key: change.into.key ?? "",
+                    label: change.into.label,
+                })}
+                gone={change.into.layer === "gone" && open}
+            />,
+        );
+        impact = (
+            <div className="space-y-1 text-xs text-muted-foreground">
+                <p>
+                    {i18n(
+                        "Moves {count, plural, =0 {no things} one {# thing} other {# things}} of the Organization. Members' things of these types move too, and an account's things of the same name are joined into one. This cannot be undone.",
+                        { count: orgFacts },
+                    )}
+                </p>
+                {(change.joined ?? 0) > 0 && (
+                    <p className="font-medium text-foreground">
+                        {i18n(
+                            "Joins {count, plural, one {# thing} other {# things}} of the Organization into another of the same name.",
+                            { count: change.joined ?? 0 },
+                        )}
+                    </p>
+                )}
+            </div>
+        );
+    } else if (change.op === "rename_type" || change.op === "keep_type") {
+        summary = first && (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+                <SubjectName
+                    label={typeName(first)}
+                    gone={first.layer === "gone" && open}
+                />
+                {change.op === "rename_type" && (
+                    <>
+                        <ArrowRight
+                            className="size-3.5 text-muted-foreground"
+                            aria-label={i18n("renamed to")}
+                        />
+                        <span className="font-medium">{change.label}</span>
+                    </>
+                )}
+            </span>
+        );
+        impact = change.op === "keep_type" && (
+            <p className="text-xs text-muted-foreground">
+                {i18n("Stays as it is, no longer marked as from a share.")}
+            </p>
+        );
+    } else if (change.op === "merge_relations" && change.into) {
+        const into = change.into;
+        summary = mergeLine(
+            (relation) => (
+                <SubjectName
+                    label={relationName(relation)}
+                    gone={relation.layer === "gone" && open}
+                />
+            ),
+            <>
+                <SubjectName
                     label={relationName({
                         key: into.key ?? "",
                         label: into.label,
@@ -339,7 +556,7 @@ function ChangeRow({
                               })}
                     </span>
                 )}
-            </span>
+            </>,
         );
         impact = (
             <p className="text-xs text-muted-foreground">
@@ -350,9 +567,9 @@ function ChangeRow({
             </p>
         );
     } else if (change.op === "reject_relation") {
-        const relation = change.relations[0];
+        const relation = change.subjects[0];
         summary = relation && (
-            <RelationName
+            <SubjectName
                 label={relationName(relation)}
                 gone={relation.layer === "gone" && open}
             />
@@ -368,10 +585,10 @@ function ChangeRow({
             </p>
         );
     } else if (change.op === "rename_relation") {
-        const relation = change.relations[0];
+        const relation = change.subjects[0];
         summary = relation && (
             <span className="inline-flex flex-wrap items-center gap-1.5">
-                <RelationName
+                <SubjectName
                     label={relationName(relation)}
                     gone={relation.layer === "gone" && open}
                 />
@@ -383,9 +600,9 @@ function ChangeRow({
             </span>
         );
     } else {
-        const relation = change.relations[0];
+        const relation = change.subjects[0];
         summary = relation && (
-            <RelationName
+            <SubjectName
                 label={relationName(relation)}
                 gone={relation.layer === "gone" && open}
             />
@@ -395,6 +612,20 @@ function ChangeRow({
                 {i18n("Stays as it is, no longer marked as from a share.")}
             </p>
         );
+    }
+
+    // The facts a curator may want to see first. Those of the record merged
+    // into show only where one of them may be the value that stays or goes.
+    const unfolded: { key: string; label: string }[] =
+        change.op === "merge_relations" ||
+        change.op === "reject_relation" ||
+        change.op === "merge_records"
+            ? change.subjects.filter(
+                  (subject) => subject.layer !== "gone" && subject.orgFacts > 0,
+              )
+            : [];
+    if (change.into?.key && (change.kept?.length ?? 0) > 0) {
+        unfolded.push({ key: change.into.key, label: change.into.label });
     }
 
     const date = change.decidedAt
@@ -424,11 +655,11 @@ function ChangeRow({
                 );
             case "conflict":
                 return i18n(
-                    "Not applied: it no longer fits the vocabulary (a name is taken or a type is gone).",
+                    "Not applied: it no longer fits the Almanac (a name is taken or something it needs is gone).",
                 );
             default:
                 return i18n(
-                    "Not applied: the relations or their facts changed since the proposal.",
+                    "Not applied: what it is about changed since the proposal.",
                 );
         }
     }
@@ -463,29 +694,30 @@ function ChangeRow({
                     </p>
                 )}
                 {open &&
-                    (change.op === "merge_relations" ||
-                        change.op === "reject_relation") &&
-                    change.relations
-                        .filter(
-                            (relation) =>
-                                relation.layer !== "gone" &&
-                                relation.orgFacts > 0,
-                        )
-                        .map((relation) => (
-                            <RelationFacts
-                                key={relation.key}
-                                proposalId={proposalId}
-                                relationKey={relation.key}
-                                label={relationName(relation)}
-                                multiple={change.relations.length > 1}
-                            />
-                        ))}
+                    unfolded.map((subject) => (
+                        <SubjectFacts
+                            key={subject.key}
+                            proposalId={proposalId}
+                            query={
+                                change.recordKind
+                                    ? { record: subject.key }
+                                    : { relation: subject.key }
+                            }
+                            label={
+                                change.recordKind
+                                    ? subject.label
+                                    : relationName(subject)
+                            }
+                            multiple={unfolded.length > 1}
+                            kept={change.kept?.map(({ factId }) => factId)}
+                        />
+                    ))}
             </div>
         </li>
     );
 }
 
-function RelationName({ label, gone }: { label: string; gone: boolean }) {
+function SubjectName({ label, gone }: { label: string; gone: boolean }) {
     const i18n = useExtracted();
     return (
         <span className="font-medium">
@@ -499,19 +731,23 @@ function RelationName({ label, gone }: { label: string; gone: boolean }) {
     );
 }
 
-/** The Organization's facts of one relation, loaded when unfolded. */
-function RelationFacts({
+/** The Organization's facts of one relation or about one record, loaded when unfolded. */
+function SubjectFacts({
     proposalId,
-    relationKey,
+    query,
     label,
     multiple,
+    kept,
 }: {
     proposalId: string;
-    relationKey: string;
+    query: { relation: string } | { record: string };
     label: string;
     multiple: boolean;
+    kept?: string[];
 }) {
     const i18n = useExtracted();
+    const labels = useVocabularyLabels();
+    const search = new URLSearchParams(query).toString();
     const [shown, setShown] = useState(false);
     const [data, setData] = useState<{
         facts: RelationPageFact[];
@@ -533,7 +769,7 @@ function RelationFacts({
         setFailed(false);
         const controller = new AbortController();
         void fetch(
-            `/api/knowledge/change-proposals/${encodeURIComponent(proposalId)}/facts?relation=${encodeURIComponent(relationKey)}`,
+            `/api/knowledge/change-proposals/${encodeURIComponent(proposalId)}/facts?${search}`,
             { signal: controller.signal },
         )
             .then(async (response) => {
@@ -544,7 +780,7 @@ function RelationFacts({
                 if (!controller.signal.aborted) setFailed(true);
             });
         return () => controller.abort();
-    }, [shown, data, proposalId, relationKey]);
+    }, [shown, data, proposalId, search]);
     return (
         <div>
             <button
@@ -578,9 +814,17 @@ function RelationFacts({
                                         <span className="inline-flex flex-wrap items-center gap-1.5">
                                             <FactSideName side={fact.subject} />
                                             <span className="text-muted-foreground">
-                                                {label}
+                                                {labels.relation(
+                                                    fact.relation.key,
+                                                    fact.relation.label,
+                                                )}
                                             </span>
                                             <FactSideName side={fact.object} />
+                                            {kept?.includes(fact.id) && (
+                                                <span className="font-medium text-primary">
+                                                    {i18n("stays")}
+                                                </span>
+                                            )}
                                         </span>
                                         <FactEvidenceLinks
                                             evidence={fact.evidence}

@@ -14,6 +14,7 @@ import {
     knowledgeEntities,
     knowledgeFactEvidence,
     knowledgeFacts,
+    knowledgeRelationTypes,
     people,
     recordings,
 } from "@/db/schema";
@@ -155,22 +156,28 @@ async function evidenceByFactFor(
     return evidenceByFact;
 }
 
+/** Facts with a relation, or naming a person or thing on either side. */
+function factsAbout(about: { relationKey: string } | KnowledgeTarget) {
+    if ("relationKey" in about) {
+        return eq(knowledgeFacts.relationKey, about.relationKey);
+    }
+    return "personId" in about
+        ? or(
+              eq(knowledgeFacts.subjectPersonId, about.personId),
+              eq(knowledgeFacts.objectPersonId, about.personId),
+          )
+        : or(
+              eq(knowledgeFacts.subjectEntityId, about.entityId),
+              eq(knowledgeFacts.objectEntityId, about.entityId),
+          );
+}
+
 /** The facts about `target` that `viewerUserId` may read, by relation. */
 export async function factsForPage(
     viewerUserId: string,
     orgUserId: string | null,
     target: KnowledgeTarget,
 ): Promise<PageRelation[]> {
-    const about =
-        "personId" in target
-            ? or(
-                  eq(knowledgeFacts.subjectPersonId, target.personId),
-                  eq(knowledgeFacts.objectPersonId, target.personId),
-              )
-            : or(
-                  eq(knowledgeFacts.subjectEntityId, target.entityId),
-                  eq(knowledgeFacts.objectEntityId, target.entityId),
-              );
     const facts = await db
         .select({
             id: knowledgeFacts.id,
@@ -187,7 +194,7 @@ export async function factsForPage(
         .from(knowledgeFacts)
         .where(
             and(
-                about,
+                factsAbout(target),
                 isNull(knowledgeFacts.replacedByFactId),
                 visibleOwnerCondition(knowledgeFacts.userId, viewerUserId),
             ),
@@ -304,27 +311,40 @@ export async function factsForPage(
     );
 }
 
-/** One of the Organization's facts of a relation, as Care lists it. */
+/** One of the Organization's facts, as Care lists it under a proposal. */
 export interface RelationPageFact {
     id: string;
+    relation: { key: string; label: string };
     subject: FactSide;
     object: FactSide;
     origin: "recording" | "mail" | "manual";
     evidence: PageEvidence[];
 }
 
-/** How many facts `organizationRelationFacts` reads at a time, and at most. */
+/** How many facts `organizationFacts` reads at a time, and at most. */
 const RELATION_FACT_BATCH = 200;
 const RELATION_FACT_SCAN = 2000;
 
 type RelationFactRow = {
     id: string;
+    relationKey: string;
     subjectPersonId: string | null;
     subjectEntityId: string | null;
     objectPersonId: string | null;
     objectEntityId: string | null;
     objectLiteral: string | null;
     origin: RelationPageFact["origin"];
+};
+
+const relationFactColumns = {
+    id: knowledgeFacts.id,
+    relationKey: knowledgeFacts.relationKey,
+    subjectPersonId: knowledgeFacts.subjectPersonId,
+    subjectEntityId: knowledgeFacts.subjectEntityId,
+    objectPersonId: knowledgeFacts.objectPersonId,
+    objectEntityId: knowledgeFacts.objectEntityId,
+    objectLiteral: knowledgeFacts.objectLiteral,
+    origin: knowledgeFacts.origin,
 };
 
 /** Those of `facts` the viewer may read, with where each was said. */
@@ -354,7 +374,25 @@ async function readableRelationFacts(
             nodes.flatMap((node) => (node.kind === "entity" ? [node.id] : [])),
         ),
     ];
-    const [personRows, entityRows] = await Promise.all([
+    const relationKeys = [...new Set(facts.map((fact) => fact.relationKey))];
+    const [relationRows, personRows, entityRows] = await Promise.all([
+        relationKeys.length > 0
+            ? db
+                  .select({
+                      key: knowledgeRelationTypes.key,
+                      label: knowledgeRelationTypes.label,
+                  })
+                  .from(knowledgeRelationTypes)
+                  .where(
+                      and(
+                          inArray(knowledgeRelationTypes.key, relationKeys),
+                          or(
+                              isNull(knowledgeRelationTypes.userId),
+                              eq(knowledgeRelationTypes.userId, orgUserId),
+                          ),
+                      ),
+                  )
+            : [],
         personIds.length > 0
             ? db
                   .select({ id: people.id, name: people.displayName })
@@ -387,6 +425,9 @@ async function readableRelationFacts(
             decryptText(row.name),
         ]),
     );
+    const relationLabels = new Map(
+        relationRows.map((row) => [row.key, decryptText(row.label)]),
+    );
     const sideOf = (node: ReturnType<typeof nodeOf>): FactSide | null => {
         const name = names.get(node.id);
         return name === undefined
@@ -406,6 +447,10 @@ async function readableRelationFacts(
         if (!subject || !object) continue;
         readable.push({
             id: fact.id,
+            relation: {
+                key: fact.relationKey,
+                label: relationLabels.get(fact.relationKey) ?? fact.relationKey,
+            },
             subject,
             object,
             origin: fact.origin,
@@ -418,20 +463,44 @@ async function readableRelationFacts(
 }
 
 /**
- * The Organization's current facts of one relation the viewer may read,
+ * Those of the Organization's facts `factIds` the viewer may read: a fact
+ * from recordings or mail while they can open where it was said.
+ */
+export async function readableOrganizationFacts(
+    viewerUserId: string,
+    orgUserId: string,
+    factIds: readonly string[],
+): Promise<Map<string, RelationPageFact>> {
+    if (factIds.length === 0) return new Map();
+    const rows: RelationFactRow[] = await db
+        .select(relationFactColumns)
+        .from(knowledgeFacts)
+        .where(
+            and(
+                eq(knowledgeFacts.userId, orgUserId),
+                inArray(knowledgeFacts.id, [...new Set(factIds)]),
+            ),
+        );
+    const readable = await readableRelationFacts(viewerUserId, orgUserId, rows);
+    return new Map(readable.map((fact) => [fact.id, fact]));
+}
+
+/**
+ * The Organization's current facts of one relation, or about one person or
+ * thing, the viewer may read,
  * at most `limit`, each with where it was said or written, read in id
  * order a batch at a time and at most {@link RELATION_FACT_SCAN} of them.
  * `total` counts every one, those the viewer cannot read included.
  */
-export async function organizationRelationFacts(
+export async function organizationFacts(
     viewerUserId: string,
     orgUserId: string,
-    relationKey: string,
+    about: { relationKey: string } | KnowledgeTarget,
     limit: number,
 ): Promise<{ facts: RelationPageFact[]; total: number }> {
     const current = and(
         eq(knowledgeFacts.userId, orgUserId),
-        eq(knowledgeFacts.relationKey, relationKey),
+        factsAbout(about),
         isNull(knowledgeFacts.replacedByFactId),
     );
     const [counted] = await db
@@ -443,15 +512,7 @@ export async function organizationRelationFacts(
     let scanned = 0;
     while (readable.length < limit && scanned < RELATION_FACT_SCAN) {
         const batch: RelationFactRow[] = await db
-            .select({
-                id: knowledgeFacts.id,
-                subjectPersonId: knowledgeFacts.subjectPersonId,
-                subjectEntityId: knowledgeFacts.subjectEntityId,
-                objectPersonId: knowledgeFacts.objectPersonId,
-                objectEntityId: knowledgeFacts.objectEntityId,
-                objectLiteral: knowledgeFacts.objectLiteral,
-                origin: knowledgeFacts.origin,
-            })
+            .select(relationFactColumns)
             .from(knowledgeFacts)
             .where(
                 and(current, after ? gt(knowledgeFacts.id, after) : undefined),

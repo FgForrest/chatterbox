@@ -5,7 +5,11 @@
 
 import { eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { transcriptCorrections, transcriptions } from "@/db/schema";
+import {
+    transcriptCorrections,
+    transcriptions,
+    transcriptSpeakers,
+} from "@/db/schema";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
 import { readBoundedJson } from "@/lib/http/bounded-json";
@@ -32,9 +36,10 @@ export async function jsonBody(
  */
 export async function accountsNamingEntities(
     entityIds: readonly string[],
+    executor: Pick<typeof db, "selectDistinct"> = db,
 ): Promise<string[]> {
     if (entityIds.length === 0) return [];
-    const rows = await db
+    const rows = await executor
         .selectDistinct({
             scope: transcriptCorrections.userId,
             owner: transcriptions.userId,
@@ -46,6 +51,19 @@ export async function accountsNamingEntities(
         )
         .where(inArray(transcriptCorrections.targetEntityId, [...entityIds]));
     return [...new Set(rows.flatMap((row) => [row.scope, row.owner]))];
+}
+
+/** Every account whose transcripts name one of these people as a speaker. */
+export async function accountsNamingPeople(
+    personIds: readonly string[],
+    executor: Pick<typeof db, "selectDistinct"> = db,
+): Promise<string[]> {
+    if (personIds.length === 0) return [];
+    const rows = await executor
+        .selectDistinct({ userId: transcriptSpeakers.userId })
+        .from(transcriptSpeakers)
+        .where(inArray(transcriptSpeakers.personId, [...personIds]));
+    return rows.map((row) => row.userId);
 }
 
 /**

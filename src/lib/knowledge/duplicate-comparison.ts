@@ -23,7 +23,11 @@ import {
 import { mergeEntities } from "@/lib/knowledge/entities";
 import { type MergeChoices, mergeState } from "@/lib/knowledge/merge-choices";
 import { mergePeople } from "@/lib/knowledge/people";
-import { replanExports } from "@/lib/knowledge/route-helpers";
+import {
+    accountsNamingEntities,
+    accountsNamingPeople,
+    replanExports,
+} from "@/lib/knowledge/route-helpers";
 import { scopesNamingInTx } from "@/lib/knowledge/scope-generation";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 
@@ -319,17 +323,20 @@ export async function joinDuplicates(
     choices: MergeChoices,
 ): Promise<void> {
     const scope = await requireDuplicateCurator(actorId);
-    await mergeState(db, scope, kind, [survivorId, loserId]);
+    const ids = [survivorId, loserId];
+    await mergeState(db, scope, kind, ids);
     const affected = await db.transaction((tx) =>
         scopesNamingInTx(
             tx,
-            kind === "person"
-                ? { personIds: [survivorId, loserId] }
-                : { entityIds: [survivorId, loserId] },
+            kind === "person" ? { personIds: ids } : { entityIds: ids },
         ),
     );
+    const named =
+        kind === "person"
+            ? await accountsNamingPeople(ids)
+            : await accountsNamingEntities(ids);
     if (kind === "person")
         await mergePeople(actorId, survivorId, loserId, choices);
     else await mergeEntities(actorId, survivorId, loserId, choices);
-    await replanExports(affected);
+    await replanExports([...affected, ...named]);
 }

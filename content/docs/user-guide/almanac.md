@@ -77,11 +77,13 @@ When the fact is true of the person who speaks there now, drop it and add it on 
 
 ## Care: agent proposals
 
-A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's relations: merge relations that say the same thing, delete one nothing should state, keep one a share brought, or give one a better name. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait.
+A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, and to correct a person's name or a thing's name, description or type. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait.
 
 Each proposal lists its changes by kind, with the agent's reason and what the change does to the Organization's facts. **Show the facts** lists them with the recordings and mail they come from, as far as you can open those. Every change starts selected; clear the ones you do not want, then choose **Apply selected** or **Decline selected**. Deleting a relation deletes its facts, members' facts included, so applying it asks first.
 
-A change is checked again when you apply it. If the relations, or the Organization's facts a deletion would take, changed since the proposal, or the change no longer fits the vocabulary (a name was taken meanwhile), it is not applied and says why. A merge loses nothing: every account's facts move to the relation merged into and keep the old name as an earlier wording. Members' private facts are never counted or shown. Decided changes stay as history, which the agent reads too.
+A change is checked again when you apply it. If what it is about, or the Organization's facts a deletion would take, changed since the proposal, or the change no longer fits the Almanac (a name was taken meanwhile), it is not applied and says why. Merging relations loses nothing: every account's facts move to the relation merged into and keep the old name as an earlier wording. Members' private facts are never counted or shown. Decided changes stay as history, which the agent reads too.
+
+Merging people or things does what **Merge…** below does, for up to ten records at once, and cannot be undone. Where the records disagree on something that has one value, the change names it, and **Show the facts** marks the one that stays. Tasks assigned to merged people move as well, and with them the access to tasks assigned directly, so apply it only for records of the same person.
 
 ## Care: possible duplicates
 

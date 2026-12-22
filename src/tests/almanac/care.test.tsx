@@ -737,7 +737,7 @@ describe("Almanac curator care", () => {
         const merge: ChangeView = {
             index: 0,
             op: "merge_relations",
-            relations: [
+            subjects: [
                 {
                     key: "o_works_on",
                     label: "works on",
@@ -768,7 +768,7 @@ describe("Almanac curator care", () => {
         const reject: ChangeView = {
             index: 1,
             op: "reject_relation",
-            relations: [
+            subjects: [
                 {
                     key: "o_likes",
                     label: "likes",
@@ -925,8 +925,127 @@ describe("Almanac curator care", () => {
             );
             expect(screen.queryByRole("checkbox")).toBeNull();
             expect(
-                screen.getByText(/the relations or their facts changed/),
+                screen.getByText(/what it is about changed since/),
             ).toBeTruthy();
+        });
+
+        it("says what merging people moves and marks the fact that stays", async () => {
+            const person = (key: string, label: string) => ({
+                key,
+                label,
+                layer: "org" as const,
+                orgFacts: 1,
+            });
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async () =>
+                    Response.json({
+                        facts: [
+                            {
+                                id: "fact-1",
+                                relation: { key: "o_leads", label: "leads" },
+                                subject: { kind: "literal", text: "Jan" },
+                                object: { kind: "literal", text: "Atlas" },
+                                origin: "manual",
+                                evidence: [],
+                            },
+                        ],
+                        total: 1,
+                    }),
+                ),
+            );
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 1,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "merge_records",
+                            recordKind: "person",
+                            subjects: [person("p2", "Honza Dvořák")],
+                            into: {
+                                key: "p1",
+                                label: "Jan Dvořák",
+                                layer: "org",
+                                subjectTypes: [],
+                                objectTypes: [],
+                                objectKind: "entity",
+                            },
+                            label: "Honza Dvořák",
+                            kept: [
+                                {
+                                    factId: "fact-1",
+                                    value: "Atlas",
+                                    replaced: ["Orion", null],
+                                    relation: {
+                                        key: "o_leads",
+                                        label: "leads",
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ]);
+            expect(
+                screen.getByText(/access to tasks assigned directly/),
+            ).toBeTruthy();
+            expect(
+                screen.getByText("It will be called Honza Dvořák."),
+            ).toBeTruthy();
+            expect(
+                screen.getByText(
+                    "leads: Atlas stays; kept as earlier: Orion, a value you cannot open.",
+                ),
+            ).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", {
+                    name: "Show the facts of Honza Dvořák",
+                }),
+            );
+            expect(await screen.findByText("stays")).toBeTruthy();
+            expect(fetch).toHaveBeenCalledWith(
+                "/api/knowledge/change-proposals/proposal-1/facts?record=p2",
+                expect.anything(),
+            );
+        });
+
+        it("shows what an update would write and what it replaces", () => {
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 1,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "update_record",
+                            recordKind: "entity",
+                            subjects: [
+                                {
+                                    key: "e1",
+                                    label: "Atlsa",
+                                    layer: "org",
+                                    orgFacts: 0,
+                                    type: { key: "o_tool", label: "Tool" },
+                                },
+                            ],
+                            update: {
+                                name: { from: "Atlsa", to: "Atlas" },
+                                description: { from: "A map", to: null },
+                            },
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText("Atlsa (Tool)")).toBeTruthy();
+            expect(screen.getByText("New name: Atlas")).toBeTruthy();
+            expect(
+                screen.getByText("The description is removed."),
+            ).toBeTruthy();
+            expect(screen.getByText("Description now: A map")).toBeTruthy();
         });
 
         it("hides the section when no proposal exists", () => {

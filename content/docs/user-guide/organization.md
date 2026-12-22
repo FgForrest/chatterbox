@@ -75,7 +75,7 @@ With identity-provider authorization, people granted `org.curate` are curators a
 - finish Organization-view Learn on an opened shared item and edit accepted shared tasks,
 - manage Organization profiles, people, things, and suggested relations,
 - review **Almanac → Care → Possible duplicates**, compare and join Organization records, or mark a pair **Not the same** so it stays dismissed for all curators (see [Care](almanac.md#care-possible-duplicates)),
-- decide the changes to the Organization's relations their AI client proposed, under **Almanac → Care → Agent proposals** (see [Care](almanac.md#care-agent-proposals)),
+- decide the changes to the Organization's Almanac their AI client proposed, under **Almanac → Care → Agent proposals** (see [Care](almanac.md#care-agent-proposals)),
 - set up folder exports of Organization folders,
 - back up the Organization, with each item's owner recorded.
 

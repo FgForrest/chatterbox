@@ -117,25 +117,32 @@ nezmiňují, takže nízké číslo neznamená, že záznam nikdo nepoužívá.
 
 ### Návrhy změn
 
-Kurátor Organizace může nechat svého AI klienta navrhnout změny vztahů
-Organizace: sloučit vztahy, které říkají totéž, smazat vztah, který by nic
-neměl vyjadřovat, ponechat vztah, který přinesl sdílený obsah, nebo vztah lépe
-pojmenovat. Klient potřebuje `knowledge:curate`. Nástroje se zobrazí jen
+Kurátor Organizace může nechat svého AI klienta navrhnout změny Almanachu
+Organizace:
+
+- **Vztahy**: sloučit vztahy, které říkají totéž, smazat vztah, který by nic
+  neměl vyjadřovat, ponechat vztah, který přinesl sdílený obsah, nebo vztah
+  lépe pojmenovat.
+- **Typy věcí**: sloučit, ponechat nebo přejmenovat. Smazání typu se nenabízí.
+- **Lidé a věci**: sloučit duplicity, označit dvojici, že nejde o duplicity,
+  opravit jméno osoby nebo název, popis či typ věci.
+
+Klient potřebuje `knowledge:curate`. Nástroje se zobrazí jen
 osobě, která právě má `org.curate` (kontroluje se při každém volání), a nikdy
 servisnímu účtu. V režimu `AUTHZ_MODE=local` je nemá nikdo: jediný kurátor,
 účet Organizace, se přes MCP nepřipojuje.
 
 | Nástroj | Co dělá |
 | --- | --- |
-| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v Péči a u každé změny počítá fakta Organizace, která přesune nebo smaže. |
+| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v Péči a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
 | `list_almanac_proposals` | Návrhy a co se stalo s jednotlivými změnami: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
 
 Kurátor rozhoduje v **Almanach → Péče → Návrhy od agenta**, změnu po změně;
 na začátku jsou vybrané všechny. Každá změna se při provedení znovu ověří:
-pokud se od návrhu změnily vztahy nebo fakta Organizace, která by smazání
-vzalo, změna se neprovede a označí se jako zastaralá.
+pokud se od návrhu změnilo to, co změna jmenuje, nebo fakta Organizace, která by
+smazání vzalo, změna se neprovede a označí se jako zastaralá.
 
-- Sloučení nic neztratí. Vztah, do kterého se slučuje, musí připouštět
+- Sloučení vztahů nic neztratí. Vztah, do kterého se slučuje, musí připouštět
   všechny typy podmětů a předmětů slučovaných vztahů, vztahovat se ke stejnému
   druhu předmětu a držet více hodnot. Fakta všech účtů se do něj přesunou,
   spojí se tam, kde pak říkají totéž, a staré jméno si ponechají jako původní
@@ -143,7 +150,17 @@ vzalo, změna se neprovede a označí se jako zastaralá.
 - Smazání vztahu smaže i jeho fakta, včetně faktů členů, stejně jako smazání
   v Klepně. Členům, jejichž vlastní vztah Organizace převzala, se jejich vztah
   vrátí i s fakty.
-- Vestavěné vztahy se nemění a typy věcí zatím návrhy neobsahují.
+- Sloučení typů věcí přesune věci všech účtů do cílového typu a spojí stejně
+  pojmenované věci téhož účtu.
+- Sloučení lidí nebo věcí funguje jako **Sloučit…** v Péči, a to až pro deset
+  záznamů do jednoho: další jména, fakta, nahrávky a poznámky přejdou na
+  ponechaný záznam. Kde vztah drží jednu hodnotu a záznamy jich uvádějí víc,
+  musí návrh určit, který fakt zůstane. Přejdou i úkoly přiřazené slučovaným
+  lidem a s nimi přístup k přímo zadaným úkolům; Péče to řekne dřív, než
+  kurátor sloučení provede.
+- Vestavěné vztahy a typy se nemění.
+- Soukromá fakta a věci členů se nikdy nepočítají. Záznam, který nepatří
+  Organizaci, je odmítnut stejně, ať existuje, nebo ne.
 
 Návrh počítá a ukazuje jen to, co patří Organizaci: soukromá fakta členů se
 nikdy nepočítají ani nejmenují. Najednou čeká nejvýše 20 návrhů. Úplná záloha
