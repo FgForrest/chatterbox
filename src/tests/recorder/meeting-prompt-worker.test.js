@@ -7,6 +7,7 @@ import {
     arm,
     extension,
     h,
+    lastBadge,
     meeting,
     message,
     mockToolbarFrames,
@@ -40,11 +41,7 @@ describe("meeting prompt toolbar icon", () => {
         }),
         tabId,
     });
-    const expectBadge = (text) =>
-        expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({
-            tabId,
-            text,
-        });
+    const expectBadge = (text) => expect(lastBadge(tabId)).toBe(text);
 
     beforeEach(mockToolbarFrames);
 
@@ -1215,7 +1212,7 @@ describe("meeting banner review regressions", () => {
             { type: "meeting-banner", view: "hidden" },
             { frameId: 0 },
         );
-        expect(chrome.action.setBadgeText).not.toHaveBeenCalled();
+        expect(lastBadge()).toBeUndefined();
         expect(chrome.action.setTitle).not.toHaveBeenCalled();
         expect(h.session.recordingState.state).toBe("recording");
         expect(h.session.recordingState.stopped).toBe(false);

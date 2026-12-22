@@ -7,6 +7,7 @@ import {
     arm,
     extension,
     h,
+    lastBadge,
     meeting,
     message,
     mockToolbarFrames,
@@ -617,10 +618,7 @@ describe("meeting tab worker", () => {
                 expect.objectContaining({ path: expect.anything() }),
             ),
         );
-        expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({
-            tabId: 7,
-            text: "REC",
-        });
+        expect(lastBadge()).toBe("REC");
         expect(chrome.action.setPopup).toHaveBeenLastCalledWith({
             tabId: 7,
             popup,

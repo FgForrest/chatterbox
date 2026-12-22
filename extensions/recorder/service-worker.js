@@ -168,7 +168,7 @@ import {
     START_REQUEST_TTL_MS,
 } from "./lib/start-request.js";
 
-import { NEXT_REFRESH, NEXT_START, NEXT_END, NEXT_BADGE, NEXT_NOTICE, meetingRoom, cachedNextMeeting, clearNextMeeting, notificationMeeting, notifyNextMeeting, refreshNextMeeting, scheduleNextMeeting, updateNextMeetingBadge } from "./lib/next-meeting.js";
+import { NEXT_REFRESH, NEXT_START, NEXT_END, NEXT_BADGE, NEXT_NOTICE, meetingRoom, cachedNextMeeting, clearNextMeeting, notificationMeeting, notifyNextMeeting, refreshNextMeeting, isRecordingNow, scheduleNextMeeting, updateNextMeetingBadge } from "./lib/next-meeting.js";
 
 import { clearJoinedMeeting, joinedMeeting, joinMeeting, publishJoinedMeeting, MEETING_END_PREFIX, reconcileJoinedMeetings } from "./lib/join-meeting.js";
 
@@ -610,7 +610,7 @@ async function writeState(patch, owner, matches, canWrite) {
     chrome.runtime.sendMessage({ type: "state", state: next }).catch(() => {});
     await updateRecordingBadge(next);
     if ("reconcilePending" in patch && patch.reconcilePending) void ensureConnectionAlarm().catch(() => {});
-    if (["state", "tabId", "stopped"].some((key) => key in patch)) void updateNextMeetingBadge().catch(() => {});
+    if (["state", "tabId", "stopped"].some((key) => key in patch)) void updateOtherTabBadges().catch(() => {});
     const bannerFields = [
         "state", "tabId", "startedAt", "stopped", "folderId", "folderLabel", "folderScope",
         "recordingFolderOverride", "startFolderNotice", "error", "agendaId", "uploadNotice", "connecting", "captureStopping",
@@ -637,7 +637,7 @@ async function resetState(owner, matches = sameCapture, { cachedOnly = false } =
     stateUpdates = clear;
     const previous = await clear;
     if (!previous) return;
-    await updateNextMeetingBadge().catch(() => {});
+    await updateOtherTabBadges().catch(() => {});
     const { tabId } = previous;
     if (tabId != null) {
         const tabUnclaimed = async () => (await getState()).tabId !== tabId;
@@ -687,7 +687,10 @@ function recordingBadge(state) {
 function queueTabBadge(tabId, getBadge, isCurrent = () => true) {
     const update = (tabBadgeUpdates.get(tabId) ?? Promise.resolve()).then(async () => {
         if (!(await isCurrent())) return;
-        const badge = await getBadge();
+        let badge = await getBadge();
+        const state = await getState();
+        // Another meeting's REC? or an empty badge must not hide that a recording runs.
+        if (badge && state.tabId !== tabId && isRecordingNow(state)) badge = RECORDING_BADGE;
         if (!badge || !(await isCurrent())) return;
         await safe(chrome.action.setBadgeText({ tabId, text: badge.text }));
         if (badge.color && await isCurrent()) {
@@ -698,6 +701,14 @@ function queueTabBadge(tabId, getBadge, isCurrent = () => true) {
     return update.finally(() => {
         if (tabBadgeUpdates.get(tabId) === update) tabBadgeUpdates.delete(tabId);
     });
+}
+
+async function updateOtherTabBadges() {
+    await updateNextMeetingBadge();
+    if (isRecordingNow(await getState())) return;
+    // REC covered the REC? of other meeting tabs.
+    await Promise.all(Object.keys(await getArmed()).map(Number)
+        .map((tabId) => restorePromptBadge(tabId, () => !promptIcon.isBlinking(tabId))));
 }
 
 function restorePromptBadge(tabId, isCurrent) {
