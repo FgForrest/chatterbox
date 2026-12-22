@@ -1,0 +1,139 @@
+---
+title: Recording audio is encrypted by the app in 64 KiB segments, readers ship before writers
+date: 2026-12-22
+updated: 2026-12-22 21:55
+status: partially-implemented
+kind: feature
+issues: [548]
+prs: [556, 558]
+areas: [src/lib/encryption/segmented.ts, src/lib/storage/media-storage.ts, src/lib/storage/factory.ts, src/lib/env.ts, docker-compose.yml]
+supersedes: []
+superseded-by: []
+relates: [2026-10-07-backup-scope]
+---
+
+# Recording audio is encrypted by the app in 64 KiB segments, readers ship before writers
+
+Recording audio, recorder chunks, uploaded video sources and the results of a cut are encrypted
+before they reach local or S3 storage. Each object has its own random AES-256-GCM key, wrapped
+under `ENCRYPTION_KEY` in the object's header, and is sealed in 64 KiB segments. `AUDIO_ENCRYPTION`
+(`all`, `new`, `off`) is on by default. The reader of the format went out first; writing follows in
+a later release. Converting audio stored earlier is not done yet.
+
+## Why
+
+Transcripts, summaries and mail were encrypted at rest while the audio they came from was not, so a
+copied disk or bucket still gave away the conversation. Audio is unlike the other fields: files
+reach hundreds of megabytes, the player asks for byte ranges, imports write files of a length not
+known in advance, and the same bytes move between keys when a recording is renamed.
+
+### Previous state
+
+Audio was stored as received. The S3 guide recommended encryption by the bucket.
+
+## Options considered
+
+### Option A: our own segmented format in the storage layer (chosen)
+
+A 96-byte header (magic, version, key ID, wrapped data key) followed by AES-256-GCM segments whose
+nonce and additional data hold the segment's index and whether it is the last.
+
+- **Pros:** a range decrypts only the segments it needs; nothing unverified is ever sent; reordered,
+  shortened and extended objects are refused; works the same on local storage and S3; needs only
+  `node:crypto`; an object can be decrypted with the key alone, without the database.
+- **Cons:** a format to maintain; files in the storage folder no longer play directly; changing the
+  key means rewriting objects.
+
+### Option B: `encryptBuffer` over the whole file (declined)
+
+- **Pros:** exists and is used for raw mail and screenshots.
+- **Cons:** one tag for the whole file.
+- **Rejected because:** every seek would decrypt the whole file, and a stream could not send
+  anything before it had buffered and verified everything.
+
+### Option C: encryption by the bucket, SSE-S3 or SSE-KMS (declined)
+
+- **Pros:** no code.
+- **Cons:** S3 only.
+- **Rejected because:** it does not cover local storage and gives no protection once bucket
+  credentials leak. It is still recommended beside this, for sidecars and older audio.
+
+### Smaller forks
+
+| Rejected | Because |
+|---|---|
+| One factory that encrypts everything | Raw mail and screenshots are sealed already, and sidecars and renames need exact bytes; hence `createMediaStorage()` and `createPlainStorage()` |
+| Binding an object to its key or recording ID | Objects are copied byte for byte to new keys, two rows can share one object, and offline decryption has no database |
+| The wrapped data key in the database | Cheaper key rotation, but a file could not be decrypted without the database |
+| A key derived with HKDF | `ENCRYPTION_KEY` is reserved for AES-GCM (`.claude/rules/public-api.md`); wrapping the data key directly keeps that |
+| `AES(K, 0)` as the key ID | That block is the GHASH key of every GCM use of the same key; a labelled SHA-256 prefix gives nothing away |
+| Segments of 1 MiB or 16 KiB | 1 MiB reads up to 2 MiB extra per seek; 16 KiB has four times the calls and 0.1 % overhead |
+| age, Tink, libsodium | A new dependency for a construction `node:crypto` can do in both runtimes |
+| A redirect to a presigned object URL in `/api/v1` | It would hand out ciphertext; the route streams instead |
+
+## Decision
+
+**Chosen: Option A,** because seeking and streaming rule out a single tag and local storage rules
+out the bucket. A need for separate keys per person or for frequent key rotation would reopen the
+place of the wrapped key.
+
+**Two releases.** The format is recognized by its magic, so an app that knows it reads both forms,
+but an older app would send ciphertext as audio. Every process must therefore run a reading release
+before any process writes. This also sets how far back a deployment can roll.
+
+**On by default.** A setting that must be found protects few installations, and `ENCRYPTION_KEY` is
+required already. `off` stays for people who read the storage folder with other tools.
+
+**Archives and exports stay readable.** They are how a person leaves with their data
+([backup scope](2026-10-07-backup-scope.md)).
+
+## Key technical details
+
+- `src/lib/storage/factory.ts` is the only place where `AUDIO_ENCRYPTION` decides how media is
+  written; `MediaStorage` reads both forms in every mode. `all` and `new` differ only once older audio is converted.
+- The magic with an unknown version or a foreign key is an error, never passed through as audio.
+- Every write makes a new data key, also when it overwrites the same object: nonces are counters, so
+  a data key must never be used twice.
+- A backend must make an object visible only when it is complete. Two writes of the same plaintext
+  are no longer the same bytes, so writing in place would mix segments of two keys, for example when
+  the recorder sends a chunk again while the first request is still writing. `LocalStorage` writes to
+  a temporary file beside the target and renames it; S3 behaves that way itself.
+- `fileMd5` and `filesize` describe the plaintext. Compare neither with the stored object.
+- Someone who can write to the storage can swap two whole objects of the same instance unnoticed.
+
+## Verification
+
+- `src/tests/storage/encrypted-write-paths.integration.test.ts` runs every writing path (sync, sync
+  over existing audio, restore from Plaud, both upload paths, recorder chunk, video source, cut)
+  against the real factory and checks the bytes on disk. Most other tests mock the factory.
+- Memory under Bun 1.4, local storage, growth of the process during one write: from a stream
+  22 MiB plaintext and 29 MiB encrypted for a 200 MiB file, 30 MiB encrypted for 800 MiB; three at
+  once 35 and 33 MiB. From a buffer 0 MiB plaintext and 50 to 194 MiB encrypted; the growth does not
+  follow the size (116 to 130 MiB at 800 MiB), so it is garbage awaiting collection, not a second
+  copy. Encrypting takes about 4 ms per MiB including the write. S3 was not measured.
+- Reading a 200 MiB object: one stream 27 to 32 MiB, three at once 36 MiB, plaintext 17 to 18 MiB.
+
+## Consequences & open follow-ups
+
+- Losing `ENCRYPTION_KEY` now loses new audio too. The startup log names the key's ID, and so does
+  the error for an object written under another key.
+- **Audio stored earlier stays plaintext** until a background job converts it under `all` (issue
+  548). A column on `recordings` that tells converted rows from the rest comes with that job, which
+  is its only reader; writers do not need it because the header decides.
+- **No offline decryption tool yet** (issue 548). Until then encrypted objects are decrypted only by
+  a running app: playback, download, export or backup.
+- Bucket versioning keeps the plaintext of an object that is replaced; the S3 guide says so.
+- Cutting, joining chunks, converting video and preparing audio for transcription or a waveform still
+  use plaintext temporary files.
+- A process killed while writing to local storage leaves a hidden `.<uuid>.tmp` file that nothing
+  sweeps. Before, it left a truncated object under the real name.
+
+## Related work
+
+- [Backup scope](2026-10-07-backup-scope.md): archives are not encrypted, and audio in them is
+  decrypted on the way in.
+
+## Timeline
+
+- **2026-12-14**: format and rollout decided
+- **2026-12-22**: writing implemented, waiting for a release that reads the format

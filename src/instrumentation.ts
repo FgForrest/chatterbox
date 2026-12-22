@@ -68,6 +68,8 @@ type EnvModule = {
     };
 };
 
+type MediaEncryptionModule = { mediaEncryptionNotice: () => string };
+
 type McpConfigModule = { mcpConfigWarnings: () => string[] };
 
 type AutoLearnModule = { startAutoLearnSweeper: () => void };
@@ -116,6 +118,10 @@ export async function register() {
     const { mcpConfigWarnings } =
         require("./lib/mcp/config") as McpConfigModule;
     for (const warning of mcpConfigWarnings()) console.warn(warning);
+
+    const { mediaEncryptionNotice } =
+        require("./lib/storage/media-encryption-notice") as MediaEncryptionModule;
+    console.info(mediaEncryptionNotice());
 
     const { startWebhookWorker } =
         require("./lib/webhooks/worker") as WebhookWorkerModule;

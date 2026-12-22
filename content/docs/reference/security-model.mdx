@@ -53,8 +53,10 @@ Sensitive fields are encrypted with AES-256-GCM, keyed off
 
 **Out of scope** for the app-layer encryption:
 
-- Audio files on disk or in S3. Use bucket-level SSE on S3, or full-
-  disk encryption on the host, if you need that.
+- Audio stored before audio encryption or with `AUDIO_ENCRYPTION=off`, and
+  exports and backups. New recording audio on disk or in S3 is encrypted; see
+  [Encryption at rest](./encryption-at-rest). For the rest use bucket-level SSE
+  on S3 or full-disk encryption on the host.
 - Postgres on disk. Use disk encryption or a managed DB that does it
   for you.
 - The decryption-at-request-time path — the server holds the key and

@@ -130,6 +130,28 @@ exists, keep the screenshot migrations and roll back only to a version that
 supports screenshot lifecycle and backup. A custom `RECORDER_NOTICE_TEXT`
 stays in effect, so review it when enabling screenshot intake.
 
+### Encrypted recording audio
+
+From this release Chatterbox encrypts new recording audio in storage. Nothing has
+to be set. Before you upgrade:
+
+- **Back up `ENCRYPTION_KEY` apart from the data.** Without it, new audio cannot be
+  recovered.
+- **Upgrade in two steps if several app processes share one storage.** Run release
+  2026.45 or later in all of them first. An older process would serve an encrypted
+  file as broken audio.
+- **Do not roll back below 2026.45** once new audio has been stored. Older releases
+  cannot play it, put unreadable audio into backups and delete an uploaded video
+  whose conversion failed. If you must roll back, first let running conversions and
+  recorder uploads finish, and make no backups until you upgrade again. Audio
+  already stored plays again then.
+
+`AUDIO_ENCRYPTION=off` keeps new audio unencrypted. It does not decrypt files that
+are already encrypted. With a `docker-compose.yml` from an earlier release, setting
+it in `.env` is not enough: add `AUDIO_ENCRYPTION: ${AUDIO_ENCRYPTION:-all}` under
+`environment:` of the `app` service. The `[storage]` line in the startup log says
+what applies. See [Encryption at rest](../reference/encryption-at-rest).
+
 ## Backing up before an upgrade
 
 Before upgrading, create a logical `pg_dump` of the Chatterbox database. Also back
