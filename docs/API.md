@@ -131,9 +131,11 @@ An invalid refresh token is dropped. The access token can still connect, and the
 {
   "accessToken": "eyJhbGc...",
   "apiBase": "https://api-euc1.plaud.ai",
-  "source": "paste"
+  "method": "token"
 }
 ```
+
+`method` is optional: `connector`, `email` or `token`. Reconnecting opens the method used last.
 
 #### GET `/plaud/connection`
 
@@ -145,6 +147,7 @@ Get current Plaud connection status. Expiries may be null. `autoRenews` indicate
   "connected": true,
   "server": "eu",
   "plaudEmail": "user@example.com",
+  "connectMethod": "email",
   "needsReconnect": false,
   "accessExpiresAt": "2025-01-23T12:00:00.000Z",
   "sessionExpiresAt": "2025-02-21T12:00:00.000Z",

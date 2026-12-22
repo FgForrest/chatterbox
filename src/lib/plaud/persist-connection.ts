@@ -7,6 +7,7 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import type { PlaudDeviceListResponse } from "@/types/plaud";
 import type { PlaudTokenSet } from "./auth";
 import { PlaudClient } from "./client";
+import type { PlaudConnectMethod } from "./connect-method";
 import { listPlaudWorkspaces, pickPersonalWorkspaceId } from "./workspace";
 
 const MAX_SESSION_MS = 31 * 24 * 60 * 60 * 1000;
@@ -16,6 +17,7 @@ export interface PersistPlaudConnectionInput {
     tokens: PlaudTokenSet;
     apiBase: string;
     plaudEmail: string | null;
+    connectMethod: PlaudConnectMethod | null;
 }
 
 export interface PersistPlaudConnectionResult {
@@ -29,6 +31,7 @@ export async function persistPlaudConnection({
     tokens,
     apiBase,
     plaudEmail,
+    connectMethod,
 }: PersistPlaudConnectionInput): Promise<PersistPlaudConnectionResult> {
     const { accessToken } = tokens;
     const sessionCap = Date.now() + MAX_SESSION_MS;
@@ -87,6 +90,7 @@ export async function persistPlaudConnection({
                         ...tokenColumns,
                         apiBase,
                         plaudEmail,
+                        connectMethod,
                         workspaceId: resolvedWorkspaceId,
                         // Reconnecting with a fresh token clears any prior
                         // "needs reconnect" state so the banner disappears.
@@ -105,6 +109,7 @@ export async function persistPlaudConnection({
                     ...tokenColumns,
                     apiBase,
                     plaudEmail,
+                    connectMethod,
                     workspaceId: resolvedWorkspaceId,
                 });
             }
