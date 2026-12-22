@@ -49,7 +49,7 @@ The review has the same contents inline or in a window. **Review** on the widget
 
   New records start unticked. Correct the name or type before ticking, or choose **It is something known…** to link to a record under another name. A record you leave unticked can return on a later item. Choose **Never propose it** to dismiss it across the scope.
 - **Corrections**: misheard names, how often, and where. Only corrections confirmed before start ticked.
-- **New facts**. Known facts mentioned again are applied automatically and do not appear in the review or its counts. A run containing only known facts finishes without opening a review. The summary can still wait for corrections to its transcript or for another open review.
+- **New facts**. Known facts mentioned again are applied automatically and do not appear in the review or its counts. That includes facts about a speaker: once the review names someone the Almanac already knows the fact about, it leaves the review, and finishing links it to the recording; choose another person and it is offered again. A run containing only known facts finishes without opening a review. The summary can still wait for corrections to its transcript or for another open review.
 
   Learn proposes facts with eight built-in relations: **has the role**, **works for**, **is a member of**, **works on**, **leads**, **is the contact for**, **reports to** and **means**. It can also use relations defined by an Organization curator and available in the current view. When a relation links two records, at least one must be a person, except for definitions using **means**. You can still read and edit facts of every type in the Almanac. They remain available to MCP clients with access.
 

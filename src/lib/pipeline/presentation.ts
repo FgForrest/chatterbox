@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
     itemTaskRowsVersion,
@@ -36,7 +36,7 @@ import {
     users,
 } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
-import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
+import { decryptText } from "@/lib/encryption/fields";
 import { AppError } from "@/lib/errors";
 import { folderDisplayName, folderDisplayPath } from "@/lib/folders/labels";
 import {
@@ -45,8 +45,8 @@ import {
     normalizeLocale,
 } from "@/lib/i18n/config";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
+import { countWaitingFindings } from "@/lib/learn/known-review-facts";
 import { learnRunCurrentScope } from "@/lib/learn/learn-open";
-import { needsLearnReview } from "@/lib/learn/review-policy";
 import { getOrgUserId, isOrgScopeEnabled } from "@/lib/org/config";
 import { pipelineDriver } from "@/lib/pipeline/driver";
 import {
@@ -537,8 +537,7 @@ export async function loadPrivateItemProcessing(
         recentTranscriptionJobs,
         recentTopicsJobs,
         recentSummaryJobs,
-        nonSpeakerFindings,
-        speakerFindings,
+        learnFindingsWaiting,
         transcripts,
         mailContent,
         summaries,
@@ -660,7 +659,18 @@ export async function loadPrivateItemProcessing(
             .limit(1),
         db
             .select({
-                n: count(),
+                id: learnReviewItems.id,
+                kind: learnReviewItems.kind,
+                payload: learnReviewItems.payload,
+                choice: learnReviewItems.choice,
+                run: {
+                    id: learnRuns.id,
+                    userId: learnRuns.userId,
+                    scopeUserId: learnRuns.scopeUserId,
+                    itemId: learnRuns.itemId,
+                    transcriptionId: learnRuns.transcriptionId,
+                    view: learnRuns.view,
+                },
             })
             .from(learnReviewItems)
             .innerJoin(
@@ -680,33 +690,17 @@ export async function loadPrivateItemProcessing(
                     eq(learnReviewItems.userId, learnRuns.scopeUserId),
                     ne(learnReviewItems.kind, "known_fact"),
                     ne(learnReviewItems.kind, "relation_phrase"),
-                    ne(learnReviewItems.kind, "speaker"),
-                ),
-            ),
-        db
-            .select({
-                kind: learnReviewItems.kind,
-                payload: learnReviewItems.payload,
-            })
-            .from(learnReviewItems)
-            .innerJoin(
-                learnRuns,
-                and(
-                    eq(learnRuns.id, learnReviewItems.runId),
-                    eq(learnRuns.userId, ownerUserId),
                 ),
             )
-            .where(
-                and(
-                    eq(learnRuns.itemId, itemId),
-                    eq(learnRuns.userId, ownerUserId),
-                    learnRunCurrentScope(orgUserId),
-                    eq(learnRuns.view, contentView),
-                    eq(learnRuns.status, "ready"),
-                    eq(learnReviewItems.userId, learnRuns.scopeUserId),
-                    eq(learnReviewItems.kind, "speaker"),
-                ),
-            ),
+            .then(async (rows) => {
+                const byRun = Map.groupBy(rows, (row) => row.run.id);
+                const counts = await Promise.all(
+                    [...byRun.values()].map((own) =>
+                        countWaitingFindings(own[0].run, own, orgUserId),
+                    ),
+                );
+                return counts.reduce((sum, one) => sum + one, 0);
+            }),
         item.kind === "audio" && !item.contentReapedAt
             ? db
                   .select({
@@ -1226,14 +1220,7 @@ export async function loadPrivateItemProcessing(
         processAgainReason: processAgain
             ? processingOutdatedReason(item.phases ?? {})
             : null,
-        learnFindingsWaiting:
-            (nonSpeakerFindings[0]?.n ?? 0) +
-            speakerFindings.filter((item) =>
-                needsLearnReview({
-                    ...item,
-                    payload: decryptJsonField(item.payload),
-                }),
-            ).length,
+        learnFindingsWaiting,
         latestLearnRun: learnRunRows[0]
             ? {
                   status: learnRunRows[0].status,

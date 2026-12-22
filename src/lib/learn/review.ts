@@ -99,6 +99,7 @@ import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
 import { queueCorrectionPassInTx } from "@/lib/learn/correction-pass-queue";
 import { clearAutoLearnHoldInTx } from "@/lib/learn/hold";
+import { factsKnownTo, heldFactsFor } from "@/lib/learn/known-review-facts";
 import { settleDeadLearnRuns } from "@/lib/learn/learn-job";
 import { llmRendering } from "@/lib/learn/llm-input";
 import type {
@@ -118,9 +119,11 @@ import {
 } from "@/lib/learn/new-refs";
 import type { LearnObject, LearnSubject } from "@/lib/learn/output";
 import {
+    type FactKnownTo,
     isUnansweredSpeaker,
     isUnmentionedSpeaker,
     needsLearnReview,
+    proposedSpeakerId,
 } from "@/lib/learn/review-policy";
 import { filterStoredSpeakerCandidates } from "@/lib/learn/speaker-candidate-visibility";
 import type { ReviewCandidate } from "@/lib/learn/validate";
@@ -177,6 +180,8 @@ export interface ReviewItemView {
     dependsOnLabel: string | null;
     /** Once the review is finished: what became of it. */
     outcome: ItemOutcome | null;
+    /** On a waiting fact: the Almanac holds it, or would for these people. */
+    knownTo?: FactKnownTo;
     payload: ReviewCandidate["payload"];
 }
 
@@ -547,6 +552,13 @@ export async function loadReview(
             await filterStoredSpeakerCandidates(items, scopes);
         })(),
     ]);
+    if (run.status === "ready") {
+        const known = await factsKnownTo(db, run, items, await getOrgUserId());
+        for (const item of items) {
+            const knownTo = known.get(item.id);
+            if (knownTo) item.knownTo = knownTo;
+        }
+    }
     const referenced = new Set<string>();
     for (const item of items) idsIn([item.payload, item.choice], referenced);
     const names: Record<string, string> = {};
@@ -2169,6 +2181,70 @@ function finishInTx(
             });
         };
 
+        // Speakers are named by now: a fact the Almanac holds already is
+        // linked like one the run recognized, however it was left.
+        const openFacts = items.flatMap((item) =>
+            item.kind === "fact" && (item.accepted || !item.rejectedOutright)
+                ? [
+                      {
+                          item,
+                          id: item.id,
+                          payload: item.payload as Extract<
+                              ReviewCandidate,
+                              { kind: "fact" | "known_fact" }
+                          >["payload"],
+                      },
+                  ]
+                : [],
+        );
+        const waitingFacts = new Set<string>();
+        if (openFacts.length > 0) {
+            const { held, subjectKeyOf } = await heldFactsFor(
+                tx,
+                openFacts,
+                readScopes,
+                scopeUserId,
+            );
+            const proposedPerson = proposedSpeakerId(items);
+            for (const { item, id, payload } of openFacts) {
+                const bySubject = held.get(id);
+                if (!bySubject) continue;
+                const subject = await resolveSubject(payload.subject);
+                const known = subject && bySubject.get(subjectKeyOf(subject));
+                if (known) {
+                    item.kind = "known_fact";
+                    item.accepted = true;
+                    item.payload = { ...payload, factId: known.factId };
+                    await tx
+                        .update(learnReviewItems)
+                        .set({
+                            kind: "known_fact",
+                            payload: encryptJsonField(item.payload),
+                        })
+                        .where(
+                            and(
+                                eq(learnReviewItems.id, id),
+                                eq(learnReviewItems.userId, scopeUserId),
+                            ),
+                        );
+                    continue;
+                }
+                // Hidden for the person proposed, whom nobody confirmed:
+                // the reviewer never saw it, so it is no rejection.
+                if (
+                    !subject &&
+                    !item.accepted &&
+                    "speakerLabel" in payload.subject
+                ) {
+                    const personId = proposedPerson(
+                        payload.subject.speakerLabel,
+                    );
+                    if (personId && bySubject.has(subjectKeyOf({ personId })))
+                        waitingFacts.add(id);
+                }
+            }
+        }
+
         for (const item of items) {
             if (
                 (item.kind !== "fact" && item.kind !== "known_fact") ||
@@ -2240,16 +2316,18 @@ function finishInTx(
             );
         }
 
-        const deferredSpeakers = new Set(
+        const deferredItems = new Set(
             items
                 .filter(
                     (item) =>
-                        isUnansweredSpeaker(item) || isUnmentionedSpeaker(item),
+                        isUnansweredSpeaker(item) ||
+                        isUnmentionedSpeaker(item) ||
+                        waitingFacts.has(item.id),
                 )
                 .map((item) => item.id),
         );
         const rejected = items.filter(
-            (item) => !item.accepted && !deferredSpeakers.has(item.id),
+            (item) => !item.accepted && !deferredItems.has(item.id),
         );
         if (transcript) {
             for (const item of rejected) {
@@ -2292,7 +2370,7 @@ function finishInTx(
         }
         if (quick) {
             for (const item of items)
-                if (!item.accepted && !deferredSpeakers.has(item.id))
+                if (!item.accepted && !deferredItems.has(item.id))
                     skip(item.id, "not_now", "Left for later");
         }
         if (!quick && rejected.length > 0) {
@@ -2320,7 +2398,7 @@ function finishInTx(
         const byOutcome = new Map<ItemOutcome, string[]>();
         for (const item of items) {
             const outcome: ItemOutcome = !item.accepted
-                ? quick || deferredSpeakers.has(item.id)
+                ? quick || deferredItems.has(item.id)
                     ? "not_now"
                     : "rejected"
                 : (skippedCode.get(item.id) ?? "applied");
@@ -2471,7 +2549,12 @@ export async function learnQuickFinishPolicy(
     };
 }
 
-/** Apply known facts and defer optional speaker rows without review, rechecking authorization under the finish locks. */
+/**
+ * Finish a ready run that asks the reviewer nothing: facts the Almanac
+ * holds, and optional speaker rows nobody touched. The facts are linked and
+ * the rows deferred, authorization rechecked under the finish locks. False
+ * when something waits for a decision, or the run is another actor's.
+ */
 export async function finishKnownFactsOnly(
     runId: string,
     actorUserId: string,
@@ -2492,7 +2575,8 @@ export async function finishKnownFactsOnly(
             id: learnReviewItems.id,
             kind: learnReviewItems.kind,
             version: learnReviewItems.version,
-            payload: sql<unknown>`case when ${learnReviewItems.kind} = 'speaker' then ${learnReviewItems.payload} else null end`,
+            decision: learnReviewItems.decision,
+            payload: sql<unknown>`case when ${learnReviewItems.kind} in ('speaker', 'fact') then ${learnReviewItems.payload} else null end`,
         })
         .from(learnReviewItems)
         .where(
@@ -2501,19 +2585,20 @@ export async function finishKnownFactsOnly(
                 eq(learnReviewItems.userId, run.scopeUserId),
             ),
         );
-    if (
-        !rows.length ||
-        rows.some((row) =>
-            needsLearnReview({
-                ...row,
-                payload:
-                    row.kind === "speaker"
-                        ? decryptJsonField(row.payload)
-                        : null,
-            }),
-        )
-    )
-        return false;
+    if (!rows.length) return false;
+    const items = rows.map((row) => ({
+        ...row,
+        payload: decryptJsonField<unknown>(row.payload),
+    }));
+    const known = await factsKnownTo(db, run, items, await getOrgUserId());
+    const asks = items.some((item) => {
+        if (item.kind === "fact")
+            return item.decision === "rejected" || known.get(item.id) !== true;
+        // A speaker the reviewer began to answer is theirs to finish.
+        if (item.kind === "speaker" && item.decision !== null) return true;
+        return needsLearnReview(item);
+    });
+    if (asks) return false;
     try {
         const access = await requireRecordingView(
             actorUserId,

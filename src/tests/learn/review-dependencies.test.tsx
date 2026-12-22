@@ -24,6 +24,7 @@ interface Item {
     choice: Record<string, unknown> | null;
     version: number;
     dependsOnLabel: string | null;
+    knownTo?: true | string[];
     payload: Record<string, unknown>;
 }
 
@@ -425,5 +426,31 @@ describe("Learn new-record dependencies", () => {
         expect(
             fetch.mock.calls.filter(([, init]) => init?.method === "PATCH"),
         ).toHaveLength(0);
+    });
+
+    it("asks about a fact only while its speaker is someone it is not known for", async () => {
+        const speaker = item("speaker", "speaker", {
+            label: "speaker_0",
+            personId: "jana",
+            reason: "Introduced herself",
+            evidenceMs: [],
+        });
+        const relation = fact();
+        relation.dependsOnLabel = "speaker_0";
+        relation.payload.subject = { speakerLabel: "speaker_0" };
+        relation.knownTo = ["jana"];
+        const always = { ...fact(), id: "always", knownTo: true as const };
+        serve([speaker, relation, always]);
+        const { unmount } = render(
+            <LearnWidget recordingId="recording" showTrigger={false} />,
+        );
+        await screen.findByRole("region", { name: "Speakers" });
+        expect(screen.queryByRole("region", { name: "New facts" })).toBeNull();
+        unmount();
+
+        speaker.choice = { personId: "petra" };
+        render(<LearnWidget recordingId="recording" showTrigger={false} />);
+        const facts = await screen.findByRole("region", { name: "New facts" });
+        expect(within(facts).getAllByRole("checkbox")).toHaveLength(2);
     });
 });
