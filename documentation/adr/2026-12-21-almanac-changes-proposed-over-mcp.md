@@ -5,7 +5,7 @@ updated: 2026-12-22 20:50
 status: accepted
 kind: feature
 issues: []
-prs: [592, 596, 597]
+prs: [592, 596, 597, 598]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/rejected-things.ts, src/lib/knowledge/vocabulary.ts, src/app/api/knowledge/types/route.ts, src/components/people/type-creator.tsx, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
 superseded-by: []
@@ -217,4 +217,4 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
   earlier wordings merged first (#586, #588).
 - **2026-12-21**: proposals, the Care section and `knowledge:curate` implemented.
 - **2026-12-22**: types of thing, people and things added; then rejecting things; then the form in
-  Vocabulary.
+  Vocabulary (#598).
