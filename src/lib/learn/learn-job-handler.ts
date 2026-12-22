@@ -1281,9 +1281,10 @@ async function runLearnJob({
                         })
                         .where(eq(learnRuns.id, run.id));
                     // Words corrected now let a summary that read them be
-                    // made again, as the correction pass's fixes do.
+                    // made again, as the correction pass's fixes do. With a
+                    // review open, its finish does.
                     const preferred =
-                        fixed > 0
+                        fixed > 0 && status === "finished"
                             ? await readPreferredTranscriptInput(
                                   run.itemId,
                                   run.userId,

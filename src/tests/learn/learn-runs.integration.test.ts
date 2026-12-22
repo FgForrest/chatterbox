@@ -4393,6 +4393,59 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 );
             });
 
+            it("makes an earlier summary again once, when the review beside the correction ends", async () => {
+                await setAutomaticSummary({ correctAfterLearn: false });
+                const tavesi = await thing();
+                const jitka = await createPerson({
+                    userId: OWNER,
+                    displayName: "Jitka Dvořáková",
+                });
+                reply({
+                    summary: "Tavesy came.",
+                    keyPoints: [],
+                    actionItems: [],
+                });
+                await generateSummaryForRecording(OWNER, REC);
+                createCompletion.mockReset();
+                const summaryJobs = () =>
+                    db()
+                        .select()
+                        .from(asyncJobs)
+                        .where(eq(asyncJobs.kind, "summary"));
+                await runWith(
+                    [misheard({ entityId: tavesi })],
+                    [
+                        {
+                            relationKey: "works_for",
+                            subject: { personId: jitka.id },
+                            object: { entityId: tavesi },
+                            speakerLabel: null,
+                            start: "00:00",
+                            end: "00:05",
+                            sensitivity: "none",
+                        },
+                    ],
+                );
+                await advance();
+                expect(await summaryJobs()).toEqual([]);
+
+                const [fact] = await db().select().from(learnReviewItems);
+                const finished = await route(
+                    postFinishRoute,
+                    OWNER,
+                    "review/finish",
+                    {
+                        method: "POST",
+                        body: { versions: { [fact?.id ?? ""]: 0 } },
+                    },
+                );
+                expect(finished.status).toBe(200);
+                await advance();
+                expect(await summaryJobs()).toMatchObject([
+                    { userId: OWNER, status: "pending" },
+                ]);
+            });
+
             it("makes an earlier summary again from the corrected words", async () => {
                 await setAutomaticSummary({ correctAfterLearn: false });
                 const tavesi = await thing();

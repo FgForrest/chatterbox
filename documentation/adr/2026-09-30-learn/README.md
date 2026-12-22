@@ -1,7 +1,7 @@
 ---
 title: Learn proposes knowledge from transcripts for a person to confirm; knowledge stays encrypted and is searched in memory
 date: 2026-09-30
-updated: 2026-12-23 01:30
+updated: 2026-12-23 00:15
 status: superseded
 kind: feature
 issues: []

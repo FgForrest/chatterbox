@@ -1,13 +1,13 @@
 ---
 title: Learn corrects misheard names of known things without asking
 date: 2026-12-23
-updated: 2026-12-23 01:30
+updated: 2026-12-23 00:15
 status: accepted
 kind: feature
 issues: []
 prs: [603]
 areas: [src/lib/learn/automatic-corrections.ts, src/lib/learn/fingerprint.ts, src/lib/learn/fingerprint-hmac.ts, src/lib/learn/learn-job-handler.ts, src/lib/learn/correction-pass-job.ts, src/lib/knowledge/corrections.ts]
-supersedes: [2026-09-30-learn, 2026-10-02-almanac-guided-transcript-correction]
+supersedes: [2026-09-30-learn, 2026-10-02-almanac-guided-transcript-correction, 2026-11-02-quick-finish-of-reviews]
 superseded-by: []
 relates: []
 ---
@@ -65,14 +65,16 @@ name, started ticked; every other correction started unticked.
 - The fixes are written in the transaction that publishes the run, in the run's scope, as kind `fix`
   with no `pass_id` and no author. The run counts them as `stats.fixed`.
 - A run that writes takes the scope generation rows `for update` in its fence. Two runs of one scope
-  raising a shared lock to bump it would deadlock.
+  raising a shared lock to bump it would deadlock. The rows cover every scope the run reads, so on a
+  private recording this briefly holds the Organization's too.
 - When knowledge moved through every fence attempt, nothing is written unasked and the corrections go
   to the review.
 - Undoing any `fix`, also one from the correction pass, stores two `learn_dismissals`: the correction of
   that target, and the rewrite alone. Learn and the pass check both, because a model may name the
   target one time and not the next, or name the private twin of an Organization record. **Propose rejected items again** clears both.
-- An existing summary is made again as after the correction pass: the write authorizes one replacement,
-  and the job, the review's finish or the pass refreshes it, whichever ends last.
+- An existing summary is made again once, by whichever ends last: the job, the review's finish or the
+  pass. A run that leaves a review open does not authorize the replacement; the finish does.
+- The cap of 50 corrections a run (`MAX_CORRECTION_ITEMS`) still counts the automatic ones.
 - In new recording reviews no correction can start ticked. Pre-ticks in `validate.ts` now matter only
   to reviews that were already waiting.
 
@@ -98,3 +100,5 @@ name, started ticked; every other correction started unticked.
   defaults" where they cover corrections of known things.
 - [Almanac-guided transcript correction](2026-10-02-almanac-guided-transcript-correction.md): superseded
   for fixes coming only from the pass, and for an undone fix being free to return.
+- [Quick finish of reviews](2026-11-02-quick-finish-of-reviews.md): superseded for applying previously
+  confirmed corrections, which no longer reach new reviews.

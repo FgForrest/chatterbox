@@ -1,7 +1,7 @@
 ---
 title: The Almanac corrects transcripts twice; ranked key terms go to the transcription provider, and an agent pass after Learn fixes what is left
 date: 2026-10-02
-updated: 2026-12-23 01:30
+updated: 2026-12-23 00:15
 status: superseded
 kind: feature
 issues: []
