@@ -89,11 +89,13 @@ Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte n
 
 ## Péče: návrhy od agenta
 
-Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil vztahy Organizace: sloučil vztahy, které říkají totéž, smazal vztah, který by nic neměl vyjadřovat, ponechal vztah, který přinesl sdílený obsah, nebo vztah lépe pojmenoval. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají.
+Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil Almanach Organizace. Může navrhnout sloučení, smazání, ponechání nebo přejmenování vztahů, sloučení, ponechání nebo přejmenování typů věcí, sloučení dvakrát zapsaných lidí nebo věcí, označení dvojice, že nejde o duplicity, a opravu jména osoby nebo názvu, popisu či typu věci. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají.
 
 Každý návrh vypisuje změny podle druhu, s důvodem agenta a s tím, co změna udělá s fakty Organizace. **Zobrazit fakta** je ukáže i s nahrávkami a e-maily, ze kterých pocházejí, pokud je smíte otevřít. Na začátku jsou vybrané všechny změny; zrušte výběr těch, které nechcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Smazání vztahu smaže i jeho fakta, včetně faktů členů, proto se Klepna před provedením zeptá.
 
-Při provedení se každá změna znovu ověří. Pokud se od návrhu změnily vztahy nebo fakta Organizace, která by smazání vzalo, nebo změna už neodpovídá slovníku (název mezitím někdo použil), neprovede se a uvede proč. Sloučení nic neztratí: fakta všech účtů se přesunou do cílového vztahu a staré jméno si ponechají jako původní znění. Soukromá fakta členů se nikdy nepočítají ani nezobrazují. Rozhodnuté změny zůstávají jako historie, kterou čte i agent.
+Při provedení se každá změna znovu ověří. Pokud se od návrhu změnilo to, čeho se týká, nebo fakta Organizace, která by smazání vzalo, nebo změna už do Almanachu nezapadá (název mezitím někdo použil), neprovede se a uvede proč. Sloučení vztahů nic neztratí: fakta všech účtů se přesunou do cílového vztahu a staré jméno si ponechají jako původní znění. Soukromá fakta členů se nikdy nepočítají ani nezobrazují. Rozhodnuté změny zůstávají jako historie, kterou čte i agent.
+
+Sloučení lidí nebo věcí dělá totéž co **Sloučit…** níže, a to až pro deset záznamů najednou, a nejde vrátit. Když se záznamy neshodují v něčem, co má jednu hodnotu, změna to uvede a **Zobrazit fakta** označí fakt, který zůstane. Přesunou se i úkoly přiřazené slučovaným lidem a s nimi přístup k přímo zadaným úkolům, proto sloučení proveďte jen u záznamů téhož člověka.
 
 <span id="care-possible-duplicates" />
 

@@ -1,12 +1,12 @@
 ---
 title: A curator's agent proposes Almanac changes over MCP, and a curator applies them in the app
 date: 2026-12-21
-updated: 2026-12-21 10:20
+updated: 2026-12-22 15:00
 status: partially-implemented
 kind: feature
 issues: []
-prs: [592]
-areas: [src/lib/knowledge/change-proposals.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
+prs: [592, 596]
+areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
 superseded-by: []
 relates: [2026-10-14-identity-provider-authorization]
@@ -15,13 +15,14 @@ relates: [2026-10-14-identity-provider-authorization]
 # A curator's agent proposes Almanac changes over MCP, and a curator applies them in the app
 
 A person who curates the Organization can let their AI client propose changes to the Organization's
-relations over MCP: merge relations that say the same thing, delete one, keep one a share brought,
-or rename one. The client needs the new `knowledge:curate` permission, and the tools exist only for
-a person who curates at that moment. A proposal changes nothing. It is stored encrypted in
-`almanac_change_proposals`, and a curator applies or declines its changes under **Almanac → Care →
-Agent proposals**. Each change is checked again when it is applied; one whose relations or
-Organization facts changed since the proposal is not applied and says so. Relations ship first;
-entity types, things and people follow the same path.
+Almanac over MCP: merge, delete, keep or rename relations; merge, keep or rename types of thing;
+merge, tell apart or correct people and things. The client needs the new `knowledge:curate`
+permission, and the tools exist only for a person who curates at that moment. A proposal changes
+nothing. It is stored encrypted in `almanac_change_proposals`, and a curator applies or declines its
+changes under **Almanac → Care → Agent proposals**. Each change is checked again when it is applied;
+one whose relations or Organization facts changed since the proposal is not applied and says so.
+Relations shipped first (#592); types of thing, people and things follow the same path, except
+deleting a type or a record.
 
 ## Why
 
@@ -120,6 +121,26 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
   values; every account's facts move, combine where they say the same, and keep the old name in
   `earlier_wordings`. A new target relation is created inside the merge, so a stale merge leaves
   none behind. The older one-pair merge keeps its behavior.
+- Types and records are checked when proposed by applying the change in a transaction that rolls
+  back, so what a proposal accepts and what applying accepts cannot drift apart. The cost is the
+  merge's locks for the length of one check. Relations keep their explicit check.
+- A merge of records takes 1 to 10 into one, in one transaction, through the same code as Care's
+  **Merge…**. Where a relation keeps one value and the records state several, the proposal names the
+  fact that stays (`keep_facts`); without it, it is refused with the facts to choose from. Its
+  fingerprint holds names, types and those clashes, not every fact: a fact added meanwhile moves
+  along and loses nothing.
+- Records are named by id and their names are read when shown. The one name a proposal stores, the
+  new name of a renamed person, is taken out when the person is erased
+  (`src/lib/knowledge/change-proposal-erasure.ts`). A title or a reason is an agent's free text and
+  stays; the tool asks for no person's name in it.
+- A merge of types joins an account's things of one name. Where two of the Organization's would
+  disagree on a relation with one value, the proposal is refused until they are merged as records;
+  how many it joins shows on the change and is part of its fingerprint. Several types merge in one
+  pass that locks every recording before it bumps any scope (`mergeEntityTypesInTx`).
+- Changes of one proposal that would make each other stale (a thing of a type it merges, two merges
+  into one target, one name given twice) are refused when proposed.
+- A value whose recording or mail the caller cannot open is not shown, to the agent or in Care; the
+  change says that there is one.
 - Impact counts and the facts shown are the Organization's only. Members' private facts are never
   counted, named or hinted at; a deletion states in a fixed sentence that members' facts go too.
   Evidence is read per viewer when Care opens, not stored with the proposal.
@@ -128,13 +149,14 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
 
 ## Verification
 
-- `src/tests/knowledge/change-proposals.integration.test.ts` (18 tests): a lossless merge into a
+- `src/tests/knowledge/change-proposals.integration.test.ts`: a lossless merge into a
   new target across owners and into an existing one, refusals per change, only curators and a role
   withdrawn before deciding, stale with the same fact count and after a rename, a refused merge
   leaving no relation behind, deletion, keep, rename, two curators racing, repeated decisions, the
   open-proposal cap, the facts shown (members' and unreadable ones left out, past the first batch),
   restore with remapped relations and types, both routes, and the MCP tools offered and refused.
-- `src/tests/knowledge/merge-race.integration.test.ts`: a relation merge waits for a recording
+- `src/tests/knowledge/merge-race.integration.test.ts`: a merge of two types does not deadlock with
+  a recording rewrite; a relation merge waits for a recording
   rewrite that touches evidence of a fact it moves or joins.
 - `src/tests/mcp/tool-guard.test.ts`, `registry.test.ts`, `metadata.test.ts`,
   `src/tests/authz/policy.test.ts`: the permission, its implication and the availability check.
@@ -146,9 +168,11 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
 
 ## Consequences & open follow-ups
 
-- Entity types (merge, keep, rename), things and people follow on the same tables and tools. A
-  merge of people must say before applying that it moves access to directly assigned tasks.
-  Deleting an entity type is not offered until its effect on members' things is decided.
+- A merge of people moves access to directly assigned tasks; Care says so on the change.
+- Deleting an entity type is not offered: it deletes members' things of the type, which a curator
+  cannot see, and merging it covers the cleanup (decided 2026-12-22, for now).
+- Rejecting a thing for good, so that neither Learn nor a share brings it back, follows with a
+  migration.
 - An administrator adds the `knowledge:curate` client scope (or role in local mode) to MCP clients
   in Keycloak; without it nothing changes.
 - Proposals do not expire with time, only when the state they describe changes.
@@ -167,4 +191,5 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
 
 - **2026-12-20**: design reviewed and decided with the Organization's owner; reading tools and
   earlier wordings merged first (#586, #588).
+- **2026-12-22**: types of thing, people and things added.
 - **2026-12-21**: proposals, the Care section and `knowledge:curate` implemented.

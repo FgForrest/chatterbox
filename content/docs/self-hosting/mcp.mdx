@@ -112,32 +112,48 @@ mentioned, so a low number does not mean that nobody uses the record.
 ### Proposing changes
 
 A person who curates the Organization can let their AI client propose changes
-to the Organization's relations: merge relations that say the same thing,
-delete one nothing should state, keep one a share brought, or give one a
-better name. The client needs `knowledge:curate`. The tools appear only while
+to the Organization's Almanac:
+
+- **Relations**: merge relations that say the same thing, delete one nothing
+  should state, keep one a share brought, or give one a better name.
+- **Types of things**: merge, keep or rename them. Deleting a type is not
+  offered.
+- **People and things**: merge duplicates, mark a pair as not duplicates,
+  correct the name of a person, or the name, description or type of a thing.
+
+The client needs `knowledge:curate`. The tools appear only while
 the person holds `org.curate`, checked on every call, and never to a service
 account. With `AUTHZ_MODE=local` nobody has them: the organization account,
 the only curator there, does not connect over MCP.
 
 | Tool | What it does |
 | --- | --- |
-| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in Care and counts the Organization's facts each change moves or deletes. |
+| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in Care and counts the Organization's facts each change is about (for types, its things). |
 | `list_almanac_proposals` | The proposals and what became of each change: waiting, applied, declined, or not applied because it went out of date. |
 
 A curator decides under **Almanac → Care → Agent proposals**, change by change,
 every change selected at first. Each change is checked again when applied: if
-the relations, or the Organization's facts a deletion would take, changed
+what it names, or the Organization's facts a deletion would take, changed
 since the proposal, it is not applied and is marked out of date.
 
-- A merge loses nothing. The relation merged into must allow every subject and
+- Merging relations loses nothing. The relation merged into must allow every subject and
   object type of the merged ones, relate the same kind of object and keep many
   values. Every account's facts move to it, combined where they then say the
   same, and keep the old name as an earlier wording.
 - Deleting a relation deletes its facts, members' facts included, as deleting
   it in Chatterbox does. A member whose own relation the Organization had
   adopted gets that relation back with their facts.
-- Built-in relations do not change, and types of things are not part of
-  proposals yet.
+- Merging types of things moves every account's things to the type merged into
+  and joins an account's things of the same name.
+- Merging people or things works as **Merge…** in Care does, up to ten records
+  into one: other names, facts, recordings and notes move to the record that
+  stays. Where a relation keeps one value and the records state several, the
+  proposal has to say which fact stays. Tasks assigned to merged people move
+  too, and with them the access to tasks assigned directly; Care says so before
+  a curator applies the merge.
+- Built-in relations and types do not change.
+- Members' private facts and things are never counted, and a record that is not
+  the Organization's is refused the same way whether or not it exists.
 
 What a proposal counts and shows is the Organization's own: members' private
 facts are never counted or named. At most 20 proposals wait at once. The

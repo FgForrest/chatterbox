@@ -864,7 +864,7 @@ export async function deleteTypeInTx(
     // Of an entity type, the relation types relating it lose it: the
     // type rows, in id order, before anything else.
     const relating =
-        kind === "entity" ? await relationTypesRelatingInTx(tx, key) : [];
+        kind === "entity" ? await relationTypesRelatingInTx(tx, [key]) : [];
     const count = await usesOfType(tx, kind, userId, key);
     if (confirmCount !== null && count !== confirmCount) {
         throw new AppError(
@@ -1002,12 +1002,12 @@ type RelatingRow = {
 };
 
 /**
- * Every account's relation types relating entity type `key`, locked in id
- * order: a merge or delete of the entity type rewrites their shapes.
+ * Every account's relation types relating one of the entity types `keys`,
+ * locked in id order: a merge or delete of the type rewrites their shapes.
  */
 async function relationTypesRelatingInTx(
     tx: Tx,
-    key: string,
+    keys: readonly string[],
 ): Promise<RelatingRow[]> {
     return tx
         .select({
@@ -1020,7 +1020,12 @@ async function relationTypesRelatingInTx(
         })
         .from(knowledgeRelationTypes)
         .where(
-            sql`${knowledgeRelationTypes.subjectTypes} ? ${key} or ${knowledgeRelationTypes.objectTypes} ? ${key}`,
+            or(
+                ...keys.map(
+                    (key) =>
+                        sql`(${knowledgeRelationTypes.subjectTypes} ? ${key} or ${knowledgeRelationTypes.objectTypes} ? ${key})`,
+                ),
+            ),
         )
         .orderBy(asc(knowledgeRelationTypes.id))
         .for("update");
@@ -1280,140 +1285,221 @@ export async function mergeOwnTypes(
     const userId = await manageableTypeOwner(actorUserId, kind, from);
     await db.transaction(async (tx) => {
         await lockOrgPeople(tx);
-        const rows = await mergeableTypesInTx(
-            tx,
+        const scopes = await moveTypeInTx(tx, {
             userId,
             kind,
             from,
             into,
-            true,
-        );
-        const relating =
-            kind === "entity" ? await relationTypesRelatingInTx(tx, from) : [];
-        const plan = await planTypeMergeInTx(tx, kind, from, into);
-        const count = mergeCountOf(plan, userId);
-        if (count !== confirmCount) {
-            throw new AppError(
-                ErrorCode.CONFLICT,
-                "The number of things this merge changes has changed",
-                409,
-                { count },
-            );
-        }
-        const scopes = await scopesUsingTypeInTx(tx, kind, from);
-        scopes.add(userId);
-
-        if (plan.kind === "relation") {
-            const facts = await tx
-                .select({ id: knowledgeFacts.id })
-                .from(knowledgeFacts)
-                .where(eq(knowledgeFacts.relationKey, from));
-            await lockRecordingsNaming(tx, {
-                factIds: facts.map((row) => row.id),
-            });
-            const wording = decryptText(rows.from.label);
-            for (const [owner, ids] of plan.dropping) {
-                await deleteFactsInTx(tx, ids);
-                await rekeyRelationInTx(tx, {
-                    userId: owner,
-                    from,
-                    to: into,
-                    wording,
-                });
-            }
-        } else {
-            const entities = await tx
-                .select({ id: knowledgeEntities.id })
-                .from(knowledgeEntities)
-                .where(eq(knowledgeEntities.typeKey, from));
-            const entityIds = [
-                ...entities.map((row) => row.id),
-                ...plan.folds.map((fold) => fold.winnerId),
-            ];
-            await lockRecordingsNaming(tx, { entityIds });
-            for (const scope of await scopesNamingInTx(tx, { entityIds })) {
-                scopes.add(scope);
-            }
-            for (const fold of plan.folds) {
-                await foldEntityInTx(tx, fold.winnerId, fold.loserId);
-            }
-            // Tombstones too, so nothing is left of a type that is gone.
-            await tx
-                .update(knowledgeEntities)
-                .set({ typeKey: into, updatedAt: new Date() })
-                .where(eq(knowledgeEntities.typeKey, from));
-            const retyped = (keys: readonly string[]) => [
-                ...new Set(keys.map((key) => (key === from ? into : key))),
-            ];
-            for (const relation of relating) {
-                await tx
-                    .update(knowledgeRelationTypes)
-                    .set({
-                        subjectTypes: retyped(relation.subjectTypes),
-                        objectTypes: retyped(relation.objectTypes),
-                        updatedAt: new Date(),
-                    })
-                    .where(eq(knowledgeRelationTypes.id, relation.id));
-            }
-        }
-
-        const table = tableOf(kind);
-        const adopters = await tx
-            .update(table)
-            .set({ adoptedAsKey: into, updatedAt: new Date() })
-            .where(eq(table.adoptedAsKey, from))
-            .returning({ userId: table.userId });
-        for (const adopter of adopters) {
-            if (adopter.userId) scopes.add(adopter.userId);
-        }
-        if (kind === "relation") {
-            await tx
-                .update(knowledgeVocabularyProposals)
-                .set({ adoptedAsKey: into, updatedAt: new Date() })
-                .where(eq(knowledgeVocabularyProposals.adoptedAsKey, from));
-        }
-        // A member's type the Organization adopted: what they stated with it
-        // since is stored under the Organization's key, and comes back to
-        // `into` should the Organization delete that type, as it would
-        // have come back to `from`.
-        if (
-            rows.from.adoptedAsKey &&
-            rows.into.userId === userId &&
-            !rows.into.adoptedAsKey
-        ) {
-            await tx
-                .update(table)
-                .set({
-                    adoptedAsKey: rows.from.adoptedAsKey,
-                    adoptionRefusedAt: null,
-                    adoptionRefusedAs: null,
-                    updatedAt: new Date(),
-                })
-                .where(and(eq(table.userId, userId), eq(table.key, into)));
-        }
-        // Refused, as a rename keeps it: merging is no way around the
-        // curator.
-        if (
-            rows.from.adoptionRefusedAt &&
-            rows.into.userId === userId &&
-            !rows.into.adoptedAsKey &&
-            !rows.into.adoptionRefusedAt
-        ) {
-            await tx
-                .update(table)
-                .set({
-                    adoptionRefusedAt: rows.from.adoptionRefusedAt,
-                    adoptionRefusedAs: rows.from.adoptionRefusedAs,
-                    updatedAt: new Date(),
-                })
-                .where(and(eq(table.userId, userId), eq(table.key, into)));
-        }
-        await tx
-            .delete(table)
-            .where(and(eq(table.userId, userId), eq(table.key, from)));
+            confirmCount,
+        });
         await bumpVocabularyVersionInTx(tx);
         await bumpScopeInTx(tx, scopes);
     });
+}
+
+/**
+ * Merge `from` into `into` without the bumps, which come last in a
+ * transaction: returns the scopes to bump after the vocabulary's version.
+ * `confirmCount` null skips the count.
+ */
+async function moveTypeInTx(
+    tx: Tx,
+    {
+        userId,
+        kind,
+        from,
+        into,
+        confirmCount,
+    }: {
+        userId: string;
+        kind: TypeKind;
+        from: string;
+        into: string;
+        confirmCount: number | null;
+    },
+): Promise<Set<string>> {
+    const rows = await mergeableTypesInTx(tx, userId, kind, from, into, true);
+    const relating =
+        kind === "entity" ? await relationTypesRelatingInTx(tx, [from]) : [];
+    const plan = await planTypeMergeInTx(tx, kind, from, into);
+    const count = mergeCountOf(plan, userId);
+    if (confirmCount !== null && count !== confirmCount) {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "The number of things this merge changes has changed",
+            409,
+            { count },
+        );
+    }
+    const scopes = await scopesUsingTypeInTx(tx, kind, from);
+    scopes.add(userId);
+
+    if (plan.kind === "relation") {
+        const facts = await tx
+            .select({ id: knowledgeFacts.id })
+            .from(knowledgeFacts)
+            .where(eq(knowledgeFacts.relationKey, from));
+        await lockRecordingsNaming(tx, {
+            factIds: facts.map((row) => row.id),
+        });
+        const wording = decryptText(rows.from.label);
+        for (const [owner, ids] of plan.dropping) {
+            await deleteFactsInTx(tx, ids);
+            await rekeyRelationInTx(tx, {
+                userId: owner,
+                from,
+                to: into,
+                wording,
+            });
+        }
+    } else {
+        const entities = await tx
+            .select({ id: knowledgeEntities.id })
+            .from(knowledgeEntities)
+            .where(eq(knowledgeEntities.typeKey, from));
+        const entityIds = [
+            ...entities.map((row) => row.id),
+            ...plan.folds.map((fold) => fold.winnerId),
+        ];
+        await lockRecordingsNaming(tx, { entityIds });
+        for (const scope of await scopesNamingInTx(tx, { entityIds })) {
+            scopes.add(scope);
+        }
+        for (const fold of plan.folds) {
+            await foldEntityInTx(tx, fold.winnerId, fold.loserId);
+        }
+        // Tombstones too, so nothing is left of a type that is gone.
+        await tx
+            .update(knowledgeEntities)
+            .set({ typeKey: into, updatedAt: new Date() })
+            .where(eq(knowledgeEntities.typeKey, from));
+        const retyped = (keys: readonly string[]) => [
+            ...new Set(keys.map((key) => (key === from ? into : key))),
+        ];
+        for (const relation of relating) {
+            await tx
+                .update(knowledgeRelationTypes)
+                .set({
+                    subjectTypes: retyped(relation.subjectTypes),
+                    objectTypes: retyped(relation.objectTypes),
+                    updatedAt: new Date(),
+                })
+                .where(eq(knowledgeRelationTypes.id, relation.id));
+        }
+    }
+
+    const table = tableOf(kind);
+    const adopters = await tx
+        .update(table)
+        .set({ adoptedAsKey: into, updatedAt: new Date() })
+        .where(eq(table.adoptedAsKey, from))
+        .returning({ userId: table.userId });
+    for (const adopter of adopters) {
+        if (adopter.userId) scopes.add(adopter.userId);
+    }
+    if (kind === "relation") {
+        await tx
+            .update(knowledgeVocabularyProposals)
+            .set({ adoptedAsKey: into, updatedAt: new Date() })
+            .where(eq(knowledgeVocabularyProposals.adoptedAsKey, from));
+    }
+    // A member's type the Organization adopted: what they stated with it
+    // since is stored under the Organization's key, and comes back to
+    // `into` should the Organization delete that type, as it would
+    // have come back to `from`.
+    if (
+        rows.from.adoptedAsKey &&
+        rows.into.userId === userId &&
+        !rows.into.adoptedAsKey
+    ) {
+        await tx
+            .update(table)
+            .set({
+                adoptedAsKey: rows.from.adoptedAsKey,
+                adoptionRefusedAt: null,
+                adoptionRefusedAs: null,
+                updatedAt: new Date(),
+            })
+            .where(and(eq(table.userId, userId), eq(table.key, into)));
+    }
+    // Refused, as a rename keeps it: merging is no way around the
+    // curator.
+    if (
+        rows.from.adoptionRefusedAt &&
+        rows.into.userId === userId &&
+        !rows.into.adoptedAsKey &&
+        !rows.into.adoptionRefusedAt
+    ) {
+        await tx
+            .update(table)
+            .set({
+                adoptionRefusedAt: rows.from.adoptionRefusedAt,
+                adoptionRefusedAs: rows.from.adoptionRefusedAs,
+                updatedAt: new Date(),
+            })
+            .where(and(eq(table.userId, userId), eq(table.key, into)));
+    }
+    await tx
+        .delete(table)
+        .where(and(eq(table.userId, userId), eq(table.key, from)));
+    return scopes;
+}
+
+/**
+ * Merge several of the Organization's entity types into one of its own or a
+ * core one, as `mergeOwnTypes` does each, inside the caller's transaction
+ * under the Organization-people lock. Nothing is counted: the caller showed
+ * what it does. Every row the merges need is locked before the first of
+ * them, and the version and scopes are bumped once, after the last.
+ */
+export async function mergeEntityTypesInTx(
+    tx: Tx,
+    orgUserId: string,
+    from: readonly string[],
+    into: string,
+): Promise<void> {
+    await tx
+        .select({ id: knowledgeEntityTypes.id })
+        .from(knowledgeEntityTypes)
+        .where(
+            and(
+                inArray(knowledgeEntityTypes.key, [...from, into]),
+                or(
+                    eq(knowledgeEntityTypes.userId, orgUserId),
+                    isNull(knowledgeEntityTypes.userId),
+                ),
+            ),
+        )
+        .orderBy(asc(knowledgeEntityTypes.id))
+        .for("update");
+    await relationTypesRelatingInTx(tx, from);
+    const moving = await tx
+        .select({ id: knowledgeEntities.id })
+        .from(knowledgeEntities)
+        .where(inArray(knowledgeEntities.typeKey, [...from]));
+    const joined: string[] = [];
+    for (const key of from) {
+        const plan = await planTypeMergeInTx(tx, "entity", key, into);
+        if (plan.kind === "entity")
+            joined.push(...plan.folds.map((fold) => fold.winnerId));
+    }
+    await lockRecordingsNaming(tx, {
+        entityIds: [...moving.map((row) => row.id), ...joined],
+    });
+    const scopes = new Set<string>();
+    for (const key of from) {
+        for (const scope of await moveTypeInTx(tx, {
+            userId: orgUserId,
+            kind: "entity",
+            from: key,
+            into,
+            confirmCount: null,
+        })) {
+            scopes.add(scope);
+        }
+    }
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, scopes);
 }
 
 /** At most this many relations merge into one at once (`mergeRelationsInTx`). */

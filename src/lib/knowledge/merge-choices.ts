@@ -28,7 +28,7 @@ export interface MergeClash {
     factIds: string[];
 }
 
-/** Read a current Organization comparison under the caller's merge lock when writing. */
+/** Read a current Organization comparison of two or more records, under the caller's merge lock when writing. */
 export async function mergeState(
     executor: Reader,
     scope: string,
@@ -69,7 +69,7 @@ export async function mergeState(
                       ),
                   )
                   .orderBy(knowledgeEntities.id);
-    if (ids[0] === ids[1] || records.length !== 2)
+    if (ids.length < 2 || records.length !== ids.length)
         throw new AppError(
             ErrorCode.NOT_FOUND,
             "Duplicate pair not found",
@@ -226,7 +226,7 @@ export async function finishMergeChoices(
     actorId: string,
     kind: DuplicateKind,
     winnerId: string,
-    loserId: string,
+    loserIds: readonly string[],
     prepared: Awaited<ReturnType<typeof prepareMergeChoices>>,
 ) {
     const target =
@@ -236,11 +236,11 @@ export async function finishMergeChoices(
         await addAliasInTx(tx, scope, target, name, actorId);
     }
     const prefix = kind === "person" ? "p" : "e";
+    const loserKeys = loserIds.map((id) => `${prefix}:${id}`);
     for (const choice of prepared.facts) {
-        const objectKey =
-            choice.objectKey === `${prefix}:${loserId}`
-                ? `${prefix}:${winnerId}`
-                : choice.objectKey;
+        const objectKey = loserKeys.includes(choice.objectKey)
+            ? `${prefix}:${winnerId}`
+            : choice.objectKey;
         const group = and(
             eq(knowledgeFacts.userId, scope),
             eq(knowledgeFacts.subjectKey, `${prefix}:${winnerId}`),

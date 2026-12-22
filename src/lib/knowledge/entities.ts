@@ -138,7 +138,8 @@ function cleanDescription(description: string | null): string | null {
     return clean || null;
 }
 
-function nameHmacOf(name: string): string {
+/** What things are looked up by name with: equal for names that count as the same. */
+export function entityNameHmac(name: string): string {
     return domainLookupHash(NAME_DOMAIN, name);
 }
 
@@ -329,7 +330,7 @@ export async function createEntityInTx(
 ): Promise<string> {
     const clean = cleanName(name);
     const cleanText = cleanDescription(description);
-    const nameHmac = nameHmacOf(clean);
+    const nameHmac = entityNameHmac(clean);
     await assertTypeUsable(tx, actorUserId, typeKey);
     const existing = await sameNamed(tx, actorUserId, typeKey, nameHmac);
     if (existing) throw alreadyNamed(existing);
@@ -357,7 +358,7 @@ export async function findEntityByNameInTx(
     typeKey: string,
     name: string,
 ): Promise<string | null> {
-    return sameNamed(tx, ownerUserId, typeKey, nameHmacOf(cleanName(name)));
+    return sameNamed(tx, ownerUserId, typeKey, entityNameHmac(cleanName(name)));
 }
 
 /** An entity by id, tombstones included, if `viewerUserId` may see it. */
@@ -424,88 +425,102 @@ export async function updateEntity(
     entityId: string,
     changes: { name?: string; typeKey?: string; description?: string | null },
 ): Promise<void> {
+    await db.transaction(async (tx) => {
+        await lockOrgPeople(tx);
+        await updateEntityInTx(tx, actorUserId, entityId, changes);
+    });
+}
+
+/**
+ * `updateEntity` inside the caller's transaction, which holds the
+ * Organization-people lock. Returns the scopes it reads differently in.
+ */
+export async function updateEntityInTx(
+    tx: Tx,
+    actorUserId: string,
+    entityId: string,
+    changes: { name?: string; typeKey?: string; description?: string | null },
+): Promise<Set<string>> {
     const clean = changes.name === undefined ? null : cleanName(changes.name);
     const cleanText =
         changes.description === undefined
             ? undefined
             : cleanDescription(changes.description);
-    await db.transaction(async (tx) => {
-        await lockOrgPeople(tx);
-        const scopes = new Set<string>();
-        let row: EntityRow;
-        if (clean !== null || changes.typeKey !== undefined) {
-            row = await requireManageable(tx, actorUserId, entityId);
-        } else {
-            const read = await readEntityRow(tx, entityId);
-            if (
-                !read ||
-                (read.userId !== actorUserId && read.ownerRole !== "org")
-            ) {
-                throw entityNotFound();
-            }
-            row = read;
+    const scopes = new Set<string>();
+    let row: EntityRow;
+    if (clean !== null || changes.typeKey !== undefined) {
+        row = await requireManageable(tx, actorUserId, entityId);
+    } else {
+        const read = await readEntityRow(tx, entityId);
+        if (
+            !read ||
+            (read.userId !== actorUserId && read.ownerRole !== "org")
+        ) {
+            throw entityNotFound();
         }
-        if (row.mergedIntoId) throw entityNotFound();
-        const typeKey = changes.typeKey ?? row.typeKey;
-        const nameHmac = clean === null ? row.nameHmac : nameHmacOf(clean);
-        if (typeKey !== row.typeKey) {
-            await assertTypeUsable(tx, row.userId, typeKey);
-            const misfit = await factNotFittingInTx(
-                tx,
-                entityId,
-                typeKey,
-                row.userId,
+        row = read;
+    }
+    if (row.mergedIntoId) throw entityNotFound();
+    const typeKey = changes.typeKey ?? row.typeKey;
+    const nameHmac = clean === null ? row.nameHmac : entityNameHmac(clean);
+    if (typeKey !== row.typeKey) {
+        await assertTypeUsable(tx, row.userId, typeKey);
+        const misfit = await factNotFittingInTx(
+            tx,
+            entityId,
+            typeKey,
+            row.userId,
+        );
+        if (misfit) {
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "A fact about it would no longer fit its relation",
+                409,
+                { field: "typeKey", ...misfit },
             );
-            if (misfit) {
-                throw new AppError(
-                    ErrorCode.CONFLICT,
-                    "A fact about it would no longer fit its relation",
-                    409,
-                    { field: "typeKey", ...misfit },
-                );
-            }
         }
-        if (typeKey !== row.typeKey || nameHmac !== row.nameHmac) {
-            const existing = await sameNamed(tx, row.userId, typeKey, nameHmac);
-            if (existing && existing !== entityId) throw alreadyNamed(existing);
-        }
-        if (clean !== null || typeKey !== row.typeKey) {
+    }
+    if (typeKey !== row.typeKey || nameHmac !== row.nameHmac) {
+        const existing = await sameNamed(tx, row.userId, typeKey, nameHmac);
+        if (existing && existing !== entityId) throw alreadyNamed(existing);
+    }
+    if (clean !== null || typeKey !== row.typeKey) {
+        await tx
+            .update(knowledgeEntities)
+            .set({
+                ...(clean === null
+                    ? {}
+                    : { name: encryptText(clean), nameHmac }),
+                typeKey,
+                updatedAt: new Date(),
+            })
+            .where(eq(knowledgeEntities.id, entityId));
+        // Its merged-away records follow, so a merge into a stale id
+        // compares the type the entity has now.
+        if (typeKey !== row.typeKey) {
             await tx
                 .update(knowledgeEntities)
-                .set({
-                    ...(clean === null
-                        ? {}
-                        : { name: encryptText(clean), nameHmac }),
-                    typeKey,
-                    updatedAt: new Date(),
-                })
-                .where(eq(knowledgeEntities.id, entityId));
-            // Its merged-away records follow, so a merge into a stale id
-            // compares the type the entity has now.
-            if (typeKey !== row.typeKey) {
-                await tx
-                    .update(knowledgeEntities)
-                    .set({ typeKey, updatedAt: new Date() })
-                    .where(eq(knowledgeEntities.mergedIntoId, entityId));
-            }
-            // A new name or type reads differently everywhere it is named.
-            for (const scope of await scopesNamingInTx(tx, {
-                entityIds: [entityId],
-            })) {
-                scopes.add(scope);
-            }
+                .set({ typeKey, updatedAt: new Date() })
+                .where(eq(knowledgeEntities.mergedIntoId, entityId));
         }
-        if (cleanText !== undefined) {
-            const descriptionScope =
-                row.ownerRole === "org" &&
-                (await userCuratesOrganizationNow(actorUserId))
-                    ? row.userId
-                    : actorUserId;
-            await describeEntityInTx(tx, descriptionScope, row, cleanText);
-            scopes.add(descriptionScope);
+        // A new name or type reads differently everywhere it is named.
+        for (const scope of await scopesNamingInTx(tx, {
+            entityIds: [entityId],
+        })) {
+            scopes.add(scope);
         }
-        await bumpScopeInTx(tx, scopes);
-    });
+    }
+    if (cleanText !== undefined) {
+        const descriptionScope =
+            row.ownerRole === "org" &&
+            (await userCuratesOrganizationNow(actorUserId))
+                ? row.userId
+                : actorUserId;
+        await describeEntityInTx(tx, descriptionScope, row, cleanText);
+        scopes.add(descriptionScope);
+    }
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
 }
 
 /**
@@ -760,6 +775,125 @@ async function mergeEntitiesInTx(
         .where(eq(knowledgeEntities.mergedIntoId, loserId));
 }
 
+/** Refuse a merge whose survivor's type an Organization fact of `loser` does not fit. */
+async function assertFactsFitSurvivorInTx(
+    tx: Tx,
+    keep: EntityRow,
+    loser: EntityRow,
+): Promise<void> {
+    if (keep.typeKey === loser.typeKey) return;
+    const misfit = await factNotFittingInTx(
+        tx,
+        loser.id,
+        keep.typeKey,
+        keep.userId,
+    );
+    if (misfit)
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "A fact would not fit the surviving type. Change or erase it first.",
+            409,
+            { ...misfit, reason: "incompatible_facts" },
+        );
+}
+
+/**
+ * After `losers` were folded into `keep`, all of one scope: their
+ * tombstones take the survivor's type, the survivor the name chosen, and
+ * the facts chosen are settled.
+ */
+async function finishChosenMergeInTx(
+    tx: Tx,
+    actorUserId: string,
+    keep: EntityRow,
+    losers: readonly EntityRow[],
+    prepared: Awaited<ReturnType<typeof prepareMergeChoices>>,
+): Promise<void> {
+    if (losers.some((loser) => loser.typeKey !== keep.typeKey)) {
+        await tx
+            .update(knowledgeEntities)
+            .set({ typeKey: keep.typeKey, updatedAt: new Date() })
+            .where(
+                and(
+                    eq(knowledgeEntities.userId, keep.userId),
+                    eq(knowledgeEntities.mergedIntoId, keep.id),
+                ),
+            );
+    }
+    const hmac = entityNameHmac(prepared.name);
+    const existing = await sameNamed(tx, keep.userId, keep.typeKey, hmac);
+    if (existing && existing !== keep.id) throw alreadyNamed(existing);
+    await tx
+        .update(knowledgeEntities)
+        .set({
+            name: encryptText(prepared.name),
+            nameHmac: hmac,
+            updatedAt: new Date(),
+        })
+        .where(
+            and(
+                eq(knowledgeEntities.id, keep.id),
+                eq(knowledgeEntities.userId, keep.userId),
+            ),
+        );
+    await finishMergeChoices(
+        tx,
+        keep.userId,
+        actorUserId,
+        "entity",
+        keep.id,
+        losers.map((loser) => loser.id),
+        prepared,
+    );
+}
+
+/**
+ * Fold the Organization's things `loserIds` into `keepId` as a curator, the
+ * name and the facts that clash chosen for all of them at once
+ * (`mergeState`). Their types may differ when their Organization facts fit
+ * the survivor's. Inside the caller's transaction, under the
+ * Organization-people lock. Returns the scopes whose knowledge names them.
+ */
+export async function mergeOrgEntitiesInTx(
+    tx: Tx,
+    actorUserId: string,
+    orgUserId: string,
+    keepId: string,
+    loserIds: readonly string[],
+    choices: MergeChoices,
+): Promise<Set<string>> {
+    const ids = [keepId, ...loserIds];
+    // Refuses a record that is not a live one of the Organization's.
+    const prepared = await prepareMergeChoices(
+        tx,
+        actorUserId,
+        orgUserId,
+        "entity",
+        ids,
+        choices,
+    );
+    const keep = await readEntityRow(tx, keepId);
+    const losers: EntityRow[] = [];
+    for (const id of loserIds) {
+        const row = await readEntityRow(tx, id);
+        if (row) losers.push(row);
+    }
+    if (!keep || losers.length !== loserIds.length) throw entityNotFound();
+    for (const loser of losers) {
+        await assertFactsFitSurvivorInTx(tx, keep, loser);
+    }
+    const scopes = await scopesNamingInTx(tx, { entityIds: ids });
+    // All of them before the first moves, in one order.
+    await lockRecordingsNaming(tx, { entityIds: ids });
+    for (const loser of losers) {
+        await mergeEntitiesInTx(tx, keepId, loser.id);
+        await mergeDescriptionInTx(tx, keep, loser, keepId);
+    }
+    await finishChosenMergeInTx(tx, actorUserId, keep, losers, prepared);
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
+}
+
 /**
  * Fold `loserId` into `keepId`: two records of one project, say. The loser
  * must be the actor's; the survivor theirs or the Organization's, so a
@@ -811,66 +945,18 @@ export async function mergeEntities(
                 { field: "typeKey", reason: "type_mismatch" },
             );
         }
-        if (prepared && keep.typeKey !== loser.typeKey) {
-            const misfit = await factNotFittingInTx(
-                tx,
-                loserId,
-                keep.typeKey,
-                keep.userId,
-            );
-            if (misfit)
-                throw new AppError(
-                    ErrorCode.CONFLICT,
-                    "A fact would not fit the surviving type. Change or erase it first.",
-                    409,
-                    { ...misfit, reason: "incompatible_facts" },
-                );
-        }
+        if (prepared) await assertFactsFitSurvivorInTx(tx, keep, loser);
         const scopes = await scopesNamingInTx(tx, {
             entityIds: [winnerId, loserId],
         });
         await mergeEntitiesInTx(tx, winnerId, loserId);
         await mergeDescriptionInTx(tx, keep, loser, winnerId);
         if (prepared) {
-            if (keep.typeKey !== loser.typeKey) {
-                await tx
-                    .update(knowledgeEntities)
-                    .set({ typeKey: keep.typeKey, updatedAt: new Date() })
-                    .where(
-                        and(
-                            eq(knowledgeEntities.userId, keep.userId),
-                            eq(knowledgeEntities.mergedIntoId, winnerId),
-                        ),
-                    );
-            }
-            const hmac = nameHmacOf(prepared.name);
-            const existing = await sameNamed(
+            await finishChosenMergeInTx(
                 tx,
-                keep.userId,
-                keep.typeKey,
-                hmac,
-            );
-            if (existing && existing !== winnerId) throw alreadyNamed(existing);
-            await tx
-                .update(knowledgeEntities)
-                .set({
-                    name: encryptText(prepared.name),
-                    nameHmac: hmac,
-                    updatedAt: new Date(),
-                })
-                .where(
-                    and(
-                        eq(knowledgeEntities.id, winnerId),
-                        eq(knowledgeEntities.userId, keep.userId),
-                    ),
-                );
-            await finishMergeChoices(
-                tx,
-                keep.userId,
                 actorUserId,
-                "entity",
-                winnerId,
-                loserId,
+                keep,
+                [loser],
                 prepared,
             );
         }

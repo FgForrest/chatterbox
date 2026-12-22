@@ -90,9 +90,11 @@ import {
 import { confirmManualFact, deleteFact } from "@/lib/knowledge/facts";
 import { lockOrgPeople, lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { deletePerson, mergePeople } from "@/lib/knowledge/people";
+import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import {
     createOrgType,
+    mergeEntityTypesInTx,
     mergeRelationsInTx,
     seedCoreVocabulary,
 } from "@/lib/knowledge/vocabulary";
@@ -412,6 +414,65 @@ describeWithDatabase(
             await erasing;
             return outcome;
         }
+
+        it("merging two entity types takes every recording before it touches a scope", async () => {
+            const [tool, gadget] = [
+                await createOrgType(orgUserId, {
+                    kind: "entity",
+                    label: "Tool",
+                }),
+                await createOrgType(orgUserId, {
+                    kind: "entity",
+                    label: "Gadget",
+                }),
+            ];
+            await createEntity(orgUserId, { typeKey: tool, name: "Hammer" });
+            const phone = (
+                await createEntity(ALICE, { typeKey: gadget, name: "Phone" })
+            ).id;
+            await acceptCorrection({
+                userId: ALICE,
+                transcriptionId: transcriptId,
+                revision: 0,
+                anchor: {
+                    turnIndex: 0,
+                    charStart: 5,
+                    charEnd: 10,
+                    heard: "Novák",
+                },
+                kind: "correct",
+                target: { entityId: phone },
+                replacement: "Phone",
+                actorUserId: ALICE,
+                orgUserId,
+            });
+            let merging: Promise<unknown> = Promise.resolve();
+            // As a rewrite does: the recording, and the scope last.
+            await db().transaction(async (tx) => {
+                await tx
+                    .select({ id: recordings.id })
+                    .from(recordings)
+                    .where(eq(recordings.id, REC))
+                    .for("update");
+                merging = db().transaction(async (other) => {
+                    await lockOrgPeople(other);
+                    await mergeEntityTypesInTx(
+                        other,
+                        orgUserId,
+                        [tool, gadget],
+                        "product",
+                    );
+                });
+                expect(await waitForLockWaiters(1)).toBe(true);
+                await bumpScopeInTx(tx, [orgUserId]);
+            });
+            await merging;
+            const types = await db()
+                .select({ typeKey: knowledgeEntities.typeKey })
+                .from(knowledgeEntities)
+                .where(eq(knowledgeEntities.id, phone));
+            expect(types).toEqual([{ typeKey: "product" }]);
+        });
 
         it("deleting a person waits for a rewrite of a recording with evidence about them", async () => {
             const jan = await person("Jan Novotný");

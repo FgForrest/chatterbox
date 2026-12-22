@@ -31,6 +31,8 @@ import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { readScopeGenerations } from "@/lib/knowledge/scope-generation";
 import { getOrgUserId, isOrgScopeEnabled } from "@/lib/org/config";
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 export { MAX_DUPLICATE_PAGE_SIZE, MAX_DUPLICATE_RECORDS };
 
 export interface DuplicateCandidate extends DuplicateScore {
@@ -432,36 +434,51 @@ export async function dismissDuplicate(
     await db.transaction(async (tx) => {
         await lockOrgPeople(tx);
         await requireDuplicateCurator(actorId);
-        const table = kind === "person" ? people : knowledgeEntities;
-        const rows = await tx
-            .select({ id: table.id })
-            .from(table)
-            .where(
-                and(
-                    eq(table.userId, scope),
-                    inArray(table.id, [left, right]),
-                    isNull(table.mergedIntoId),
-                ),
-            );
-        if (left === right || rows.length !== 2)
-            throw new AppError(
-                ErrorCode.NOT_FOUND,
-                "Duplicate pair not found",
-                404,
-            );
-        const [first = "", second = ""] = [left, right].sort();
-        await tx
-            .insert(almanacDuplicateDismissals)
-            .values({
-                userId: scope,
-                kind,
-                dismissedByUserId: actorId,
-                ...(kind === "person"
-                    ? { leftPersonId: first, rightPersonId: second }
-                    : { leftEntityId: first, rightEntityId: second }),
-            })
-            .onConflictDoNothing();
+        await dismissDuplicateInTx(tx, actorId, scope, kind, left, right);
     });
+}
+
+/**
+ * `dismissDuplicate` inside the caller's transaction, which holds the
+ * Organization-people lock, the curator checked.
+ */
+export async function dismissDuplicateInTx(
+    tx: Tx,
+    actorId: string,
+    scope: string,
+    kind: DuplicateKind,
+    left: string,
+    right: string,
+): Promise<void> {
+    const table = kind === "person" ? people : knowledgeEntities;
+    const rows = await tx
+        .select({ id: table.id })
+        .from(table)
+        .where(
+            and(
+                eq(table.userId, scope),
+                inArray(table.id, [left, right]),
+                isNull(table.mergedIntoId),
+            ),
+        );
+    if (left === right || rows.length !== 2)
+        throw new AppError(
+            ErrorCode.NOT_FOUND,
+            "Duplicate pair not found",
+            404,
+        );
+    const [first = "", second = ""] = [left, right].sort();
+    await tx
+        .insert(almanacDuplicateDismissals)
+        .values({
+            userId: scope,
+            kind,
+            dismissedByUserId: actorId,
+            ...(kind === "person"
+                ? { leftPersonId: first, rightPersonId: second }
+                : { leftEntityId: first, rightEntityId: second }),
+        })
+        .onConflictDoNothing();
 }
 
 /** All open pairs from the same bounded cached scans used by the duplicate queue. */
