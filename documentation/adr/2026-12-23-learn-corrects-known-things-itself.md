@@ -5,7 +5,7 @@ updated: 2026-12-23 01:30
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [603]
 areas: [src/lib/learn/automatic-corrections.ts, src/lib/learn/fingerprint.ts, src/lib/learn/fingerprint-hmac.ts, src/lib/learn/learn-job-handler.ts, src/lib/learn/correction-pass-job.ts, src/lib/knowledge/corrections.ts]
 supersedes: [2026-09-30-learn, 2026-10-02-almanac-guided-transcript-correction]
 superseded-by: []
