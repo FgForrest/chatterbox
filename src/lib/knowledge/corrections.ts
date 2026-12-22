@@ -22,7 +22,12 @@
 
 import { and, asc, eq, inArray, isNull, not, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { recordings, transcriptCorrections, transcriptions } from "@/db/schema";
+import {
+    learnDismissals,
+    recordings,
+    transcriptCorrections,
+    transcriptions,
+} from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
@@ -46,6 +51,7 @@ import {
 } from "@/lib/knowledge/org-people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { lockTranscriptForChange } from "@/lib/knowledge/transcript-lock";
+import { fixDismissalHmacs } from "@/lib/learn/fingerprint-hmac";
 import { getOrgUserId } from "@/lib/org/config";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import { isRecordingShared } from "@/lib/sharing/shared";
@@ -53,6 +59,11 @@ import { isRecordingShared } from "@/lib/sharing/shared";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const HEARD_DOMAIN = "correction-heard";
+
+/** The keyed hash a correction keeps of the words it was heard as. */
+export function correctionHeardHmac(heard: string): string {
+    return domainLookupHash(HEARD_DOMAIN, heard);
+}
 
 /**
  * SQL predicate: the correction is in the scope a view of the transcript
@@ -234,7 +245,7 @@ export async function acceptCorrectionInTx(
             charStart: anchor.charStart,
             charEnd: anchor.charEnd,
             heard: encryptText(anchor.heard),
-            heardHmac: domainLookupHash(HEARD_DOMAIN, anchor.heard),
+            heardHmac: correctionHeardHmac(anchor.heard),
             kind,
             targetPersonId: "personId" in target ? target.personId : null,
             targetEntityId: "entityId" in target ? target.entityId : null,
@@ -257,9 +268,30 @@ export async function acceptCorrectionInTx(
     return id;
 }
 
+/** What turning an automatic fix down turns down; nothing for another kind. */
+function turnedDown(row: {
+    kind: CorrectionKind;
+    heard: string;
+    replacement: string | null;
+    targetPersonId: string | null;
+    targetEntityId: string | null;
+}): string[] {
+    if (row.kind !== "fix" || !row.replacement) return [];
+    let target: KnowledgeTarget | null = null;
+    if (row.targetPersonId) target = { personId: row.targetPersonId };
+    else if (row.targetEntityId) target = { entityId: row.targetEntityId };
+    return fixDismissalHmacs(
+        target,
+        decryptText(row.heard),
+        decryptText(row.replacement),
+    );
+}
+
 /**
  * Take a correction back: the row goes, and the transcript reads as it was
- * heard. Only the actor's scope: 404 alike for a missing correction,
+ * heard. One made without asking (`fix`) is remembered as turned down, so
+ * neither Learn nor the correction pass writes it on this recording again.
+ * Only the actor's scope: 404 alike for a missing correction,
  * another account's, and one the owner made before sharing (until sharing
  * publishes it).
  */
@@ -285,8 +317,28 @@ export async function revertCorrection(
                     ),
                 ),
             )
-            .returning({ id: transcriptCorrections.id });
-        if (deleted.length === 0) throw correctionNotFound();
+            .returning({
+                kind: transcriptCorrections.kind,
+                heard: transcriptCorrections.heard,
+                replacement: transcriptCorrections.replacement,
+                targetPersonId: transcriptCorrections.targetPersonId,
+                targetEntityId: transcriptCorrections.targetEntityId,
+            });
+        const [reverted] = deleted;
+        if (!reverted) throw correctionNotFound();
+        const dismissals = turnedDown(reverted);
+        if (dismissals.length > 0) {
+            await tx
+                .insert(learnDismissals)
+                .values(
+                    dismissals.map((fingerprintHmac) => ({
+                        userId: scopeUserId,
+                        itemId: recordingId,
+                        fingerprintHmac,
+                    })),
+                )
+                .onConflictDoNothing();
+        }
         // Private for either scope: only the owner's pipeline regenerates the summary.
         await requestAdvanceInTx(tx, {
             itemId: recordingId,

@@ -60,6 +60,11 @@ import {
 } from "@/lib/knowledge/speaker-label-rules";
 import { stemmingLanguage } from "@/lib/knowledge/stemming";
 import { deniedTopicOf } from "@/lib/knowledge/vocabulary-core";
+import {
+    ANY_TARGET,
+    correctionFingerprint,
+    normalizeText,
+} from "@/lib/learn/fingerprint";
 import type { LanguageReviewCandidate } from "@/lib/learn/language";
 import {
     heardIsFirstNameOnly,
@@ -315,10 +320,6 @@ export function factKey(
     object: string,
 ): string {
     return JSON.stringify([subject, relationKey, object]);
-}
-
-function normalizeText(text: string): string {
-    return text.trim().normalize("NFC").toLowerCase();
 }
 
 /**
@@ -1077,20 +1078,26 @@ function chooseCorrections(
         }
         const replacement =
             correction.kind === "link" ? null : (correction.replacement ?? "");
-        const fingerprint = JSON.stringify([
-            "correction",
+        const fingerprint = correctionFingerprint(
             correction.kind,
             keyOf(correction.target),
-            normalizeText(correction.heard),
-            replacement === null ? null : normalizeText(replacement),
-        ]);
+            correction.heard,
+            replacement,
+        );
         const group =
             "newRef" in correction.target
                 ? JSON.stringify([fingerprint, correction.target.newRef])
                 : fingerprint;
         const held = groups.get(group);
+        // An automatic one undone dismisses the rewrite whatever it names.
+        const rewrite = correctionFingerprint(
+            correction.kind,
+            ANY_TARGET,
+            correction.heard,
+            replacement,
+        );
         // Dismissed words stay free for another correction.
-        if (!held && dismissed(fingerprint)) continue;
+        if (!held && (dismissed(fingerprint) || dismissed(rewrite))) continue;
         const kept = validCorrection(correction);
         if (!kept) continue;
         if (!held && groups.size >= MAX_CORRECTION_ITEMS) {

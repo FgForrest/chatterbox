@@ -146,7 +146,7 @@ Pokud Učení opravilo špatně rozpoznané jméno, přepis jej zobrazuje již o
 | ![Opravený přepis](images/cs-CZ/transcript-corrected.png) | ![Původní přepis](images/cs-CZ/transcript-original.png) |
 
 - Přepínač **Původní znění** na konci lišty kapitol ukáže, co slyšel poskytovatel. Vypnutím se vrátíte k opravenému textu. Zobrazí se jen tehdy, když Učení něco opravilo, i bez témat. V úzké kartě se popisek zkrátí na **Původní** a záhlaví používá ikony. Stažení i kopírování zůstávají přímo dostupné jako ikony v záhlaví.
-- Klikněte na opravené slovo a zrušíte tuto jednu opravu.
+- Klikněte na opravené slovo a zrušíte tuto jednu opravu. Zrušenou automatickou opravu (podtrženou jantarově) už Klepna v této nahrávce znovu neudělá.
 - Shrnutí, témata, vyhledávání, exporty i API vždy využívají opravený text.
 
 Viz [Učení](learn.md), kde vznikají opravy.

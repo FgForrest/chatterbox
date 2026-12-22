@@ -125,11 +125,9 @@ import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import { createPerson } from "@/lib/knowledge/people";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+import { learnFingerprintHmac } from "@/lib/learn/fingerprint-hmac";
 import { startLearnRun } from "@/lib/learn/learn-job";
-import {
-    learnFingerprintHmac,
-    learnJobHandler,
-} from "@/lib/learn/learn-job-handler";
+import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import {
     decideReviewItem,
     finishKnownFactsOnly,
