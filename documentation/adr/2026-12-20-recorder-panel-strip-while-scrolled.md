@@ -5,7 +5,7 @@ updated: 2026-12-22 12:10
 status: accepted
 kind: feature
 issues: []
-prs: [590]
+prs: [590, 593]
 areas: [extensions/recorder/lib/recording-controls.js, extensions/recorder/lib/recording-stop.js, extensions/recorder/agenda]
 supersedes: []
 superseded-by: []
