@@ -18,6 +18,7 @@ import {
     vi,
 } from "vitest";
 import {
+    almanacDuplicateDismissals,
     knowledgeAliases,
     knowledgeEntities,
     knowledgeFacts,
@@ -114,9 +115,14 @@ import {
     encryptText,
 } from "@/lib/encryption/fields";
 import { addRecordingToFolder } from "@/lib/folders/folders";
-import { createEntity, mergeEntities } from "@/lib/knowledge/entities";
+import {
+    createEntity,
+    entityNameHmac,
+    mergeEntities,
+} from "@/lib/knowledge/entities";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { createPerson } from "@/lib/knowledge/people";
+import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
@@ -630,7 +636,8 @@ describeWithDatabase("finishing a review with new records (PostgreSQL)", () => {
         );
     });
 
-    it("adds the Organization's records on an Organization review", async () => {
+    /** Share the recording with the Organization, every speaker answered. */
+    const shareRecording = async () => {
         // Shared only once every speaker is answered.
         await db().insert(transcriptSpeakers).values({
             userId: OWNER,
@@ -651,6 +658,10 @@ describeWithDatabase("finishing a review with new records (PostgreSQL)", () => {
             recordingId: REC,
             folderId: root?.id ?? "",
         });
+    };
+
+    it("adds the Organization's records on an Organization review", async () => {
+        await shareRecording();
         await readyRun(
             [
                 record("n1", "Veltrix"),
@@ -663,5 +674,50 @@ describeWithDatabase("finishing a review with new records (PostgreSQL)", () => {
         expect(finished.body).toMatchObject({ applied: 3 });
         expect((await entityNamed("Veltrix"))?.userId).toBe(orgUserId);
         expect((await personNamed("Petra Kolářová"))?.userId).toBe(orgUserId);
+    });
+
+    it("adds no thing a curator rejected to the Organization, also when renamed to it, but does to one's own", async () => {
+        await db()
+            .insert(almanacDuplicateDismissals)
+            .values(
+                rejectionRow(orgUserId, orgUserId, entityNameHmac("Veltrix"), {
+                    name: "Veltrix",
+                    typeKey: "project",
+                }),
+            );
+        await readyRun([record("n1", "Veltrix")]);
+        expect((await finish()).body).toMatchObject({ applied: 1 });
+        expect((await entityNamed("Veltrix"))?.userId).toBe(OWNER);
+        await db().delete(learnRuns);
+        await db().delete(knowledgeEntities);
+
+        await db()
+            .update(transcriptions)
+            .set({ detectedLanguage: "cs" })
+            .where(eq(transcriptions.id, transcriptId));
+        await shareRecording();
+        await readyRun(
+            [
+                record("n1", "Veltrix"),
+                record("n2", "Weltrix", {
+                    choice: { name: "veltrix", typeKey: "organization" },
+                }),
+                record("n3", "Petra Kolářová", { kind: "person" }),
+                worksFor({ newRef: "n3" }, { newRef: "n1" }),
+                record("n4", "Veltrixu"),
+            ],
+            "org",
+        );
+        expect((await finish(orgUserId, "org")).body).toMatchObject({
+            applied: 1,
+        });
+        expect((await outcomes()).sort()).toEqual([
+            "fact:record_not_added",
+            "new_record:applied",
+            "new_record:rejected_by_curator",
+            "new_record:rejected_by_curator",
+            "new_record:rejected_by_curator",
+        ]);
+        expect(await entityNamed("Veltrix")).toBeUndefined();
     });
 });

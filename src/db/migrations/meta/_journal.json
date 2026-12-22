@@ -1226,6 +1226,13 @@
       "when": 1797942022776,
       "tag": "0174_violet_legion",
       "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "7",
+      "when": 1797963139350,
+      "tag": "0175_glorious_supernaut",
+      "breakpoints": true
     }
   ]
 }

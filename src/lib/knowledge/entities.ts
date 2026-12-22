@@ -15,6 +15,7 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
+    almanacDuplicateDismissals,
     knowledgeAliases,
     knowledgeEntities,
     knowledgeEntityNotes,
@@ -44,6 +45,11 @@ import {
     orgOwnedCondition,
     visibleOwnerCondition,
 } from "@/lib/knowledge/org-people";
+import {
+    isNameRejected,
+    liftRejectionInTx,
+    rejectionRow,
+} from "@/lib/knowledge/rejected-things";
 import {
     bumpScopeInTx,
     scopesNamingInTx,
@@ -310,8 +316,8 @@ export async function createEntity(
  * `createEntity` inside a caller's transaction, which holds the
  * Organization-people lock and bumps the scope. The entity goes into
  * `actorUserId`'s scope; `createdByUserId` names its author when that is
- * someone else (a curator writing into the Organization's). Returns the
- * id.
+ * someone else (a curator writing into the Organization's). A name a
+ * curator rejected is allowed again. Returns the id.
  */
 export async function createEntityInTx(
     tx: Tx,
@@ -334,6 +340,7 @@ export async function createEntityInTx(
     await assertTypeUsable(tx, actorUserId, typeKey);
     const existing = await sameNamed(tx, actorUserId, typeKey, nameHmac);
     if (existing) throw alreadyNamed(existing);
+    await liftRejectionInTx(tx, actorUserId, nameHmac);
     const [created] = await tx
         .insert(knowledgeEntities)
         .values({
@@ -483,6 +490,9 @@ export async function updateEntityInTx(
     if (typeKey !== row.typeKey || nameHmac !== row.nameHmac) {
         const existing = await sameNamed(tx, row.userId, typeKey, nameHmac);
         if (existing && existing !== entityId) throw alreadyNamed(existing);
+    }
+    if (nameHmac !== row.nameHmac) {
+        await liftRejectionInTx(tx, row.userId, nameHmac);
     }
     if (clean !== null || typeKey !== row.typeKey) {
         await tx
@@ -799,8 +809,9 @@ async function assertFactsFitSurvivorInTx(
 
 /**
  * After `losers` were folded into `keep`, all of one scope: their
- * tombstones take the survivor's type, the survivor the name chosen, and
- * the facts chosen are settled.
+ * tombstones take the survivor's type, the survivor the name chosen (the
+ * tombstone it came from takes the survivor's, so that every former name
+ * stays known), and the facts chosen are settled.
  */
 async function finishChosenMergeInTx(
     tx: Tx,
@@ -823,6 +834,22 @@ async function finishChosenMergeInTx(
     const hmac = entityNameHmac(prepared.name);
     const existing = await sameNamed(tx, keep.userId, keep.typeKey, hmac);
     if (existing && existing !== keep.id) throw alreadyNamed(existing);
+    const namesake = losers.find((loser) => loser.nameHmac === hmac);
+    if (namesake && hmac !== keep.nameHmac) {
+        await tx
+            .update(knowledgeEntities)
+            .set({
+                name: keep.name,
+                nameHmac: keep.nameHmac,
+                updatedAt: new Date(),
+            })
+            .where(
+                and(
+                    eq(knowledgeEntities.id, namesake.id),
+                    eq(knowledgeEntities.userId, keep.userId),
+                ),
+            );
+    }
     await tx
         .update(knowledgeEntities)
         .set({
@@ -1064,20 +1091,72 @@ export async function deleteEntityInTx(
 }
 
 /**
+ * Reject one of the Organization's things for good, as a curator: erase it
+ * as `deleteEntityInTx` does, and remember its name and those of the records
+ * merged into it, so that neither Learn nor sharing brings it back
+ * (`rejected-things.ts`). Inside the caller's transaction, under the
+ * Organization-people lock. Returns the scopes it reads differently in.
+ */
+export async function rejectOrgEntityInTx(
+    tx: Tx,
+    actorUserId: string,
+    orgUserId: string,
+    entityId: string,
+): Promise<Set<string>> {
+    const rows = await tx
+        .select({
+            id: knowledgeEntities.id,
+            name: knowledgeEntities.name,
+            nameHmac: knowledgeEntities.nameHmac,
+            typeKey: knowledgeEntities.typeKey,
+            mergedIntoId: knowledgeEntities.mergedIntoId,
+        })
+        .from(knowledgeEntities)
+        .where(
+            and(
+                eq(knowledgeEntities.userId, orgUserId),
+                or(
+                    eq(knowledgeEntities.id, entityId),
+                    eq(knowledgeEntities.mergedIntoId, entityId),
+                ),
+            ),
+        );
+    if (!rows.some((row) => row.id === entityId && !row.mergedIntoId)) {
+        throw entityNotFound();
+    }
+    const scopes = await deleteEntityInTx(tx, actorUserId, entityId);
+    await tx
+        .insert(almanacDuplicateDismissals)
+        .values(
+            rows.map((row) =>
+                rejectionRow(orgUserId, actorUserId, row.nameHmac, {
+                    name: decryptText(row.name),
+                    typeKey: row.typeKey,
+                }),
+            ),
+        )
+        .onConflictDoNothing();
+    scopes.add(orgUserId);
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
+}
+
+/**
  * What sharing would make of an entity, decided without writing anything
  * (`promoteEntityInTx` acts on it). Null when it is gone; a merged-away id
  * stands for the one it was folded into.
  *
  * - `org`: it is the Organization's already.
- * - `private`: its type is private and not adopted (or adopted as a type
- *   the Organization no longer has), so the Organization cannot see it.
+ * - `private`: it stays its owner's. Its type is private and not adopted (or
+ *   adopted as a type the Organization no longer has), so the Organization
+ *   cannot see it (`type`), or a curator rejected its name (`rejected`).
  * - `promote`: the Organization entity it would be, with the type it would
  *   take, and the Organization entity of that name and type it would fold
  *   into, if any.
  */
 export type EntityPromotion =
     | { kind: "org"; orgEntityId: string; typeKey: string }
-    | { kind: "private"; entityId: string }
+    | { kind: "private"; entityId: string; because: "type" | "rejected" }
     | {
           kind: "promote";
           orgEntityId: string;
@@ -1125,11 +1204,14 @@ export async function planEntityPromotionInTx(
             !type.adoptedAsKey ||
             !(await isSharedEntityType(tx, type.adoptedAsKey))
         ) {
-            return { kind: "private", entityId: row.id };
+            return { kind: "private", entityId: row.id, because: "type" };
         }
         typeKey = type.adoptedAsKey;
     }
     const known = await sameNamed(tx, orgUserId, typeKey, row.nameHmac);
+    if (!known && (await isNameRejected(tx, orgUserId, row.nameHmac))) {
+        return { kind: "private", entityId: row.id, because: "rejected" };
+    }
     return {
         kind: "promote",
         orgEntityId: known ?? row.id,
@@ -1165,7 +1247,8 @@ async function isSharedEntityType(tx: Tx, key: string): Promise<boolean> {
  *
  * A private type goes to the Organization type it was adopted as; one not
  * adopted refuses (409, `details.reason: "entityTypePrivate"`), as the
- * Organization cannot see it. An Organization entity of the same name and
+ * Organization cannot see it, and so does a name a curator rejected
+ * (`"entityRejected"`). An Organization entity of the same name and
  * type takes it in; otherwise it is reassigned in place. Its description
  * becomes its former owner's private notes, as a person's notes do.
  *
@@ -1180,6 +1263,14 @@ export async function promoteEntityInTx(
     const plan = await planEntityPromotionInTx(tx, entityId, orgUserId);
     if (!plan) return null;
     if (plan.kind === "org") return plan.orgEntityId;
+    if (plan.kind === "private" && plan.because === "rejected") {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "A curator rejected this thing",
+            409,
+            { reason: "entityRejected", entityId: plan.entityId },
+        );
+    }
     if (plan.kind === "private") {
         throw new AppError(
             ErrorCode.CONFLICT,

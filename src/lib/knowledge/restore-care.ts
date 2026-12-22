@@ -11,7 +11,9 @@ import { requireCareCurator } from "@/lib/knowledge/care-access";
 import type { CareArchive } from "@/lib/knowledge/care-archive";
 import { careProblemContent } from "@/lib/knowledge/care-types";
 import { restoreProposalsInTx } from "@/lib/knowledge/change-proposals";
+import { entityNameHmac } from "@/lib/knowledge/entities";
 import { lockOrgPeople } from "@/lib/knowledge/org-people";
+import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 
 const BATCH = 1000;
@@ -115,6 +117,15 @@ export async function restoreCareArchive(
                 dismissedByUserId: actorId,
             });
         }
+        for (const { name, typeKey, rejectedAt } of archive.rejectedThings ??
+            [])
+            dismissals.push({
+                ...rejectionRow(scope, actorId, entityNameHmac(name), {
+                    name,
+                    typeKey: mapId(typeKey),
+                }),
+                createdAt: new Date(rejectedAt),
+            });
         for (const batch of chunks(dismissals))
             await tx
                 .insert(almanacDuplicateDismissals)

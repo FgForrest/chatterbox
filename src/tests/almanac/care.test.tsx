@@ -10,6 +10,7 @@ import {
     within,
 } from "@testing-library/react";
 import type * as NextIntl from "next-intl";
+import { toast } from "sonner";
 import type { TranslationValues } from "use-intl/core";
 import { IntlProvider, useTranslations } from "use-intl/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -88,6 +89,9 @@ vi.mock("@/lib/knowledge/duplicates", () => ({
 }));
 vi.mock("@/lib/knowledge/change-proposals", () => ({
     listChangeProposals: vi.fn(async () => []),
+}));
+vi.mock("@/lib/knowledge/rejected-things", () => ({
+    listRejectedThings: vi.fn(async () => []),
 }));
 vi.mock("@/components/learn/review-events", () => ({
     usePendingReviews: () => 0,
@@ -733,6 +737,60 @@ describe("Almanac curator care", () => {
         expect(screen.queryByText("o_internal")).toBeNull();
     });
 
+    describe("rejected things", () => {
+        const thing = {
+            id: "r1",
+            name: "Veltrix",
+            typeKey: "o_tool",
+            typeLabel: "Tool",
+            rejectedAt: "2026-12-21T09:00:00.000Z",
+            rejectedBy: "Dana Nováková",
+        };
+        const show = () => {
+            render(
+                <CareQueue
+                    initial={initial}
+                    sessionKey="curator"
+                    rejected={[thing]}
+                />,
+            );
+            fireEvent.click(
+                screen.getByRole("button", { name: /Rejected things/ }),
+            );
+        };
+
+        it("lists what is rejected and allows one again", async () => {
+            const fetch = vi.fn(async () => Response.json({ allowed: true }));
+            vi.stubGlobal("fetch", fetch);
+            show();
+            expect(screen.getByText("Veltrix (Tool)")).toBeTruthy();
+            expect(screen.getByText(/Rejected by Dana Nováková/)).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Allow Veltrix again" }),
+            );
+            expect(
+                await screen.findByText("Nothing is rejected."),
+            ).toBeTruthy();
+            expect(fetch).toHaveBeenCalledWith(
+                "/api/knowledge/rejected-things/r1",
+                { method: "DELETE" },
+            );
+        });
+
+        it("keeps one that could not be allowed", async () => {
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async () => new Response(null, { status: 500 })),
+            );
+            show();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Allow Veltrix again" }),
+            );
+            await waitFor(() => expect(toast.error).toHaveBeenCalled());
+            expect(screen.getByText("Veltrix (Tool)")).toBeTruthy();
+        });
+    });
+
     describe("agent proposals", () => {
         const merge: ChangeView = {
             index: 0,
@@ -1046,6 +1104,99 @@ describe("Almanac curator care", () => {
                 screen.getByText("The description is removed."),
             ).toBeTruthy();
             expect(screen.getByText("Description now: A map")).toBeTruthy();
+        });
+
+        it("says what rejecting a thing deletes, and asks before it does", async () => {
+            const fetch = decide("applied");
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 1,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "reject_record",
+                            recordKind: "entity",
+                            subjects: [
+                                {
+                                    key: "e1",
+                                    label: "Veltrix",
+                                    layer: "org",
+                                    orgFacts: 2,
+                                    type: { key: "o_tool", label: "Tool" },
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText("Reject things for good")).toBeTruthy();
+            expect(screen.getByText("Veltrix (Tool)")).toBeTruthy();
+            expect(
+                screen.getByText(/Deletes the thing and 2 facts/),
+            ).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (1)" }),
+            );
+            const dialog = await screen.findByRole("alertdialog");
+            expect(dialog.textContent).toContain("Rejecting a thing deletes");
+            expect(dialog.textContent).not.toContain("Rejecting a relation");
+            expect(fetch).not.toHaveBeenCalled();
+            fireEvent.click(
+                within(dialog).getByRole("button", { name: "Apply" }),
+            );
+            await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+        });
+
+        it("renders a merge of types and a pair kept apart", () => {
+            const type = (key: string, label: string) => ({
+                key,
+                label,
+                layer: "org" as const,
+                orgFacts: 3,
+            });
+            const thing = (key: string, label: string) => ({
+                ...type(key, label),
+                type: { key: "o_tool", label: "Tool" },
+            });
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 2,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "merge_types",
+                            subjects: [type("o_tool", "Tool")],
+                            into: {
+                                key: "o_product",
+                                label: "Product",
+                                layer: "org",
+                                subjectTypes: [],
+                                objectTypes: [],
+                                objectKind: "entity",
+                            },
+                            joined: 2,
+                        },
+                        {
+                            ...reject,
+                            index: 1,
+                            op: "not_duplicates",
+                            recordKind: "entity",
+                            subjects: [
+                                thing("e1", "Atlas"),
+                                thing("e2", "Atlas Pro"),
+                            ],
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText(/Moves 3 things/)).toBeTruthy();
+            expect(screen.getByText(/Joins 2 things/)).toBeTruthy();
+            expect(screen.getByText("Not duplicates")).toBeTruthy();
+            expect(screen.getByText(/Atlas Pro \(Tool\)/)).toBeTruthy();
         });
 
         it("hides the section when no proposal exists", () => {

@@ -183,6 +183,8 @@ export interface LearnRunFrame {
      * rejected on any, as `fingerprintKey` gives them.
      */
     dismissed: ReadonlySet<string>;
+    /** Names of things a curator rejected in the run's scope. */
+    rejectedThings?: readonly string[];
     /** How a fingerprint is stored (a keyed HMAC); as is by default. */
     fingerprintKey?: (fingerprint: string) => string;
     /** How a literal object is keyed (`objectKeyOf`); plain by default. */
