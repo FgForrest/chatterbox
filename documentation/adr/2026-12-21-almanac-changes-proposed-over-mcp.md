@@ -5,7 +5,7 @@ updated: 2026-12-22 19:30
 status: partially-implemented
 kind: feature
 issues: []
-prs: [592, 596]
+prs: [592, 596, 597]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/rejected-things.ts, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
 superseded-by: []
@@ -22,7 +22,7 @@ nothing. It is stored encrypted in `almanac_change_proposals`, and a curator app
 changes under **Almanac → Care → Agent proposals**. Each change is checked again when it is applied;
 one whose relations or Organization facts changed since the proposal is not applied and says so.
 Relations shipped first (#592); types of thing, people and things follow the same path (#596), then
-rejecting things. Deleting a type of thing or a person is not offered.
+rejecting things (#597). Deleting a type of thing or a person is not offered.
 
 ## Why
 
