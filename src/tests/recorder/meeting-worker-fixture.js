@@ -292,6 +292,11 @@ beforeEach(async () => {
     });
 });
 afterEach(settle);
+/** The badge a tab was given last; the shared badge of all tabs is written beside it. */
+export const lastBadge = (tabId = 7) =>
+    chrome.action.setBadgeText.mock.calls.findLast(
+        ([badge]) => badge.tabId === tabId,
+    )?.[0].text;
 export async function arm() {
     await h.listeners.updated(7, { status: "complete" }, h.tabs.get(7));
 }

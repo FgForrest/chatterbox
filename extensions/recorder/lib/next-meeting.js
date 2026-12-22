@@ -205,41 +205,45 @@ export async function notificationMeeting(id) {
         : null;
 }
 
-/** REC has priority; Calendar supplies only an ongoing 'now' badge. */
-export async function updateNextMeetingBadge() {
-    if (!supportsNextMeeting(await getSettings())) return;
+/** Whether sound is being recorded right now: from the start until Stop, not while the rest uploads. */
+export function isRecordingNow(state) {
+    return state?.state === "recording" && !state.stopped;
+}
+
+let badgeUpdates = Promise.resolve();
+/**
+ * REC has priority; Calendar supplies only an ongoing 'now' badge. The recorded tab's own badge
+ * belongs to the worker. One update at a time, so an older one cannot bring REC back after Stop.
+ */
+export function updateNextMeetingBadge() {
+    badgeUpdates = badgeUpdates.catch(() => {}).then(paintNextMeetingBadge);
+    return badgeUpdates;
+}
+
+async function paintNextMeetingBadge() {
     const meeting = (await cachedNextMeeting())?.data;
-    const state =
-        (await chrome.storage.session.get("recordingState")).recordingState ??
-        {};
-    const recording = ["recording", "finalizing"].includes(state.state);
+    const { recordingState: state, recorderNextBadge: previous = [] } =
+        await chrome.storage.session.get(["recordingState", "recorderNextBadge"]);
+    const recording = isRecordingNow(state);
     const running =
         meeting &&
         Date.parse(meeting.start) <= Date.now() &&
         Date.parse(meeting.end) > Date.now();
-    const text = recording
-        ? "REC"
-        : running && !roomIsOpen(meeting, await chrome.tabs.query({}))
-          ? t("meetingNow")
-          : "";
-    const previous =
-        (await chrome.storage.session.get("recorderNextBadge"))
-            .recorderNextBadge ?? [];
+    if (!recording && !running && !previous.length) return;
     const tabs = await chrome.tabs.query({});
+    let text = "";
+    if (recording) text = "REC";
+    else if (running && !roomIsOpen(meeting, tabs)) text = t("meetingNow");
+    const color = recording ? "#dd3333" : "#23766e";
     await chrome.action.setBadgeText({ text });
-    if (text)
-        await chrome.action.setBadgeBackgroundColor({
-            color: recording ? "#dd3333" : "#23766e",
-        });
-    for (const tab of tabs)
-        if (text || previous.includes(tab.id)) {
-            await chrome.action.setBadgeText({ tabId: tab.id, text });
-            if (text)
-                await chrome.action.setBadgeBackgroundColor({
-                    tabId: tab.id,
-                    color: recording ? "#dd3333" : "#23766e",
-                });
-        }
+    if (text) await chrome.action.setBadgeBackgroundColor({ color });
+    const ownTab = ["recording", "finalizing"].includes(state?.state) ? state.tabId : null;
+    for (const { id: tabId } of tabs) {
+        if (tabId === ownTab || !(text || previous.includes(tabId))) continue;
+        // A tab closed meanwhile must not keep the others from their badge.
+        await chrome.action.setBadgeText({ tabId, text }).catch(() => {});
+        if (text) await chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => {});
+    }
     await chrome.storage.session.set({
         recorderNextBadge: text ? tabs.map((tab) => tab.id) : [],
     });
