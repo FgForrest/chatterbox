@@ -58,7 +58,16 @@ For each new person with a warning, edit the list, confirm the person, or choose
 
 ## Vocabulary
 
-**Vocabulary** lists the kinds of things and relations you created yourself, beyond the built-in ones. Keep, rename, merge or delete them here. When you merge one relation into another, each fact moved keeps the old relation's name as its **Original wording**; facts the other relation cannot hold are deleted, as the confirmation warns. In the Organization, the organization account decides here on relations members suggested.
+**Vocabulary** is where you create your own kinds of things and relations, beyond the built-in ones, and rename, merge or delete them.
+
+- **Add a kind of thing** creates a kind such as *Supplier*. You can then choose it in **Add thing**.
+- **Add a relation** creates a relation such as *mentors*. Name it as it reads between its two sides, then choose who or what it is about, what it relates to (a person, a kind of thing or a text), and whether it holds many values or one at a time. The form shows how it will read. Later you can change only the name. The relation is then offered in **Add a fact** on the page of the person or thing it is about. A curator's fact on an Organization person or thing is the Organization's, so only built-in and Organization relations are offered there.
+
+What you create here is yours alone. When you share a recording that uses it, the Organization gets its own copy. Learn can propose new things of your kinds, but it proposes facts only with some built-in relations and the Organization's. Facts with your own relations you add yourself.
+
+Organization curators switch between **Organization vocabulary**, which everyone in the Organization can use, and **Your vocabulary**. Kinds and relations marked **From a share** came with a member's recording or mail: keep, rename, merge or delete them.
+
+When you merge one relation into another, each fact moved keeps the old relation's name as its **Original wording**; facts the other relation cannot hold are deleted, as the confirmation warns.
 
 ## Review
 

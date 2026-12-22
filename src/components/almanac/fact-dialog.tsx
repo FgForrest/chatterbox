@@ -33,6 +33,8 @@ export interface FactRelation {
     cardinality: "one" | "many";
     /** Adopted by the Organization: older facts use it, new ones do not. */
     adopted?: boolean;
+    /** The core's or the Organization's, which an Organization fact needs. */
+    shared?: boolean;
 }
 
 type Other =

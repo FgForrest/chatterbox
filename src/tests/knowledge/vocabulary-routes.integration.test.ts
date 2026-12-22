@@ -1,7 +1,7 @@
 /**
- * The vocabulary routes an account tends its own types with, against a
- * real PostgreSQL: rename, keep, delete and merge, each only on the
- * caller's own types.
+ * The vocabulary routes an account creates and tends its own types with,
+ * against a real PostgreSQL: rename, keep, delete and merge, each only on
+ * the caller's own types.
  *
  * Skipped unless `TEST_DATABASE_URL` points at a PostgreSQL the harness may
  * create scratch databases on.
@@ -93,6 +93,7 @@ import {
     POST as mergeTypeRoute,
     PATCH as patchTypeRoute,
 } from "@/app/api/knowledge/types/[kind]/[key]/route";
+import { POST as createTypeRoute } from "@/app/api/knowledge/types/route";
 import { createEntity } from "@/lib/knowledge/entities";
 import {
     createPrivateType,
@@ -100,6 +101,7 @@ import {
     listVocabularyProposals,
     proposePhrase,
     seedCoreVocabulary,
+    vocabularyVisibleTo,
 } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 
@@ -233,6 +235,125 @@ describeWithDatabase("the vocabulary routes (PostgreSQL)", () => {
                 .map((row) => `${row.phrase}:${row.status}`)
                 .sort(),
         ).toEqual(["blames:rejected", "coaches:adopted", "mentors:adopted"]);
+    });
+
+    const create = (user: string | null, body: unknown) => {
+        const headers = new Headers({ "content-type": "application/json" });
+        if (user) headers.set("x-test-user", user);
+        return createTypeRoute(
+            new Request("http://localhost/api/knowledge/types", {
+                method: "POST",
+                headers,
+                body: JSON.stringify(body),
+            }),
+        );
+    };
+
+    it("creates a member's own kind and a relation with it, which nobody else sees", async () => {
+        const kind = await create(ALICE, {
+            type: { kind: "entity", label: " Supplier " },
+        });
+        expect(kind.status).toBe(201);
+        const { key } = await kind.json();
+        const relation = await create(ALICE, {
+            type: {
+                kind: "relation",
+                label: "buys from",
+                subjectTypes: ["person"],
+                objectTypes: [key],
+                objectKind: "entity",
+                cardinality: "many",
+            },
+        });
+        expect(relation.status).toBe(201);
+
+        const mine = await vocabularyVisibleTo(ALICE);
+        expect(mine.entityTypes.find((type) => type.key === key)).toMatchObject(
+            { label: "Supplier", layer: "private" },
+        );
+        expect(
+            mine.relationTypes.filter((type) => type.layer === "private"),
+        ).toMatchObject([
+            {
+                label: "buys from",
+                subjectTypes: ["person"],
+                objectTypes: [key],
+                cardinality: "many",
+            },
+        ]);
+        const theirs = await vocabularyVisibleTo(BOB);
+        expect(
+            [...theirs.entityTypes, ...theirs.relationTypes].filter(
+                (type) => type.layer !== "core",
+            ),
+        ).toEqual([]);
+        // A name taken by someone's private type tells nobody else.
+        const same = { type: { kind: "entity", label: "supplier" } };
+        expect((await create(BOB, same)).status).toBe(201);
+        expect((await create(ALICE, same)).status).toBe(409);
+        // Nor does its key work in anyone else's relation.
+        expect(
+            (
+                await create(BOB, {
+                    type: {
+                        kind: "relation",
+                        label: "buys from",
+                        subjectTypes: ["person"],
+                        objectTypes: [key],
+                        objectKind: "entity",
+                        cardinality: "many",
+                    },
+                })
+            ).status,
+        ).toBe(400);
+    });
+
+    it("creates the Organization's types for the organization account only", async () => {
+        const orgUserId = (await ensureOrgAccount()) ?? "";
+        const supplier = {
+            organization: true,
+            type: { kind: "entity", label: "Supplier" },
+        };
+        expect((await create(ALICE, supplier)).status).toBe(403);
+        expect(
+            (await create(orgUserId, { ...supplier, organization: false }))
+                .status,
+        ).toBe(403);
+        expect(await listOwnTypes(ALICE)).toEqual([]);
+        expect(await listOwnTypes(orgUserId)).toEqual([]);
+
+        expect((await create(orgUserId, supplier)).status).toBe(201);
+        expect(
+            (await vocabularyVisibleTo(BOB)).entityTypes.filter(
+                (type) => type.layer === "org",
+            ),
+        ).toMatchObject([{ label: "Supplier" }]);
+    });
+
+    it("refuses a type it cannot read, one that relates nothing, and anyone signed out", async () => {
+        const relation = {
+            kind: "relation",
+            label: "buys from",
+            subjectTypes: ["person"],
+            objectTypes: ["organization"],
+            objectKind: "entity",
+            cardinality: "many",
+        };
+        const refused = await Promise.all([
+            create(ALICE, {}),
+            create(ALICE, { type: { kind: "entity", label: "  " } }),
+            create(ALICE, {
+                type: { kind: "entity", label: "x".repeat(81) },
+            }),
+            create(ALICE, { type: { ...relation, subjectTypes: [] } }),
+            create(ALICE, { type: { ...relation, objectTypes: [] } }),
+            create(ALICE, { type: { ...relation, objectKind: "literal" } }),
+            create(null, { type: relation }),
+        ]);
+        expect(refused.map((response) => response.status)).toEqual([
+            400, 400, 400, 400, 400, 400, 401,
+        ]);
+        expect(await listOwnTypes(ALICE)).toEqual([]);
     });
 
     it("renames, keeps, merges and deletes the caller's own types", async () => {

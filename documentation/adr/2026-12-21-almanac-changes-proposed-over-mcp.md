@@ -1,12 +1,12 @@
 ---
 title: A curator's agent proposes Almanac changes over MCP, and a curator applies them in the app
 date: 2026-12-21
-updated: 2026-12-22 19:30
-status: partially-implemented
+updated: 2026-12-22 20:50
+status: accepted
 kind: feature
 issues: []
 prs: [592, 596, 597]
-areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/rejected-things.ts, src/lib/knowledge/vocabulary.ts, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
+areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/rejected-things.ts, src/lib/knowledge/vocabulary.ts, src/app/api/knowledge/types/route.ts, src/components/people/type-creator.tsx, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
 superseded-by: []
 relates: [2026-10-14-identity-provider-authorization]
@@ -69,12 +69,15 @@ it.
   agreed. Tool annotations and descriptions cannot enforce a confirmation. Revisit if MCP clients
   gain a confirmation the server can verify.
 
-### A form in the app only (deferred, not rejected)
+### A form in the app only (declined as the only way, added as a complement)
 
 - **Pros:** no agent and no new permission.
 - **Cons:** the value is the agent reading the facts and generalizing across hundreds of them; a
-  form leaves that reading to the curator. It comes last, as a complement for curators without an
-  agent.
+  form leaves that reading to the curator.
+- **Rejected because:** alone it does not do the reading. It came last, as a complement: **Almanac →
+  Vocabulary** creates types of thing and relations by hand, for curators without an agent and for
+  members' private ones. It preselects neither side of a relation, because a relation's shape cannot
+  be changed later and many of the unusable relations had the "person to text" shape the older form preselected.
 
 ### Undo of applied changes (declined)
 
@@ -176,6 +179,9 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
   `src/tests/authz/policy.test.ts`: the permission, its implication and the availability check.
 - `src/tests/almanac/care.test.tsx`: the Care section, its default selection and the confirmation
   before a deletion.
+- `src/tests/knowledge/type-creator.test.tsx`, `suggested-relations.test.tsx` and
+  `vocabulary-routes.integration.test.ts`: the form in Vocabulary, nothing preselected, and who may
+  create what.
 - Whole suite against Postgres 16 in the sandbox: 16,852 passed; the two failures it found (a
   brand literal in a tool description, a mock the archive's new import broke) fixed and rerun.
   Keycloak suite: 98 passed.
@@ -191,6 +197,8 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
   of it; the count of what stays private includes it.
 - An administrator adds the `knowledge:curate` client scope (or role in local mode) to MCP clients
   in Keycloak; without it nothing changes.
+- A private type a share adopted and the Organization's copy are different types to a relation: one
+  made for the copy does not fit the member's older things of the private type.
 - Proposals do not expire with time, only when the state they describe changes.
 - A restore keeps the author and deciders of an archived proposal when those accounts exist on the
   instance; a hand-edited archive could attribute history to another account. It grants nothing.
@@ -207,5 +215,6 @@ the reading. The Organization's owner decided it, accepting the extra screen as 
 
 - **2026-12-20**: design reviewed and decided with the Organization's owner; reading tools and
   earlier wordings merged first (#586, #588).
-- **2026-12-22**: types of thing, people and things added; then rejecting things.
 - **2026-12-21**: proposals, the Care section and `knowledge:curate` implemented.
+- **2026-12-22**: types of thing, people and things added; then rejecting things; then the form in
+  Vocabulary.

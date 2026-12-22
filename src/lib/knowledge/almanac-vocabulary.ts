@@ -25,6 +25,8 @@ export interface AlmanacVocabulary {
          * use it, new ones use the Organization's.
          */
         adopted: boolean;
+        /** The core's or the Organization's: an Organization fact takes no other. */
+        shared: boolean;
     }[];
 }
 
@@ -56,6 +58,7 @@ export function almanacVocabulary(
                 objectKind: relation.objectKind,
                 cardinality: relation.cardinality,
                 adopted: relation.adoptedAsKey !== null,
+                shared: relation.layer !== "private",
             }))
             .sort((a, b) => a.label.localeCompare(b.label)),
     };

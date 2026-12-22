@@ -118,6 +118,8 @@ export interface FactEditing {
     relations: readonly FactRelation[];
     typeLabels: Record<string, string>;
     canCurateOrganization?: boolean;
+    /** A fact added here is the Organization's: it takes no private relation. */
+    addsOrganizationFacts?: boolean;
 }
 
 /**
@@ -176,7 +178,13 @@ export function KnownFacts({
                     open
                     onOpenChange={setAdding}
                     subject={editing.subject}
-                    relations={editing.relations}
+                    relations={
+                        editing.addsOrganizationFacts
+                            ? editing.relations.filter(
+                                  (relation) => relation.shared,
+                              )
+                            : editing.relations
+                    }
                     typeLabels={editing.typeLabels}
                 />
             )}
