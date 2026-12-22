@@ -43,7 +43,7 @@ Citlivá pole jsou šifrována pomocí AES-256-GCM, s klíčem odvozeným z
 
 **Mimo rozsah** aplikační vrstvy šifrování:
 
-- Zvukové soubory na disku nebo v S3. Pokud potřebujete ochranu, použijte na S3 šifrování na úrovni kontejneru (SSE) nebo šifrování disku na serveru.
+- Zvuk uložený před zavedením šifrování nebo s `AUDIO_ENCRYPTION=off` a exporty a zálohy. Nový zvuk nahrávek na disku i v S3 je šifrovaný, viz [Šifrování uložených dat](./encryption-at-rest). Pro ostatní použijte na S3 šifrování na úrovni kontejneru (SSE) nebo šifrování disku na serveru.
 - Postgres na disku. Použijte šifrování disku nebo spravovanou databázi, která tuto funkci nabízí.
 - Cesta dešifrování při požadavku – server drží klíč a dešifruje obsah, když potřebuje spustit AI. Toto je nevyhnutelné, dokud jsou serverová transkripce a sumarizace součástí produktu. Pokud požadujete skutečně nulové znalosti (zero-knowledge), viz níže.
 

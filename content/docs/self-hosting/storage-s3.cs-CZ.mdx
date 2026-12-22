@@ -108,14 +108,19 @@ ještě než přepnete aktivní systém úložiště.
 
 ## Šifrování na úrovni úložiště
 
-Šifrování uložených dat v Klepna se týká **položek v databázi**,
-nikoli zvukových objektů v úložišti. Pro S3 doporučujeme **šifrování
+Klepna nový zvuk nahrávek šifruje sama, ještě než se dostane do kontejneru
+(`AUDIO_ENCRYPTION`, ve výchozím stavu zapnuto). Netýká se to dříve uloženého
+zvuku, souborů přepisů a shrnutí ani záloh, takže se dál vyplatí zapnout **šifrování
 na úrovni kontejneru na straně serveru** (SSE-S3, SSE-KMS nebo ekvivalent
-u vašeho poskytovatele). Šifrování každého objektu na úrovni aplikace
-je výrazně složitější změna a zatím není podporována.
+u vašeho poskytovatele).
 
-Více viz [Šifrování uložených dat](../reference/encryption-at-rest) pro
-přesný rozsah šifrování na úrovni databáze.
+V kontejneru s verzováním po nahrazeném objektu zůstává jeho starší, nešifrovaná
+verze. Pokud ji nechcete uchovávat, přidejte pravidlo životního cyklu, které
+neaktuální verze maže. Zvuk se nahrává po částech, proto přidejte i pravidlo, které
+ruší nedokončená nahrávání po částech (multipart): proces ukončený během nahrávání po
+sobě části nechá a poskytovatelé je účtují.
+
+Přesný rozsah popisuje [Šifrování uložených dat](../reference/encryption-at-rest).
 
 <span id="migrating-between-backends" />
 

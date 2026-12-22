@@ -27,7 +27,7 @@ Chatterbox is an open-source companion app for AI voice recorders and the conver
 - Works with any OpenAI-compatible provider — OpenAI, Groq, OpenRouter, Together, LM Studio, Ollama, Azure, anything with a `baseURL`.
 - Free browser transcription via Transformers.js (Whisper in WebAssembly).
 - Local filesystem or S3-compatible storage (AWS S3, Cloudflare R2, MinIO, Backblaze B2, DigitalOcean Spaces, Wasabi).
-- Server-side AES-256-GCM encryption at rest for tokens, API keys, transcripts, and summaries.
+- Server-side AES-256-GCM encryption at rest for tokens, API keys, transcripts, summaries, and newly stored recording audio.
 - Auto-sync on a schedule, with browser and email notifications.
 - Full export and backup — JSON, TXT, SRT, VTT, plus one-archive backup/restore.
 - Automation API with signed webhooks for integrations.

@@ -107,6 +107,7 @@ Keep the existing database volume. Deleting it to recreate it erases the data.
 | ----------------------- | ----------- | ------------------------------------------------------------------- |
 | `DEFAULT_STORAGE_TYPE`  | `local`     | `local` or `s3`. The default new users get; per-user override in UI.|
 | `LOCAL_STORAGE_PATH`    | `./storage` | Filesystem path when `DEFAULT_STORAGE_TYPE=local`.                  |
+| `AUDIO_ENCRYPTION`      | `all`       | `all`, `new` or `off`. Encrypts recording audio in storage with `ENCRYPTION_KEY`. `all` and `new` encrypt what is written from now on; a later release will also convert older audio under `all`. `off` writes plaintext. Both forms are readable in every mode. See [Encryption at rest](../reference/encryption-at-rest). |
 | `S3_ENDPOINT`           | —           | Endpoint URL. Blank for AWS S3.                                     |
 | `S3_BUCKET`             | —           | Bucket name.                                                        |
 | `S3_REGION`             | —           | Region (`auto` on R2).                                              |

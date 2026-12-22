@@ -98,14 +98,20 @@ the active backend.
 
 ## Encryption at the storage layer
 
-Chatterbox's at-rest encryption applies to **database** fields, not audio
-objects in storage. For S3, prefer **bucket-level server-side
-encryption** (SSE-S3, SSE-KMS, or the equivalent on your provider). Per-
-object app-layer encryption is a heavier change and not implemented
-today.
+Chatterbox encrypts new recording audio itself before it reaches the bucket
+(`AUDIO_ENCRYPTION`, on by default). Audio stored earlier, transcript and
+summary files and backups are not covered, so **bucket-level server-side
+encryption** (SSE-S3, SSE-KMS, or the equivalent on your provider) is still
+worth turning on.
+
+In a bucket with versioning, an object that is replaced leaves its older,
+unencrypted version behind. Add a lifecycle rule that expires noncurrent
+versions if you do not want to keep them. Audio is uploaded in parts, so also add
+a rule that aborts incomplete multipart uploads: a process killed during an upload
+leaves its parts behind, and providers bill for them.
 
 See [Encryption at rest](../reference/encryption-at-rest) for the
-explicit scope of the database-layer encryption.
+explicit scope.
 
 ## Migrating between backends
 

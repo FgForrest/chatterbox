@@ -5,9 +5,6 @@ import { MediaStorage } from "./media-storage";
 import { S3Storage } from "./s3-storage";
 import type { S3Config, StorageProvider, StorageType } from "./types";
 
-// Stays false until every process of a deployment reads the encrypted format.
-const MEDIA_WRITES_ENCRYPTED = false;
-
 function createBackend(): StorageProvider {
     const storageType = env.DEFAULT_STORAGE_TYPE;
 
@@ -43,12 +40,13 @@ function createBackend(): StorageProvider {
 
 /**
  * Instance storage for recording media: audio, recorder chunks, uploaded video
- * sources and prepared cuts. Reads plaintext and the segmented encrypted format
- * alike; it never hands out a direct object URL.
+ * sources and prepared cuts. Writes the segmented encrypted format unless
+ * `AUDIO_ENCRYPTION=off`, and reads it and plaintext alike in every mode; it
+ * never hands out a direct object URL.
  */
 export function createMediaStorage(): StorageProvider {
     return new MediaStorage(createBackend(), {
-        encryptWrites: MEDIA_WRITES_ENCRYPTED,
+        encryptWrites: env.AUDIO_ENCRYPTION !== "off",
         masterKey: () => getEncryptionKey(),
     });
 }

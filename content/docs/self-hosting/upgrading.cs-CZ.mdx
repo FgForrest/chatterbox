@@ -139,6 +139,26 @@ migrace snímků a vracejte se pouze k verzi s podporou jejich správy a záloh.
 Vlastní `RECORDER_NOTICE_TEXT` zůstává v platnosti. Před zapnutím příjmu
 snímků zkontrolujte jeho znění.
 
+### Šifrovaný zvuk nahrávek
+
+Od tohoto vydání Klepna šifruje nový zvuk nahrávek v úložišti. Nic se nemusí
+nastavovat. Před aktualizací:
+
+- **Zazálohujte `ENCRYPTION_KEY` odděleně od dat.** Bez něj nový zvuk nejde obnovit.
+- **Pokud více procesů aplikace sdílí jedno úložiště, aktualizujte ve dvou krocích.**
+  Nejprve na všech spusťte vydání 2026.45 nebo novější. Starší proces by zašifrovaný
+  soubor poslal jako poškozený zvuk.
+- **Po uložení nového zvuku se nevracejte pod verzi 2026.45.** Starší vydání ho
+  nepřehrají, do záloh uloží nečitelný zvuk a smažou nahrané video, jehož převod
+  selže. Pokud se vrátit musíte, nechte nejdřív doběhnout převody a nahrávání
+  z rozšíření a do další aktualizace nedělejte zálohy. Uložený zvuk se potom zase
+  přehraje.
+
+S `AUDIO_ENCRYPTION=off` zůstane nový zvuk nešifrovaný. Už zašifrované soubory tím
+nedešifrujete. S `docker-compose.yml` ze staršího vydání nestačí nastavit hodnotu
+v `.env`: přidejte `AUDIO_ENCRYPTION: ${AUDIO_ENCRYPTION:-all}` do `environment:`
+služby `app`. Co platí, řekne řádek `[storage]` v logu při startu. Viz [Šifrování uložených dat](../reference/encryption-at-rest).
+
 <span id="backing-up-before-an-upgrade" />
 
 ## Zálohování před aktualizací

@@ -1,6 +1,6 @@
 # Encryption at rest
 
-Chatterbox encrypts user content fields in the database with AES-256-GCM, keyed off the `ENCRYPTION_KEY` environment variable that the runtime already requires.
+Chatterbox encrypts user content fields in the database and recording audio in storage with AES-256-GCM, keyed off the `ENCRYPTION_KEY` environment variable that the runtime already requires.
 
 This is **server-held-key envelope encryption.** It is not zero-knowledge.
 
@@ -23,7 +23,7 @@ Pre-existing encryption (unchanged):
 
 Out of scope for this layer:
 
-- **Audio files in storage** (local FS / S3). Object-level encryption is a separate, heavier change. For S3, prefer server-side encryption at the bucket level today; revisit per-object app-layer encryption later.
+- **Audio written before audio encryption, or with `AUDIO_ENCRYPTION=off`.** New audio in storage (local FS / S3) is encrypted in segments under a per-file key wrapped with `ENCRYPTION_KEY`; what is covered and what is not is in [the reference page](../content/docs/reference/encryption-at-rest.mdx).
 - **Search.** No full-text search on transcripts is implemented today, so encrypting `text` causes no regression. If search lands later, it will need a tokenized HMAC index — not this PR.
 
 ## What this protects against
@@ -49,7 +49,7 @@ Whoever runs the instance holds the key and can read its data. If you require th
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Losing the key makes encrypted content unrecoverable. Backup the key separately from the database.
+Losing the key makes encrypted content unrecoverable, recording audio included. Back up the key separately from the database and the storage.
 
 Backup files produced by `/api/backup` are **plaintext** by design — they are the user's own export. Store them with the same care you'd give the unencrypted database.
 
@@ -100,5 +100,6 @@ New rows are encrypted automatically. Skipping the backfill is safe — pre-upgr
 
 - `src/lib/encryption.ts` — primitive AES-256-GCM helpers (unchanged).
 - `src/lib/encryption/fields.ts` — content-field wrappers (`encryptText`, `decryptText`, `encryptJsonField`, `decryptJsonField`) with versioning + legacy-plaintext compatibility.
+- `src/lib/encryption/segmented.ts`, `src/lib/storage/media-storage.ts`: the audio format and the storage layer that applies it.
 - `src/tests/encryption-fields.test.ts` — round-trip, legacy passthrough, tampering, predicates.
 - `scripts/encrypt-backfill.ts` — one-shot opt-in eager backfill.

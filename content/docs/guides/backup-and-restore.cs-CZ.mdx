@@ -331,5 +331,7 @@ Připomínka, protože to mnoho uživatelů mate:
   AES-256-GCM (viz [Šifrování uložených dat](../reference/encryption-at-rest)).
 - **V zálohách vytvořených pomocí `/api/backup`** jsou tato pole
   před serializací dešifrována. Od tohoto okamžiku je odpovědnost na Vás.
-- **Audio soubory v úložišti** nejsou šifrovány aplikační vrstvou
-  aplikace Klepna — pokud potřebujete šifrování, použijte SSE na úrovni kontejneru.
+- **Zvukové soubory v úložišti** Klepna šifruje při zápisu, pokud není nastaveno
+  `AUDIO_ENCRYPTION=off`; dříve uložený zvuk šifrovaný není. Kopie složky úložiště
+  nebo S3 kontejneru je proto použitelná jen se stejným `ENCRYPTION_KEY`. Zvuk
+  v souboru zálohy je dešifrovaný a přehraje se kdekoli.

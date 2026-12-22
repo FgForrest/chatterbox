@@ -1,10 +1,14 @@
+import { randomUUID } from "node:crypto";
 import { type BigIntStats, createReadStream, createWriteStream } from "node:fs";
 import {
     access,
+    chmod,
     copyFile,
     mkdir,
     open,
     readFile,
+    rename,
+    rm,
     stat,
     unlink,
     writeFile,
@@ -86,6 +90,29 @@ export class LocalStorage implements StorageProvider {
         return resolvedPath;
     }
 
+    /**
+     * Writes beside the target and renames over it: overlapping writes of one
+     * key never mix, and a failed write leaves the previous object in place.
+     * An existing object keeps its file mode.
+     */
+    private async replaceFile(
+        filePath: string,
+        write: (temporary: string) => Promise<void>,
+    ): Promise<void> {
+        const temporary = join(dirname(filePath), `.${randomUUID()}.tmp`);
+        try {
+            await write(temporary);
+            const previous = await stat(filePath).catch(() => null);
+            // Best effort: some network mounts refuse chmod.
+            if (previous)
+                await chmod(temporary, previous.mode & 0o7777).catch(() => {});
+            await rename(temporary, filePath);
+        } catch (error) {
+            await rm(temporary, { force: true }).catch(() => {});
+            throw error;
+        }
+    }
+
     async uploadFile(
         key: string,
         buffer: Buffer,
@@ -105,11 +132,16 @@ export class LocalStorage implements StorageProvider {
 
             void contentType;
             options?.signal.throwIfAborted();
-            await writeFile(
-                filePath,
-                buffer,
-                options ? { signal: options.signal, flag: "wx" } : undefined,
-            );
+            if (options) {
+                await writeFile(filePath, buffer, {
+                    signal: options.signal,
+                    flag: "wx",
+                });
+            } else {
+                await this.replaceFile(filePath, (temporary) =>
+                    writeFile(temporary, buffer),
+                );
+            }
             return key;
         } catch (error) {
             throw new Error(
@@ -257,7 +289,9 @@ export class LocalStorage implements StorageProvider {
             } catch {
                 await mkdir(fileDir, { recursive: true });
             }
-            await pipeline(stream, createWriteStream(filePath));
+            await this.replaceFile(filePath, (temporary) =>
+                pipeline(stream, createWriteStream(temporary)),
+            );
             return key;
         } catch (error) {
             throw new Error(
