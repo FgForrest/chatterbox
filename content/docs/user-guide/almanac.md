@@ -75,6 +75,14 @@ Each fact shows the words it was confirmed from, the words there now, and a link
 
 When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings in a separate list, which the badge does not count.
 
+## Care: agent proposals
+
+A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's relations: merge relations that say the same thing, delete one nothing should state, keep one a share brought, or give one a better name. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait.
+
+Each proposal lists its changes by kind, with the agent's reason and what the change does to the Organization's facts. **Show the facts** lists them with the recordings and mail they come from, as far as you can open those. Every change starts selected; clear the ones you do not want, then choose **Apply selected** or **Decline selected**. Deleting a relation deletes its facts, members' facts included, so applying it asks first.
+
+A change is checked again when you apply it. If the relations, or the Organization's facts a deletion would take, changed since the proposal, or the change no longer fits the vocabulary (a name was taken meanwhile), it is not applied and says why. A merge loses nothing: every account's facts move to the relation merged into and keep the old name as an earlier wording. Members' private facts are never counted or shown. Decided changes stay as history, which the agent reads too.
+
 ## Care: possible duplicates
 
 Organization curators use **Almanac → Care → Possible duplicates** to find the same person or thing recorded twice. The queue covers Organization records only. Each pair shows a high, medium or low match and the reasons: similar names, nicknames, Czech surname forms, heard-as forms or legal company suffixes. Contrary evidence appears in amber, such as two confirmed speakers in the same transcription or different email domains. Missing email is information, not a problem to fix.
@@ -91,15 +99,15 @@ Scans check the newest 2,000 live records per kind and their closest matches. Du
 
 ## Care: other problems
 
-The **Care** badge counts open duplicate pairs, conflicting facts, corrections pointing two ways and thin records. Scans are cached for up to five minutes and checked against changes to the Organization Almanac. Other problem scans check at most 2,000 newest records of each kind, 32,000 current facts and 16,000 heard-as forms. Problems outside these bounds may be absent. Thin detection checks a bounded sample and skips records with more than 64 uses.
+The **Care** badge counts open duplicate pairs, conflicting facts, corrections pointing two ways, thin records and changes agents proposed. Scans are cached for up to five minutes and checked against changes to the Organization Almanac. Other problem scans check at most 2,000 newest records of each kind, 32,000 current facts and 16,000 heard-as forms. Problems outside these bounds may be absent. Thin detection checks a bounded sample and skips records with more than 64 uses.
 
 - **Conflicting facts** finds two current values of a relation that allows one value. Choose **Keep** next to the correct value. The others move to history with their evidence. **Dismiss** remembers this exact problem for the Organization.
 - **Corrections pointing two ways** finds a heard-as form targeting different Organization records. Keep the correct target to remove corrections to the others, or dismiss.
 - **Thin records** have exactly one item mention, no facts in either direction and no use or edit in 120 days. **Delete** keeps the record if deletion could touch private knowledge or another source. Records with private dependencies, assigned tasks or merge history are excluded; **Keep** dismisses the problem. Missing e-mail is never a problem type.
 
-A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares.
+A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals and agent proposals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares. Proposals come back as history; a change nobody decided before the backup comes back as not applied.
 
-Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8 JSON, including `archive` and `idMap`. For larger archives, split `duplicates` and `problems` into subsets, each wrapped as a version 1 archive with `provenance: "not-included"`, and send them sequentially. Include only the ID mappings needed by each subset. A single decision at the schema limits fits within this bound. Each request commits independently; retries are idempotent, and response counts apply to that request. A 413 response commits nothing: split that subset and retry.
+Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8 JSON, including `archive` and `idMap`. For larger archives, split `duplicates`, `problems` and `proposals` into subsets, each wrapped as a version 1 archive with `provenance: "not-included"`, and send them sequentially. Include only the ID mappings needed by each subset. A single decision at the schema limits fits within this bound. Each request commits independently; retries are idempotent, and response counts apply to that request. A 413 response commits nothing: split that subset and retry.
 
 ## Folder knowledge
 

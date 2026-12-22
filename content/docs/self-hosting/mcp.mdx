@@ -16,7 +16,7 @@ The server reads content and manages tasks and meeting agendas through the same 
 
 ## What it exposes
 
-Six permissions open six areas. A caller sees only the tools its
+Seven permissions open seven areas. A caller sees only the tools its
 permissions allow; calling a known tool without its permission returns
 403 `insufficient_scope`. An unknown name returns "Unknown tool".
 
@@ -28,6 +28,7 @@ permissions allow; calling a known tool without its permission returns
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
+| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (to a person who curates the Organization only) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -67,7 +68,8 @@ Permissions combine, and some fields need two of them:
 - `list_knowledge` counts recordings only for a client that may list them
   (`transcripts:read`, `summaries:read` or `tasks:read`), and mails only with
   `mail:read`.
-- `tasks:write` includes `tasks:read`.
+- `tasks:write` includes `tasks:read`, and `knowledge:curate` includes
+  `knowledge:read`.
 
 A permission never widens what a caller already sees: Chatterbox's usual rules
 choose the rows (see [What callers see](#what-callers-see)). The exception is
@@ -93,7 +95,9 @@ key points. `get_summary` lists those screenshots in its `screenshots` field.
 ## Looking after the Almanac
 
 An AI client can show where the Almanac repeats itself or keeps what nobody
-uses. These tools only read. Changes are still made in Chatterbox.
+uses. These tools only read. A curator's client can also propose changes to
+the Organization's relations, which a curator then applies in Chatterbox
+(see [Proposing changes](#proposing-changes)).
 
 | Tool | What it says |
 | --- | --- |
@@ -104,6 +108,42 @@ uses. These tools only read. Changes are still made in Chatterbox.
 The counts cover only what the caller can read, each recording or mail once.
 Another member's private types, facts and corrections are never counted or
 mentioned, so a low number does not mean that nobody uses the record.
+
+### Proposing changes
+
+A person who curates the Organization can let their AI client propose changes
+to the Organization's relations: merge relations that say the same thing,
+delete one nothing should state, keep one a share brought, or give one a
+better name. The client needs `knowledge:curate`. The tools appear only while
+the person holds `org.curate`, checked on every call, and never to a service
+account. With `AUTHZ_MODE=local` nobody has them: the organization account,
+the only curator there, does not connect over MCP.
+
+| Tool | What it does |
+| --- | --- |
+| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in Care and counts the Organization's facts each change moves or deletes. |
+| `list_almanac_proposals` | The proposals and what became of each change: waiting, applied, declined, or not applied because it went out of date. |
+
+A curator decides under **Almanac → Care → Agent proposals**, change by change,
+every change selected at first. Each change is checked again when applied: if
+the relations, or the Organization's facts a deletion would take, changed
+since the proposal, it is not applied and is marked out of date.
+
+- A merge loses nothing. The relation merged into must allow every subject and
+  object type of the merged ones, relate the same kind of object and keep many
+  values. Every account's facts move to it, combined where they then say the
+  same, and keep the old name as an earlier wording.
+- Deleting a relation deletes its facts, members' facts included, as deleting
+  it in Chatterbox does. A member whose own relation the Organization had
+  adopted gets that relation back with their facts.
+- Built-in relations do not change, and types of things are not part of
+  proposals yet.
+
+What a proposal counts and shows is the Organization's own: members' private
+facts are never counted or named. At most 20 proposals wait at once. The
+Organization's full backup carries proposals with the other Care decisions; a
+restore brings them back as history, and a change nobody decided before the
+backup comes back out of date.
 
 ## Meeting agendas
 
@@ -216,9 +256,9 @@ mode. Local mode retains the manual role-based setup below.
    `chatterbox-mcp` (the value of `MCP_AUDIENCE`).
 2. **Client authentication:** off. Turn off every authentication flow:
    nobody signs in to this client, it only holds the roles.
-3. **Roles → Create role**, six times: `knowledge:read`,
+3. **Roles → Create role**, seven times: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`.
+   `mail:read`, `knowledge:curate`.
 4. Assign the roles to the users or groups that may use each area
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -247,7 +287,7 @@ the access log.
 
 A token then holds the roles the user has **and** the client's scope
 allows. A notes app that should only search summaries gets
-`summaries:read` alone, even for a user who holds all six.
+`summaries:read` alone, even for a user who holds all seven.
 
 </details>
 
@@ -368,7 +408,7 @@ connector and the checks.
 
 Accounts are never created from a token: a person must sign in to
 Chatterbox once before their AI client can call it. A token without any of
-the six permissions gets 403 "This token carries no Chatterbox MCP permission". A
+the seven permissions gets 403 "This token carries no Chatterbox MCP permission". A
 suspended account, a client outside `MCP_ALLOWED_CLIENTS`, a service
 account while the Organization is off, a client the public entrance does
 not serve, and a client without its connector key get 403 "Forbidden".
@@ -473,10 +513,11 @@ In both modes:
 
 - Access tokens must say `typ: Bearer` (Keycloak's access tokens do); an
   ID token, a refresh token or a token without a type is refused (401).
-- `tasks:write` brings `tasks:read` with it.
+- `tasks:write` brings `tasks:read` with it, and `knowledge:curate` brings
+  `knowledge:read`.
 - A call to a tool the token's permissions do not cover answers 403 with
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  The resource metadata lists `openid` and the six permissions under
+  The resource metadata lists `openid` and the seven permissions under
   `scopes_supported`; configure a client scope for each
   permission's name, so a client that asks for them gets those it may
   have and the realm refuses the rest (`invalid_scope`).

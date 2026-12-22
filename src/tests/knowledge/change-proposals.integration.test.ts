@@ -1,0 +1,1328 @@
+/**
+ * Changes to the Organization's vocabulary an agent proposes and a curator
+ * decides in Care, against a real PostgreSQL: a merge keeps every fact of
+ * every account, a change made on facts that moved since goes stale, a
+ * decision is made once whoever submits it twice, the curator's role is
+ * checked when deciding, and a backup brings proposals back as history.
+ *
+ * Skipped unless `TEST_DATABASE_URL` points at a PostgreSQL the harness may
+ * create scratch databases on.
+ */
+
+import { and, eq, isNull } from "drizzle-orm";
+import {
+    afterAll,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vitest";
+import { z } from "zod";
+import {
+    almanacChangeProposals,
+    knowledgeFactEvidence,
+    knowledgeFacts,
+    knowledgeRelationTypes,
+    knowledgeVocabularyProposals,
+    people,
+    userAccessStates,
+    users,
+} from "@/db/schema";
+import { encryptText } from "@/lib/encryption/fields";
+import { insertRecordings } from "@/tests/integration/items";
+import {
+    createMigratedTestDatabase,
+    getTestDatabaseUrl,
+    type TestPostgresDatabase,
+} from "@/tests/integration/postgres";
+
+const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
+    const ref: { current: Record<PropertyKey, unknown> | null } = {
+        current: null,
+    };
+    return {
+        dbRef: ref,
+        dbProxy: new Proxy(
+            {},
+            {
+                get: (_target, key) => {
+                    const value = ref.current?.[key];
+                    return typeof value === "function"
+                        ? value.bind(ref.current)
+                        : value;
+                },
+            },
+        ),
+        mockEnv: {
+            SELF_HOST_MODE: "shared",
+            ORG_ACCOUNT_EMAIL: "org@example.test",
+            ORG_ACCOUNT_PASSWORD: undefined,
+            AUTHZ_MODE: "idp",
+            OIDC_ISSUER_URL: "https://identity.example.test/realms/test",
+            OIDC_CLIENT_ID: "chatterbox",
+            OIDC_CLIENT_SECRET: "test-secret",
+            AUTHZ_VERIFICATION_MAX_AGE: 1800,
+            ENCRYPTION_KEY:
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
+            DATABASE_URL: "postgres://unused",
+            APP_URL: "https://chatterbox.example.test",
+        },
+    };
+});
+
+vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
+vi.mock("@/lib/env", () => ({ env: mockEnv }));
+vi.mock("@/lib/folder-exports/jobs", () => ({
+    enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
+vi.mock("@/lib/auth-server", async () => {
+    const { AppError, ErrorCode } =
+        await vi.importActual<typeof import("@/lib/errors")>("@/lib/errors");
+    return {
+        requireApiSession: vi.fn(async (request: Request) => {
+            const id = request.headers.get("x-test-user");
+            if (!id) {
+                throw new AppError(
+                    ErrorCode.AUTH_SESSION_MISSING,
+                    "Unauthorized",
+                    401,
+                );
+            }
+            return { user: { id, email: `${id}@example.test` } };
+        }),
+    };
+});
+
+import { GET as proposalFactsRoute } from "@/app/api/knowledge/change-proposals/[id]/facts/route";
+import { POST as decideRoute } from "@/app/api/knowledge/change-proposals/[id]/route";
+
+import { collectCareArchive } from "@/lib/knowledge/care-archive";
+import { proposalRelationFacts } from "@/lib/knowledge/change-proposal-facts";
+import {
+    decideProposalChanges,
+    listChangeProposals,
+    MAX_OPEN_PROPOSALS,
+    openChangeCount,
+    type ProposedChange,
+    proposeAlmanacChanges,
+} from "@/lib/knowledge/change-proposals";
+import { readWordings } from "@/lib/knowledge/fact-wordings";
+import { confirmManualFact } from "@/lib/knowledge/facts";
+import { restoreCareArchive } from "@/lib/knowledge/restore-care";
+import {
+    adoptPhrase,
+    createOrgType,
+    createPrivateType,
+    deleteOwnType,
+    listVocabularyProposals,
+    proposePhrase,
+    renameOwnType,
+    seedCoreVocabulary,
+} from "@/lib/knowledge/vocabulary";
+import type { McpCaller } from "@/lib/mcp/caller";
+import { McpToolError } from "@/lib/mcp/errors";
+import { allowedTools } from "@/lib/mcp/registry";
+import { CURATION_TOOLS } from "@/lib/mcp/tools/curation";
+import { userCaller } from "@/tests/mcp/fixtures";
+
+const testDatabaseUrl = getTestDatabaseUrl();
+const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
+
+const ORG = "org";
+const CURATOR = "curator";
+const SECOND = "curator-two";
+const MEMBER = "member";
+
+const mentorsSpec = {
+    kind: "relation" as const,
+    label: "mentors",
+    subjectTypes: ["person"],
+    objectTypes: ["person"],
+    objectKind: "entity" as const,
+    cardinality: "many" as const,
+};
+
+/** Run a curation tool as the MCP server would: arguments parsed first. */
+async function callTool(
+    caller: McpCaller,
+    name: string,
+    args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+    const tool = CURATION_TOOLS.find((candidate) => candidate.name === name);
+    if (!tool) throw new Error(`no tool ${name}`);
+    return tool.run(
+        { caller, touched: [] },
+        z.object(tool.input(caller)).parse(args),
+    );
+}
+
+type Handler = (
+    request: Request,
+    context: { params: Promise<Record<string, string>> },
+) => Promise<Response>;
+
+/** Call a route as `user`; its status and JSON body. */
+async function call(
+    handler: unknown,
+    user: string,
+    method: string,
+    params: Record<string, string>,
+    { body, query = "" }: { body?: unknown; query?: string } = {},
+) {
+    const response = await (handler as Handler)(
+        new Request(`http://localhost/api/test${query}`, {
+            method,
+            headers: {
+                "x-test-user": user,
+                ...(body === undefined
+                    ? {}
+                    : { "content-type": "application/json" }),
+            },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+        { params: Promise.resolve(params) },
+    );
+    return {
+        status: response.status,
+        body: (await response.json()) as Record<string, unknown>,
+    };
+}
+
+/** A recording `userId` owns, kept private. */
+function recording(id: string, userId: string) {
+    return {
+        id,
+        userId,
+        deviceSn: "SN-1",
+        plaudFileId: `plaud-${id}`,
+        filename: encryptText(`Meeting ${id}`),
+        duration: 30_000,
+        startTime: new Date("2026-03-03T12:04:00Z"),
+        endTime: new Date("2026-03-03T12:04:30Z"),
+        filesize: 11,
+        fileMd5: "0".repeat(32),
+        storageType: "local",
+        storagePath: `${userId}/${id}.mp3`,
+        plaudVersion: "1",
+    };
+}
+
+async function refusal(promise: Promise<unknown>) {
+    return promise.then(
+        () => null,
+        (caught: unknown) =>
+            caught as {
+                statusCode?: number;
+                details?: { issues?: { reason: string; change?: number }[] };
+            },
+    );
+}
+
+describeWithDatabase(
+    "agent proposals to the Organization vocabulary (PostgreSQL)",
+    () => {
+        let database: TestPostgresDatabase | null = null;
+
+        function db() {
+            if (!database) throw new Error("test database was not initialized");
+            return database.db;
+        }
+
+        beforeAll(async () => {
+            database = await createMigratedTestDatabase(
+                testDatabaseUrl ?? "",
+                "change_proposals",
+            );
+            dbRef.current = database.db as unknown as Record<
+                PropertyKey,
+                unknown
+            >;
+        }, 120_000);
+
+        afterAll(async () => {
+            dbRef.current = null;
+            await database?.dispose();
+        }, 30_000);
+
+        beforeEach(async () => {
+            await db().delete(knowledgeVocabularyProposals);
+            await db().delete(knowledgeRelationTypes);
+            await db().delete(users);
+            await db()
+                .insert(users)
+                .values([
+                    { id: ORG, email: "org@example.test", role: "org" },
+                    {
+                        id: CURATOR,
+                        email: "curator@example.test",
+                        name: "Dana Nováková",
+                    },
+                    { id: SECOND, email: "second@example.test" },
+                    { id: MEMBER, email: "member@example.test" },
+                ]);
+            await db()
+                .insert(userAccessStates)
+                .values(
+                    [CURATOR, SECOND, MEMBER].map((userId) => ({
+                        userId,
+                        issuer: mockEnv.OIDC_ISSUER_URL,
+                        subject: userId,
+                        capabilities:
+                            userId === MEMBER ? ["use"] : ["use", "org.curate"],
+                        verifiedAt: new Date(),
+                        source: "login" as const,
+                    })),
+                );
+            await seedCoreVocabulary();
+        });
+
+        async function person(userId: string, name: string) {
+            const [row] = await db()
+                .insert(people)
+                .values({ userId, displayName: encryptText(name) })
+                .returning({ id: people.id });
+            return row?.id ?? "";
+        }
+
+        /** A fact `actor` states between two of `owner`'s people. */
+        async function fact(
+            actor: string,
+            relationKey: string,
+            subject: string,
+            object: string,
+        ) {
+            return confirmManualFact(actor, {
+                subject: { personId: subject },
+                relationKey,
+                object: { personId: object },
+            });
+        }
+
+        async function factsOf(userId: string) {
+            return db()
+                .select({
+                    id: knowledgeFacts.id,
+                    relationKey: knowledgeFacts.relationKey,
+                    earlierWordings: knowledgeFacts.earlierWordings,
+                })
+                .from(knowledgeFacts)
+                .where(
+                    and(
+                        eq(knowledgeFacts.userId, userId),
+                        isNull(knowledgeFacts.replacedByFactId),
+                    ),
+                );
+        }
+
+        async function relationKeys() {
+            return (
+                await db()
+                    .select({ key: knowledgeRelationTypes.key })
+                    .from(knowledgeRelationTypes)
+                    .where(eq(knowledgeRelationTypes.userId, ORG))
+            ).map((row) => row.key);
+        }
+
+        function propose(changes: ProposedChange[], author = CURATOR) {
+            return proposeAlmanacChanges({
+                authorUserId: author,
+                clientId: "claude",
+                title: "Tidy the relations",
+                changes,
+            });
+        }
+
+        it("merges relations into a new one, moving every account's facts and keeping how they were worded", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const coaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "coaches",
+            });
+            const [jan, pavel] = [
+                await person(ORG, "Jan Novák"),
+                await person(ORG, "Pavel Dvořák"),
+            ];
+            const [eva, olga] = [
+                await person(MEMBER, "Eva Malá"),
+                await person(MEMBER, "Olga Velká"),
+            ];
+            await fact(CURATOR, mentors, jan, pavel);
+            await fact(CURATOR, coaches, jan, pavel);
+            const membersOwn = await fact(MEMBER, coaches, eva, olga);
+            // A member's own relation adopted as one that goes follows it.
+            const alicesKey = await createPrivateType(MEMBER, {
+                ...mentorsSpec,
+                label: "guides",
+            });
+            await proposePhrase(MEMBER, "guides");
+            const [phrase] = await listVocabularyProposals(CURATOR);
+            const guides = await adoptPhrase(CURATOR, phrase?.id ?? "", {
+                subjectTypes: ["person"],
+                objectTypes: ["person"],
+                objectKind: "entity",
+                cardinality: "many",
+            });
+
+            const receipt = await propose([
+                {
+                    op: "merge_relations",
+                    from: [mentors, coaches, guides],
+                    into: { label: "develops" },
+                    reason: "The same thing said three ways",
+                },
+            ]);
+            // Only the Organization's facts are counted: the member's are not.
+            expect(receipt.changes).toEqual([{ index: 0, orgFacts: 2 }]);
+            expect(await openChangeCount(ORG)).toBe(1);
+
+            const [decided] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(decided?.outcome).toMatchObject({
+                state: "applied",
+                by: CURATOR,
+            });
+            const into = decided?.outcome.into ?? "";
+            expect(into).toMatch(/^o_/);
+            const keys = await relationKeys();
+            expect(keys).toContain(into);
+            for (const gone of [mentors, coaches, guides])
+                expect(keys).not.toContain(gone);
+
+            // The two Organization facts said the same: combined, both names kept.
+            const orgFacts = await factsOf(ORG);
+            expect(orgFacts).toHaveLength(1);
+            expect(orgFacts[0]?.relationKey).toBe(into);
+            expect(
+                readWordings(orgFacts[0]?.earlierWordings ?? null).sort(),
+            ).toEqual(["coaches", "mentors"]);
+            const members = await factsOf(MEMBER);
+            expect(members.map((row) => row.id)).toEqual([membersOwn]);
+            expect(members[0]?.relationKey).toBe(into);
+            expect(readWordings(members[0]?.earlierWordings ?? null)).toEqual([
+                "coaches",
+            ]);
+            const [adopter] = await db()
+                .select({ adoptedAsKey: knowledgeRelationTypes.adoptedAsKey })
+                .from(knowledgeRelationTypes)
+                .where(eq(knowledgeRelationTypes.key, alicesKey));
+            expect(adopter?.adoptedAsKey).toBe(into);
+            const [suggestion] = await db()
+                .select({
+                    adoptedAsKey: knowledgeVocabularyProposals.adoptedAsKey,
+                })
+                .from(knowledgeVocabularyProposals);
+            expect(suggestion?.adoptedAsKey).toBe(into);
+
+            expect(await openChangeCount(ORG)).toBe(0);
+            const [view] = await listChangeProposals(CURATOR);
+            expect(view?.changes[0]).toMatchObject({
+                state: "applied",
+                decidedBy: "Dana Nováková",
+                into: { key: into, label: "develops", layer: "org" },
+            });
+        });
+
+        it("refuses at once what could not be applied, naming each change", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const single = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "answers to",
+                cardinality: "one",
+            });
+            const privateKey = await createPrivateType(MEMBER, {
+                ...mentorsSpec,
+                label: "admires",
+            });
+            const refused = await refusal(
+                propose([
+                    {
+                        op: "merge_relations",
+                        from: [mentors],
+                        into: single,
+                        reason: "Narrower",
+                    },
+                    { op: "reject_relation", relation: "is_a", reason: "Core" },
+                    {
+                        op: "reject_relation",
+                        relation: privateKey,
+                        reason: "Private",
+                    },
+                    {
+                        op: "rename_relation",
+                        relation: single,
+                        label: "Mentors",
+                        reason: "Taken",
+                    },
+                ]),
+            );
+            expect(refused?.statusCode).toBe(400);
+            const reasons = (refused?.details?.issues ?? []).map(
+                (issue) => `${issue.change}:${issue.reason}`,
+            );
+            expect(reasons).toContain("0:single_valued");
+            expect(reasons).toContain("1:unknown_relation");
+            expect(reasons).toContain("2:unknown_relation");
+            expect(reasons).toContain("3:label_taken");
+            expect(await db().select().from(almanacChangeProposals)).toEqual(
+                [],
+            );
+        });
+
+        it("lets only a curator propose, and checks the role again when deciding", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            expect(
+                (
+                    await refusal(
+                        propose(
+                            [
+                                {
+                                    op: "keep_relation",
+                                    relation: mentors,
+                                    reason: null,
+                                },
+                            ],
+                            MEMBER,
+                        ),
+                    )
+                )?.statusCode,
+            ).toBe(403);
+            const receipt = await propose([
+                {
+                    op: "rename_relation",
+                    relation: mentors,
+                    label: "guides",
+                    reason: "Clearer",
+                },
+            ]);
+            await db()
+                .update(userAccessStates)
+                .set({ capabilities: ["use"] })
+                .where(eq(userAccessStates.userId, CURATOR));
+            expect(
+                (
+                    await refusal(
+                        decideProposalChanges(
+                            CURATOR,
+                            receipt.id,
+                            "apply",
+                            [0],
+                        ),
+                    )
+                )?.statusCode,
+            ).toBe(403);
+            expect(
+                (await refusal(listChangeProposals(MEMBER)))?.statusCode,
+            ).toBe(403);
+            const [decided] = await decideProposalChanges(
+                SECOND,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(decided?.outcome.state).toBe("applied");
+        });
+
+        it("does not delete facts added since a rejection was proposed, even when as many went", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const [jan, pavel, eva] = [
+                await person(ORG, "Jan Novák"),
+                await person(ORG, "Pavel Dvořák"),
+                await person(ORG, "Eva Malá"),
+            ];
+            const first = await fact(CURATOR, mentors, jan, pavel);
+            const receipt = await propose([
+                { op: "reject_relation", relation: mentors, reason: "Unused" },
+            ]);
+            // One fact goes and another comes: the count is the same.
+            await db()
+                .delete(knowledgeFacts)
+                .where(eq(knowledgeFacts.id, first));
+            const second = await fact(CURATOR, mentors, jan, eva);
+
+            const [decided] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(decided?.outcome).toMatchObject({
+                state: "stale",
+                reason: "changed",
+            });
+            expect((await factsOf(ORG)).map((row) => row.id)).toEqual([second]);
+            expect(await relationKeys()).toContain(mentors);
+        });
+
+        it("rejects a relation the curator applies, with its facts", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const [jan, pavel] = [
+                await person(ORG, "Jan Novák"),
+                await person(ORG, "Pavel Dvořák"),
+            ];
+            await fact(CURATOR, mentors, jan, pavel);
+            const receipt = await propose([
+                { op: "reject_relation", relation: mentors, reason: "Unused" },
+            ]);
+            const [decided] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(decided?.outcome.state).toBe("applied");
+            expect(await factsOf(ORG)).toEqual([]);
+            expect(await relationKeys()).not.toContain(mentors);
+        });
+
+        it("marks a change that no longer fits the vocabulary as a conflict, changing nothing", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const receipt = await propose([
+                {
+                    op: "rename_relation",
+                    relation: mentors,
+                    label: "guides",
+                    reason: "Clearer",
+                },
+            ]);
+            await createOrgType(CURATOR, { ...mentorsSpec, label: "guides" });
+            const [decided] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(decided?.outcome).toMatchObject({
+                state: "stale",
+                reason: "conflict",
+            });
+            const [row] = await db()
+                .select({ key: knowledgeRelationTypes.key })
+                .from(knowledgeRelationTypes)
+                .where(eq(knowledgeRelationTypes.key, mentors));
+            expect(row).toBeDefined();
+        });
+
+        it("decides each change once: a second submit, or a second curator, gets the first outcome", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const coaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "coaches",
+            });
+            const kept = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "teaches",
+            });
+            const receipt = await propose([
+                {
+                    op: "merge_relations",
+                    from: [coaches],
+                    into: mentors,
+                    reason: "Same",
+                },
+                { op: "keep_relation", relation: kept, reason: null },
+            ]);
+            const [first, second] = await Promise.all([
+                decideProposalChanges(CURATOR, receipt.id, "apply", [0]),
+                decideProposalChanges(SECOND, receipt.id, "decline", [0]),
+            ]);
+            expect(first?.[0]?.outcome).toEqual(second?.[0]?.outcome);
+            const again = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(again[0]?.outcome).toEqual(first?.[0]?.outcome);
+            expect(await openChangeCount(ORG)).toBe(1);
+
+            await decideProposalChanges(SECOND, receipt.id, "decline", [1]);
+            expect(await openChangeCount(ORG)).toBe(0);
+            const [view] = await listChangeProposals(CURATOR);
+            expect(view?.changes.map((change) => change.state)).toEqual([
+                first?.[0]?.outcome.state,
+                "declined",
+            ]);
+            expect(
+                (
+                    await refusal(
+                        decideProposalChanges(
+                            CURATOR,
+                            receipt.id,
+                            "apply",
+                            [2],
+                        ),
+                    )
+                )?.statusCode,
+            ).toBe(400);
+            expect(
+                (
+                    await refusal(
+                        decideProposalChanges(CURATOR, "nope", "apply", [0]),
+                    )
+                )?.statusCode,
+            ).toBe(404);
+        });
+
+        it("keeps at most a set number of proposals waiting", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            for (let i = 0; i < MAX_OPEN_PROPOSALS; i++)
+                await propose([
+                    { op: "keep_relation", relation: mentors, reason: null },
+                ]);
+            const refused = await refusal(
+                propose([
+                    { op: "keep_relation", relation: mentors, reason: null },
+                ]),
+            );
+            expect(refused?.statusCode).toBe(409);
+            expect(refused?.details?.issues?.[0]?.reason).toBe("too_many_open");
+        });
+
+        it("lists the facts a change moves as the curator may read them, for a relation the proposal names only", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const coaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "coaches",
+            });
+            const [jan, pavel] = [
+                await person(ORG, "Jan Novák"),
+                await person(ORG, "Pavel Dvořák"),
+            ];
+            await fact(CURATOR, mentors, jan, pavel);
+            const receipt = await propose([
+                { op: "reject_relation", relation: mentors, reason: "Unused" },
+            ]);
+            const listed = await proposalRelationFacts(
+                CURATOR,
+                receipt.id,
+                mentors,
+                10,
+            );
+            expect(listed.total).toBe(1);
+            expect(listed.facts[0]).toMatchObject({
+                subject: { kind: "person", id: jan, text: "Jan Novák" },
+                object: { kind: "person", id: pavel, text: "Pavel Dvořák" },
+                origin: "manual",
+            });
+            expect(
+                (
+                    await refusal(
+                        proposalRelationFacts(CURATOR, receipt.id, coaches, 10),
+                    )
+                )?.statusCode,
+            ).toBe(404);
+            expect(
+                (
+                    await refusal(
+                        proposalRelationFacts(MEMBER, receipt.id, mentors, 10),
+                    )
+                )?.statusCode,
+            ).toBe(403);
+        });
+
+        it("brings proposals back from the Organization's backup as history, once", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const coaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "coaches",
+            });
+            const receipt = await propose([
+                { op: "keep_relation", relation: mentors, reason: null },
+                {
+                    op: "rename_relation",
+                    relation: coaches,
+                    label: "trains",
+                    reason: "Clearer",
+                },
+            ]);
+            await decideProposalChanges(CURATOR, receipt.id, "decline", [0]);
+            const archive = await collectCareArchive({
+                kind: "organization",
+                orgUserId: ORG,
+            });
+            expect(archive?.proposals).toHaveLength(1);
+            expect(JSON.stringify(archive)).toContain("Tidy the relations");
+            await db().delete(almanacChangeProposals);
+
+            // A restored vocabulary may key the relations differently.
+            const renamed = "o_restored_coaches";
+            const restored = await restoreCareArchive(
+                CURATOR,
+                archive ?? {
+                    version: 1,
+                    provenance: "not-included",
+                    duplicates: [],
+                    problems: [],
+                },
+                { [coaches]: renamed },
+            );
+            expect(restored.proposals).toBe(1);
+            expect(await openChangeCount(ORG)).toBe(0);
+            const [row] = await db()
+                .select({ id: almanacChangeProposals.id })
+                .from(almanacChangeProposals);
+            expect(row?.id).toBe(receipt.id);
+            const [view] = await listChangeProposals(CURATOR);
+            expect(view?.changes).toMatchObject([
+                { state: "declined", decidedBy: "Dana Nováková" },
+                {
+                    state: "stale",
+                    staleReason: "restored",
+                    relations: [
+                        { key: renamed, label: "coaches", layer: "gone" },
+                    ],
+                },
+            ]);
+            // Run again (a retried chunk), it adds nothing.
+            expect(
+                (
+                    await restoreCareArchive(
+                        CURATOR,
+                        archive ?? {
+                            version: 1,
+                            provenance: "not-included",
+                            duplicates: [],
+                            problems: [],
+                        },
+                        { [coaches]: renamed },
+                    )
+                ).proposals,
+            ).toBe(0);
+        });
+
+        it("lists only the Organization's facts the curator may read, a batch at a time", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const jan = await person(ORG, "Jan Novák");
+            const [eva, olga] = [
+                await person(MEMBER, "Eva Malá"),
+                await person(MEMBER, "Olga Velká"),
+            ];
+            // A member's own fact with the relation is not the Organization's.
+            await fact(MEMBER, mentors, eva, olga);
+            await insertRecordings(db(), [
+                recording("rec-member", MEMBER),
+                recording("rec-curator", CURATOR),
+            ]);
+            const others = await db()
+                .insert(people)
+                .values(
+                    Array.from({ length: 250 }, (_, index) => ({
+                        userId: ORG,
+                        displayName: encryptText(`Person ${index}`),
+                    })),
+                )
+                .returning({ id: people.id });
+            // The first 230 by id were said only on a member's private
+            // recording, more than one batch; 20 on the curator's own.
+            const rows = others.map((other, index) => ({
+                id: `${index < 230 ? "a" : "b"}${String(index).padStart(3, "0")}`,
+                userId: ORG,
+                subjectPersonId: jan,
+                relationKey: mentors,
+                objectPersonId: other.id,
+                subjectKey: `p:${jan}`,
+                objectKey: `p:${other.id}`,
+                origin: "recording" as const,
+            }));
+            await db().insert(knowledgeFacts).values(rows);
+            await db()
+                .insert(knowledgeFactEvidence)
+                .values(
+                    rows.map((row, index) => ({
+                        userId: ORG,
+                        factId: row.id,
+                        itemId: index < 230 ? "rec-member" : "rec-curator",
+                        transcriptRevision: 0,
+                        segmentIndex: 0,
+                        charStart: 0,
+                        charEnd: 4,
+                        quote: encryptText("mentor"),
+                    })),
+                );
+            const receipt = await propose([
+                { op: "reject_relation", relation: mentors, reason: "Unused" },
+            ]);
+            expect(receipt.changes).toEqual([{ index: 0, orgFacts: 250 }]);
+            const listed = await proposalRelationFacts(
+                CURATOR,
+                receipt.id,
+                mentors,
+                10,
+            );
+            expect(listed.total).toBe(250);
+            expect(listed.facts.map((shown) => shown.id)).toEqual(
+                rows.slice(230, 240).map((row) => row.id),
+            );
+            expect(listed.facts[0]?.evidence).toMatchObject([
+                { recordingId: "rec-curator", view: "private" },
+            ]);
+        });
+
+        it("leaves no relation behind when a merge into a new one is refused, and does not merge a relation renamed since", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const coaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "coaches",
+            });
+            const teaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "teaches",
+            });
+            const [jan, pavel] = [
+                await person(ORG, "Jan Novák"),
+                await person(ORG, "Pavel Dvořák"),
+            ];
+            const coached = await fact(CURATOR, coaches, jan, pavel);
+            const receipt = await propose([
+                {
+                    op: "merge_relations",
+                    from: [mentors],
+                    into: { label: "develops" },
+                    reason: "Clearer",
+                },
+                {
+                    op: "merge_relations",
+                    from: [coaches],
+                    into: teaches,
+                    reason: "Same",
+                },
+            ]);
+            const develops = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "develops",
+            });
+            await renameOwnType(CURATOR, "relation", coaches, "trains");
+
+            const decided = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0, 1],
+            );
+            expect(decided.map(({ outcome }) => outcome)).toMatchObject([
+                { state: "stale", reason: "conflict" },
+                { state: "stale", reason: "changed" },
+            ]);
+            expect((await relationKeys()).sort()).toEqual(
+                [mentors, coaches, teaches, develops].sort(),
+            );
+            expect(await factsOf(ORG)).toMatchObject([
+                { id: coached, relationKey: coaches },
+            ]);
+        });
+
+        it("does not make a new relation for a type of thing deleted since the merge was proposed", async () => {
+            const crew = await createOrgType(CURATOR, {
+                kind: "entity",
+                label: "crew",
+            });
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            // The new relation also takes crews; no relation relates them yet.
+            const receipt = await propose([
+                {
+                    op: "merge_relations",
+                    from: [mentors],
+                    into: { label: "develops", subjectTypes: ["person", crew] },
+                    reason: "Teams mentor too",
+                },
+            ]);
+            await deleteOwnType(CURATOR, "entity", crew, 0);
+            const [decided] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(decided?.outcome).toMatchObject({
+                state: "stale",
+                reason: "conflict",
+            });
+            expect(await relationKeys()).toEqual([mentors]);
+        });
+
+        it("merges into an existing relation, combining what says the same, keeps and renames; history reads as proposed", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const coaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "coaches",
+            });
+            const teaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "teaches",
+            });
+            const guides = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "guides",
+            });
+            await db()
+                .update(knowledgeRelationTypes)
+                .set({ adoptedFromShare: true })
+                .where(eq(knowledgeRelationTypes.key, teaches));
+            const [jan, pavel, eva] = [
+                await person(ORG, "Jan Novák"),
+                await person(ORG, "Pavel Dvořák"),
+                await person(ORG, "Eva Malá"),
+            ];
+            const both = await fact(CURATOR, mentors, jan, pavel);
+            await fact(CURATOR, coaches, jan, pavel);
+            const moved = await fact(CURATOR, coaches, jan, eva);
+            const receipt = await propose([
+                {
+                    op: "merge_relations",
+                    from: [coaches],
+                    into: mentors,
+                    reason: "Same",
+                },
+                { op: "keep_relation", relation: teaches, reason: null },
+                {
+                    op: "rename_relation",
+                    relation: guides,
+                    label: "advises",
+                    reason: "Clearer",
+                },
+            ]);
+            const decided = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0, 1, 2],
+            );
+            expect(decided.map(({ outcome }) => outcome.state)).toEqual([
+                "applied",
+                "applied",
+                "applied",
+            ]);
+            const orgFacts = await factsOf(ORG);
+            expect(orgFacts.map((row) => row.relationKey)).toEqual([
+                mentors,
+                mentors,
+            ]);
+            const combined = orgFacts.find((row) => row.id !== moved);
+            expect(combined?.id).toBe(both);
+            expect(readWordings(combined?.earlierWordings ?? null)).toEqual([
+                "coaches",
+            ]);
+            expect(
+                readWordings(
+                    orgFacts.find((row) => row.id === moved)?.earlierWordings ??
+                        null,
+                ),
+            ).toEqual(["coaches"]);
+            const [kept] = await db()
+                .select({
+                    adoptedFromShare: knowledgeRelationTypes.adoptedFromShare,
+                })
+                .from(knowledgeRelationTypes)
+                .where(eq(knowledgeRelationTypes.key, teaches));
+            expect(kept?.adoptedFromShare).toBe(false);
+            const [view] = await listChangeProposals(CURATOR);
+            expect(view?.changes[2]).toMatchObject({
+                state: "applied",
+                label: "advises",
+                relations: [{ key: guides, label: "guides", layer: "org" }],
+            });
+        });
+
+        it("restores merges into a new relation with their types, relations and the relation made keyed anew", async () => {
+            const team = await createOrgType(CURATOR, {
+                kind: "entity",
+                label: "crew",
+            });
+            const memberOf = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "serves in",
+                objectTypes: [team],
+            });
+            const advises = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "advises",
+            });
+            await propose([
+                {
+                    op: "merge_relations",
+                    from: [memberOf],
+                    into: { label: "works in", objectTypes: [team] },
+                    reason: "Clearer",
+                },
+            ]);
+            const applied = await propose([
+                {
+                    op: "merge_relations",
+                    from: [advises],
+                    into: { label: "counsels" },
+                    reason: "Clearer",
+                },
+            ]);
+            const [merged] = await decideProposalChanges(
+                CURATOR,
+                applied.id,
+                "apply",
+                [0],
+            );
+            const counsels = merged?.outcome.into ?? "";
+            expect(counsels).toMatch(/^o_/);
+            const archive = await collectCareArchive({
+                kind: "organization",
+                orgUserId: ORG,
+            });
+            await db().delete(almanacChangeProposals);
+            const restored = await restoreCareArchive(
+                CURATOR,
+                archive ?? {
+                    version: 1,
+                    provenance: "not-included",
+                    duplicates: [],
+                    problems: [],
+                },
+                {
+                    [team]: "o_restored_team",
+                    [memberOf]: "o_restored_rel",
+                    [advises]: "o_restored_advises",
+                    [counsels]: "o_restored_counsels",
+                },
+            );
+            expect(restored.proposals).toBe(2);
+            const views = await listChangeProposals(CURATOR);
+            const view = views.find((proposal) => proposal.id !== applied.id);
+            expect(
+                views.find((proposal) => proposal.id === applied.id)
+                    ?.changes[0],
+            ).toMatchObject({
+                state: "applied",
+                relations: [{ key: "o_restored_advises", label: "advises" }],
+                into: { key: "o_restored_counsels", label: "counsels" },
+            });
+            expect(view?.changes[0]).toMatchObject({
+                state: "stale",
+                staleReason: "restored",
+                relations: [{ key: "o_restored_rel", label: "serves in" }],
+                into: {
+                    key: null,
+                    label: "works in",
+                    subjectTypes: [{ key: "person" }],
+                    objectTypes: [{ key: "o_restored_team" }],
+                },
+            });
+        });
+
+        it("decides and lists facts over HTTP for a curator only, checking the body", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const receipt = await propose([
+                { op: "keep_relation", relation: mentors, reason: null },
+            ]);
+            const params = { id: receipt.id };
+            expect(
+                (
+                    await call(decideRoute, MEMBER, "POST", params, {
+                        body: { decision: "apply", changes: [0] },
+                    })
+                ).status,
+            ).toBe(403);
+            for (const body of [
+                { decision: "approve", changes: [0] },
+                { decision: "apply", changes: [] },
+                { decision: "apply", changes: [50] },
+                { decision: "apply" },
+            ]) {
+                expect(
+                    (await call(decideRoute, CURATOR, "POST", params, { body }))
+                        .status,
+                ).toBe(400);
+            }
+            expect(
+                (
+                    await call(decideRoute, CURATOR, "POST", params, {
+                        body: { decision: "apply", changes: [3] },
+                    })
+                ).status,
+            ).toBe(400);
+            const applied = await call(decideRoute, CURATOR, "POST", params, {
+                body: { decision: "apply", changes: [0] },
+            });
+            expect(applied).toMatchObject({
+                status: 200,
+                body: {
+                    decided: [{ index: 0, outcome: { state: "applied" } }],
+                },
+            });
+
+            expect(
+                (await call(proposalFactsRoute, CURATOR, "GET", params)).status,
+            ).toBe(400);
+            expect(
+                await call(proposalFactsRoute, CURATOR, "GET", params, {
+                    query: `?relation=${mentors}`,
+                }),
+            ).toEqual({ status: 200, body: { facts: [], total: 0 } });
+            expect(
+                (
+                    await call(proposalFactsRoute, MEMBER, "GET", params, {
+                        query: `?relation=${mentors}`,
+                    })
+                ).status,
+            ).toBe(403);
+        });
+
+        describe("over MCP", () => {
+            const curator = {
+                ...userCaller(
+                    CURATOR,
+                    "curator@example.test",
+                    ["knowledge:curate"],
+                    ORG,
+                ),
+                isCurator: true,
+            };
+
+            it("offers the tools to a curator only", () => {
+                expect(
+                    allowedTools(CURATION_TOOLS, curator).map(
+                        (tool) => tool.name,
+                    ),
+                ).toEqual([
+                    "propose_almanac_changes",
+                    "list_almanac_proposals",
+                ]);
+                expect(
+                    allowedTools(CURATION_TOOLS, {
+                        ...curator,
+                        isCurator: false,
+                    }),
+                ).toEqual([]);
+            });
+
+            it("proposes a merge into a new relation and lists it, linking Care", async () => {
+                const mentors = await createOrgType(CURATOR, mentorsSpec);
+                const coaches = await createOrgType(CURATOR, {
+                    ...mentorsSpec,
+                    label: "coaches",
+                });
+                const answer = await callTool(
+                    curator,
+                    "propose_almanac_changes",
+                    {
+                        title: "  One relation for guidance ",
+                        changes: [
+                            {
+                                op: "merge_relations",
+                                from: [mentors, coaches],
+                                into: {
+                                    label: "guides",
+                                    subject_types: ["person"],
+                                },
+                                reason: "Same meaning",
+                            },
+                        ],
+                    },
+                );
+                expect(answer).toMatchObject({
+                    url: `https://chatterbox.example.test/almanac/care?proposal=${answer.id}`,
+                    changes: [
+                        { index: 0, op: "merge_relations", org_facts: 0 },
+                    ],
+                    members: expect.stringContaining("never counted"),
+                });
+                const listed = await callTool(
+                    curator,
+                    "list_almanac_proposals",
+                    {},
+                );
+                expect(listed).toMatchObject({
+                    next_cursor: null,
+                    proposals: [
+                        {
+                            id: answer.id,
+                            title: "One relation for guidance",
+                            mine: true,
+                            open_changes: 1,
+                            changes: [
+                                {
+                                    op: "merge_relations",
+                                    into: {
+                                        key: null,
+                                        label: "guides",
+                                        new: true,
+                                    },
+                                    state: "open",
+                                },
+                            ],
+                        },
+                    ],
+                });
+                expect(
+                    await callTool(curator, "list_almanac_proposals", {
+                        state: "decided",
+                    }),
+                ).toEqual({ proposals: [], next_cursor: null });
+            });
+
+            it("answers every problem at once, by change, and refuses a caller who no longer curates", async () => {
+                const mentors = await createOrgType(CURATOR, mentorsSpec);
+                const caught = await callTool(
+                    curator,
+                    "propose_almanac_changes",
+                    {
+                        title: "Broken",
+                        changes: [
+                            {
+                                op: "rename_relation",
+                                relation: "is_a",
+                                label: "kind of",
+                                reason: "Core",
+                            },
+                            {
+                                op: "merge_relations",
+                                from: [mentors],
+                                into: { label: "mentors" },
+                                reason: "Same",
+                            },
+                        ],
+                    },
+                ).then(
+                    () => null,
+                    (error: unknown) => error,
+                );
+                expect(caught).toBeInstanceOf(McpToolError);
+                const error = caught as McpToolError;
+                expect(error.outcome).toBe("invalid");
+                expect(
+                    (
+                        error.details as {
+                            issues: { change: number; reason: string }[];
+                        }
+                    ).issues.map((issue) => `${issue.change}:${issue.reason}`),
+                ).toEqual(["0:unknown_relation", "1:label_taken"]);
+
+                await db()
+                    .update(userAccessStates)
+                    .set({ capabilities: ["use"] })
+                    .where(eq(userAccessStates.userId, CURATOR));
+                const denied = await callTool(
+                    curator,
+                    "propose_almanac_changes",
+                    {
+                        title: "Late",
+                        changes: [
+                            {
+                                op: "keep_relation",
+                                relation: mentors,
+                            },
+                        ],
+                    },
+                ).then(
+                    () => null,
+                    (error: unknown) => error,
+                );
+                expect((denied as McpToolError).outcome).toBe("denied");
+            });
+        });
+    },
+);

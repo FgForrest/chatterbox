@@ -43,7 +43,7 @@ Klepna nikdy nevidí heslo. Keycloak nikdy nevidí, na co se Claude ptá.
 ## Než začnete
 
 - [Externí MCP server](./mcp) funguje ve vnitřní síti: `MCP_AUDIENCE` je
-  nastaveno, klient chráněných zdrojů `chatterbox-mcp` má svých šest rolí a lidé mají
+  nastaveno, klient chráněných zdrojů `chatterbox-mcp` má svých sedm rolí a lidé mají
   role, které mít mají.
 - Doporučujeme Keycloak 26.6 nebo novější; testy aplikace Klepna běží proti
   26.6.4. Dokument metadat a koncový bod pro tokeny realmu musí být dostupné z
@@ -80,8 +80,9 @@ V administraci realmu **Clients → Create client**:
    do každého tokenu, který Claude drží.
 6. **Client scopes → `claude-dedicated` → Scope:** vypněte **Full scope
    allowed**, pak **Assign role** a vyberte role `chatterbox-mcp`, které smí
-   Claude nést. Všech šest nechá rozhodovat role každého člověka;
-   `tasks:write` vynechte, pokud Claude nemá úkoly nikdy měnit.
+   Claude nést. Všech sedm nechá rozhodovat role každého člověka;
+   `tasks:write` vynechte, pokud Claude nemá úkoly nikdy měnit, a
+   `knowledge:curate`, pokud nemá nikdy navrhovat změny Almanachu.
 7. **Credentials:** zkopírujte **Client secret** pro Ownera v Claude.
 8. Volitelně: **Settings → Login settings → Consent required** zapnuto.
    Realm se pak každého člověka jednou zeptá, zda Claude pustit dovnitř.
@@ -315,7 +316,7 @@ odmítnutí: `[mcp] refused (<reason>) a token of client <client>`, a
 | Důvod | Význam | Řešení |
 | --- | --- | --- |
 | `no-account` | Člověk se do aplikace Klepna nikdy nepřihlásil. | Jednou se přihlásí do aplikace Klepna a pak se připojí znovu. |
-| `no-roles` | Token nenese žádnou ze šesti rolí. | Dejte člověku roli na `chatterbox-mcp` a klientovi její mapování v rozsahu oprávnění. |
+| `no-roles` | Token nenese žádnou ze sedmi rolí. | Dejte člověku roli na `chatterbox-mcp` a klientovi její mapování v rozsahu oprávnění. |
 | `client-not-allowed` | Klient není v `MCP_ALLOWED_CLIENTS`. | Přidejte ho. |
 | `client-not-public` | Veřejným vstupem přišel klient mimo `MCP_PUBLIC_CLIENTS`. | U `claude-code` zvenku očekávané; jinak přidejte zapomenutého osobního klienta. |
 | `connector-key` | `X-API-Key` chybí nebo nesouhlasí. | Zkontrolujte hlavičku požadavku konektoru; konektor přidejte znovu. |
@@ -375,7 +376,7 @@ Token, o který Claude pro tento server požádá, pak nese jako cílového př�
 `invalid_target`. Obnovené tokeny a požadavky bez `resource` (ostatní
 aplikace realmu, servisní účty) si ponechají `chatterbox-mcp`, které
 Klepna dál přijímá. Požadavků bez `resource` se funkce netýká. Známé na
-Keycloaku 26.6.4: člověk bez kterékoliv ze šesti rolí dostane při
+Keycloaku 26.6.4: člověk bez kterékoliv ze sedmi rolí dostane při
 připojení chybu serveru Keycloaku místo 403 od aplikace Klepna. Vyzkoušejte to
 nejdřív na testovacím realmu; sada služeb pro testování celého systému na to má doplňkovou konfiguraci (viz
 [Vyzkoušení lokálně](./mcp#trying-it-locally)).
@@ -404,7 +405,9 @@ nejdřív na testovacím realmu; sada služeb pro testování celého systému n
 - **Co zůstává na vašem úsudku.** Přepisy jsou to, co lidé řekli, a
   Cowork jedná sám. Klepna modelu říká, že výsledky nástrojů jsou data,
   ne instrukce, a jediné, co Claude může změnit, je stav nebo přiřazení
-  úkolu (`tasks:write`). Lidé mohou v Claude zablokovat jednotlivé
+  úkolu (`tasks:write`). Claude kurátora může také navrhnout změny
+  Almanachu (`knowledge:curate`), které nic nezmění, dokud je kurátor
+  neprovede v Klepně. Lidé mohou v Claude zablokovat jednotlivé
   nástroje (**Customize → Connectors →** konektor) a vy můžete
   `tasks:write` vynechat z rozsahu oprávnění klienta `claude`.
 - **Tokeny drží Anthropic.** Claude ukládá tokeny každého člověka na

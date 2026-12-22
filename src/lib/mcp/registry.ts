@@ -32,6 +32,8 @@ export interface McpToolDef {
     name: string;
     /** The tool exists for a caller holding any of these roles. */
     anyOf: readonly McpRole[];
+    /** And, when given, only for a caller it accepts (who they are now). */
+    available?: (caller: McpCaller) => boolean;
     title: string;
     description: string;
     annotations: ToolAnnotations;
@@ -95,8 +97,10 @@ export function allowedTools(
     tools: readonly McpToolDef[],
     caller: McpCaller,
 ): McpToolDef[] {
-    return tools.filter((tool) =>
-        tool.anyOf.some((role) => caller.roles.has(role)),
+    return tools.filter(
+        (tool) =>
+            tool.anyOf.some((role) => caller.roles.has(role)) &&
+            (tool.available?.(caller) ?? true),
     );
 }
 

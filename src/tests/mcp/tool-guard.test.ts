@@ -8,7 +8,9 @@ import { MCP_PERMISSIONS } from "@/lib/authz/catalog";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { ALL_TOOLS } from "@/lib/mcp/tools";
 
+const CURATION_WRITE_TOOLS = new Set(["propose_almanac_changes"]);
 const WRITE_TOOLS = new Set([
+    ...CURATION_WRITE_TOOLS,
     "update_task",
     "create_task",
     "follow_task",
@@ -63,9 +65,11 @@ describe("the MCP tool registry", () => {
     });
 
     it.each(
-        ALL_TOOLS.filter((tool) => WRITE_TOOLS.has(tool.name)).map(
-            (tool) => [tool.name, tool] as const,
-        ),
+        ALL_TOOLS.filter(
+            (tool) =>
+                WRITE_TOOLS.has(tool.name) &&
+                !CURATION_WRITE_TOOLS.has(tool.name),
+        ).map((tool) => [tool.name, tool] as const),
     )("%s writes only with tasks:write", (name, tool) => {
         expect(tool.anyOf).toEqual(["tasks:write"]);
         expect(tool.annotations.destructiveHint).toBe(
@@ -74,6 +78,36 @@ describe("the MCP tool registry", () => {
                 name === "edit_agenda" ||
                 name === "update_agenda",
         );
+    });
+
+    it("offers curation only to a curator holding knowledge:curate, and only as a proposal", () => {
+        const curation = ALL_TOOLS.filter((tool) =>
+            tool.anyOf.includes("knowledge:curate"),
+        );
+        expect(curation.map((tool) => tool.name).sort()).toEqual([
+            "list_almanac_proposals",
+            "propose_almanac_changes",
+        ]);
+        for (const tool of curation) {
+            expect(tool.anyOf).toEqual(["knowledge:curate"]);
+            expect(tool.annotations.destructiveHint).toBe(false);
+            expect(tool.available?.({ ...everything, isCurator: true })).toBe(
+                true,
+            );
+            expect(tool.available?.({ ...everything, isCurator: false })).toBe(
+                false,
+            );
+            expect(tool.available?.(everything)).toBe(false);
+            expect(
+                tool.available?.({
+                    kind: "service",
+                    subject: "service-sub",
+                    clientId: "bot",
+                    roles: new Set(MCP_PERMISSIONS),
+                    orgUserId: "user-org",
+                }),
+            ).toBe(false);
+        }
     });
 
     it("offers an optional replacement note under the existing task write role", () => {

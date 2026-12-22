@@ -73,6 +73,45 @@ export function FactSideName({ side }: { side: FactSide }) {
     );
 }
 
+/**
+ * Where a fact was said or written, each a link to the recording (at the
+ * moment) or the mail; a mail's quoted part marked as an earlier writer's.
+ */
+export function FactEvidenceLinks({
+    evidence: list,
+}: {
+    evidence: readonly PageEvidence[];
+}) {
+    const i18n = useExtracted();
+    if (list.length === 0) return null;
+    return (
+        <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+            {list.map((evidence) => (
+                <li key={`${evidence.recordingId}-${evidence.startMs}`}>
+                    <Link
+                        href={recordingHref(evidence)}
+                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                    >
+                        {evidence.kind === "mail" ? (
+                            <Mail className="size-3 text-muted-foreground" />
+                        ) : (
+                            <ArrowUpRight className="size-3 text-muted-foreground" />
+                        )}
+                        {evidence.title}
+                        {evidence.startMs !== null &&
+                            ` ${timestamp(evidence.startMs)}`}
+                    </Link>
+                    {evidence.quoted && (
+                        <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
+                            {i18n("quoted from an earlier message")}
+                        </span>
+                    )}
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 /** What the viewer may change on a page's facts. */
 export interface FactEditing {
     subject: { kind: "person" | "entity"; id: string; typeKey: string };
@@ -352,40 +391,9 @@ export function KnownFacts({
                                             )}
                                         </p>
                                     )}
-                                    {fact.evidence.length > 0 && (
-                                        <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
-                                            {fact.evidence.map((evidence) => (
-                                                <li
-                                                    key={`${evidence.recordingId}-${evidence.startMs}`}
-                                                >
-                                                    <Link
-                                                        href={recordingHref(
-                                                            evidence,
-                                                        )}
-                                                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                                                    >
-                                                        {evidence.kind ===
-                                                        "mail" ? (
-                                                            <Mail className="size-3 text-muted-foreground" />
-                                                        ) : (
-                                                            <ArrowUpRight className="size-3 text-muted-foreground" />
-                                                        )}
-                                                        {evidence.title}
-                                                        {evidence.startMs !==
-                                                            null &&
-                                                            ` ${timestamp(evidence.startMs)}`}
-                                                    </Link>
-                                                    {evidence.quoted && (
-                                                        <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
-                                                            {i18n(
-                                                                "quoted from an earlier message",
-                                                            )}
-                                                        </span>
-                                                    )}
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    )}
+                                    <FactEvidenceLinks
+                                        evidence={fact.evidence}
+                                    />
                                 </li>
                             );
                         })}

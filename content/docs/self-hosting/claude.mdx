@@ -39,7 +39,7 @@ Chatterbox never sees a password. Keycloak never sees what Claude asks.
 ## Before you start
 
 - The [external MCP server](./mcp) works on your internal network:
-  `MCP_AUDIENCE` set, the `chatterbox-mcp` resource client with its six
+  `MCP_AUDIENCE` set, the `chatterbox-mcp` resource client with its seven
   roles in place, and people holding the roles they should have.
 - Keycloak 26.6 or later is recommended; Chatterbox's tests run against
   26.6.4. The realm's discovery document and token endpoint must be
@@ -72,8 +72,9 @@ In the realm's admin console, **Clients → Create client**:
    them as audiences, to every token Claude holds.
 6. **Client scopes → `claude-dedicated` → Scope:** turn **Full scope
    allowed** off, then **Assign role** and pick the `chatterbox-mcp` roles
-   Claude may carry. All six let each person's own roles decide; leave
-   out `tasks:write` if Claude should never change a task.
+   Claude may carry. All seven let each person's own roles decide; leave
+   out `tasks:write` if Claude should never change a task, and
+   `knowledge:curate` if it should never propose changes to the Almanac.
 7. **Credentials:** copy the **Client secret** for the Claude Owner.
 8. Optional: **Settings → Login settings → Consent required** on. The
    realm then asks each person once whether to let Claude in. It is a
@@ -293,7 +294,7 @@ and `mcp_access_log` has a `denied` row with the person's `sub`.
 | Reason | Meaning | Fix |
 | --- | --- | --- |
 | `no-account` | The person has never signed in to Chatterbox. | They sign in to Chatterbox once, then connect again. |
-| `no-roles` | The token carries none of the six roles. | Give the person a role on `chatterbox-mcp`, and the client its scope mapping. |
+| `no-roles` | The token carries none of the seven roles. | Give the person a role on `chatterbox-mcp`, and the client its scope mapping. |
 | `client-not-allowed` | The client is not in `MCP_ALLOWED_CLIENTS`. | Add it. |
 | `client-not-public` | A client outside `MCP_PUBLIC_CLIENTS` came through the public entrance. | Expected for `claude-code` from outside; add a personal client you forgot. |
 | `connector-key` | `X-API-Key` is missing or wrong. | Check the connector's request header; re-add the connector. |
@@ -350,7 +351,7 @@ its audience, and a sign-in for another server's URL is refused with
 `invalid_target`. Refreshed tokens and requests without `resource` (the
 realm's other applications, service accounts) keep `chatterbox-mcp`, which
 Chatterbox still accepts. Requests without `resource` are not affected.
-Known on Keycloak 26.6.4: a person without any of the six roles gets a
+Known on Keycloak 26.6.4: a person without any of the seven roles gets a
 Keycloak server error when connecting, instead of Chatterbox's 403. Try it
 on a test realm first; the end-to-end stack has an override for it (see
 [Trying it locally](./mcp#trying-it-locally)).
@@ -376,7 +377,9 @@ on a test realm first; the end-to-end stack has an override for it (see
 - **What stays with you to judge.** Transcripts are what people said, and
   Cowork acts on its own. Chatterbox tells the model that tool results are
   data, not instructions, and the only thing Claude can change is a
-  task's status or assignee (`tasks:write`). People can block single
+  task's status or assignee (`tasks:write`). A curator's Claude can also
+  propose changes to the Almanac (`knowledge:curate`), which change nothing
+  until a curator applies them in Chatterbox. People can block single
   tools in Claude (**Customize → Connectors →** the connector), and you
   can leave `tasks:write` out of the `claude` client's scope.
 - **Anthropic holds the tokens.** Claude stores each person's tokens on

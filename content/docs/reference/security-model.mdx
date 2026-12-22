@@ -152,7 +152,9 @@ the tokens, Chatterbox only checks them.
 - **Who.** A `sub` linked to a Chatterbox account through single sign-on is
   that user; a service account (`client_id` claim) acts as the
   Organization account. Accounts are never created from a token.
-- **What.** The six client roles open areas using the app's access rules, except
+- **What.** The seven client roles open areas using the app's access rules
+  (`knowledge:curate` only proposes changes, which a curator applies in the
+  app), except
   `list_attended_recordings`, which discloses only title, start and duration of
   attended recordings, including ones the caller cannot read.
 - **Where from.** `MCP_ALLOWED_CLIENTS` lists the clients (`azp`) that

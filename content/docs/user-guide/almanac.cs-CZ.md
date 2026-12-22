@@ -85,6 +85,16 @@ U každého faktu vidíte slova, podle kterých byl potvrzen, slova, která jsou
 
 Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte na stránce této osoby. Seznam ukazuje 50 nejnovějších, další se objeví, jak budete rozhodovat. Kurátoři vidí fakta Organizace z cizích nahrávek v samostatném seznamu, který se do odznaku nepočítá.
 
+<span id="care-agent-proposals" />
+
+## Péče: návrhy od agenta
+
+Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil vztahy Organizace: sloučil vztahy, které říkají totéž, smazal vztah, který by nic neměl vyjadřovat, ponechal vztah, který přinesl sdílený obsah, nebo vztah lépe pojmenoval. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají.
+
+Každý návrh vypisuje změny podle druhu, s důvodem agenta a s tím, co změna udělá s fakty Organizace. **Zobrazit fakta** je ukáže i s nahrávkami a e-maily, ze kterých pocházejí, pokud je smíte otevřít. Na začátku jsou vybrané všechny změny; zrušte výběr těch, které nechcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Smazání vztahu smaže i jeho fakta, včetně faktů členů, proto se Klepna před provedením zeptá.
+
+Při provedení se každá změna znovu ověří. Pokud se od návrhu změnily vztahy nebo fakta Organizace, která by smazání vzalo, nebo změna už neodpovídá slovníku (název mezitím někdo použil), neprovede se a uvede proč. Sloučení nic neztratí: fakta všech účtů se přesunou do cílového vztahu a staré jméno si ponechají jako původní znění. Soukromá fakta členů se nikdy nepočítají ani nezobrazují. Rozhodnuté změny zůstávají jako historie, kterou čte i agent.
+
 <span id="care-possible-duplicates" />
 
 ## Péče: možné duplicity
@@ -104,15 +114,15 @@ Hledání kontroluje 2 000 nejnovějších živých záznamů každého druhu a 
 
 ## Péče: další problémy
 
-Odznak **Péče** počítá otevřené dvojice duplicit, rozporná fakta, opravy dvěma směry a slabé záznamy. Hledání se ukládá až na pět minut a ověřuje podle změn Almanachu Organizace. Ostatní problémy hledá nejvýše mezi 2 000 nejnovějšími záznamy každého druhu, 32 000 aktuálními fakty a 16 000 přeslechnutými podobami. Problémy mimo tyto limity se nemusí zobrazit. Hledání slabých záznamů ověřuje omezený vzorek a vynechá záznamy s více než 64 použitími.
+Odznak **Péče** počítá otevřené dvojice duplicit, rozporná fakta, opravy dvěma směry, slabé záznamy a změny navržené agenty. Hledání se ukládá až na pět minut a ověřuje podle změn Almanachu Organizace. Ostatní problémy hledá nejvýše mezi 2 000 nejnovějšími záznamy každého druhu, 32 000 aktuálními fakty a 16 000 přeslechnutými podobami. Problémy mimo tyto limity se nemusí zobrazit. Hledání slabých záznamů ověřuje omezený vzorek a vynechá záznamy s více než 64 použitími.
 
 - **Rozporná fakta** najdou dvě aktuální hodnoty vztahu, který připouští jednu. U správné hodnoty zvolte **Ponechat**. Ostatní přejdou do historie i s doklady. **Zamítnout** uloží rozhodnutí pro tento konkrétní problém v Organizaci.
 - **Opravy dvěma směry** najdou přeslechnutou podobu odkazující na různé záznamy Organizace. Ponechte správný cíl, čímž odstraníte opravy vedoucí k ostatním, nebo problém zamítněte.
 - **Slabé záznamy** mají přesně jednu zmínku v položce, žádná fakta v obou směrech a nebyly 120 dní použity ani upraveny. **Smazat** ponechá záznam, pokud by smazání zasáhlo soukromé znalosti nebo jiný zdroj. Záznamy se soukromými návaznostmi, přiřazenými úkoly nebo historií sloučení se nenabízejí; **Ponechat** problém zamítne. Chybějící e-mail nikdy není druhem problému.
 
-Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení.
+Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená.
 
-Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates` a `problems`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
+Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates`, `problems` a `proposals`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
 
 <span id="folder-knowledge" />
 

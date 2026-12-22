@@ -10,6 +10,7 @@ import { detectCareProblems } from "@/lib/knowledge/care";
 import { requireCareCurator } from "@/lib/knowledge/care-access";
 import type { CareArchive } from "@/lib/knowledge/care-archive";
 import { careProblemContent } from "@/lib/knowledge/care-types";
+import { restoreProposalsInTx } from "@/lib/knowledge/change-proposals";
 import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 
@@ -27,7 +28,7 @@ export async function restoreCareArchive(
     actorId: string,
     archive: CareArchive,
     idMap: Record<string, string> = {},
-): Promise<{ restored: number; skipped: number }> {
+): Promise<{ restored: number; skipped: number; proposals: number }> {
     const scope = await requireCareCurator(actorId);
     const mapId = (id: string) =>
         Object.hasOwn(idMap, id) ? (idMap[id] ?? id) : id;
@@ -119,7 +120,13 @@ export async function restoreCareArchive(
                 .insert(almanacDuplicateDismissals)
                 .values(batch)
                 .onConflictDoNothing();
+        const proposals = await restoreProposalsInTx(
+            tx,
+            scope,
+            archive.proposals ?? [],
+            mapId,
+        );
         await bumpScopeInTx(tx, [scope]);
-        return { restored: dismissals.length, skipped };
+        return { restored: dismissals.length, skipped, proposals };
     });
 }

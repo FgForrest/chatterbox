@@ -35,6 +35,9 @@
                 },
                 {
                     "name": "mail:read"
+                },
+                {
+                    "name": "knowledge:curate"
                 }
             ]
         }
@@ -250,6 +253,14 @@
                 "include.in.token.scope": "true",
                 "display.on.consent.screen": "true"
             }
+        },
+        {
+            "name": "knowledge:curate",
+            "protocol": "openid-connect",
+            "attributes": {
+                "include.in.token.scope": "true",
+                "display.on.consent.screen": "true"
+            }
         }
     ],
     "clients": [
@@ -342,6 +353,7 @@
                 "profile",
                 "email",
                 "knowledge:read",
+                "knowledge:curate",
                 "mail:read",
                 "summaries:read",
                 "tasks:read",
