@@ -79,6 +79,7 @@ export async function writeAutomaticCorrectionsInTx(
         const replacement = payload.replacement.trim().normalize("NFC");
         const target = await liveTarget(tx, run.scopeUserId, payload.target);
         if (!target || !replacement) continue;
+        // Also with every place corrected already: nothing is left to ask.
         handled.add(item);
         for (const { turnIndex, charStart, charEnd } of payload.anchors) {
             const place = { turnIndex, charStart, charEnd };
