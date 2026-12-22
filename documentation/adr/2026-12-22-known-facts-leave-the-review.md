@@ -5,7 +5,7 @@ updated: 2026-12-22 23:50
 status: accepted
 kind: fix
 issues: []
-prs: []
+prs: [602]
 areas: [src/lib/learn/known-review-facts.ts, src/lib/learn/review-policy.ts, src/lib/learn/review.ts, src/lib/pipeline/presentation.ts, src/components/learn/learn-widget.tsx]
 supersedes: [2026-11-08-optional-speaker-review-and-speech-samples]
 superseded-by: []
