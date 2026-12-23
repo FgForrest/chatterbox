@@ -5,7 +5,7 @@ updated: 2026-12-23 09:00
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [605]
 areas: [src/lib/knowledge/organization-twin-sweep.ts, src/lib/knowledge/organization-twins.ts, src/lib/knowledge/entities.ts, src/lib/knowledge/people.ts, src/components/almanac/organization-twins.tsx]
 supersedes: []
 superseded-by: []
