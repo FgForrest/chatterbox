@@ -1571,8 +1571,8 @@ async function checkProposal(
                 statement = { ...statement, decision: { ...decision, label } };
             }
             ready = statement;
-            // Conflicting facts settle while the conflict is there, and trying takes another scan.
-            if (statement.op !== "settle_conflict" || !statement.relation) {
+            // A conflict was found open just now; trying would scan the Organization again under its lock.
+            if (statement.op !== "settle_conflict") {
                 const tried = await tryChange(ownerId, actorId, statement);
                 if (typeof tried === "string") {
                     fingerprint = tried;

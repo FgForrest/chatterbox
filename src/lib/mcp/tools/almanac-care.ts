@@ -180,7 +180,7 @@ async function changedFactItems(
     caller: McpCaller,
     userId: string,
     scope: ProposalScope,
-): Promise<CareItem[]> {
+): Promise<{ items: CareItem[]; more: number }> {
     const { own, organization } = await changedFactsFor(userId);
     const facts = [...own.facts, ...organization.facts].filter(
         (fact) => fact.scope === scope,
@@ -189,32 +189,35 @@ async function changedFactItems(
         caller,
         facts.map(({ recording }) => recording.id),
     );
-    return facts.map((fact) => ({
-        kind: "changed_fact",
-        subject: fact.subject.text,
-        relation: fact.relation.label,
-        object: fact.object.text,
-        change: fact.change,
-        recording: readable.has(fact.recording.id)
-            ? {
-                  id: fact.recording.id,
-                  title: fact.recording.title,
-                  url: recordingUrl(fact.recording.id, fact.recording.view),
-                  start_ms: fact.startMs,
-                  before: fact.before,
-                  now: fact.now,
-              }
-            : null,
-    }));
+    const items = facts.map(
+        (fact): CareItem => ({
+            kind: "changed_fact",
+            subject: fact.subject.text,
+            relation: fact.relation.label,
+            object: fact.object.text,
+            change: fact.change,
+            recording: readable.has(fact.recording.id)
+                ? {
+                      id: fact.recording.id,
+                      title: fact.recording.title,
+                      url: recordingUrl(fact.recording.id, fact.recording.view),
+                      start_ms: fact.startMs,
+                      before: fact.before,
+                      now: fact.now,
+                  }
+                : null,
+        }),
+    );
+    return { items, more: own.more + organization.more };
 }
 
-/** Everything of the asked kinds, in the order the app lists it. */
+/** Everything of the asked kinds, in the order the app lists it, and the kinds whose list was cut. */
 async function careItems(
     caller: McpCaller,
     userId: string,
     scope: ProposalScope,
     kinds: readonly CareKind[],
-): Promise<CareItem[]> {
+): Promise<{ items: CareItem[]; cut: Set<CareKind> }> {
     const wants = (kind: CareKind) => kinds.includes(kind);
     const scans =
         wants("fact_conflict") || wants("correction_conflict") || wants("thin");
@@ -224,14 +227,17 @@ async function careItems(
             wants("duplicate") ? careDuplicateCandidates(userId) : [],
             wants("changed_fact")
                 ? changedFactItems(caller, userId, scope)
-                : [],
+                : { items: [], more: 0 },
             wants("suggestion") ? listVocabularyProposals(userId) : [],
             wants("rejected") ? listRejectedThings(userId) : [],
             wants("organization_twin")
                 ? organizationTwins(userId)
-                : { twins: [] },
+                : { twins: [], more: 0 },
         ]);
-    return [
+    const cut = new Set<CareKind>();
+    if (changed.more > 0) cut.add("changed_fact");
+    if (twins.more > 0) cut.add("organization_twin");
+    const items = [
         ...problems.filter(({ kind }) => wants(kind)).map(problemItem),
         ...duplicates.map(
             (pair): CareItem => ({
@@ -247,7 +253,7 @@ async function careItems(
                 against: pair.against,
             }),
         ),
-        ...changed,
+        ...changed.items,
         ...suggestions
             .filter(({ status }) => status === "open")
             .map(
@@ -274,6 +280,7 @@ async function careItems(
             }),
         ),
     ];
+    return { items, cut };
 }
 
 /** What of a care item is a record, a suggestion or a recording, for the audit. */
@@ -321,8 +328,16 @@ export const listAlmanacCare = defineTool({
     output: {
         scope: z.enum(["org", "personal"]),
         counts: z
-            .array(z.object({ kind: z.enum(CARE_KINDS), open: z.number() }))
-            .describe("Of the kind asked for, or of all."),
+            .array(
+                z.object({
+                    kind: z.enum(CARE_KINDS),
+                    open: z.number(),
+                    more: z.boolean(),
+                }),
+            )
+            .describe(
+                "Of the kind asked for, or of all; `more` when others wait beyond those counted.",
+            ),
         items: z.array(itemSchema),
         next_cursor: z.string().nullable(),
     },
@@ -344,7 +359,12 @@ export const listAlmanacCare = defineTool({
         }
         const kinds = args.kind ? [args.kind] : KINDS_OF[scope];
         try {
-            const all = await careItems(caller, userId, scope, kinds);
+            const { items: all, cut } = await careItems(
+                caller,
+                userId,
+                scope,
+                kinds,
+            );
             const items = args.kind ? all.slice(offset, offset + PAGE) : [];
             context.touched.push(...items.flatMap(idsOf));
             return {
@@ -352,6 +372,7 @@ export const listAlmanacCare = defineTool({
                 counts: kinds.map((kind) => ({
                     kind,
                     open: all.filter((item) => item.kind === kind).length,
+                    more: cut.has(kind),
                 })),
                 items,
                 next_cursor:

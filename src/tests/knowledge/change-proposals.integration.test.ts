@@ -120,6 +120,7 @@ import {
     collectCareArchive,
 } from "@/lib/knowledge/care-archive";
 import { proposalFacts } from "@/lib/knowledge/change-proposal-facts";
+import { mapStatement } from "@/lib/knowledge/change-proposal-statements";
 import {
     decideProposalChanges,
     listChangeProposals,
@@ -3203,6 +3204,31 @@ describeWithDatabase(
                 });
             });
 
+            it("maps the types of a relation to create to the restored ones", () => {
+                expect(
+                    mapStatement(
+                        {
+                            op: "decide_suggestion",
+                            suggestion: "s",
+                            decision: {
+                                action: "create",
+                                label: "checks",
+                                subjectTypes: ["person"],
+                                objectTypes: ["o_gadget"],
+                                cardinality: "many",
+                            },
+                            reason: "Useful",
+                        },
+                        (id) => (id === "o_gadget" ? "o_restored" : id),
+                    ),
+                ).toMatchObject({
+                    decision: {
+                        subjectTypes: ["person"],
+                        objectTypes: ["o_restored"],
+                    },
+                });
+            });
+
             it("takes every operation over MCP and lists what it states", async () => {
                 const { jitka, first, item } = await conflict();
                 const helps = await roleRelation("many");
@@ -3298,14 +3324,15 @@ describeWithDatabase(
                 expect(overview.counts).toContainEqual({
                     kind: "fact_conflict",
                     open: 1,
+                    more: false,
                 });
                 expect(item).toBeDefined();
                 const member = careCaller(MEMBER, false);
                 const own = await callTool(member, "list_almanac_care", {});
                 expect(own.scope).toBe("personal");
                 expect(own.counts).toEqual([
-                    { kind: "changed_fact", open: 0 },
-                    { kind: "organization_twin", open: 0 },
+                    { kind: "changed_fact", open: 0, more: false },
+                    { kind: "organization_twin", open: 0, more: false },
                 ]);
                 await expect(
                     callTool(member, "list_almanac_care", { scope: "org" }),

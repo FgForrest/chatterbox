@@ -175,14 +175,26 @@ export function mapStatement(
             return {
                 ...change,
                 suggestion: mapId(change.suggestion),
-                decision:
-                    change.decision.action === "map"
-                        ? {
-                              ...change.decision,
-                              relation: mapId(change.decision.relation),
-                          }
-                        : change.decision,
+                decision: mapDecision(change.decision, mapId),
             };
+    }
+}
+
+function mapDecision(
+    decision: SuggestionDecision,
+    mapId: (id: string) => string,
+): SuggestionDecision {
+    switch (decision.action) {
+        case "map":
+            return { ...decision, relation: mapId(decision.relation) };
+        case "create":
+            return {
+                ...decision,
+                subjectTypes: decision.subjectTypes.map(mapId),
+                objectTypes: decision.objectTypes.map(mapId),
+            };
+        default:
+            return decision;
     }
 }
 
