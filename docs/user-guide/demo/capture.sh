@@ -61,7 +61,7 @@ Summary|Shrnutí
 Change summary profile|Změnit profil shrnutí
 Processing profile|Profil
 Task review|Kontrola úkolů
-Keep as new|Ponechat jako nový
+You spoke of tasks you already have|Mluvili jste o úkolech, které už máte
 Merge into an earlier task|Sloučit do dřívějšího úkolu
 Folder tasks|Úkoly ve složce
 Folder settings|Nastavení složky
@@ -403,7 +403,7 @@ section_task_review() {
     })()" >/dev/null
     crop task-review task-review
     viewport 1440 900
-    tag candidate "Keep as new" "li"
+    tag candidate "You spoke of tasks you already have" "section"
     scroll_to candidate
     crop task-review-changes candidate
     js "(() => {
