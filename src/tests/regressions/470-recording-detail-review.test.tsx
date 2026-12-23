@@ -189,6 +189,7 @@ function serve(
             tasks: [],
             proposals: [],
             updates: [],
+            matches: [],
         });
     });
     vi.stubGlobal("fetch", fetchMock);

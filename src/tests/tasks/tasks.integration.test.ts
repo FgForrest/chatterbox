@@ -125,6 +125,7 @@ import {
     resolveTaskProposals,
     taskFingerprint,
 } from "@/lib/tasks/proposals";
+import { answerEarlierTask } from "@/lib/tasks/review-answers";
 import {
     applyRoutedTaskProposal,
     listRoutedTaskProposals,
@@ -135,6 +136,7 @@ import type {
     ProposedTaskMatch,
     TaskProposals,
 } from "@/lib/tasks/store";
+import { dropReplaceableTaskReviewInTx } from "@/lib/tasks/store";
 import {
     acceptReview,
     addTask,
@@ -694,7 +696,7 @@ describeWithDatabase("tasks (PostgreSQL)", () => {
         expect(field?.id).not.toBe(mention?.id);
     });
 
-    it("stores a pure match unticked and accepts it only after review", async () => {
+    it("stores a mere mention selected and accepts it only after review", async () => {
         const task = await addTask(alice, REC, {
             text: "Send the partner email",
             status: "open",
@@ -718,7 +720,7 @@ describeWithDatabase("tasks (PostgreSQL)", () => {
         const listed = await review(alice, LATER);
         expect(listed.matches).toEqual([
             expect.objectContaining({
-                ticked: false,
+                ticked: true,
                 ambiguous: false,
                 evidenceProvenance: null,
                 candidate: expect.objectContaining({
@@ -1103,6 +1105,521 @@ describeWithDatabase("tasks (PostgreSQL)", () => {
         expect((await review(alice)).matches).toMatchObject([
             { id: suggested.id, ticked: true },
         ]);
+    });
+
+    describe("answers about earlier tasks", () => {
+        const heard = { quote: "the partner email", evidenceStartMs: 4_000 };
+
+        async function earlierTask(text = "Send the partner email") {
+            return addTask(alice, REC, {
+                text,
+                status: "open",
+                dueDate: "2026-10-12",
+            });
+        }
+
+        async function stored(id: string) {
+            const [row] = await db()
+                .select()
+                .from(recordingTasks)
+                .where(eq(recordingTasks.id, id));
+            return row;
+        }
+
+        async function mentionOf(id: string) {
+            const [row] = await db()
+                .select({ decision: taskMentions.matchDecision })
+                .from(taskMentions)
+                .where(
+                    and(
+                        eq(taskMentions.itemId, LATER),
+                        eq(taskMentions.taskId, id),
+                    ),
+                );
+            return row?.decision;
+        }
+
+        const doubtful: [string, Partial<ProposedTaskMatch>][] = [
+            ["without words", { quote: null, evidenceStartMs: null }],
+            ["quoted in a mail", { evidenceProvenance: "quoted" }],
+        ];
+        it.each(doubtful)("does not select a mention %s", async (_n, extra) => {
+            const task = await earlierTask();
+            await summarize(LATER, [], {
+                matches: [match(task.id, { ...heard, ...extra })],
+            });
+            expect((await review(alice, LATER)).matches).toMatchObject([
+                { ticked: false },
+            ]);
+        });
+
+        it("does not select mentions heard in the same words, nor suggested changes", async () => {
+            const [one, two, three] = [
+                await earlierTask("One"),
+                await earlierTask("Two"),
+                await earlierTask("Three"),
+            ];
+            await summarize(LATER, [], {
+                matches: [
+                    match(one.id, heard),
+                    match(two.id, heard),
+                    match(three.id, { quote: "third", evidenceStartMs: 1 }),
+                ],
+                updates: [
+                    {
+                        taskId: three.id,
+                        kind: "done",
+                        dueDate: null,
+                        duePhrase: null,
+                        quote: "third is done",
+                        evidenceStartMs: 2,
+                    },
+                ],
+            });
+            const listed = await review(alice, LATER);
+            expect(listed.matches.map((row) => row.ticked)).toEqual([
+                false,
+                false,
+                false,
+            ]);
+            expect(listed.updates.map((row) => row.ticked)).toEqual([false]);
+        });
+
+        it("counts a selected mention as untouched: skipping stays and a new summary replaces it", async () => {
+            const task = await earlierTask();
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            expect((await review(alice, LATER)).taskReviewChanged).toBe(false);
+            await summarize(LATER, []);
+            expect((await review(alice, LATER)).matches).toEqual([]);
+        });
+
+        it("finishes a merely mentioned task by the reviewer's choice, even when it was edited after the recording", async () => {
+            const task = await earlierTask();
+            await updateTask(alice, task.id, {
+                version: (await stored(task.id))?.version ?? 0,
+                status: "done",
+            });
+            await updateTask(alice, task.id, {
+                version: (await stored(task.id))?.version ?? 0,
+                status: "open",
+            });
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            const answered = await answerEarlierTask(alice, LATER, {
+                taskIds: [task.id],
+                taskId: task.id,
+                answer: "done",
+            });
+            expect(answered.updates).toMatchObject([
+                { kind: "done", ticked: true, reviewerChoice: true },
+            ]);
+            expect((await stored(task.id))?.status).toBe("open");
+
+            // A new summary keeps what the reviewer chose.
+            await summarize(LATER, []);
+            await acceptReview(alice, LATER);
+            expect((await stored(task.id))?.status).toBe("done");
+            expect(await mentionOf(task.id)).toBe("accepted");
+        });
+
+        it("lets the last answer win and leaves no choice of the earlier ones", async () => {
+            const task = await earlierTask();
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            const card = { taskIds: [task.id], taskId: task.id };
+            await answerEarlierTask(alice, LATER, { ...card, answer: "done" });
+            await answerEarlierTask(alice, LATER, { ...card, answer: "drop" });
+            const open = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "open",
+            });
+            expect(open.updates).toEqual([]);
+            expect(open.matches).toMatchObject([{ ticked: true }]);
+            const none = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "none",
+            });
+            expect(none.matches).toMatchObject([{ ticked: false }]);
+            await acceptReview(alice, LATER);
+            expect((await stored(task.id))?.status).toBe("open");
+            expect(await mentionOf(task.id)).toBe("rejected");
+        });
+
+        it("keeps a task open with the suggested due date, another one, or none", async () => {
+            const task = await earlierTask();
+            await summarize(LATER, [], {
+                matches: [match(task.id, heard)],
+                updates: [
+                    {
+                        taskId: task.id,
+                        kind: "due",
+                        dueDate: "2026-10-20",
+                        duePhrase: "next Tuesday",
+                        quote: "next Tuesday",
+                        evidenceStartMs: 5_000,
+                    },
+                ],
+            });
+            const card = {
+                taskIds: [task.id],
+                taskId: task.id,
+                answer: "open" as const,
+            };
+            const suggested = await answerEarlierTask(alice, LATER, card);
+            expect(suggested.updates).toMatchObject([
+                { kind: "due", ticked: true, reviewerChoice: false },
+            ]);
+            const kept = await answerEarlierTask(alice, LATER, {
+                ...card,
+                dueDate: "2026-10-12",
+            });
+            expect(kept.updates).toMatchObject([
+                { kind: "due", ticked: false },
+            ]);
+            const cleared = await answerEarlierTask(alice, LATER, {
+                ...card,
+                dueDate: null,
+            });
+            expect(cleared.updates).toMatchObject([
+                { kind: "due", ticked: false },
+                { kind: "due_phrase", ticked: true, dueDate: null },
+            ]);
+            await acceptReview(alice, LATER);
+            expect(await stored(task.id)).toMatchObject({
+                status: "open",
+                dueDate: null,
+            });
+        });
+
+        it("stores a due date and an assignee chosen by hand", async () => {
+            const task = await earlierTask();
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            const card = {
+                taskIds: [task.id],
+                taskId: task.id,
+                answer: "open" as const,
+            };
+            await answerEarlierTask(alice, LATER, {
+                ...card,
+                dueDate: "2026-11-02",
+            });
+            const both = await answerEarlierTask(alice, LATER, {
+                ...card,
+                assigneePersonId: bobPrivate,
+            });
+            expect(both.updates).toMatchObject([
+                { kind: "due", dueDate: "2026-11-02", ticked: true },
+                {
+                    kind: "assignee",
+                    proposedAssignee: { personId: bobPrivate },
+                    ticked: true,
+                },
+            ]);
+            await acceptReview(alice, LATER);
+            expect(await stored(task.id)).toMatchObject({
+                dueDate: "2026-11-02",
+                assigneePersonId: bobPrivate,
+            });
+        });
+
+        it("makes a new task from the quote and takes it back without remembering a rejection", async () => {
+            const task = await earlierTask();
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            const card = { taskIds: [task.id], taskId: null };
+            const made = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "new",
+            });
+            expect(made.proposals).toMatchObject([
+                { text: "the partner email", ticked: true, ...heard },
+            ]);
+            expect(made.matches).toMatchObject([
+                { ticked: false, ambiguous: true },
+            ]);
+            const back = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "none",
+            });
+            expect(back.proposals).toEqual([]);
+
+            await answerEarlierTask(alice, LATER, { ...card, answer: "new" });
+            await acceptReview(alice, LATER);
+            const listed = await review(alice, LATER);
+            expect(listed.tasks.map((row) => row.text)).toEqual([
+                "the partner email",
+            ]);
+            expect(await mentionOf(task.id)).toBe("rejected");
+            expect(await stored(task.id)).toMatchObject({
+                status: "open",
+                dueDate: "2026-10-12",
+            });
+        });
+
+        it("changes only the picked one of several similar tasks", async () => {
+            const first = await earlierTask("Send the signed contract");
+            const second = await earlierTask("Send the supplier contract");
+            await summarize(LATER, [
+                proposal("Send the contract", {
+                    ...heard,
+                    candidateTaskIds: [first.id, second.id],
+                }),
+            ]);
+            const taskIds = [first.id, second.id];
+            const made = await answerEarlierTask(alice, LATER, {
+                taskIds,
+                taskId: null,
+                answer: "new",
+            });
+            expect(made.proposals).toMatchObject([{ ticked: true }]);
+            const answered = await answerEarlierTask(alice, LATER, {
+                taskIds,
+                taskId: second.id,
+                answer: "done",
+            });
+            expect(answered.proposals).toMatchObject([
+                { text: "Send the contract", ticked: false },
+            ]);
+            await acceptReview(alice, LATER);
+            expect((await stored(first.id))?.status).toBe("open");
+            expect((await stored(second.id))?.status).toBe("done");
+            expect(await mentionOf(first.id)).toBe("rejected");
+        });
+
+        async function newTaskFromCard() {
+            const task = await earlierTask();
+            await summarize(LATER, [proposal("Order laptops")], {
+                matches: [match(task.id, heard)],
+            });
+            const card = { taskIds: [task.id], taskId: task.id } as const;
+            const made = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "new",
+            });
+            const fromCard = made.proposals.find(
+                (row) => row.source === "manual",
+            );
+            const other = made.proposals.find((row) => row.source !== "manual");
+            if (!fromCard || !other) throw new Error("missing proposals");
+            return { card, fromCard, other };
+        }
+
+        it("keeps a card's new task the reviewer merged another one into", async () => {
+            const { card, fromCard, other } = await newTaskFromCard();
+            await mergeProposals(alice, LATER, [fromCard.id, other.id]);
+            const answered = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "open",
+            });
+            // It holds another task now, so the card no longer decides on it.
+            expect(answered.alternatives).toEqual([]);
+            expect(answered.proposals).toMatchObject([
+                {
+                    id: fromCard.id,
+                    text: "the partner email; Order laptops",
+                    ticked: true,
+                },
+            ]);
+        });
+
+        it("unticks a card's new task the reviewer wrote into", async () => {
+            const { card, fromCard } = await newTaskFromCard();
+            await updateTask(alice, fromCard.id, {
+                version: fromCard.version,
+                text: "Reply to the partner",
+            });
+            const answered = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "done",
+            });
+            expect(
+                answered.proposals.find((row) => row.id === fromCard.id),
+            ).toMatchObject({ text: "Reply to the partner", ticked: false });
+        });
+
+        it("makes no new task from words two questions are about", async () => {
+            const one = await earlierTask("One");
+            const two = await earlierTask("Two");
+            const done = (taskId: string) => ({
+                taskId,
+                kind: "done" as const,
+                dueDate: null,
+                duePhrase: null,
+                ...heard,
+            });
+            await summarize(LATER, [], {
+                matches: [match(one.id, heard), match(two.id, heard)],
+                updates: [done(one.id), done(two.id)],
+            });
+            await expect(
+                answerEarlierTask(alice, LATER, {
+                    taskIds: [one.id],
+                    taskId: null,
+                    answer: "new",
+                }),
+            ).rejects.toMatchObject({ statusCode: 400 });
+            for (const taskId of [one.id, two.id])
+                await answerEarlierTask(alice, LATER, {
+                    taskIds: [taskId],
+                    taskId,
+                    answer: "done",
+                });
+            await acceptReview(alice, LATER);
+            expect((await stored(one.id))?.status).toBe("done");
+            expect((await stored(two.id))?.status).toBe("done");
+        });
+
+        it("frees the words once the other task they were about is closed", async () => {
+            const first = await earlierTask("Send the signed contract");
+            const second = await earlierTask("Send the supplier contract");
+            await summarize(LATER, [
+                proposal("Send the contract", {
+                    ...heard,
+                    candidateTaskIds: [first.id, second.id],
+                }),
+            ]);
+            await answerEarlierTask(alice, LATER, {
+                taskIds: [first.id, second.id],
+                taskId: null,
+                answer: "new",
+            });
+            await updateTask(alice, second.id, {
+                version: (await stored(second.id))?.version ?? 0,
+                status: "done",
+            });
+            const card = { taskIds: [first.id], taskId: first.id };
+            const done = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "done",
+            });
+            expect(done.proposals).toMatchObject([{ ticked: false }]);
+            const made = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "new",
+            });
+            expect(made.proposals).toMatchObject([{ ticked: true }]);
+        });
+
+        it("keeps a card's new task when the transcript is replaced", async () => {
+            const { fromCard } = await newTaskFromCard();
+            await db().transaction((tx) =>
+                dropReplaceableTaskReviewInTx(tx, {
+                    recordingId: LATER,
+                    ownerUserId: ALICE,
+                }),
+            );
+            expect((await review(alice, LATER)).proposals).toMatchObject([
+                { id: fromCard.id, ticked: true },
+            ]);
+        });
+
+        it("leaves another task said in the same sentence to its own row", async () => {
+            const task = await earlierTask();
+            const card = { taskIds: [task.id], taskId: task.id };
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            await answerEarlierTask(alice, LATER, { ...card, answer: "done" });
+            await summarize(LATER, [proposal("Order laptops", heard)]);
+            const listed = await review(alice, LATER);
+            expect(listed.alternatives).toEqual([]);
+            const again = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "drop",
+            });
+            expect(again.proposals).toMatchObject([
+                { text: "Order laptops", ticked: true },
+            ]);
+        });
+
+        it("does not select a second task for words already answered", async () => {
+            const kept = await earlierTask("One");
+            const second = await earlierTask("Two");
+            await summarize(LATER, [], { matches: [match(kept.id, heard)] });
+            await answerEarlierTask(alice, LATER, {
+                taskIds: [kept.id],
+                taskId: kept.id,
+                answer: "open",
+            });
+            await summarize(LATER, [], { matches: [match(second.id, heard)] });
+            const listed = await review(alice, LATER);
+            expect(
+                listed.matches.map((row) => [row.candidate.text, row.ticked]),
+            ).toEqual([
+                ["One", true],
+                ["Two", false],
+            ]);
+        });
+
+        it("makes the new task from the mention's words, else from the change's", async () => {
+            const task = await earlierTask();
+            const change = {
+                taskId: task.id,
+                kind: "done" as const,
+                dueDate: null,
+                duePhrase: null,
+                quote: "that is done",
+                evidenceStartMs: 9_000,
+            };
+            await summarize(LATER, [], {
+                matches: [match(task.id)],
+                updates: [change],
+            });
+            const card = { taskIds: [task.id], taskId: null };
+            const made = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "new",
+            });
+            expect(made.proposals).toMatchObject([{ text: "that is done" }]);
+            const back = await answerEarlierTask(alice, LATER, {
+                ...card,
+                answer: "none",
+            });
+            expect(back.proposals).toEqual([]);
+        });
+
+        it("refuses anyone but the reviewer, tasks the card does not offer and stale cards", async () => {
+            const task = await earlierTask();
+            const unrelated = await earlierTask("Unrelated");
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            const answer = { taskIds: [task.id], taskId: task.id } as const;
+            await expect(
+                answerEarlierTask(bob, LATER, { ...answer, answer: "done" }),
+            ).rejects.toMatchObject({ statusCode: 404 });
+            await expect(
+                answerEarlierTask(alice, LATER, {
+                    taskIds: [task.id],
+                    taskId: unrelated.id,
+                    answer: "done",
+                }),
+            ).rejects.toMatchObject({ statusCode: 400 });
+            await expect(
+                answerEarlierTask(alice, LATER, {
+                    taskIds: [unrelated.id],
+                    taskId: unrelated.id,
+                    answer: "done",
+                }),
+            ).rejects.toMatchObject({ statusCode: 409 });
+            await acceptReview(alice, LATER);
+            await expect(
+                answerEarlierTask(alice, LATER, { ...answer, answer: "done" }),
+            ).rejects.toMatchObject({ statusCode: 409 });
+        });
+
+        it("holds a change of a shared task until this item is shared", async () => {
+            const task = await earlierTask();
+            await share(REC);
+            await summarize(LATER, [], { matches: [match(task.id, heard)] });
+            const listed = await review(alice, LATER);
+            expect(listed.matches[0]?.candidate).toMatchObject({
+                shared: true,
+                heldUntilShared: true,
+                canEdit: true,
+                canClose: true,
+            });
+            await answerEarlierTask(alice, LATER, {
+                taskIds: [task.id],
+                taskId: task.id,
+                answer: "done",
+            });
+            await acceptReview(alice, LATER);
+            expect((await stored(task.id))?.status).toBe("open");
+        });
     });
 
     it("finishes parallel re-summaries and merges without deadlocks", async () => {

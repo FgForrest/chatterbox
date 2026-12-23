@@ -89,9 +89,11 @@ import {
     assignedToViewer,
     lockFollowableTask,
     personalTask,
+    type TaskItemColumns,
     type TaskViewer,
     taskClosable,
     taskContentEditable,
+    taskEditable,
     taskFollowed,
     taskListed,
     taskMergeable,
@@ -101,6 +103,7 @@ import {
 } from "@/lib/tasks/access";
 import { taskAssigneeAccounts } from "@/lib/tasks/assignee-accounts";
 import { fieldProposalIsLater } from "@/lib/tasks/chronology";
+import { evidenceKey, hasEvidence } from "@/lib/tasks/evidence-key";
 import {
     loadTaskFolders,
     lockTaskFolderTrees,
@@ -206,6 +209,17 @@ export interface TaskView {
     assignedBy?: string;
 }
 
+/** What the reviewer may do with an earlier task from this item. */
+export interface EarlierTaskRights {
+    /** On an Organization item: only its people can be assigned. */
+    shared: boolean;
+    /** Changes wait until the viewer shares this item, because the task is shared. */
+    heldUntilShared: boolean;
+    /** The viewer may change it; otherwise a change goes to someone who may. */
+    canEdit: boolean;
+    canClose: boolean;
+}
+
 /** A follow-up heard on a recording, about a task of another. */
 export interface TaskUpdateView {
     id: string;
@@ -226,16 +240,18 @@ export interface TaskUpdateView {
     evidenceProvenance: EvidenceProvenance | null;
     /** Informational only: a newer statement already set this field. */
     earlierMention: boolean;
+    /** The reviewer's own choice, not something the summary suggested. */
+    reviewerChoice: boolean;
     ticked: boolean;
     version: number;
-    task: {
+    task: EarlierTaskRights & {
         id: string;
         recordingId: string | null;
         recordingTitle: string | null;
         text: string;
         dueDate: string | null;
         duePhrase: string | null;
-        assigneeName: string | null;
+        assignee: { personId: string; name: string } | null;
     };
 }
 
@@ -253,7 +269,7 @@ export interface TaskMatchView {
         charEnd: number;
     } | null;
     evidenceProvenance: EvidenceProvenance | null;
-    candidate: {
+    candidate: EarlierTaskRights & {
         id: string;
         status: TaskStatus;
         text: string;
@@ -289,6 +305,8 @@ export interface RecordingTasks {
     tasks: TaskView[];
     /** Waiting for review; only its reviewer sees them. */
     proposals: TaskView[];
+    /** Proposals the summary offers as the alternative to suggested matches. */
+    alternatives?: string[];
     updates: TaskUpdateView[];
     matches: TaskMatchView[];
 }
@@ -305,7 +323,7 @@ function forbidden(): AppError {
     );
 }
 
-function versionConflict(): AppError {
+export function versionConflict(): AppError {
     return new AppError(
         ErrorCode.CONFLICT,
         "The task changed meanwhile; reload it",
@@ -648,9 +666,14 @@ export async function listRecordingTasks(
         )
         .limit(1);
 
-    const [updates, matches, reviewState] = await Promise.all([
+    const [updates, matches, reviewState, alternatives] = await Promise.all([
         canReview
-            ? listUpdateProposals(viewer, recordingId, recording.ownerUserId)
+            ? listUpdateProposals(
+                  viewer,
+                  recordingId,
+                  recording.ownerUserId,
+                  recording.shared,
+              )
             : [],
         canReview
             ? listSuggestedMatches(
@@ -668,6 +691,19 @@ export async function listRecordingTasks(
                   view: recording.shared ? "org" : "private",
               })
             : { skipped: false, changed: false },
+        canReview
+            ? db
+                  .select({ taskId: taskMentions.taskId })
+                  .from(taskMentions)
+                  .where(
+                      and(
+                          eq(taskMentions.itemId, recordingId),
+                          eq(taskMentions.userId, recording.ownerUserId),
+                          eq(taskMentions.matchDecision, "home"),
+                          taskMentions.ticked,
+                      ),
+                  )
+            : [],
     ]);
     return {
         taskReviewSkipped: reviewState.skipped,
@@ -680,6 +716,7 @@ export async function listRecordingTasks(
             views.some((task) => task.status !== "proposed"),
         tasks: views.filter((task) => task.status !== "proposed"),
         proposals: views.filter((task) => task.status === "proposed"),
+        alternatives: alternatives.map((row) => row.taskId),
         updates,
         matches,
     };
@@ -775,22 +812,33 @@ export async function undoTaskMatch(
 const matchCandidateHome = alias(chatterItems, "match_candidate_home");
 const proposedUpdateAssignee = alias(people, "proposed_update_assignee");
 
-function evidenceKey(evidence: {
-    quote: string | null;
-    evidenceStartMs: number | null;
-    evidenceText: {
-        segmentIndex: number;
-        charStart: number;
-        charEnd: number;
-    } | null;
-}): string {
-    return JSON.stringify([
-        evidence.quote,
-        evidence.evidenceStartMs,
-        evidence.evidenceText?.segmentIndex ?? null,
-        evidence.evidenceText?.charStart ?? null,
-        evidence.evidenceText?.charEnd ?? null,
-    ]);
+const matchCandidateItem = {
+    id: matchCandidateHome.id,
+    userId: matchCandidateHome.userId,
+};
+
+function earlierTaskRightsColumns(viewer: TaskViewer, item: TaskItemColumns) {
+    return {
+        targetShared: sql<boolean>`coalesce(${taskRecordingShared(viewer, item)}, false)`,
+        targetCanEdit: sql<boolean>`coalesce(${taskEditable(viewer, item, true)}, false)`,
+        targetCanClose: sql<boolean>`coalesce(${taskClosable(viewer, item, true)}, false)`,
+    };
+}
+
+function earlierTaskRights(
+    row: {
+        targetShared: boolean;
+        targetCanEdit: boolean;
+        targetCanClose: boolean;
+    },
+    sourceShared: boolean,
+): EarlierTaskRights {
+    return {
+        shared: row.targetShared,
+        heldUntilShared: row.targetShared && !sourceShared,
+        canEdit: row.targetCanEdit,
+        canClose: row.targetCanClose,
+    };
 }
 
 async function listSuggestedMatches(
@@ -818,6 +866,7 @@ async function listSuggestedMatches(
             duePhrase: recordingTasks.duePhrase,
             assigneePersonId: recordingTasks.assigneePersonId,
             assigneeName: people.displayName,
+            ...earlierTaskRightsColumns(viewer, matchCandidateItem),
             homeItemId: matchCandidateHome.id,
             homeItemKind: contentKindColumn(matchCandidateHome.kind),
             homeItemTitle: matchCandidateHome.title,
@@ -883,6 +932,7 @@ async function listSuggestedMatches(
                     : null,
             evidenceProvenance: row.evidenceProvenance ?? null,
             candidate: {
+                ...earlierTaskRights(row, view === "org"),
                 id: row.taskId,
                 status: row.taskStatus,
                 text: decryptText(row.taskText),
@@ -937,12 +987,15 @@ async function listSuggestedMatches(
         counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     const keepAsNew = new Set(proposals.map(evidenceKey));
-    return matches.map((match) => ({
-        ...match,
-        ambiguous:
-            (counts.get(evidenceKey(match)) ?? 0) > 1 ||
-            keepAsNew.has(evidenceKey(match)),
-    }));
+    return matches.map((match) => {
+        const key = evidenceKey(match);
+        return {
+            ...match,
+            ambiguous:
+                hasEvidence(key) &&
+                ((counts.get(key) ?? 0) > 1 || keepAsNew.has(key)),
+        };
+    });
 }
 
 /**
@@ -954,6 +1007,7 @@ async function listUpdateProposals(
     viewer: TaskViewer,
     recordingId: string,
     ownerUserId: string,
+    shared: boolean,
 ): Promise<TaskUpdateView[]> {
     const rows = await db
         .select({
@@ -988,7 +1042,9 @@ async function listUpdateProposals(
             taskDueEffectiveAt: recordingTasks.dueEffectiveAt,
             taskAssigneeEffectiveAt: recordingTasks.assigneeEffectiveAt,
             recordingTitle: chatterItems.title,
+            assigneePersonId: recordingTasks.assigneePersonId,
             assigneeName: people.displayName,
+            ...earlierTaskRightsColumns(viewer, ANY_TASK_ITEM),
         })
         .from(taskUpdateProposals)
         .innerJoin(
@@ -1068,9 +1124,11 @@ async function listUpdateProposals(
                     : null,
             evidenceProvenance: row.evidenceProvenance ?? null,
             earlierMention,
+            reviewerChoice: !earlierMention && row.decidedByUserId !== null,
             ticked: earlierMention ? false : row.ticked,
             version: row.version,
             task: {
+                ...earlierTaskRights(row, shared),
                 id: row.taskId,
                 recordingId: row.taskRecordingId,
                 recordingTitle: decryptOptional(row.recordingTitle),
@@ -1079,7 +1137,13 @@ async function listUpdateProposals(
                 duePhrase: row.taskRecordingId
                     ? decryptOptional(row.taskDuePhrase)
                     : null,
-                assigneeName: decryptOptional(row.assigneeName),
+                assignee:
+                    row.assigneePersonId && row.assigneeName
+                        ? {
+                              personId: row.assigneePersonId,
+                              name: decryptText(row.assigneeName),
+                          }
+                        : null,
             },
         };
     });
@@ -1225,7 +1289,7 @@ async function lockMailTask(
 }
 
 /** Lock an item and recheck the requested task permissions. */
-async function lockRecordingForEdit(
+export async function lockRecordingForEdit(
     tx: Tx,
     viewer: TaskViewer,
     recordingId: string,
@@ -1336,7 +1400,7 @@ function invalidAssignee(): AppError {
     );
 }
 
-async function assignablePerson(
+export async function assignablePerson(
     tx: Tx,
     personId: string,
     scope: { ownerUserId: string; shared: boolean },
@@ -1374,7 +1438,7 @@ async function directAssignee(
     return person.emailHash === viewer.emailHash ? null : person.id;
 }
 
-function cleanDue(value: string | null): string | null {
+export function cleanDue(value: string | null): string | null {
     if (value === null) return null;
     const date = isoDateOrNull(value);
     if (!date) {
@@ -2737,6 +2801,8 @@ export async function mergeProposals(
                 evidenceCharStart: evidence.evidenceCharStart,
                 evidenceCharEnd: evidence.evidenceCharEnd,
                 provenance: evidence.evidenceProvenance,
+                // Holds other tasks now, so it is nobody's alternative.
+                ticked: false,
                 updatedAt: new Date(),
             })
             .where(
