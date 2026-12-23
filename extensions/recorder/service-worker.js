@@ -312,6 +312,8 @@ const METADATA_DRAIN_MS = 10_000;
 const CONNECTION_PAGES = [POPUP_URL, "agenda/agenda.html", "options/options.html", "picker/picker.html"];
 let connectionUpdates = Promise.resolve();
 let connectionProbe;
+const CONFIG_IN_USE_MS = 5 * 60_000;
+let configAskedAt = 0;
 let startupReconciliation;
 
 observeConnection(queueConnectionOutcome);
@@ -406,6 +408,17 @@ async function probeConnection(expectedPairing = null) {
     };
     connectionProbe = probe;
     return probe.pending;
+}
+
+/** The server may have changed since the daily refresh: ask again when the extension is about to be used. */
+async function refreshConfigInUse() {
+    const { serverDefaults } = await getSettings();
+    const now = Date.now();
+    const known = Math.max(configAskedAt, Date.parse(serverDefaults?.fetchedAt) || 0);
+    // During an outage the connection alarm asks.
+    if (now - known < CONFIG_IN_USE_MS || await serverUnavailable()) return;
+    configAskedAt = now;
+    await probeConnection().catch(() => {});
 }
 
 async function recoverConnection(expected) {
@@ -3630,6 +3643,7 @@ async function applyArmedUi(tabId, platform, mode) {
 }
 
 async function arm(tab, platform, mode) {
+    void refreshConfigInUse();
     const entry = await updateArmedTab(tab.id, (existing) => {
         const same = existing?.platformId === platform.id &&
             (!existing.meetingTarget || sameMeetingTarget(existing.meetingTarget, tab.url));
@@ -4498,7 +4512,8 @@ async function takeScreenshot(message, sender, commandTab) {
         const meta = await check();
         const tab = await visibleScreenshotTab(state.tabId, windowId);
         request.windowId = tab.windowId;
-        if (pill && (sender.url !== tab.url || !sameMeetingTarget(state.meetingTarget, tab.url))) {
+        // Chrome may report the address the page was loaded with; documentId proves it is the same page.
+        if (pill && !sameMeetingTarget(state.meetingTarget, tab.url)) {
             throw new Error("unrecognizedSender");
         }
         const validate = async () => {
@@ -4580,7 +4595,7 @@ async function handleScreenshotCommand(message, sender, pill, opened) {
         if (message.gesture !== true) throw new Error("unrecognizedSender");
         const tab = await chrome.tabs.get(state.tabId).catch(() => null);
         if (!tab || (pill && tab.windowId !== sender.tab.windowId)) throw new Error("screenshotWrongTab");
-        if (pill && (!(await validScreenshotPill(sender, state)) || sender.url !== tab.url ||
+        if (pill && (!(await validScreenshotPill(sender, state)) ||
             !(await currentScreenshotDocument(tab, sender.documentId)))) throw new Error("unrecognizedSender");
         if (popup && message.tabId !== state.tabId) throw new Error("screenshotWrongTab");
         const key = await (opened ?? openAgendaPanel({ tabId: tab.id }));
@@ -4812,6 +4827,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             closeAgendaPanel(message.tabId).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
             return true;
         case "get-state":
+            if ([POPUP_URL, "agenda/agenda.html"].some(path => isExtensionPage(sender.url, path))) void refreshConfigInUse();
             resumeCaptureOnWake().catch(() => {})
                 .then(getState)
                 .then(async (state) => {
