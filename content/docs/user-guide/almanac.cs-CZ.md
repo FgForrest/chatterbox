@@ -83,7 +83,7 @@ Když sloučíte jeden vztah do druhého, přesunutý fakt si ponechá název d�
 
 ![Co čeká na kontrolu](images/cs-CZ/almanac-review.png)
 
-**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak u položky **Almanach** počítá tyto kontroly položek i fakta k ověření popsaná níže. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
+**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak u položky **Almanach** počítá tyto kontroly položek, fakta k ověření i záznamy ke sloučení popsané níže. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
 
 **Fakta k ověření** jsou fakta, jejichž zdroj se změnil až poté, co je někdo potvrdil: nahrávka se přepsala znovu a na daném místě jsou teď jiná slova, nebo byl jako mluvčí pojmenován někdo jiný. Dokud nerozhodnete, takový fakt se nikde nezobrazuje ani nepoužívá. Fakt, který dál potvrzuje jiná nahrávka nebo který někdo zadal ručně, zůstává beze změny a tady se neobjeví.
 
@@ -93,6 +93,13 @@ U každého faktu vidíte slova, podle kterých byl potvrzen, slova, která jsou
 - **Zahodit** tento zdroj odebere, a když fakt žádný jiný nemá, smaže i fakt.
 
 Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte na stránce této osoby. Seznam ukazuje 50 nejnovějších, další se objeví, jak budete rozhodovat. Kurátoři vidí fakta Organizace z cizích nahrávek v samostatném seznamu, který se do odznaku nepočítá.
+
+**Máte i v Organizaci** ukazuje Vaše vlastní záznamy, které má i Organizace: osobu se stejným hlavním e-mailem nebo věc se stejným názvem a typem. Dokud existují oba, může Vám Učení nabízet fakt, který už Organizace zná. Tento seznam vidíte jen Vy.
+
+- **Sloučit** přesune Vaše přezdívky, fakta a odkazy z přepisů k záznamu Organizace. Vaše fakta zůstanou soukromá a z Vašich poznámek nebo popisu se tam stanou Vaše soukromé poznámky. Sloučení nejde vrátit.
+- **Nejsou stejní** ponechá oba záznamy a dvojici už nenabídne. Osobní záloha toto rozhodnutí obsahuje v `knowledge/duplicate-dismissals.json`, žádný import ho ale zatím neobnovuje.
+
+Záznamy, které se liší názvem nebo typem, se tu neukazují. Slučte je na stránce svého záznamu volbou **Sloučit do…**; dvě věci musí mít stejný typ.
 
 <span id="care-agent-proposals" />
 

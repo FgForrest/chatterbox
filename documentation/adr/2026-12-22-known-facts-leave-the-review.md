@@ -1,7 +1,7 @@
 ---
 title: Compare proposed facts with the Almanac when the review is read, not only when Learn runs
 date: 2026-12-22
-updated: 2026-12-22 23:50
+updated: 2026-12-23 08:30
 status: accepted
 kind: fix
 issues: []
@@ -84,8 +84,10 @@ reviewer's choice against that list.
 ## Consequences & open follow-ups
 
 - A private record and an Organization record of the same thing are two objects, so a fact known for one
-  is still offered for the other. Merging the private record into the Organization's ends that; the
-  care desk covers only Organization records and does not suggest such pairs.
+  is still offered for the other. Merging the private record into the Organization's ends that. The
+  owner is offered it under **Review**, not in Care: a curator never sees a member's private records. A
+  pair counts only on the terms sharing already merges by (a person's primary email, a thing's name and
+  type), so a similar name alone suggests nothing.
 - Until its actor opens it, a review that lost its last question keeps its pending mark and its hold.
 
 ## Related work
