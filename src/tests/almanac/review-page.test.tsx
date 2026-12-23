@@ -44,7 +44,26 @@ vi.mock("@/lib/knowledge/vocabulary", () => ({
     })),
 }));
 vi.mock("@/lib/learn/pending", () => ({ reviewQueue: vi.fn() }));
-vi.mock("@/lib/org/config", () => ({ getOrgUserId: vi.fn(async () => "org") }));
+vi.mock("@/lib/org/config", () => ({
+    getOrgUserId: vi.fn(async () => "org"),
+    isOrgAccount: vi.fn(async () => false),
+}));
+vi.mock("@/lib/knowledge/change-proposals", () => ({
+    listChangeProposals: vi.fn(async () => []),
+}));
+vi.mock("@/components/almanac/change-proposal-list", () => ({
+    ChangeProposalList: ({
+        proposals,
+        personal,
+        focus,
+    }: {
+        proposals: { id: string }[];
+        personal?: boolean;
+        focus?: string | null;
+    }) => (
+        <p>{`proposals ${proposals.map(({ id }) => id).join()} ${personal ? "own" : "org"} ${focus}`}</p>
+    ),
+}));
 vi.mock("@/lib/authz/curator", () => ({ userCuratesOrganizationNow: vi.fn() }));
 vi.mock("@/db", () => ({
     db: {
@@ -63,6 +82,10 @@ vi.mock("@/lib/tasks/tasks", () => ({
 import ReviewQueuePage from "@/app/(app)/almanac/review/page";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import {
+    listChangeProposals,
+    type ProposalView,
+} from "@/lib/knowledge/change-proposals";
+import {
     type ChangedFact,
     type ChangedFacts,
     changedFactsFor,
@@ -72,7 +95,11 @@ import {
     organizationTwins,
 } from "@/lib/knowledge/organization-twins";
 import { reviewQueue } from "@/lib/learn/pending";
+import { isOrgAccount } from "@/lib/org/config";
 import { recordingsAwaitingTaskReview } from "@/lib/tasks/tasks";
+
+const reviewPage = (search: { proposal?: string } = {}) =>
+    ReviewQueuePage({ searchParams: Promise.resolve(search) });
 
 type Twins = Awaited<ReturnType<typeof organizationTwins>>;
 const NONE: ChangedFacts = { facts: [], more: 0 };
@@ -104,7 +131,7 @@ describe("Waiting for review links", () => {
             more: 2,
         });
 
-        render(await ReviewQueuePage());
+        render(await reviewPage());
 
         expect(
             screen.getByRole("heading", {
@@ -113,6 +140,29 @@ describe("Waiting for review links", () => {
         ).toBeTruthy();
         expect(screen.getByText("e-own +2")).toBeTruthy();
         expect(screen.queryByText("Nothing waits for your review.")).toBeNull();
+    });
+
+    it("shows the person their agent's proposals to their own Almanac, decided ones apart", async () => {
+        vi.mocked(listChangeProposals).mockResolvedValueOnce([
+            { id: "p-open", openChanges: 2 } as ProposalView,
+            { id: "p-done", openChanges: 0 } as ProposalView,
+        ]);
+
+        render(await reviewPage({ proposal: "p-open" }));
+
+        expect(listChangeProposals).toHaveBeenCalledWith("user-1", "personal");
+        expect(screen.getByText("proposals p-open own p-open")).toBeTruthy();
+        expect(screen.getByText("proposals p-done own p-open")).toBeTruthy();
+        expect(screen.queryByText("Nothing waits for your review.")).toBeNull();
+    });
+
+    it("asks for no proposals of the Organization account, which has no own Almanac", async () => {
+        vi.mocked(isOrgAccount).mockResolvedValueOnce(true);
+
+        render(await reviewPage());
+
+        expect(listChangeProposals).not.toHaveBeenCalled();
+        expect(screen.getByText("Nothing waits for your review.")).toBeTruthy();
     });
 
     it("opens a mail Learn review in the dashboard pane", async () => {
@@ -125,7 +175,7 @@ describe("Waiting for review links", () => {
             },
         ]);
 
-        render(await ReviewQueuePage());
+        render(await reviewPage());
 
         expect(
             screen.getByRole("link", { name: "Review" }).getAttribute("href"),
@@ -151,7 +201,7 @@ describe("Waiting for review links", () => {
             },
         ]);
 
-        render(await ReviewQueuePage());
+        render(await reviewPage());
 
         expect(
             screen
@@ -188,7 +238,7 @@ describe("Waiting for review links", () => {
                 kind: "audio",
             },
         ]);
-        render(await ReviewQueuePage());
+        render(await reviewPage());
         expect(
             screen
                 .getByRole("link", { name: "Open the Organization library" })
@@ -210,7 +260,7 @@ describe("Waiting for review links", () => {
             own: changed("mine", 3),
             organization: changed("theirs"),
         });
-        render(await ReviewQueuePage());
+        render(await reviewPage());
         const section = (name: string) =>
             within(
                 screen
@@ -226,7 +276,7 @@ describe("Waiting for review links", () => {
 
     it("says nothing waits only when nothing of the viewer's own does", async () => {
         const nothing = "Nothing waits for your review.";
-        render(await ReviewQueuePage());
+        render(await reviewPage());
         expect(screen.getByText(nothing)).toBeTruthy();
         expect(screen.queryByText(/to check/)).toBeNull();
         cleanup();
@@ -235,7 +285,7 @@ describe("Waiting for review links", () => {
             own: NONE,
             organization: changed("theirs"),
         });
-        render(await ReviewQueuePage());
+        render(await reviewPage());
         expect(screen.getByText(nothing)).toBeTruthy();
         cleanup();
 
@@ -243,7 +293,7 @@ describe("Waiting for review links", () => {
             own: changed("mine"),
             organization: NONE,
         });
-        render(await ReviewQueuePage());
+        render(await reviewPage());
         expect(screen.queryByText(nothing)).toBeNull();
         cleanup();
 
@@ -259,7 +309,7 @@ describe("Waiting for review links", () => {
                 kind: "audio",
             },
         ]);
-        render(await ReviewQueuePage());
+        render(await reviewPage());
         expect(screen.queryByText(nothing)).toBeNull();
     });
 });

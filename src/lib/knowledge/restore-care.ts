@@ -6,6 +6,7 @@ import {
     people,
 } from "@/db/schema";
 import { encryptJsonField } from "@/lib/encryption/fields";
+import { AppError, ErrorCode } from "@/lib/errors";
 import { detectCareProblems } from "@/lib/knowledge/care";
 import { requireCareCurator } from "@/lib/knowledge/care-access";
 import type { CareArchive } from "@/lib/knowledge/care-archive";
@@ -15,6 +16,7 @@ import { entityNameHmac } from "@/lib/knowledge/entities";
 import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
+import { isOrgAccount } from "@/lib/org/config";
 
 const BATCH = 1000;
 
@@ -31,6 +33,13 @@ export async function restoreCareArchive(
     archive: CareArchive,
     idMap: Record<string, string> = {},
 ): Promise<{ restored: number; skipped: number; proposals: number }> {
+    if (archive.scope === "personal") {
+        throw new AppError(
+            ErrorCode.INVALID_INPUT,
+            "This is a member's own backup",
+            400,
+        );
+    }
     const scope = await requireCareCurator(actorId);
     const mapId = (id: string) =>
         Object.hasOwn(idMap, id) ? (idMap[id] ?? id) : id;
@@ -140,4 +149,33 @@ export async function restoreCareArchive(
         await bumpScopeInTx(tx, [scope]);
         return { restored: dismissals.length, skipped, proposals };
     });
+}
+
+/**
+ * Restore the proposals for a member's own Almanac from their backup, as
+ * history of `userId`'s, whoever the archive names. Anything else it holds
+ * is the Organization's and stays out.
+ */
+export async function restoreMemberProposals(
+    userId: string,
+    archive: CareArchive,
+    idMap: Record<string, string> = {},
+): Promise<{ proposals: number }> {
+    if (await isOrgAccount(userId)) {
+        throw new AppError(
+            ErrorCode.FORBIDDEN,
+            "The Organization account has no Almanac of its own",
+            403,
+        );
+    }
+    const proposals = await db.transaction((tx) =>
+        restoreProposalsInTx(
+            tx,
+            userId,
+            archive.proposals ?? [],
+            (id) => (Object.hasOwn(idMap, id) ? (idMap[id] ?? id) : id),
+            "personal",
+        ),
+    );
+    return { proposals };
 }

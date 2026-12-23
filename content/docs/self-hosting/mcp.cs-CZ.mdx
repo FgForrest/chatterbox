@@ -30,7 +30,7 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (jen osobě, která je kurátorem Organizace) |
+| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (jen lidem, nikdy servisnímu účtu) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -129,15 +129,20 @@ Organizace:
 - **Věci, které do Almanachu nepatří**: odmítnout věc natrvalo, například
   přeslechnuté slovo. Osoby odmítnout nejde.
 
-Klient potřebuje `knowledge:curate`. Nástroje se zobrazí jen
-osobě, která právě má `org.curate` (kontroluje se při každém volání), a nikdy
-servisnímu účtu. V režimu `AUTHZ_MODE=local` je nemá nikdo: jediný kurátor,
-účet Organizace, se přes MCP nepřipojuje.
+Všichni ostatní mohou nechat svého klienta navrhnout změny
+[ve vlastním Almanachu](#proposing-changes-to-your-own-almanac).
+
+Klient potřebuje `knowledge:curate`. `scope` určuje, čí Almanach návrh mění:
+`org`, výchozí pro kurátora, vyžaduje `org.curate` (kontroluje se při každém
+volání); `personal`, výchozí pro všechny ostatní, je vlastní Almanach daného
+člověka. Jeden návrh mění jen jeden z nich. Servisní účet tyto nástroje nemá
+nikdy a v režimu `AUTHZ_MODE=local` nemá `org` nikdo: jediný kurátor, účet
+Organizace, se přes MCP nepřipojuje.
 
 | Nástroj | Co dělá |
 | --- | --- |
-| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v Péči a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
-| `list_almanac_proposals` | Vlastní návrhy kurátora a provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
+| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v aplikaci a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
+| `list_almanac_proposals` | Vlastní návrhy daného člověka a u Organizace i provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
 
 O návrhu rozhoduje kurátor, jehož klient ho poslal, v **Almanach → Péče →
 Návrhy od agenta**, změnu po změně. Nikdo jiný ho do té doby nevidí; ostatní
@@ -178,6 +183,24 @@ nikdy nepočítají ani nejmenují. Najednou čeká nejvýše 20 návrhů. Úpln
 Organizace nese návrhy spolu s ostatními rozhodnutími Péče; obnova je vrátí
 jako historii a změna, o které se před zálohou nerozhodlo, se vrátí jako
 zastaralá.
+
+<span id="proposing-changes-to-your-own-almanac" />
+
+### Návrhy změn ve vlastním Almanachu
+
+Se `scope: personal` navrhuje klient změny záznamů, vztahů a typů, které patří
+jen danému člověku, ať je kurátorem, nebo ne:
+
+- sloučit lidi nebo věci, opravit jméno osoby nebo název, popis či typ věci a
+  věc smazat;
+- přejmenovat nebo smazat vztah a přejmenovat typ věci.
+
+O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Navrhl Váš
+agent**. Nikdo jiný takový návrh nevidí, ani kurátoři. Název smazané věci si
+Klepna nezapamatuje, takže ho Učení může navrhnout znovu. Co patří Organizaci,
+se tu odmítne, a najednou čeká nejvýše 20 návrhů. Návrhy nese i vlastní úplná
+záloha daného člověka v `knowledge/care-decisions.json`; obnova je vrátí jako
+historii.
 
 <span id="meeting-agendas" />
 

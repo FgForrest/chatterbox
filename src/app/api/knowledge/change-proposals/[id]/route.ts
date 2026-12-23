@@ -25,7 +25,7 @@ const bodySchema = z.object({
 });
 
 /**
- * A curator applies or declines changes of an agent's proposal, by index
+ * A person applies or declines changes of their agent's proposal, by index
  * (`{decision, changes}`). Each change is decided on its own; one decided
  * already keeps its outcome. Answers what became of each.
  */

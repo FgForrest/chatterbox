@@ -1,7 +1,9 @@
 /**
- * The Organization's people, things and types of thing as a proposal over
- * MCP names them (`change-proposals.ts`): reading them, the state a change
- * was proposed on, and applying one.
+ * The people, things and types of thing of one Almanac (the Organization's,
+ * or a member's own) as a proposal over MCP names them
+ * (`change-proposals.ts`): reading them, the state a change was proposed
+ * on, and applying one. `ownerId` is the account the Almanac belongs to;
+ * nothing of another account is read or changed under it.
  *
  * Names are read when shown, not stored with a proposal. Two are: the new
  * name an update proposes, which erasing the person takes out
@@ -24,23 +26,27 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
 import { dismissDuplicateInTx } from "@/lib/knowledge/duplicates";
 import {
+    deleteEntityInTx,
     entityNameHmac,
-    mergeOrgEntitiesInTx,
+    mergeOwnedEntitiesInTx,
     rejectOrgEntityInTx,
     updateEntityInTx,
 } from "@/lib/knowledge/entities";
 import { mergeState } from "@/lib/knowledge/merge-choices";
-import { mergeOrgPeopleInTx, updatePersonInTx } from "@/lib/knowledge/people";
+import { visibleOwnerCondition } from "@/lib/knowledge/org-people";
+import { mergeOwnedPeopleInTx, updatePersonInTx } from "@/lib/knowledge/people";
 import { isNameRejected } from "@/lib/knowledge/rejected-things";
 import {
     accountsNamingEntities,
     accountsNamingPeople,
 } from "@/lib/knowledge/route-helpers";
+import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
+import { isOrgAccount } from "@/lib/org/config";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = Pick<typeof db, "select">;
 
-/** A change to the Organization's people or things. Ids are record ids. */
+/** A change to an Almanac's people or things. Ids are record ids. */
 export type RecordChange =
     | {
           op: "merge_records";
@@ -78,8 +84,8 @@ export type RecordChange =
           reason: string;
       };
 
-/** One of the Organization's people or things, merged-away ones included. */
-export interface OrgRecord {
+/** One of the owner's people or things, merged-away ones included. */
+export interface AlmanacRecord {
     id: string;
     kind: DuplicateKind;
     name: string;
@@ -88,12 +94,12 @@ export interface OrgRecord {
     live: boolean;
 }
 
-/** The Organization's records among `ids`, by id. */
-export async function orgRecordsOf(
+/** The owner's records among `ids`, by id. */
+export async function recordsOf(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     ids: readonly string[],
-): Promise<Map<string, OrgRecord>> {
+): Promise<Map<string, AlmanacRecord>> {
     if (ids.length === 0) return new Map();
     const wanted = [...new Set(ids)];
     const persons = await executor
@@ -103,7 +109,7 @@ export async function orgRecordsOf(
             mergedIntoId: people.mergedIntoId,
         })
         .from(people)
-        .where(and(eq(people.userId, orgUserId), inArray(people.id, wanted)));
+        .where(and(eq(people.userId, ownerId), inArray(people.id, wanted)));
     const things = await executor
         .select({
             id: knowledgeEntities.id,
@@ -115,12 +121,12 @@ export async function orgRecordsOf(
         .from(knowledgeEntities)
         .where(
             and(
-                eq(knowledgeEntities.userId, orgUserId),
+                eq(knowledgeEntities.userId, ownerId),
                 inArray(knowledgeEntities.id, wanted),
             ),
         );
-    return new Map<string, OrgRecord>([
-        ...persons.map((row): [string, OrgRecord] => [
+    return new Map<string, AlmanacRecord>([
+        ...persons.map((row): [string, AlmanacRecord] => [
             row.id,
             {
                 id: row.id,
@@ -131,7 +137,7 @@ export async function orgRecordsOf(
                 live: row.mergedIntoId === null,
             },
         ]),
-        ...things.map((row): [string, OrgRecord] => [
+        ...things.map((row): [string, AlmanacRecord] => [
             row.id,
             {
                 id: row.id,
@@ -147,10 +153,10 @@ export async function orgRecordsOf(
     ]);
 }
 
-/** The Organization's current facts naming each of `ids`, on either side. */
-export async function orgFactCountsOfRecords(
+/** The owner's current facts naming each of `ids`, on either side. */
+export async function factCountsOfRecords(
     executor: typeof db,
-    orgUserId: string,
+    ownerId: string,
     ids: readonly string[],
 ): Promise<Map<string, number>> {
     if (ids.length === 0) return new Map();
@@ -168,7 +174,7 @@ export async function orgFactCountsOfRecords(
             .from(knowledgeFacts)
             .where(
                 and(
-                    eq(knowledgeFacts.userId, orgUserId),
+                    eq(knowledgeFacts.userId, ownerId),
                     isNull(knowledgeFacts.replacedByFactId),
                     inArray(column, keys),
                 ),
@@ -186,12 +192,12 @@ export async function orgFactCountsOfRecords(
 }
 
 /**
- * Every fact of the Organization's naming one of these things, replaced ones
+ * Every fact of the owner's naming one of these things, replaced ones
  * included: what rejecting the things deletes.
  */
-export async function orgFactsNamingThings(
+export async function factsNamingThings(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     ids: readonly string[],
 ): Promise<{ id: string; relationKey: string; things: string[] }[]> {
     if (ids.length === 0) return [];
@@ -206,7 +212,7 @@ export async function orgFactsNamingThings(
         .from(knowledgeFacts)
         .where(
             and(
-                eq(knowledgeFacts.userId, orgUserId),
+                eq(knowledgeFacts.userId, ownerId),
                 or(
                     inArray(knowledgeFacts.subjectEntityId, wanted),
                     inArray(knowledgeFacts.objectEntityId, wanted),
@@ -220,10 +226,10 @@ export async function orgFactsNamingThings(
     }));
 }
 
-/** The Organization's records merged into each of these things: their names are rejected with it. */
+/** The owner's records merged into each of these things: they go with it. */
 export async function thingsMergedInto(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     ids: readonly string[],
 ): Promise<Map<string, { id: string; name: string }[]>> {
     const merged = new Map<string, { id: string; name: string }[]>();
@@ -237,7 +243,7 @@ export async function thingsMergedInto(
         .from(knowledgeEntities)
         .where(
             and(
-                eq(knowledgeEntities.userId, orgUserId),
+                eq(knowledgeEntities.userId, ownerId),
                 inArray(knowledgeEntities.mergedIntoId, [...new Set(ids)]),
             ),
         )
@@ -251,20 +257,21 @@ export async function thingsMergedInto(
     return merged;
 }
 
-/** A built-in type of thing or one of the Organization's. */
-export interface OrgEntityType {
+/** A type of thing the owner's things may have. */
+export interface AlmanacType {
     key: string;
+    /** `org`: the owner's own, which a proposal may change. A member's proposal reads the Organization's types as `core`. */
     layer: "core" | "org";
     label: string;
     labelHmac: string;
 }
 
-/** The active built-in and Organization types of thing among `keys`, by key. */
-export async function orgEntityTypesOf(
+/** The active types of thing among `keys` the owner sees, by key. */
+export async function entityTypesOf(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     keys: readonly string[],
-): Promise<Map<string, OrgEntityType>> {
+): Promise<Map<string, AlmanacType>> {
     if (keys.length === 0) return new Map();
     const rows = await executor
         .select({
@@ -279,7 +286,7 @@ export async function orgEntityTypesOf(
                 inArray(knowledgeEntityTypes.key, [...new Set(keys)]),
                 or(
                     isNull(knowledgeEntityTypes.userId),
-                    eq(knowledgeEntityTypes.userId, orgUserId),
+                    visibleOwnerCondition(knowledgeEntityTypes.userId, ownerId),
                 ),
                 eq(knowledgeEntityTypes.status, "active"),
             ),
@@ -289,7 +296,7 @@ export async function orgEntityTypesOf(
             row.key,
             {
                 key: row.key,
-                layer: row.userId === null ? "core" : "org",
+                layer: row.userId === ownerId ? "org" : "core",
                 label: decryptText(row.label),
                 labelHmac: row.labelHmac,
             },
@@ -297,10 +304,10 @@ export async function orgEntityTypesOf(
     );
 }
 
-/** The Organization's things of each type among `keys`. */
-export async function orgThingCounts(
+/** The owner's things of each type among `keys`. */
+export async function thingCountsOf(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     keys: readonly string[],
 ): Promise<Map<string, number>> {
     if (keys.length === 0) return new Map();
@@ -312,7 +319,7 @@ export async function orgThingCounts(
         .from(knowledgeEntities)
         .where(
             and(
-                eq(knowledgeEntities.userId, orgUserId),
+                eq(knowledgeEntities.userId, ownerId),
                 inArray(knowledgeEntities.typeKey, [...new Set(keys)]),
                 isNull(knowledgeEntities.mergedIntoId),
             ),
@@ -341,17 +348,17 @@ export interface RecordClash {
 }
 
 /**
- * The clashes merging `ids` meets among the Organization's facts. Throws as
+ * The clashes merging `ids` meets among the owner's facts. Throws as
  * `mergeState` does (a record that is not a live one, too many facts to
  * compare).
  */
 export async function recordClashes(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     kind: DuplicateKind,
     ids: string[],
 ): Promise<RecordClash[]> {
-    const { clashes } = await mergeState(executor, orgUserId, kind, ids);
+    const { clashes } = await mergeState(executor, ownerId, kind, ids);
     return clashes
         .map((clash) => ({
             relation: clash.relationKey,
@@ -361,12 +368,12 @@ export async function recordClashes(
 }
 
 /**
- * The Organization's things merging the types `keys` joins, being named the
+ * The owner's things merging the types `keys` joins, being named the
  * same: their ids, by name.
  */
 export async function thingsJoinedByTypes(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     keys: readonly string[],
 ): Promise<string[][]> {
     const rows = await executor
@@ -377,7 +384,7 @@ export async function thingsJoinedByTypes(
         .from(knowledgeEntities)
         .where(
             and(
-                eq(knowledgeEntities.userId, orgUserId),
+                eq(knowledgeEntities.userId, ownerId),
                 inArray(knowledgeEntities.typeKey, [...new Set(keys)]),
                 isNull(knowledgeEntities.mergedIntoId),
             ),
@@ -392,10 +399,10 @@ export async function thingsJoinedByTypes(
     return [...byName.values()].filter((ids) => ids.length > 1);
 }
 
-/** The relation each of the Organization's facts among `ids` states, by fact. */
+/** The relation each of the owner's facts among `ids` states, by fact. */
 export async function relationsOfFacts(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     ids: readonly string[],
 ): Promise<Map<string, { key: string; label: string }>> {
     if (ids.length === 0) return new Map();
@@ -412,13 +419,16 @@ export async function relationsOfFacts(
                 eq(knowledgeRelationTypes.key, knowledgeFacts.relationKey),
                 or(
                     isNull(knowledgeRelationTypes.userId),
-                    eq(knowledgeRelationTypes.userId, orgUserId),
+                    visibleOwnerCondition(
+                        knowledgeRelationTypes.userId,
+                        ownerId,
+                    ),
                 ),
             ),
         )
         .where(
             and(
-                eq(knowledgeFacts.userId, orgUserId),
+                eq(knowledgeFacts.userId, ownerId),
                 inArray(knowledgeFacts.id, [...new Set(ids)]),
             ),
         );
@@ -440,11 +450,11 @@ export async function relationsOfFacts(
  */
 export async function recordChangeState(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     change: RecordChange,
 ): Promise<unknown> {
     const ids = [...new Set(recordIdsOf(change))].sort();
-    const records = await orgRecordsOf(executor, orgUserId, ids);
+    const records = await recordsOf(executor, ownerId, ids);
     const state = ids.map((id) => {
         const row = records.get(id);
         if (!row?.live || row.kind !== change.kind) return [id, null];
@@ -459,7 +469,7 @@ export async function recordChangeState(
         ];
     });
     if (change.op === "reject_record") {
-        const merged = await thingsMergedInto(executor, orgUserId, ids);
+        const merged = await thingsMergedInto(executor, ownerId, ids);
         return { state, merged: [...merged.values()] };
     }
     if (change.op !== "merge_records" || state.some((row) => row[1] === null)) {
@@ -468,7 +478,7 @@ export async function recordChangeState(
     try {
         return {
             state,
-            clashes: await recordClashes(executor, orgUserId, change.kind, ids),
+            clashes: await recordClashes(executor, ownerId, change.kind, ids),
         };
     } catch (error) {
         // Too many facts to compare; applying refuses it for the same reason.
@@ -478,13 +488,13 @@ export async function recordChangeState(
 }
 
 /**
- * Apply a record change as a curator inside the caller's transaction, under
- * the Organization-people lock. Returns the accounts whose knowledge reads
+ * Apply a record change as a curator, or as the member whose Almanac it is,
+ * inside the caller's transaction, under the Organization-people lock. Returns the accounts whose knowledge reads
  * differently, whose exports are planned again once it is committed.
  */
 export async function applyRecordChangeInTx(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string,
     actorId: string,
     change: RecordChange,
 ): Promise<Iterable<string>> {
@@ -495,7 +505,7 @@ export async function applyRecordChangeInTx(
     switch (change.op) {
         case "merge_records": {
             const ids = [change.into, ...change.from];
-            const state = await mergeState(tx, orgUserId, change.kind, ids);
+            const state = await mergeState(tx, ownerId, change.kind, ids);
             const relationOf = new Map(
                 state.clashes.flatMap((clash) =>
                     clash.factIds.map((id) => [id, clash.relationKey] as const),
@@ -513,12 +523,12 @@ export async function applyRecordChangeInTx(
             };
             const merge =
                 change.kind === "person"
-                    ? mergeOrgPeopleInTx
-                    : mergeOrgEntitiesInTx;
+                    ? mergeOwnedPeopleInTx
+                    : mergeOwnedEntitiesInTx;
             const scopes = await merge(
                 tx,
                 actorId,
-                orgUserId,
+                ownerId,
                 change.into,
                 change.from,
                 choices,
@@ -530,7 +540,7 @@ export async function applyRecordChangeInTx(
             await dismissDuplicateInTx(
                 tx,
                 actorId,
-                orgUserId,
+                ownerId,
                 change.kind,
                 left,
                 right,
@@ -538,14 +548,15 @@ export async function applyRecordChangeInTx(
             return [];
         }
         case "update_record": {
-            // The updates below also reach the actor's own private records.
-            const record = (
-                await orgRecordsOf(tx, orgUserId, [change.record])
-            ).get(change.record);
+            // The updates below reach the Organization's records of a curator
+            // and the actor's own alike; the owner decides which are meant.
+            const record = (await recordsOf(tx, ownerId, [change.record])).get(
+                change.record,
+            );
             if (!record?.live || record.kind !== change.kind) {
                 throw new AppError(
                     ErrorCode.NOT_FOUND,
-                    "Not one of the Organization's records",
+                    "Not one of this Almanac's records",
                     404,
                 );
             }
@@ -554,11 +565,7 @@ export async function applyRecordChangeInTx(
                 change.kind === "entity" &&
                 change.name &&
                 entityNameHmac(change.name) !== entityNameHmac(record.name) &&
-                (await isNameRejected(
-                    tx,
-                    orgUserId,
-                    entityNameHmac(change.name),
-                ))
+                (await isNameRejected(tx, ownerId, entityNameHmac(change.name)))
             ) {
                 throw new AppError(
                     ErrorCode.CONFLICT,
@@ -579,10 +586,29 @@ export async function applyRecordChangeInTx(
             return [...scopes, ...named];
         }
         case "reject_record": {
+            if (!(await isOrgAccount(ownerId, tx))) {
+                // Exactly the member's own: a curator may delete the
+                // Organization's too.
+                const own = await recordsOf(tx, ownerId, [change.record]);
+                if (!own.get(change.record)?.live) {
+                    throw new AppError(
+                        ErrorCode.NOT_FOUND,
+                        "Not one of this Almanac's records",
+                        404,
+                    );
+                }
+                const scopes = await deleteEntityInTx(
+                    tx,
+                    actorId,
+                    change.record,
+                );
+                await bumpScopeInTx(tx, scopes);
+                return [...scopes, ...named];
+            }
             const scopes = await rejectOrgEntityInTx(
                 tx,
                 actorId,
-                orgUserId,
+                ownerId,
                 change.record,
             );
             return [...scopes, ...named];

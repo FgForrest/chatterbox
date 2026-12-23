@@ -818,25 +818,25 @@ async function finishChosenMergeInTx(
 }
 
 /**
- * Fold the Organization's people `loserIds` into `keepId` as a curator, the
- * name and the facts that clash chosen for all of them at once
+ * Fold one owner's people `loserIds` into `keepId` (the Organization's as a
+ * curator, or the actor's own), the name and the facts that clash chosen for all of them at once
  * (`mergeState`). Inside the caller's transaction, under the
  * Organization-people lock. Returns the scopes whose knowledge names them.
  */
-export async function mergeOrgPeopleInTx(
+export async function mergeOwnedPeopleInTx(
     tx: Tx,
     actorId: string,
-    orgUserId: string,
+    ownerId: string,
     keepId: string,
     loserIds: readonly string[],
     choices: MergeChoices,
 ): Promise<Set<string>> {
     const ids = [keepId, ...loserIds];
-    // Refuses a record that is not a live one of the Organization's.
+    // Refuses a record that is not a live one of the owner's.
     const prepared = await prepareMergeChoices(
         tx,
         actorId,
-        orgUserId,
+        ownerId,
         "person",
         ids,
         choices,
@@ -1016,13 +1016,13 @@ export async function deletePersonInTx(
         .select({ id: people.id })
         .from(people)
         .where(or(eq(people.id, personId), eq(people.mergedIntoId, personId)));
-    if (row.ownerRole === "org") {
-        await forgetProposedNamesInTx(
-            tx,
-            row.userId,
-            doomed.map((person) => person.id),
-        );
-    }
+    // A member's proposal may still name someone a share has since made the
+    // Organization's.
+    await forgetProposedNamesInTx(
+        tx,
+        row.ownerRole === "org" ? null : row.userId,
+        doomed.map((person) => person.id),
+    );
     await lockRecordingsNaming(tx, {
         personIds: doomed.map((person) => person.id),
     });

@@ -377,9 +377,10 @@ on a test realm first; the end-to-end stack has an override for it (see
 - **What stays with you to judge.** Transcripts are what people said, and
   Cowork acts on its own. Chatterbox tells the model that tool results are
   data, not instructions, and the only thing Claude can change is a
-  task's status or assignee (`tasks:write`). A curator's Claude can also
-  propose changes to the Almanac (`knowledge:curate`), which change nothing
-  until a curator applies them in Chatterbox. People can block single
+  task's status or assignee (`tasks:write`). Claude can also
+  propose changes to a person's own Almanac, and a curator's Claude to the
+  Organization's (`knowledge:curate`), which change nothing until that person
+  applies them in Chatterbox. People can block single
   tools in Claude (**Customize → Connectors →** the connector), and you
   can leave `tasks:write` out of the `claude` client's scope.
 - **Anthropic holds the tokens.** Claude stores each person's tokens on

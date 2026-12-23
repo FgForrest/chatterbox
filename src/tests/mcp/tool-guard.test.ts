@@ -80,7 +80,7 @@ describe("the MCP tool registry", () => {
         );
     });
 
-    it("offers curation only to a curator holding knowledge:curate, and only as a proposal", () => {
+    it("offers curation only to a person holding knowledge:curate, and only as a proposal", () => {
         const curation = ALL_TOOLS.filter((tool) =>
             tool.anyOf.includes("knowledge:curate"),
         );
@@ -95,9 +95,8 @@ describe("the MCP tool registry", () => {
                 true,
             );
             expect(tool.available?.({ ...everything, isCurator: false })).toBe(
-                false,
+                true,
             );
-            expect(tool.available?.(everything)).toBe(false);
             expect(
                 tool.available?.({
                     kind: "service",

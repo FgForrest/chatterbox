@@ -6,6 +6,7 @@ import { useExtracted, useFormatter } from "next-intl";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/confirm-dialog";
+import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import {
     FactEvidenceLinks,
     FactSideName,
@@ -37,7 +38,7 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
     "unknown",
 ];
 
-/** Changes that lose nothing and are easy to put right by hand; the rest a curator picks. */
+/** Changes that lose nothing and are easy to put right by hand; the rest the person picks. */
 const PRESELECTED: ReadonlySet<ChangeView["op"]> = new Set<ChangeView["op"]>([
     "not_duplicates",
     "update_record",
@@ -47,12 +48,18 @@ const PRESELECTED: ReadonlySet<ChangeView["op"]> = new Set<ChangeView["op"]>([
     "keep_relation",
 ]);
 
-/** Proposals a curator's agent sent, for a curator to apply or decline change by change. */
+/**
+ * Proposals a person's agent sent, for them to apply or decline change by
+ * change: to the Organization's Almanac in Care, or (`personal`) to their own
+ * in Review.
+ */
 export function ChangeProposalList({
     proposals,
+    personal = false,
     focus,
 }: {
     proposals: ProposalView[];
+    personal?: boolean;
     focus?: string | null;
 }) {
     return (
@@ -61,6 +68,7 @@ export function ChangeProposalList({
                 <ProposalCard
                     key={proposal.id}
                     proposal={proposal}
+                    personal={personal}
                     focused={proposal.id === focus}
                 />
             ))}
@@ -70,9 +78,11 @@ export function ChangeProposalList({
 
 function ProposalCard({
     proposal: initial,
+    personal,
     focused,
 }: {
     proposal: ProposalView;
+    personal: boolean;
     focused: boolean;
 }) {
     const i18n = useExtracted();
@@ -111,13 +121,19 @@ function ProposalCard({
         if (changes.length === 0 || busy) return;
         const deletions = [
             chosen.some((change) => change.op === "reject_relation") &&
-                i18n(
-                    "Rejecting a relation deletes its facts, members' facts included.",
-                ),
+                (personal
+                    ? i18n("Deleting a relation deletes its facts.")
+                    : i18n(
+                          "Rejecting a relation deletes its facts, members' facts included.",
+                      )),
             chosen.some((change) => change.op === "reject_record") &&
-                i18n(
-                    "Rejecting a thing deletes it with all facts, notes, nicknames and corrections about it, members' included.",
-                ),
+                (personal
+                    ? i18n(
+                          "Deleting a thing deletes all facts, nicknames and corrections about it too.",
+                      )
+                    : i18n(
+                          "Rejecting a thing deletes it with all facts, notes, nicknames and corrections about it, members' included.",
+                      )),
         ].filter((sentence) => sentence !== false);
         if (
             decision === "apply" &&
@@ -205,6 +221,7 @@ function ProposalCard({
                         { count: stale },
                     ),
                 );
+            if (personal) announceLearnReviewsChanged();
             router.refresh();
         } catch (error) {
             toast.error(
@@ -264,7 +281,9 @@ function ProposalCard({
             case "update_record":
                 return i18n("Edit people and things");
             case "reject_record":
-                return i18n("Reject things for good");
+                return personal
+                    ? i18n("Delete things")
+                    : i18n("Reject things for good");
             case "unknown":
                 return i18n("Changes this version does not know");
         }
@@ -280,9 +299,11 @@ function ProposalCard({
                 <p className="text-xs text-muted-foreground">{byline()}</p>
                 {open.length > 0 && (
                     <p className="text-xs text-muted-foreground">
-                        {i18n(
-                            "Only you see this proposal. Other curators see its changes once you apply them.",
-                        )}
+                        {personal
+                            ? i18n("Only you see this proposal.")
+                            : i18n(
+                                  "Only you see this proposal. Other curators see its changes once you apply them.",
+                              )}
                     </p>
                 )}
             </header>
@@ -301,6 +322,7 @@ function ProposalCard({
                                 <ChangeRow
                                     key={change.index}
                                     proposalId={proposal.id}
+                                    personal={personal}
                                     change={change}
                                     checked={selected.has(change.index)}
                                     onToggle={() => toggle(change.index)}
@@ -355,11 +377,13 @@ function ProposalCard({
 
 function ChangeRow({
     proposalId,
+    personal,
     change,
     checked,
     onToggle,
 }: {
     proposalId: string;
+    personal: boolean;
     change: ChangeView;
     checked: boolean;
     onToggle: () => void;
@@ -456,10 +480,15 @@ function ChangeRow({
                     </p>
                 )}
                 <p>
-                    {i18n(
-                        "Moves {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Other names, recordings, mail and members' own facts and notes move too. This cannot be undone.",
-                        { count: orgFacts },
-                    )}
+                    {personal
+                        ? i18n(
+                              "Moves {count, plural, =0 {no facts} one {# fact} other {# facts}}. Other names, recordings, mail and notes move too. This cannot be undone.",
+                              { count: orgFacts },
+                          )
+                        : i18n(
+                              "Moves {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Other names, recordings, mail and members' own facts and notes move too. This cannot be undone.",
+                              { count: orgFacts },
+                          )}
                 </p>
                 {change.recordKind === "person" && (
                     <p className="font-medium text-foreground">
@@ -532,23 +561,34 @@ function ChangeRow({
         impact = (
             <div className="space-y-1 text-xs text-muted-foreground">
                 <p className={open ? "font-medium text-destructive" : ""}>
-                    {i18n(
-                        "Deletes the thing and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization, earlier values included. Members' facts and notes about it, its nicknames and the corrections in transcripts that link to it are deleted too.",
-                        { count: orgFacts },
-                    )}
+                    {personal
+                        ? i18n(
+                              "Deletes the thing and {count, plural, =0 {no facts} one {# fact} other {# facts}} about it, earlier values included, with its nicknames and the corrections in transcripts that link to it.",
+                              { count: orgFacts },
+                          )
+                        : i18n(
+                              "Deletes the thing and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization, earlier values included. Members' facts and notes about it, its nicknames and the corrections in transcripts that link to it are deleted too.",
+                              { count: orgFacts },
+                          )}
                 </p>
                 <p>
-                    {i18n(
-                        "Its name is remembered: neither Learn nor sharing adds it to the Organization again, until a curator allows it in Care. Things members keep for themselves stay.",
-                    )}
+                    {personal
+                        ? i18n(
+                              "Its name is not remembered, so Learn may suggest it again.",
+                          )
+                        : i18n(
+                              "Its name is remembered: neither Learn nor sharing adds it to the Organization again, until a curator allows it in Care. Things members keep for themselves stay.",
+                          )}
                 </p>
-                {change.alsoNamed && change.alsoNamed.length > 0 && (
-                    <p>
-                        {i18n("So are the names merged into it: {names}.", {
-                            names: change.alsoNamed.join(", "),
-                        })}
-                    </p>
-                )}
+                {!personal &&
+                    change.alsoNamed &&
+                    change.alsoNamed.length > 0 && (
+                        <p>
+                            {i18n("So are the names merged into it: {names}.", {
+                                names: change.alsoNamed.join(", "),
+                            })}
+                        </p>
+                    )}
             </div>
         );
     } else if (change.op === "merge_types" && change.into) {
@@ -659,10 +699,15 @@ function ChangeRow({
             <p
                 className={`text-xs ${open ? "font-medium text-destructive" : "text-muted-foreground"}`}
             >
-                {i18n(
-                    "Deletes the relation and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Members' facts with it are deleted too; a member whose own relation was adopted as this one gets it back, with their facts.",
-                    { count: orgFacts },
-                )}
+                {personal
+                    ? i18n(
+                          "Deletes the relation and {count, plural, =0 {no facts} one {# fact} other {# facts}} with it.",
+                          { count: orgFacts },
+                      )
+                    : i18n(
+                          "Deletes the relation and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Members' facts with it are deleted too; a member whose own relation was adopted as this one gets it back, with their facts.",
+                          { count: orgFacts },
+                      )}
             </p>
         );
     } else if (change.op === "unknown") {
@@ -817,7 +862,7 @@ function SubjectName({ label, gone }: { label: string; gone: boolean }) {
     );
 }
 
-/** The Organization's facts of one relation or about one record, loaded when unfolded. */
+/** The Almanac's facts of one relation or about one record, loaded when unfolded. */
 function SubjectFacts({
     proposalId,
     query,

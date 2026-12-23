@@ -83,7 +83,7 @@ Když sloučíte jeden vztah do druhého, přesunutý fakt si ponechá název d�
 
 ![Co čeká na kontrolu](images/cs-CZ/almanac-review.png)
 
-**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak u položky **Almanach** počítá tyto kontroly položek i fakta k ověření popsaná níže. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
+**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak u položky **Almanach** počítá tyto kontroly položek, fakta k ověření popsaná níže i změny, které navrhl Váš agent. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
 
 **Fakta k ověření** jsou fakta, jejichž zdroj se změnil až poté, co je někdo potvrdil: nahrávka se přepsala znovu a na daném místě jsou teď jiná slova, nebo byl jako mluvčí pojmenován někdo jiný. Dokud nerozhodnete, takový fakt se nikde nezobrazuje ani nepoužívá. Fakt, který dál potvrzuje jiná nahrávka nebo který někdo zadal ručně, zůstává beze změny a tady se neobjeví.
 
@@ -93,6 +93,14 @@ U každého faktu vidíte slova, podle kterých byl potvrzen, slova, která jsou
 - **Zahodit** tento zdroj odebere, a když fakt žádný jiný nemá, smaže i fakt.
 
 Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte na stránce této osoby. Seznam ukazuje 50 nejnovějších, další se objeví, jak budete rozhodovat. Kurátoři vidí fakta Organizace z cizích nahrávek v samostatném seznamu, který se do odznaku nepočítá.
+
+<span id="changes-your-agent-proposed" />
+
+### Změny, které navrhl Váš agent
+
+Svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac) můžete požádat, aby uklidil Váš vlastní Almanach: sloučil dvakrát zapsané lidi nebo věci, opravil jména, popisy a typy, smazal věci a přejmenoval nebo smazal Vaše vlastní vztahy. Kurátorem být nemusíte. Klient jen navrhuje. Změny čekají v **Kontrola → Navrhl Váš agent** a vidíte je jen Vy. Vyberte ty, které chcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Sloučení a smazání nejsou na začátku vybraná, nejdou vrátit a uvádějí, co přesunou nebo smažou.
+
+Při provedení se každá změna znovu ověří. Pokud se mezitím změnilo to, čeho se týká, nebo záznam přešel k Organizaci, neprovede se a uvede proč. Věci smazané tímto způsobem může Učení navrhnout znovu. Návrhy obsahuje i Vaše vlastní úplná záloha a obnova je vrátí jako historii.
 
 ### Vaše vlastní záznamy, které má i Organizace
 
@@ -106,6 +114,8 @@ Jakmile má Organizace stejnou osobu nebo věc jako Vy, Váš vlastní záznam s
 Osoby pojmenované jediným slovem, Vaše vlastní osoby s e-mailem a věci různých typů se tu neukazují. Záznam můžete sloučit i sami na jeho stránce volbou **Sloučit do…**; dvě věci musí mít stejný typ.
 
 ## Péče: návrhy od agenta
+
+Změny ve vlastním Almanachu popisuje část [Změny, které navrhl Váš agent](#changes-your-agent-proposed).
 
 Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil Almanach Organizace. Může navrhnout sloučení, smazání, ponechání nebo přejmenování vztahů, sloučení, ponechání nebo přejmenování typů věcí, sloučení dvakrát zapsaných lidí nebo věcí, označení dvojice, že nejde o duplicity, opravu jména osoby nebo názvu, popisu či typu věci a odmítnutí věcí, které do Almanachu nepatří. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají. Co navrhl váš klient, vidíte jen vy, protože může opakovat, co si přečetl ve vašich soukromých nahrávkách. Ostatní kurátoři uvidí změnu, její důvod a název návrhu, až ji provedete; zbytek nevidí a nemohou o něm rozhodnout.
 
@@ -144,7 +154,7 @@ Odznak **Péče** počítá otevřené dvojice duplicit, rozporná fakta, opravy
 - **Opravy dvěma směry** najdou přeslechnutou podobu odkazující na různé záznamy Organizace. Ponechte správný cíl, čímž odstraníte opravy vedoucí k ostatním, nebo problém zamítněte.
 - **Slabé záznamy** mají přesně jednu zmínku v položce, žádná fakta v obou směrech a nebyly 120 dní použity ani upraveny. **Smazat** ponechá záznam, pokud by smazání zasáhlo soukromé znalosti nebo jiný zdroj. Záznamy se soukromými návaznostmi, přiřazenými úkoly nebo historií sloučení se nenabízejí; **Ponechat** problém zamítne. Chybějící e-mail nikdy není druhem problému.
 
-Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů, odmítnuté věci a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená.
+Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů, odmítnuté věci a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená. Vlastní záloha člena nese návrhy pro jeho vlastní Almanach ve stejně pojmenovaném souboru s označením `scope: "personal"`; stejný požadavek je obnoví tomu, kdo ho pošle.
 
 Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates`, `problems`, `rejectedThings` a `proposals`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
 

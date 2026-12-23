@@ -28,6 +28,7 @@ import {
 } from "@/lib/knowledge/org-people";
 import { peopleVisibleTo } from "@/lib/knowledge/people";
 import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
+import { getOrgUserId } from "@/lib/org/config";
 import { hasAudio } from "@/lib/recordings/audio-availability";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 
@@ -311,7 +312,7 @@ export async function factsForPage(
     );
 }
 
-/** One of the Organization's facts, as Care lists it under a proposal. */
+/** One of an Almanac's facts, as it is listed under a proposal. */
 export interface RelationPageFact {
     id: string;
     relation: { key: string; label: string };
@@ -321,7 +322,7 @@ export interface RelationPageFact {
     evidence: PageEvidence[];
 }
 
-/** How many facts `organizationFacts` reads at a time, and at most. */
+/** How many facts `ownedFacts` reads at a time, and at most. */
 const RELATION_FACT_BATCH = 200;
 const RELATION_FACT_SCAN = 2000;
 
@@ -350,12 +351,12 @@ const relationFactColumns = {
 /** Those of `facts` the viewer may read, with where each was said. */
 async function readableRelationFacts(
     viewerUserId: string,
-    orgUserId: string,
+    ownerId: string,
     facts: readonly RelationFactRow[],
 ): Promise<RelationPageFact[]> {
     const evidenceByFact = await evidenceByFactFor(
         viewerUserId,
-        orgUserId,
+        await getOrgUserId(),
         facts.map((fact) => fact.id),
     );
     const nodes = facts.flatMap((fact) => [
@@ -388,7 +389,10 @@ async function readableRelationFacts(
                           inArray(knowledgeRelationTypes.key, relationKeys),
                           or(
                               isNull(knowledgeRelationTypes.userId),
-                              eq(knowledgeRelationTypes.userId, orgUserId),
+                              visibleOwnerCondition(
+                                  knowledgeRelationTypes.userId,
+                                  ownerId,
+                              ),
                           ),
                       ),
                   )
@@ -463,12 +467,12 @@ async function readableRelationFacts(
 }
 
 /**
- * Those of the Organization's facts `factIds` the viewer may read: a fact
+ * Those of the owner's facts `factIds` the viewer may read: a fact
  * from recordings or mail while they can open where it was said.
  */
-export async function readableOrganizationFacts(
+export async function readableOwnedFacts(
     viewerUserId: string,
-    orgUserId: string,
+    ownerId: string,
     factIds: readonly string[],
 ): Promise<Map<string, RelationPageFact>> {
     if (factIds.length === 0) return new Map();
@@ -477,29 +481,29 @@ export async function readableOrganizationFacts(
         .from(knowledgeFacts)
         .where(
             and(
-                eq(knowledgeFacts.userId, orgUserId),
+                eq(knowledgeFacts.userId, ownerId),
                 inArray(knowledgeFacts.id, [...new Set(factIds)]),
             ),
         );
-    const readable = await readableRelationFacts(viewerUserId, orgUserId, rows);
+    const readable = await readableRelationFacts(viewerUserId, ownerId, rows);
     return new Map(readable.map((fact) => [fact.id, fact]));
 }
 
 /**
- * The Organization's current facts of one relation, or about one person or
+ * The owner's current facts of one relation, or about one person or
  * thing, the viewer may read,
  * at most `limit`, each with where it was said or written, read in id
  * order a batch at a time and at most {@link RELATION_FACT_SCAN} of them.
  * `total` counts every one, those the viewer cannot read included.
  */
-export async function organizationFacts(
+export async function ownedFacts(
     viewerUserId: string,
-    orgUserId: string,
+    ownerId: string,
     about: { relationKey: string } | KnowledgeTarget,
     limit: number,
 ): Promise<{ facts: RelationPageFact[]; total: number }> {
     const current = and(
-        eq(knowledgeFacts.userId, orgUserId),
+        eq(knowledgeFacts.userId, ownerId),
         factsAbout(about),
         isNull(knowledgeFacts.replacedByFactId),
     );
@@ -523,11 +527,7 @@ export async function organizationFacts(
         if (!last) break;
         scanned += batch.length;
         after = last.id;
-        const found = await readableRelationFacts(
-            viewerUserId,
-            orgUserId,
-            batch,
-        );
+        const found = await readableRelationFacts(viewerUserId, ownerId, batch);
         readable.push(...found.slice(0, limit - readable.length));
         if (batch.length < RELATION_FACT_BATCH) break;
     }

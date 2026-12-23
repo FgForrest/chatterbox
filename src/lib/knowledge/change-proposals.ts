@@ -1,13 +1,18 @@
 /**
- * Changes to the Organization's Almanac (its relations, types of thing,
- * people and things) a curator's agent proposes over MCP
- * (`propose_almanac_changes`). Proposing changes nothing: a curator
- * applies or declines each change in Care, where it is checked again
- * against the Almanac as it is then. The row stays as the history of what
- * was proposed and what became of it.
+ * Changes to an Almanac (its relations, types of thing, people and things)
+ * an agent proposes over MCP (`propose_almanac_changes`): to the
+ * Organization's for a curator, who decides them in Care, or to a member's
+ * own, decided in Review. Proposing changes nothing: the person applies or
+ * declines each change in the app, where it is checked again against the
+ * Almanac as it is then. The row stays as the history of what was proposed
+ * and what became of it.
  *
- * What a proposal counts and shows is the Organization's own: its
- * vocabulary, records and facts. Members' private facts are never counted or
+ * A proposal belongs to one Almanac, `userId` of its row (`ownerId` here):
+ * the Organization account or the member. It reads and changes only what
+ * that account owns.
+ *
+ * What a proposal counts and shows is that Almanac's own: its vocabulary,
+ * records and facts. Members' private facts are never counted or
  * named, so a curator learns nothing of them from a proposal; the page
  * says in a constant sentence that a change reaches them too.
  *
@@ -48,20 +53,20 @@ import {
 import { AppError, ErrorCode } from "@/lib/errors";
 import { requireCareCurator } from "@/lib/knowledge/care-access";
 import {
+    type AlmanacRecord,
+    type AlmanacType,
     applyRecordChangeInTx,
-    type OrgEntityType,
-    type OrgRecord,
-    orgEntityTypesOf,
-    orgFactCountsOfRecords,
-    orgFactsNamingThings,
-    orgRecordsOf,
-    orgThingCounts,
+    entityTypesOf,
+    factCountsOfRecords,
+    factsNamingThings,
     type RecordChange,
     type RecordClash,
     recordChangeState,
     recordClashes,
     recordIdsOf,
+    recordsOf,
     relationsOfFacts,
+    thingCountsOf,
     thingsJoinedByTypes,
     thingsMergedInto,
 } from "@/lib/knowledge/change-proposal-records";
@@ -70,9 +75,13 @@ import {
     entityNameHmac,
     MAX_ENTITY_DESCRIPTION_LENGTH,
 } from "@/lib/knowledge/entities";
-import { readableOrganizationFacts } from "@/lib/knowledge/fact-page";
+import { readableOwnedFacts } from "@/lib/knowledge/fact-page";
 import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
-import { lockOrgPeople } from "@/lib/knowledge/org-people";
+import {
+    lockOrgPeople,
+    lockOrgPeopleShared,
+    visibleOwnerCondition,
+} from "@/lib/knowledge/org-people";
 import { replanExports } from "@/lib/knowledge/route-helpers";
 import {
     cleanTypeLabel,
@@ -89,6 +98,7 @@ import {
     renameTypeInTx,
     typeLabelHmac,
 } from "@/lib/knowledge/vocabulary";
+import { isOrgAccount } from "@/lib/org/config";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = Pick<typeof db, "select">;
@@ -117,7 +127,52 @@ export const CHANGE_OPS = [
     "reject_record",
 ] as const;
 
-/** A change to the Organization's relations. Keys are relation keys. */
+/** Whose Almanac a proposal is for: the Organization's, or the author's own. */
+export type ProposalScope = "org" | "personal";
+
+/** The operations a member's own Almanac takes. The others need what only the Organization's has: shares, other accounts' facts, Care. */
+export const PERSONAL_CHANGE_OPS = [
+    "reject_relation",
+    "rename_relation",
+    "rename_type",
+    "merge_records",
+    "update_record",
+    "reject_record",
+] as const satisfies readonly (typeof CHANGE_OPS)[number][];
+
+/** Whether an Almanac of this scope takes the operation. */
+function takesOp(scope: ProposalScope, op: string): boolean {
+    return (
+        scope === "org" || PERSONAL_CHANGE_OPS.some((offered) => offered === op)
+    );
+}
+
+/**
+ * The account whose Almanac `actorId` may change in `scope`, checked now:
+ * the Organization's while they curate it, or their own. The Organization
+ * account has no Almanac of its own beside the Organization's.
+ */
+async function requireAlmanac(
+    actorId: string,
+    scope: ProposalScope,
+): Promise<string> {
+    if (scope === "org") return requireCareCurator(actorId);
+    if (await isOrgAccount(actorId)) {
+        throw new AppError(
+            ErrorCode.FORBIDDEN,
+            "The Organization account has no Almanac of its own",
+            403,
+        );
+    }
+    return actorId;
+}
+
+/** The scope of a proposal in `ownerId`'s Almanac that `authorId` sent. */
+function scopeOf(authorId: string, ownerId: string): ProposalScope {
+    return authorId === ownerId ? "personal" : "org";
+}
+
+/** A change to an Almanac's relations. Keys are relation keys. */
 type RelationChange =
     | {
           op: "merge_relations";
@@ -134,7 +189,7 @@ type RelationChange =
           reason: string;
       };
 
-/** A change to the Organization's types of thing. Keys are type keys. */
+/** A change to an Almanac's types of thing. Keys are type keys. */
 type TypeChange =
     | { op: "merge_types"; from: string[]; into: string; reason: string }
     | { op: "keep_type"; type: string; reason: string | null }
@@ -189,7 +244,7 @@ const MAX_TARGET_TYPES = MAX_MERGE_SOURCES * 20;
 /** Most facts a merge of records chooses, one per relation that keeps one value. */
 export const MAX_KEPT_FACTS = 50;
 
-/** Most facts of the Organization's a thing to reject may have: one with more is no mistake. */
+/** Most of the owner's facts a thing to reject may have: one with more is no mistake. */
 export const MAX_REJECTED_FACTS = 500;
 
 const kindSchema = z.enum(["person", "entity"]);
@@ -301,7 +356,7 @@ const storedChangeSchema = z.object({
     /** The state it was proposed on (`changeFingerprint`). */
     fingerprint: z.string().max(128),
     /**
-     * Of a rejected thing, the Organization's facts it had. Beside the
+     * Of a rejected thing, the owner's facts it had. Beside the
      * fingerprint, since another change of the proposal may delete some of
      * them first; only a fact added since makes the rejection stale.
      */
@@ -462,10 +517,10 @@ type RelationRow = {
     cardinality: "one" | "many";
 };
 
-/** The core and Organization relations among `keys`, active, by key. */
+/** The core relations and the owner's among `keys`, active, by key. */
 async function relationsOf(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     keys: readonly string[],
 ): Promise<Map<string, RelationRow>> {
     if (keys.length === 0) return new Map();
@@ -486,7 +541,7 @@ async function relationsOf(
                 inArray(knowledgeRelationTypes.key, [...new Set(keys)]),
                 or(
                     isNull(knowledgeRelationTypes.userId),
-                    eq(knowledgeRelationTypes.userId, orgUserId),
+                    eq(knowledgeRelationTypes.userId, ownerId),
                 ),
                 eq(knowledgeRelationTypes.status, "active"),
             ),
@@ -503,10 +558,10 @@ async function relationsOf(
     );
 }
 
-/** The Organization's current facts of each relation among `keys`. */
-async function orgFactCounts(
+/** The owner's current facts of each relation among `keys`. */
+async function factCountsOf(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     keys: readonly string[],
 ): Promise<Map<string, number>> {
     if (keys.length === 0) return new Map();
@@ -518,7 +573,7 @@ async function orgFactCounts(
         .from(knowledgeFacts)
         .where(
             and(
-                eq(knowledgeFacts.userId, orgUserId),
+                eq(knowledgeFacts.userId, ownerId),
                 inArray(knowledgeFacts.relationKey, [...new Set(keys)]),
                 isNull(knowledgeFacts.replacedByFactId),
             ),
@@ -530,12 +585,12 @@ async function orgFactCounts(
 /** Whether things merged into one would state several values of a relation that keeps one. */
 async function thingsClash(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     ids: string[],
 ): Promise<boolean> {
     try {
         return (
-            (await recordClashes(executor, orgUserId, "entity", ids)).length > 0
+            (await recordClashes(executor, ownerId, "entity", ids)).length > 0
         );
     } catch (error) {
         // Too many facts to compare: a curator merges these by hand.
@@ -550,20 +605,20 @@ async function thingsClash(
  */
 async function typeChangeState(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     change: TypeChange,
 ): Promise<unknown> {
     const keys = [...new Set(typeKeysOf(change))].sort();
-    const types = await orgEntityTypesOf(executor, orgUserId, keys);
+    const types = await entityTypesOf(executor, ownerId, keys);
     const state = keys.map((key) => {
         const row = types.get(key);
         return row ? [key, row.layer, row.labelHmac] : [key, null];
     });
     if (change.op !== "merge_types") return { state };
-    const joined = await thingsJoinedByTypes(executor, orgUserId, keys);
+    const joined = await thingsJoinedByTypes(executor, ownerId, keys);
     const clashing: string[][] = [];
     for (const ids of joined) {
-        if (await thingsClash(executor, orgUserId, ids)) clashing.push(ids);
+        if (await thingsClash(executor, ownerId, ids)) clashing.push(ids);
     }
     return { state, joined, clashing };
 }
@@ -571,23 +626,23 @@ async function typeChangeState(
 /**
  * The state a change acts on, as one digest: the name of every type it
  * names, what `recordChangeState` reads of records, or the name and shape of
- * every relation it names, and of a rejection the Organization's facts it would
+ * every relation it names, and of a rejection the owner's facts it would
  * delete (their ids, so one fact swapped for another counts as a change).
  * Applying compares it with the one taken when proposing.
  */
 async function changeFingerprint(
     executor: Executor,
-    orgUserId: string,
+    ownerId: string,
     change: ProposedChange,
 ): Promise<string> {
     if (isTypeChange(change) || isRecordChange(change)) {
         const state = isRecordChange(change)
-            ? await recordChangeState(executor, orgUserId, change)
-            : await typeChangeState(executor, orgUserId, change);
+            ? await recordChangeState(executor, ownerId, change)
+            : await typeChangeState(executor, ownerId, change);
         return createHash("sha256").update(JSON.stringify(state)).digest("hex");
     }
     const keys = [...new Set(relationKeysOf(change))];
-    const relations = await relationsOf(executor, orgUserId, keys);
+    const relations = await relationsOf(executor, ownerId, keys);
     const state = keys.sort().map((key) => {
         const row = relations.get(key);
         return row
@@ -610,7 +665,7 @@ async function changeFingerprint(
                       .from(knowledgeFacts)
                       .where(
                           and(
-                              eq(knowledgeFacts.userId, orgUserId),
+                              eq(knowledgeFacts.userId, ownerId),
                               eq(knowledgeFacts.relationKey, change.relation),
                           ),
                       )
@@ -635,6 +690,7 @@ export type ProposalIssueReason =
     | "clash"
     | "nothing_changes"
     | "refused"
+    | "not_offered"
     | "too_many_open";
 
 /** One problem of a proposal, by change index where it is one change's. */
@@ -693,7 +749,7 @@ function newTargetRefusal(
  * cannot disagree, or the fingerprint of the state it was tried on.
  */
 async function tryChange(
-    orgUserId: string,
+    ownerId: string,
     actorId: string,
     change: ProposedChange,
 ): Promise<AppError | string> {
@@ -702,9 +758,9 @@ async function tryChange(
     try {
         await db.transaction(async (tx) => {
             await lockOrgPeople(tx);
-            await lockTypes(tx, orgUserId, typeKeysOf(change));
-            fingerprint = await changeFingerprint(tx, orgUserId, change);
-            await applyChangeInTx(tx, orgUserId, actorId, change);
+            await lockTypes(tx, ownerId, typeKeysOf(change));
+            fingerprint = await changeFingerprint(tx, ownerId, change);
+            await applyChangeInTx(tx, ownerId, actorId, change);
             throw rollback;
         });
     } catch (error) {
@@ -715,17 +771,17 @@ async function tryChange(
 }
 
 /**
- * Check a change to types or records: what it names is the Organization's,
+ * Check a change to types or records: what it names is the owner's,
  * a merge says which fact stays wherever records disagree, and applying it
  * now would not be refused. Its problems, or its fingerprint.
  */
 async function checkTypeOrRecordChange(
-    orgUserId: string,
+    ownerId: string,
     actorId: string,
     index: number,
     change: TypeChange | RecordChange,
-    types: ReadonlyMap<string, OrgEntityType>,
-    records: ReadonlyMap<string, OrgRecord>,
+    types: ReadonlyMap<string, AlmanacType>,
+    records: ReadonlyMap<string, AlmanacRecord>,
     /** The facts other changes of the proposal delete by rejecting things. */
     rejectedFacts: ReadonlySet<string>,
 ): Promise<ProposalIssue[] | string> {
@@ -740,7 +796,7 @@ async function checkTypeOrRecordChange(
                     reason: "unknown_type",
                     type: key,
                     message:
-                        "Not one of the Organization's types of thing; built-in types do not change",
+                        "Not one of this Almanac's own types of thing; built-in types do not change",
                 });
             }
         }
@@ -754,8 +810,8 @@ async function checkTypeOrRecordChange(
                     record: id,
                     message:
                         change.kind === "person"
-                            ? "Not one of the Organization's people"
-                            : "Not one of the Organization's things",
+                            ? "Not one of this Almanac's own people"
+                            : "Not one of this Almanac's own things",
                 });
             }
         }
@@ -768,7 +824,7 @@ async function checkTypeOrRecordChange(
             change: index,
             reason: "unknown_type",
             type: newType,
-            message: "Not a built-in or Organization type of thing",
+            message: "Not a type of thing this Almanac knows",
         });
     }
     if (change.op === "update_record") {
@@ -815,16 +871,16 @@ async function checkTypeOrRecordChange(
         const ids = recordIdsOf(change);
         let clashes: RecordClash[];
         try {
-            clashes = await recordClashes(db, orgUserId, change.kind, ids);
+            clashes = await recordClashes(db, ownerId, change.kind, ids);
         } catch (error) {
             if (!(error instanceof AppError)) throw error;
             return [
                 { change: index, reason: "refused", message: error.message },
             ];
         }
-        const readable = await readableOrganizationFacts(
+        const readable = await readableOwnedFacts(
             actorId,
-            orgUserId,
+            ownerId,
             clashes.flatMap((clash) => clash.factIds),
         );
         const kept = new Set(change.keepFacts);
@@ -865,10 +921,10 @@ async function checkTypeOrRecordChange(
     if (change.op === "merge_types") {
         for (const ids of await thingsJoinedByTypes(
             db,
-            orgUserId,
+            ownerId,
             typeKeysOf(change),
         )) {
-            if (!(await thingsClash(db, orgUserId, ids))) continue;
+            if (!(await thingsClash(db, ownerId, ids))) continue;
             issues.push({
                 change: index,
                 reason: "clash",
@@ -879,7 +935,7 @@ async function checkTypeOrRecordChange(
         }
         if (issues.length > 0) return issues;
     }
-    const refusal = await tryChange(orgUserId, actorId, change);
+    const refusal = await tryChange(ownerId, actorId, change);
     if (typeof refusal === "string") return refusal;
     const details = (refusal.details ?? {}) as { relationKey?: unknown };
     return [
@@ -926,7 +982,7 @@ function clashesBetweenTypeChanges(
  */
 function clashesBetweenRecordChanges(
     changes: readonly ProposedChange[],
-    records: ReadonlyMap<string, OrgRecord>,
+    records: ReadonlyMap<string, AlmanacRecord>,
 ): ProposalIssue[] {
     const issues: ProposalIssue[] = [];
     const mergedTypes = new Set(
@@ -984,8 +1040,8 @@ function clashesBetweenRecordChanges(
  */
 function clashesWithRejections(
     changes: readonly ProposedChange[],
-    facts: Awaited<ReturnType<typeof orgFactsNamingThings>>,
-    records: ReadonlyMap<string, OrgRecord>,
+    facts: Awaited<ReturnType<typeof factsNamingThings>>,
+    records: ReadonlyMap<string, AlmanacRecord>,
     merged: Awaited<ReturnType<typeof thingsMergedInto>>,
 ): ProposalIssue[] {
     const issues: ProposalIssue[] = [];
@@ -1002,7 +1058,7 @@ function clashesWithRejections(
                 change: index,
                 reason: "refused",
                 record: change.record,
-                message: `The Organization has more than ${MAX_REJECTED_FACTS} facts about this thing; a curator deletes such a thing on its page`,
+                message: `There are more than ${MAX_REJECTED_FACTS} facts about this thing; such a thing is deleted on its page`,
             });
         }
         const names = new Set(
@@ -1066,14 +1122,14 @@ function namespaceOf(change: ProposedChange): string {
 }
 
 /**
- * Check a proposal against the Organization's Almanac as it is: every
- * relation, type or record it changes is the Organization's, none is named
+ * Check a proposal against the Almanac as it is: every relation, type or
+ * record it changes is the owner's, none is named
  * twice, one merged into is not also changed, a merge loses nothing
  * (`mergeRefusal`), and new names are valid and free. Returns the changes
- * as stored, with their names, the Organization's counts and fingerprints.
+ * as stored, with their names, the owner's counts and fingerprints.
  */
 async function checkProposal(
-    orgUserId: string,
+    ownerId: string,
     actorId: string,
     changes: readonly ProposedChange[],
 ): Promise<StoredChange[]> {
@@ -1169,8 +1225,8 @@ async function checkProposal(
         rejectedFacts,
         mergedNames,
     ] = await Promise.all([
-        relationsOf(db, orgUserId, allKeys),
-        orgFactCounts(db, orgUserId, allKeys),
+        relationsOf(db, ownerId, allKeys),
+        factCountsOf(db, ownerId, allKeys),
         newTypes.length > 0
             ? db
                   .select({ key: knowledgeEntityTypes.key })
@@ -1182,18 +1238,18 @@ async function checkProposal(
                           ]),
                           or(
                               isNull(knowledgeEntityTypes.userId),
-                              eq(knowledgeEntityTypes.userId, orgUserId),
+                              eq(knowledgeEntityTypes.userId, ownerId),
                           ),
                           eq(knowledgeEntityTypes.status, "active"),
                       ),
                   )
             : [],
-        orgEntityTypesOf(db, orgUserId, typeKeys),
-        orgThingCounts(db, orgUserId, typeKeys),
-        orgRecordsOf(db, orgUserId, recordIds),
-        orgFactCountsOfRecords(db, orgUserId, recordIds),
-        orgFactsNamingThings(db, orgUserId, rejectedThings),
-        thingsMergedInto(db, orgUserId, rejectedThings),
+        entityTypesOf(db, ownerId, typeKeys),
+        thingCountsOf(db, ownerId, typeKeys),
+        recordsOf(db, ownerId, recordIds),
+        factCountsOfRecords(db, ownerId, recordIds),
+        factsNamingThings(db, ownerId, rejectedThings),
+        thingsMergedInto(db, ownerId, rejectedThings),
     ]);
     issues.push(
         ...clashesBetweenRecordChanges(changes, records),
@@ -1210,7 +1266,7 @@ async function checkProposal(
             reason: "unknown_relation",
             relation: key,
             message:
-                "Not one of the Organization's relations; built-in relations do not change",
+                "Not one of this Almanac's own relations; built-in relations do not change",
         });
         return null;
     };
@@ -1240,7 +1296,12 @@ async function checkProposal(
                     eq(knowledgeRelationTypes.labelHmac, labelHmac),
                     or(
                         isNull(knowledgeRelationTypes.userId),
-                        eq(knowledgeRelationTypes.userId, orgUserId),
+                        // As the rename itself checks: a member's name may
+                        // not be one the Organization uses.
+                        visibleOwnerCondition(
+                            knowledgeRelationTypes.userId,
+                            ownerId,
+                        ),
                     ),
                     eq(knowledgeRelationTypes.status, "active"),
                 ),
@@ -1271,7 +1332,7 @@ async function checkProposal(
         let factIds: string[] | undefined;
         if (isTypeChange(change) || isRecordChange(change)) {
             const found = await checkTypeOrRecordChange(
-                orgUserId,
+                ownerId,
                 actorId,
                 index,
                 change,
@@ -1383,7 +1444,7 @@ async function checkProposal(
             labels,
             orgFacts,
             fingerprint:
-                fingerprint ?? (await changeFingerprint(db, orgUserId, ready)),
+                fingerprint ?? (await changeFingerprint(db, ownerId, ready)),
             ...(factIds ? { factIds } : {}),
         });
     }
@@ -1397,27 +1458,31 @@ async function checkProposal(
  */
 export interface ProposalReceipt {
     id: string;
+    scope: ProposalScope;
     changes: { index: number; orgFacts: number }[];
 }
 
 /**
- * Store a proposal from a curator's agent. Nothing in the Almanac changes.
- * The author must curate the Organization now; refused with every problem
- * found (400, `details.issues`), or while the author already has
- * {@link MAX_OPEN_PROPOSALS} proposals waiting.
+ * Store a proposal from a person's agent. Nothing in the Almanac changes.
+ * For the Organization's Almanac the author must curate it now, their own
+ * takes {@link PERSONAL_CHANGE_OPS}. Refused with every problem found (400,
+ * `details.issues`), or while the author already has
+ * {@link MAX_OPEN_PROPOSALS} proposals waiting there.
  */
 export async function proposeAlmanacChanges({
     authorUserId,
+    scope = "org",
     clientId,
     title,
     changes,
 }: {
     authorUserId: string;
+    scope?: ProposalScope;
     clientId: string | null;
     title: string;
     changes: readonly ProposedChange[];
 }): Promise<ProposalReceipt> {
-    const orgUserId = await requireCareCurator(authorUserId);
+    const ownerId = await requireAlmanac(authorUserId, scope);
     const cleanTitle = title.trim().replace(/\s+/g, " ");
     if (!cleanTitle || cleanTitle.length > MAX_PROPOSAL_TITLE) {
         throw new AppError(
@@ -1435,46 +1500,52 @@ export async function proposeAlmanacChanges({
             { field: "changes" },
         );
     }
-    const [{ open }] = await db
-        .select({ open: sql<number>`count(*)::int` })
-        .from(almanacChangeProposals)
-        .where(
-            and(
-                eq(almanacChangeProposals.userId, orgUserId),
-                eq(almanacChangeProposals.authorUserId, authorUserId),
-                gt(almanacChangeProposals.openChanges, 0),
-            ),
+    if (scope === "personal") {
+        const issues = changes.flatMap(({ op }, index): ProposalIssue[] =>
+            takesOp("personal", op)
+                ? []
+                : [
+                      {
+                          change: index,
+                          reason: "not_offered",
+                          message: `\`${op}\` is for the Organization's Almanac only`,
+                      },
+                  ],
         );
-    if (open >= MAX_OPEN_PROPOSALS) {
-        throw new AppError(
-            ErrorCode.CONFLICT,
-            "You have too many proposals waiting",
-            409,
-            {
-                issues: [
-                    {
-                        reason: "too_many_open",
-                        message: `At most ${MAX_OPEN_PROPOSALS} of your proposals wait in Care at once; decide some first`,
-                    },
-                ],
-            },
-        );
+        if (issues.length > 0) throw refused(issues);
     }
-    const stored = await checkProposal(orgUserId, authorUserId, changes);
-    const [row] = await db
-        .insert(almanacChangeProposals)
-        .values({
-            userId: orgUserId,
-            authorUserId,
-            clientId,
-            title: encryptText(cleanTitle),
-            changes: storedChanges(stored),
-            openChanges: stored.length,
-        })
-        .returning({ id: almanacChangeProposals.id });
+    await assertRoomForProposal(ownerId, authorUserId);
+    const stored = await checkProposal(ownerId, authorUserId, changes);
+    const recordIds = changes.filter(isRecordChange).flatMap(recordIdsOf);
+    const row = await db.transaction(async (tx) => {
+        // Erasing a person takes their name out of proposals under this
+        // lock, so none is stored that names someone erased meanwhile.
+        await lockOrgPeopleShared(tx);
+        const records = await recordsOf(tx, ownerId, recordIds);
+        if (recordIds.some((id) => !records.get(id)?.live)) {
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "The Almanac changed meanwhile; read it again and propose anew",
+                409,
+            );
+        }
+        const [inserted] = await tx
+            .insert(almanacChangeProposals)
+            .values({
+                userId: ownerId,
+                authorUserId,
+                clientId,
+                title: encryptText(cleanTitle),
+                changes: storedChanges(stored),
+                openChanges: stored.length,
+            })
+            .returning({ id: almanacChangeProposals.id });
+        return inserted;
+    });
     if (!row) throw new Error("The proposal was not stored");
     return {
         id: row.id,
+        scope,
         changes: stored.map((change, index) => ({
             index,
             orgFacts: Object.values(change.orgFacts).reduce(
@@ -1485,14 +1556,47 @@ export async function proposeAlmanacChanges({
     };
 }
 
+/** Refuse (409) one more proposal of an author who has {@link MAX_OPEN_PROPOSALS} waiting. */
+async function assertRoomForProposal(
+    ownerId: string,
+    authorUserId: string,
+): Promise<void> {
+    const [counted] = await db
+        .select({ open: sql<number>`count(*)::int` })
+        .from(almanacChangeProposals)
+        .where(
+            and(
+                eq(almanacChangeProposals.userId, ownerId),
+                eq(almanacChangeProposals.authorUserId, authorUserId),
+                gt(almanacChangeProposals.openChanges, 0),
+            ),
+        );
+    if ((counted?.open ?? 0) >= MAX_OPEN_PROPOSALS) {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "You have too many proposals waiting",
+            409,
+            {
+                issues: [
+                    {
+                        reason: "too_many_open",
+                        message: `At most ${MAX_OPEN_PROPOSALS} of your proposals wait at once; decide some first`,
+                    },
+                ],
+            },
+        );
+    }
+}
+
 /** One relation, type, person or thing a change names, as a reader sees it now. */
 export interface ChangeSubjectView {
     /** A relation or type key, or a record's id. */
     key: string;
     /** Its name: now while the change is open (when proposed if it is gone), else when proposed. */
     label: string;
+    /** `org`: the Almanac's own (a member's in their proposal), which a change may change. */
     layer: "core" | "org" | "gone";
-    /** The Organization's facts of it (things, of a type): now while open, else when proposed. */
+    /** The Almanac's facts of it (things, of a type): now while open, else when proposed. */
     orgFacts: number;
     /** Of a thing, its type. */
     type?: TypeLabel;
@@ -1575,7 +1679,7 @@ type ProposalRow = typeof almanacChangeProposals.$inferSelect;
  */
 async function openMergeDetails(
     actorId: string,
-    orgUserId: string,
+    ownerId: string,
     changes: readonly ProposedChange[],
 ): Promise<{
     values: Map<string, { value: string | null; replaced: (string | null)[] }>;
@@ -1587,7 +1691,7 @@ async function openMergeDetails(
         if (change.op === "merge_types") {
             const groups = await thingsJoinedByTypes(
                 db,
-                orgUserId,
+                ownerId,
                 typeKeysOf(change),
             );
             joined.set(
@@ -1602,7 +1706,7 @@ async function openMergeDetails(
         try {
             clashes = await recordClashes(
                 db,
-                orgUserId,
+                ownerId,
                 change.kind,
                 recordIdsOf(change),
             );
@@ -1620,9 +1724,9 @@ async function openMergeDetails(
             }
         }
     }
-    const readable = await readableOrganizationFacts(
+    const readable = await readableOwnedFacts(
         actorId,
-        orgUserId,
+        ownerId,
         chosen.flatMap(({ keep, others }) => [keep, ...others]),
     );
     const shownValue = (id: string) => readable.get(id)?.object.text ?? null;
@@ -1639,7 +1743,7 @@ async function openMergeDetails(
 
 function updateView(
     change: Extract<RecordChange, { op: "update_record" }>,
-    now: OrgRecord | undefined,
+    now: AlmanacRecord | undefined,
     typeOf: (key: string) => TypeLabel,
     exists: boolean,
 ): NonNullable<ChangeView["update"]> {
@@ -1670,7 +1774,7 @@ function updateView(
 /** Read proposals for a reader: current names and counts for open changes. */
 async function viewsOf(
     actorId: string,
-    orgUserId: string,
+    ownerId: string,
     rows: readonly ProposalRow[],
 ): Promise<ProposalView[]> {
     const parsed = rows.map((row) => {
@@ -1721,20 +1825,20 @@ async function viewsOf(
         rejectedFacts,
         mergedNames,
     ] = await Promise.all([
-        relationsOf(db, orgUserId, keys),
-        orgFactCounts(db, orgUserId, keys),
-        orgRecordsOf(db, orgUserId, recordIds),
-        orgFactCountsOfRecords(
+        relationsOf(db, ownerId, keys),
+        factCountsOf(db, ownerId, keys),
+        recordsOf(db, ownerId, recordIds),
+        factCountsOfRecords(
             db,
-            orgUserId,
+            ownerId,
             openChanges
                 .filter(isRecordChange)
                 .flatMap((change) => recordIdsOf(change)),
         ),
-        orgThingCounts(db, orgUserId, namedTypes),
+        thingCountsOf(db, ownerId, namedTypes),
         relationsOfFacts(
             db,
-            orgUserId,
+            ownerId,
             allChanges.flatMap((change) =>
                 change.op === "merge_records" ? change.keepFacts : [],
             ),
@@ -1749,8 +1853,8 @@ async function viewsOf(
                   .from(users)
                   .where(inArray(users.id, people))
             : [],
-        orgFactsNamingThings(db, orgUserId, rejectedThings),
-        thingsMergedInto(db, orgUserId, rejectedThings),
+        factsNamingThings(db, ownerId, rejectedThings),
+        thingsMergedInto(db, ownerId, rejectedThings),
     ]);
     const nameOf = new Map(
         names.map((user) => [user.id, user.name || user.email]),
@@ -1764,12 +1868,12 @@ async function viewsOf(
             ...allChanges.flatMap(newTargetTypesOf),
         ]),
     ];
-    const types = await orgEntityTypesOf(db, orgUserId, [
+    const types = await entityTypesOf(db, ownerId, [
         ...typeKeys,
         ...namedTypes,
         ...[...records.values()].flatMap((record) => record.typeKey ?? []),
     ]);
-    const live = await openMergeDetails(actorId, orgUserId, openChanges);
+    const live = await openMergeDetails(actorId, ownerId, openChanges);
     const typeOf = (key: string, fallback?: string): TypeLabel => ({
         key,
         label: types.get(key)?.label ?? fallback ?? key,
@@ -1977,21 +2081,19 @@ function asSeenBy(
 const CARE_HISTORY = 30;
 
 /**
- * The proposals Care shows a curator: their own with undecided changes, then
+ * The proposals the app shows a person: their own with undecided changes, then
  * the latest others as history, of other curators' only what was applied.
  */
 export async function listChangeProposals(
     actorId: string,
+    scope: ProposalScope = "org",
 ): Promise<ProposalView[]> {
-    const orgUserId = await requireCareCurator(actorId);
+    const ownerId = await requireAlmanac(actorId, scope);
     const rows = await db
         .select()
         .from(almanacChangeProposals)
         .where(
-            and(
-                eq(almanacChangeProposals.userId, orgUserId),
-                visibleTo(actorId),
-            ),
+            and(eq(almanacChangeProposals.userId, ownerId), visibleTo(actorId)),
         )
         .orderBy(
             desc(
@@ -2001,13 +2103,13 @@ export async function listChangeProposals(
             asc(almanacChangeProposals.id),
         )
         .limit(MAX_OPEN_PROPOSALS + CARE_HISTORY);
-    return asSeenBy(actorId, await viewsOf(actorId, orgUserId, rows));
+    return asSeenBy(actorId, await viewsOf(actorId, ownerId, rows));
 }
 
-/** How many changes of their agent's wait for this curator: what the Care badge adds. */
+/** How many changes of their agent's to `ownerId`'s Almanac wait for this person: what the Care and Review badges add. */
 export async function openChangeCount(
     actorId: string,
-    orgUserId: string,
+    ownerId: string,
 ): Promise<number> {
     const [row] = await db
         .select({
@@ -2016,7 +2118,7 @@ export async function openChangeCount(
         .from(almanacChangeProposals)
         .where(
             and(
-                eq(almanacChangeProposals.userId, orgUserId),
+                eq(almanacChangeProposals.userId, ownerId),
                 eq(almanacChangeProposals.authorUserId, actorId),
                 gt(almanacChangeProposals.openChanges, 0),
             ),
@@ -2025,7 +2127,7 @@ export async function openChangeCount(
 }
 
 /**
- * A page of the Organization's proposals for a curator's agent, newest
+ * A page of an Almanac's proposals for a person's agent, newest
  * first: `open` their own with undecided changes, `decided` the rest. Of
  * other curators' only applied changes, so a page may hold fewer than
  * `limit`.
@@ -2033,12 +2135,18 @@ export async function openChangeCount(
 export async function listProposalsPage(
     actorId: string,
     {
+        scope = "org",
         state,
         offset,
         limit,
-    }: { state: "open" | "decided" | "all"; offset: number; limit: number },
+    }: {
+        scope?: ProposalScope;
+        state: "open" | "decided" | "all";
+        offset: number;
+        limit: number;
+    },
 ): Promise<{ proposals: ProposalView[]; more: boolean }> {
-    const orgUserId = await requireCareCurator(actorId);
+    const ownerId = await requireAlmanac(actorId, scope);
     const own = eq(almanacChangeProposals.authorUserId, actorId);
     const filters: Record<typeof state, SQL | undefined> = {
         open: and(own, gt(almanacChangeProposals.openChanges, 0)),
@@ -2054,9 +2162,7 @@ export async function listProposalsPage(
     const rows = await db
         .select()
         .from(almanacChangeProposals)
-        .where(
-            and(eq(almanacChangeProposals.userId, orgUserId), filters[state]),
-        )
+        .where(and(eq(almanacChangeProposals.userId, ownerId), filters[state]))
         .orderBy(
             desc(almanacChangeProposals.createdAt),
             asc(almanacChangeProposals.id),
@@ -2066,48 +2172,49 @@ export async function listProposalsPage(
     return {
         proposals: asSeenBy(
             actorId,
-            await viewsOf(actorId, orgUserId, rows.slice(0, limit)),
+            await viewsOf(actorId, ownerId, rows.slice(0, limit)),
         ),
         more: rows.length > limit,
     };
 }
 
 /**
- * The Organization whose proposal names a relation or a record, for the
- * curator deciding it, reading its facts under it (`proposalFacts`). 404 for
- * another curator's proposal or a subject it does not name.
+ * Whose Almanac a proposal naming a relation or a record is for, when the
+ * person deciding it reads the facts under it (`proposalFacts`). 404 for
+ * anyone else's proposal or a subject it does not name.
  */
 export async function requireProposalSubject(
     actorId: string,
     proposalId: string,
     subject: { relation: string } | { record: string },
-): Promise<{ orgUserId: string; recordKind: DuplicateKind | null }> {
-    const orgUserId = await requireCareCurator(actorId);
+): Promise<{ ownerId: string; recordKind: DuplicateKind | null }> {
     const [row] = await db
-        .select({ changes: almanacChangeProposals.changes })
+        .select({
+            ownerId: almanacChangeProposals.userId,
+            changes: almanacChangeProposals.changes,
+        })
         .from(almanacChangeProposals)
         .where(
             and(
                 eq(almanacChangeProposals.id, proposalId),
-                eq(almanacChangeProposals.userId, orgUserId),
                 eq(almanacChangeProposals.authorUserId, actorId),
             ),
         )
         .limit(1);
-    for (const { change } of row
-        ? readChanges(row.changes).filter(isKnown)
-        : []) {
+    if (!row) throw proposalNotFound();
+    const ownerId = await requireAlmanacOf(actorId, row.ownerId);
+    for (const { change } of readChanges(row.changes).filter(isKnown)) {
         if ("record" in subject) {
             if (
                 isRecordChange(change) &&
                 recordIdsOf(change).includes(subject.record)
             )
-                return { orgUserId, recordKind: change.kind };
+                return { ownerId, recordKind: change.kind };
         } else if (
             namespaceOf(change) === "relation" &&
             keysOf(change).subjects.includes(subject.relation)
         ) {
-            return { orgUserId, recordKind: null };
+            return { ownerId, recordKind: null };
         }
     }
     throw proposalNotFound();
@@ -2122,7 +2229,7 @@ interface Applied {
 
 async function applyChangeInTx(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string,
     actorId: string,
     change: ProposedChange,
 ): Promise<Applied> {
@@ -2130,7 +2237,7 @@ async function applyChangeInTx(
         case "merge_relations":
             return {
                 into: await mergeRelationsInTx(tx, {
-                    orgUserId,
+                    orgUserId: ownerId,
                     actorUserId: actorId,
                     from: change.from,
                     into: change.into,
@@ -2138,7 +2245,7 @@ async function applyChangeInTx(
             };
         case "reject_relation":
             await deleteTypeInTx(tx, {
-                ownerUserId: orgUserId,
+                ownerUserId: ownerId,
                 kind: "relation",
                 key: change.relation,
                 confirmCount: null,
@@ -2146,32 +2253,32 @@ async function applyChangeInTx(
             return {};
         case "keep_relation":
             await keepTypeInTx(tx, {
-                ownerUserId: orgUserId,
+                ownerUserId: ownerId,
                 kind: "relation",
                 key: change.relation,
             });
             return {};
         case "rename_relation":
             await renameTypeInTx(tx, {
-                ownerUserId: orgUserId,
+                ownerUserId: ownerId,
                 kind: "relation",
                 key: change.relation,
                 label: change.label,
             });
             return {};
         case "merge_types":
-            await mergeEntityTypesInTx(tx, orgUserId, change.from, change.into);
+            await mergeEntityTypesInTx(tx, ownerId, change.from, change.into);
             return {};
         case "keep_type":
             await keepTypeInTx(tx, {
-                ownerUserId: orgUserId,
+                ownerUserId: ownerId,
                 kind: "entity",
                 key: change.type,
             });
             return {};
         case "rename_type":
             await renameTypeInTx(tx, {
-                ownerUserId: orgUserId,
+                ownerUserId: ownerId,
                 kind: "entity",
                 key: change.type,
                 label: change.label,
@@ -2181,12 +2288,22 @@ async function applyChangeInTx(
             return {
                 replan: await applyRecordChangeInTx(
                     tx,
-                    orgUserId,
+                    ownerId,
                     actorId,
                     change,
                 ),
             };
     }
+}
+
+/** `requireAlmanac` for a proposal `actorId` sent to `ownerId`'s Almanac; 404 if that is not the Almanac they may change. */
+async function requireAlmanacOf(
+    actorId: string,
+    ownerId: string,
+): Promise<string> {
+    const allowed = await requireAlmanac(actorId, scopeOf(actorId, ownerId));
+    if (allowed !== ownerId) throw proposalNotFound();
+    return ownerId;
 }
 
 function proposalNotFound(): AppError {
@@ -2200,7 +2317,7 @@ function proposalNotFound(): AppError {
  */
 async function lockRelations(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string,
     keys: readonly string[],
 ): Promise<void> {
     if (keys.length === 0) return;
@@ -2212,7 +2329,7 @@ async function lockRelations(
                 inArray(knowledgeRelationTypes.key, [...new Set(keys)]),
                 or(
                     isNull(knowledgeRelationTypes.userId),
-                    eq(knowledgeRelationTypes.userId, orgUserId),
+                    eq(knowledgeRelationTypes.userId, ownerId),
                 ),
                 eq(knowledgeRelationTypes.status, "active"),
             ),
@@ -2224,7 +2341,7 @@ async function lockRelations(
 /** Lock the types of thing among `keys`, as `lockRelations` does relations. */
 async function lockTypes(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string,
     keys: readonly string[],
 ): Promise<void> {
     if (keys.length === 0) return;
@@ -2236,7 +2353,7 @@ async function lockTypes(
                 inArray(knowledgeEntityTypes.key, [...new Set(keys)]),
                 or(
                     isNull(knowledgeEntityTypes.userId),
-                    eq(knowledgeEntityTypes.userId, orgUserId),
+                    eq(knowledgeEntityTypes.userId, ownerId),
                 ),
                 eq(knowledgeEntityTypes.status, "active"),
             ),
@@ -2248,12 +2365,12 @@ async function lockTypes(
 /** Whether a rejection would delete a fact the Organization gained since it was proposed. */
 async function rejectsNewFacts(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string,
     { change, factIds = [] }: StoredChange,
 ): Promise<boolean> {
     if (change.op !== "reject_record") return false;
     const seen = new Set(factIds);
-    const now = await orgFactsNamingThings(tx, orgUserId, [change.record]);
+    const now = await factsNamingThings(tx, ownerId, [change.record]);
     return now.some((fact) => !seen.has(fact.id));
 }
 
@@ -2264,18 +2381,17 @@ async function rejectsNewFacts(
  */
 async function applyStoredChangeInTx(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string,
     actorId: string,
     stored: StoredChange,
     at: string,
 ): Promise<{ outcome: ChangeOutcome; replan?: Iterable<string> }> {
     const change = stored.change as ProposedChange;
-    await lockRelations(tx, orgUserId, relationKeysOf(change));
-    await lockTypes(tx, orgUserId, typeKeysOf(change));
+    await lockRelations(tx, ownerId, relationKeysOf(change));
+    await lockTypes(tx, ownerId, typeKeysOf(change));
     if (
-        (await changeFingerprint(tx, orgUserId, change)) !==
-            stored.fingerprint ||
-        (await rejectsNewFacts(tx, orgUserId, stored))
+        (await changeFingerprint(tx, ownerId, change)) !== stored.fingerprint ||
+        (await rejectsNewFacts(tx, ownerId, stored))
     ) {
         return {
             outcome: { state: "stale", at, by: actorId, reason: "changed" },
@@ -2283,7 +2399,7 @@ async function applyStoredChangeInTx(
     }
     try {
         const { into, replan } = await tx.transaction((savepoint) =>
-            applyChangeInTx(savepoint as Tx, orgUserId, actorId, change),
+            applyChangeInTx(savepoint as Tx, ownerId, actorId, change),
         );
         return {
             outcome: {
@@ -2303,10 +2419,10 @@ async function applyStoredChangeInTx(
 }
 
 /**
- * Apply or decline changes of a proposal as the curator whose agent sent it
- * (404 for anyone else's), each in its own
- * transaction: the Organization-people lock, the curator checked again,
- * the proposal's row, then the relations or types the change names (records
+ * Apply or decline changes of a proposal as the person whose agent sent it
+ * (404 for anyone else's), each in its own transaction: the
+ * Organization-people lock, whether they may still change that Almanac, the
+ * proposal's row, then the relations or types the change names (records
  * change only under the first lock), checked against
  * the state it was proposed on (else it is stale and nothing happens), the
  * change, and its outcome recorded in the same row. A change decided
@@ -2324,14 +2440,25 @@ export async function decideProposalChanges(
         let replan: Iterable<string> | undefined;
         const outcome = await db.transaction(async (tx) => {
             if (decision === "apply") await lockOrgPeople(tx);
-            const orgUserId = await requireCareCurator(actorId);
+            const [target] = await tx
+                .select({ ownerId: almanacChangeProposals.userId })
+                .from(almanacChangeProposals)
+                .where(
+                    and(
+                        eq(almanacChangeProposals.id, proposalId),
+                        eq(almanacChangeProposals.authorUserId, actorId),
+                    ),
+                )
+                .limit(1);
+            if (!target) throw proposalNotFound();
+            const ownerId = await requireAlmanacOf(actorId, target.ownerId);
             const [row] = await tx
                 .select()
                 .from(almanacChangeProposals)
                 .where(
                     and(
                         eq(almanacChangeProposals.id, proposalId),
-                        eq(almanacChangeProposals.userId, orgUserId),
+                        eq(almanacChangeProposals.userId, ownerId),
                         eq(almanacChangeProposals.authorUserId, actorId),
                     ),
                 )
@@ -2357,7 +2484,10 @@ export async function decideProposalChanges(
             let rejectedName: string | undefined;
             if (decision === "decline") {
                 outcome = { state: "declined", at, by: actorId };
-            } else if (!isKnown(stored)) {
+            } else if (
+                !isKnown(stored) ||
+                !takesOp(scopeOf(actorId, ownerId), stored.change.op)
+            ) {
                 throw new AppError(
                     ErrorCode.INVALID_INPUT,
                     "This version does not know the change; it can only be declined",
@@ -2367,12 +2497,12 @@ export async function decideProposalChanges(
             } else {
                 if (stored.change.op === "reject_record") {
                     const { record } = stored.change;
-                    const records = await orgRecordsOf(tx, orgUserId, [record]);
+                    const records = await recordsOf(tx, ownerId, [record]);
                     rejectedName = records.get(record)?.name;
                 }
                 ({ outcome, replan } = await applyStoredChangeInTx(
                     tx,
-                    orgUserId,
+                    ownerId,
                     actorId,
                     stored,
                     at,
@@ -2411,7 +2541,7 @@ export async function decideProposalChanges(
     return decided;
 }
 
-/** A proposal as an Organization backup carries it. */
+/** A proposal as a backup carries it. */
 export const proposalArchiveSchema = z.object({
     id: z.string().min(1).max(64),
     authorUserId: z.string().max(100).nullable(),
@@ -2426,14 +2556,14 @@ export const proposalArchiveSchema = z.object({
 /** One proposal of {@link proposalArchiveSchema}. */
 export type ProposalArchive = z.infer<typeof proposalArchiveSchema>;
 
-/** Every proposal of the Organization, for its full backup. */
+/** Every proposal for `ownerId`'s Almanac, for their full backup. */
 export async function collectProposalArchive(
-    orgUserId: string,
+    ownerId: string,
 ): Promise<ProposalArchive[]> {
     const rows = await db
         .select()
         .from(almanacChangeProposals)
-        .where(eq(almanacChangeProposals.userId, orgUserId))
+        .where(eq(almanacChangeProposals.userId, ownerId))
         .orderBy(asc(almanacChangeProposals.createdAt));
     return rows.map((row) => {
         const changes = readChanges(row.changes);
@@ -2454,17 +2584,18 @@ export async function collectProposalArchive(
 const RESTORE_BATCH = 500;
 
 /**
- * Bring an Organization's proposals back from its backup, as history: a
+ * Bring an Almanac's proposals back from its backup, as history: a
  * change nobody decided is stale (`restored`), since the Almanac it was
  * proposed on is not the one restored. Keys and ids follow `mapId`; an author
- * or decider unknown here is left out. A proposal already here (a restore
+ * or decider unknown here is left out, and a member's own are all theirs. A proposal already here (a restore
  * run again) stays as it is. Returns how many came back.
  */
 export async function restoreProposalsInTx(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string,
     proposals: readonly ProposalArchive[],
     mapId: (id: string) => string,
+    scope: ProposalScope = "org",
 ): Promise<number> {
     if (proposals.length === 0) return 0;
     const mentioned = [
@@ -2487,6 +2618,12 @@ export async function restoreProposalsInTx(
               ).map((row) => row.id)
             : [],
     );
+    const accountHere = (id: string | null): string | null => {
+        if (id === null) return null;
+        // The member may have another id on this instance.
+        if (scope === "personal") return ownerId;
+        return known.has(id) ? id : null;
+    };
     const restoredAt = new Date().toISOString();
     const mapChange = (change: ProposedChange): ProposedChange => {
         switch (change.op) {
@@ -2538,11 +2675,9 @@ export async function restoreProposalsInTx(
     };
     const rows = proposals.map((proposal) => ({
         id: proposal.id,
-        userId: orgUserId,
+        userId: ownerId,
         authorUserId:
-            proposal.authorUserId && known.has(proposal.authorUserId)
-                ? proposal.authorUserId
-                : null,
+            scope === "personal" ? ownerId : accountHere(proposal.authorUserId),
         clientId: proposal.clientId,
         title: encryptText(proposal.title),
         changes: storedChanges(
@@ -2581,7 +2716,7 @@ export async function restoreProposalsInTx(
                 }
                 return {
                     ...outcome,
-                    by: outcome.by && known.has(outcome.by) ? outcome.by : null,
+                    by: accountHere(outcome.by),
                     ...(outcome.into ? { into: mapId(outcome.into) } : {}),
                 };
             }),

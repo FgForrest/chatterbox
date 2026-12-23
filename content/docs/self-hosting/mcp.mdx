@@ -28,7 +28,7 @@ permissions allow; calling a known tool without its permission returns
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (to a person who curates the Organization only) |
+| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (to people, never to a service account) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -123,15 +123,20 @@ to the Organization's Almanac:
 - **Things that do not belong**: reject a thing for good, such as a misheard
   word. People cannot be rejected.
 
-The client needs `knowledge:curate`. The tools appear only while
-the person holds `org.curate`, checked on every call, and never to a service
-account. With `AUTHZ_MODE=local` nobody has them: the organization account,
-the only curator there, does not connect over MCP.
+Everyone else can have their client propose changes to
+[their own Almanac](#proposing-changes-to-your-own-almanac).
+
+The client needs `knowledge:curate`. `scope` says whose Almanac a proposal
+changes: `org`, the default for a curator, needs `org.curate`, checked on
+every call; `personal`, the default for everyone else, is the person's own. A
+proposal changes one of them only. A service account never has the tools, and
+with `AUTHZ_MODE=local` nobody has `org`: the organization account, the only
+curator there, does not connect over MCP.
 
 | Tool | What it does |
 | --- | --- |
-| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in Care and counts the Organization's facts each change is about (for types, its things). |
-| `list_almanac_proposals` | The curator's own proposals, and other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
+| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in the app and counts the Organization's facts each change is about (for types, its things). |
+| `list_almanac_proposals` | The person's own proposals, and for the Organization other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
 
 The curator whose client sent a proposal decides it under **Almanac → Care →
 Agent proposals**, change by change. Nobody else sees it until then; other
@@ -171,6 +176,22 @@ facts are never counted or named. At most 20 proposals wait at once. The
 Organization's full backup carries proposals with the other Care decisions; a
 restore brings them back as history, and a change nobody decided before the
 backup comes back out of date.
+
+### Proposing changes to your own Almanac
+
+With `scope: personal` a person's client proposes changes to the records,
+relations and types that are the person's own, curator or not:
+
+- merge people or things, correct the name of a person, or the name,
+  description or type of a thing, and delete a thing;
+- rename or delete a relation, and rename a type of thing.
+
+The person decides each change under **Almanac → Review → Proposed by your
+agent**. Nobody else sees such a proposal, curators included. A deleted
+thing's name is not remembered, so Learn may suggest it again. What belongs to
+the Organization is refused here, and at most 20 proposals wait at once. The
+person's own full backup carries the proposals in
+`knowledge/care-decisions.json`, and a restore brings them back as history.
 
 ## Meeting agendas
 

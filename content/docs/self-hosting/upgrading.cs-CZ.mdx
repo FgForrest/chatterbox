@@ -146,6 +146,22 @@ fotoaparát chybí, prohlížeč restartujte. Fotoaparát se objeví od příšt
 - Jakmile server přijme první snímek, vracejte se jen k vydání 2026.45 nebo
   novějšímu, které snímky umí ukládat, zálohovat a mazat.
 
+### Návrhy změn Almanachu přes MCP
+
+Vydání novější než 2026.46 mění, pro koho může AI klient připojený přes
+[MCP](mcp#proposing-changes) navrhovat změny Almanachu. Nepřibylo žádné
+nastavení, oprávnění ani migrace.
+
+- Oba nástroje pro návrhy má nově každý, jehož klient nese `knowledge:curate`,
+  a to pro vlastní Almanach. Dříve je viděli jen kurátoři. Pokud je klient mít
+  nemá, odeberte mu `knowledge:curate` z rozsahu oprávnění. Almanach Organizace
+  dál vyžaduje `org.curate`.
+- Klient si seznam nástrojů načítá při připojení, takže ho lidé možná budou
+  muset připojit znovu.
+- Návrh pro Organizaci vidí a rozhoduje jen kurátor, jehož klient ho poslal.
+  Návrh, který při aktualizaci ještě čeká, ostatním kurátorům zmizí, takže o
+  čekajících návrzích rozhodněte před aktualizací.
+
 <span id="backing-up-before-an-upgrade" />
 
 ## Zálohování před aktualizací

@@ -10,15 +10,15 @@ interface StoredUpdate {
 }
 
 /**
- * Take the new names proposals gave these people out of the Organization's
- * proposals, decided ones included: the one place a proposal stores a
- * person's name, which erasing them must reach. Under the
+ * Take the new names proposals gave these people out of `ownerId`'s
+ * proposals, or everyone's when null, decided ones included: the one place a
+ * proposal stores a person's name, which erasing them must reach. Under the
  * Organization-people lock, before any recording is locked, as deciding a
  * proposal locks.
  */
 export async function forgetProposedNamesInTx(
     tx: Tx,
-    orgUserId: string,
+    ownerId: string | null,
     personIds: readonly string[],
 ): Promise<void> {
     const erased = new Set(personIds);
@@ -28,7 +28,7 @@ export async function forgetProposedNamesInTx(
             changes: almanacChangeProposals.changes,
         })
         .from(almanacChangeProposals)
-        .where(eq(almanacChangeProposals.userId, orgUserId))
+        .where(ownerId ? eq(almanacChangeProposals.userId, ownerId) : undefined)
         .orderBy(almanacChangeProposals.id)
         .for("update");
     for (const row of rows) {
