@@ -28,7 +28,7 @@ permissions allow; calling a known tool without its permission returns
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (to people, never to a service account) |
+| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals` (to people, never to a service account) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -122,6 +122,12 @@ to the Organization's Almanac:
   correct the name of a person, or the name, description or type of a thing.
 - **Things that do not belong**: reject a thing for good, such as a misheard
   word. People cannot be rejected.
+- **Facts**: add one that is missing, correct one that is wrong, or delete up to
+  50 at once.
+- **Conflicts**: choose which of several values of a relation that keeps one is
+  current, or whom a misheard form means.
+- **Relations members suggested**: map one to an existing relation, create it, or
+  decline it.
 
 Everyone else can have their client propose changes to
 [their own Almanac](#proposing-changes-to-your-own-almanac).
@@ -135,6 +141,7 @@ curator there, does not connect over MCP.
 
 | Tool | What it does |
 | --- | --- |
+| `list_almanac_care` | What the app finds to tidy: how much of each kind, or the items of one kind, 20 per page. For the Organization: conflicting facts and corrections, likely duplicates, thin records, facts whose words changed, relations members suggested, and rejected names. For a person's own Almanac: facts whose words changed, and own records the Organization may have too. Recording titles and quotes only come with `transcripts:read`. |
 | `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in the app and counts the Organization's facts each change is about (for types, its things). |
 | `list_almanac_proposals` | The person's own proposals, and for the Organization other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
 
@@ -167,6 +174,25 @@ since the proposal, it is not applied and is marked out of date.
   Things members keep for themselves stay. Not applied if the thing gained a
   fact since the proposal; one with over 500 facts is refused. A curator can
   allow it again in Care.
+- A fact added or corrected counts as entered by hand by the person who applies
+  it. No recording or mail is quoted for it, and Care and Review say so. Facts
+  about health, family, personality or performance are refused, as everywhere.
+- On a relation that keeps one value, a new fact makes the current one an earlier
+  value, and deleting the current one makes the value before it current again.
+  The proposal shows both. A corrected or deleted fact goes with its quotes.
+  While several values are current, only settling the conflict or deleting down
+  to one is accepted.
+- A fact whose recording or mail the person cannot open cannot be corrected or
+  deleted by a proposal. Nor can one be corrected whose relation the
+  Organization took over: add it with the Organization's relation and delete the
+  old one.
+- Settling a conflict keeps the other values as earlier ones. Corrections that
+  point at someone or something else are deleted. If the conflict changed since
+  the proposal, nothing happens.
+- Mapping or creating a suggested relation also turns members' own relations of
+  that name into it, as deciding it in Review does.
+- One proposal cannot hold two changes about the same fact, nor a change about a
+  record or relation that another of its changes merges or deletes.
 - Built-in relations and types do not change.
 - Members' private facts and things are never counted, and a record that is not
   the Organization's is refused the same way whether or not it exists.
@@ -184,7 +210,11 @@ relations and types that are the person's own, curator or not:
 
 - merge people or things, correct the name of a person, or the name,
   description or type of a thing, and delete a thing;
-- rename or delete a relation, and rename a type of thing.
+- rename or delete a relation, and rename a type of thing;
+- add, correct or delete the person's own facts, also about one of the
+  Organization's people or things.
+
+Conflicts and duplicates are looked for in the Organization's Almanac only.
 
 The person decides each change under **Almanac → Review → Proposed by your
 agent**. Nobody else sees such a proposal, curators included. A deleted

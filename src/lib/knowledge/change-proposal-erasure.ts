@@ -6,13 +6,21 @@ import { decryptJsonField, encryptJsonField } from "@/lib/encryption/fields";
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 interface StoredUpdate {
-    change?: { op?: string; kind?: string; record?: string; name?: string };
+    change?: {
+        op?: string;
+        kind?: string;
+        record?: string;
+        name?: string;
+        subject?: { kind?: string; id?: string };
+        object?: { text?: string };
+    };
 }
 
 /**
- * Take the new names proposals gave these people out of `ownerId`'s
- * proposals, or everyone's when null, decided ones included: the one place a
- * proposal stores a person's name, which erasing them must reach. Under the
+ * Take the new names proposals gave these people, and the text of the facts
+ * proposed about them, out of `ownerId`'s
+ * proposals, or everyone's when null, decided ones included: the places a
+ * proposal stores what a person is called or said to be, which erasing them must reach. Under the
  * Organization-people lock, before any recording is locked, as deciding a
  * proposal locks.
  */
@@ -44,6 +52,15 @@ export async function forgetProposedNamesInTx(
                 erased.has(change.record ?? "")
             ) {
                 change.name = "";
+                found = true;
+            }
+            if (
+                (change?.op === "add_fact" || change?.op === "replace_fact") &&
+                change.subject?.kind === "person" &&
+                change.object?.text &&
+                erased.has(change.subject.id ?? "")
+            ) {
+                change.object.text = "";
                 found = true;
             }
         }

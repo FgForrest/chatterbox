@@ -2534,6 +2534,790 @@ describeWithDatabase(
             ).toBe(404);
         });
 
+        describe("facts, conflicts and suggestions", () => {
+            /** What people act as: a relation to text that keeps one value. */
+            const roleRelation = (keeps: "one" | "many" = "one") =>
+                createOrgType(CURATOR, {
+                    kind: "relation",
+                    label: keeps === "one" ? "acts as" : "helps with",
+                    subjectTypes: ["person"],
+                    objectTypes: [],
+                    objectKind: "literal",
+                    cardinality: keeps,
+                });
+
+            async function state(
+                actor: string,
+                subject: string,
+                relationKey: string,
+                text: string,
+                expectedCurrentFactId?: string,
+            ) {
+                return confirmManualFact(actor, {
+                    subject: { personId: subject },
+                    relationKey,
+                    object: { literal: text },
+                    expectedCurrentFactId,
+                });
+            }
+
+            const careCaller = (userId: string, isCurator: boolean) => ({
+                ...userCaller(
+                    userId,
+                    `${userId}@example.test`,
+                    ["knowledge:curate"],
+                    ORG,
+                ),
+                isCurator,
+            });
+
+            /** Current values of the owner's facts, in order. */
+            async function values(owner: string) {
+                const rows = await db()
+                    .select({ text: knowledgeFacts.objectLiteral })
+                    .from(knowledgeFacts)
+                    .where(
+                        and(
+                            eq(knowledgeFacts.userId, owner),
+                            isNull(knowledgeFacts.replacedByFactId),
+                        ),
+                    );
+                return rows.map((row) => decryptText(row.text ?? "")).sort();
+            }
+
+            async function view(id: string) {
+                const found = (await listChangeProposals(CURATOR)).find(
+                    (proposal) => proposal.id === id,
+                );
+                return found?.changes[0];
+            }
+
+            async function decideFirst(id: string, author = CURATOR) {
+                const [decided] = await decideProposalChanges(
+                    author,
+                    id,
+                    "apply",
+                    [0],
+                );
+                return decided?.outcome;
+            }
+
+            const add = (
+                subject: string,
+                relation: string,
+                text: string,
+            ): ProposedChange => ({
+                op: "add_fact",
+                subject: { kind: "person", id: subject },
+                relation,
+                object: { text },
+                reason: "Said by the curator",
+            });
+
+            it("adds a fact stated by hand, showing the value it replaces", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const old = await state(CURATOR, jitka, role, "tester");
+                const { id } = await propose([
+                    add(jitka, role, " team  lead "),
+                ]);
+                expect(await values(ORG)).toEqual(["tester"]);
+                expect(await view(id)).toMatchObject({
+                    subjects: [{ label: "Jitka Dvořáková" }],
+                    fact: {
+                        relation: { label: "acts as" },
+                        object: { text: "team lead" },
+                    },
+                    affected: [{ id: old, object: { text: "tester" } }],
+                    restored: [],
+                });
+                expect(await decideFirst(id)).toMatchObject({
+                    state: "applied",
+                });
+                expect(await values(ORG)).toEqual(["team lead"]);
+                const [made] = await db()
+                    .select()
+                    .from(knowledgeFacts)
+                    .where(isNull(knowledgeFacts.replacedByFactId));
+                expect(made).toMatchObject({
+                    origin: "manual",
+                    userId: ORG,
+                    createdByUserId: CURATOR,
+                });
+                expect(await db().select().from(knowledgeFactEvidence)).toEqual(
+                    [],
+                );
+            });
+
+            it("goes stale when the value it would replace changed meanwhile", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const { id } = await propose([add(jitka, role, "lead")]);
+                await state(CURATOR, jitka, role, "director");
+                expect(await decideFirst(id)).toMatchObject({
+                    state: "stale",
+                    reason: "changed",
+                });
+                expect(await values(ORG)).toEqual(["director"]);
+            });
+
+            it("corrects a fact, and tells which value a deletion brings back", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const first = await state(CURATOR, jitka, role, "intern");
+                const second = await state(
+                    CURATOR,
+                    jitka,
+                    role,
+                    "tester",
+                    first,
+                );
+                const third = await state(CURATOR, jitka, role, "leed", second);
+                const fixed = await propose([
+                    {
+                        op: "replace_fact",
+                        fact: third,
+                        object: { text: "lead" },
+                        reason: "A typo",
+                    },
+                ]);
+                expect((await view(fixed.id))?.affected).toMatchObject([
+                    { id: third, object: { text: "leed" } },
+                ]);
+                expect(await decideFirst(fixed.id)).toMatchObject({
+                    state: "applied",
+                });
+                expect(await values(ORG)).toEqual(["lead"]);
+
+                const [current] = await factsOf(ORG);
+                const gone = await propose([
+                    {
+                        op: "delete_facts",
+                        facts: [current?.id ?? "", second],
+                        reason: "Never true",
+                    },
+                ]);
+                const shown = await view(gone.id);
+                expect(shown?.subjects).toMatchObject([
+                    { label: "acts as", orgFacts: 2 },
+                ]);
+                expect(shown?.restored).toMatchObject([
+                    { id: first, object: { text: "intern" } },
+                ]);
+                await decideFirst(gone.id);
+                expect(await values(ORG)).toEqual(["intern"]);
+                // History keeps how many went, never what they said.
+                const history = await view(gone.id);
+                expect(history?.affected).toBeUndefined();
+                expect(history?.subjects).toMatchObject([{ orgFacts: 2 }]);
+            });
+
+            it("deletes nothing once the chain of the fact changed", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const old = await state(CURATOR, jitka, role, "tester");
+                const { id } = await propose([
+                    { op: "delete_facts", facts: [old], reason: "Wrong" },
+                ]);
+                await state(CURATOR, jitka, role, "lead", old);
+                expect(await decideFirst(id)).toMatchObject({
+                    state: "stale",
+                    reason: "changed",
+                });
+                expect(await values(ORG)).toEqual(["lead"]);
+            });
+
+            it("refuses what is not the Organization's, says nothing new, or no one may keep", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const secret = await person(MEMBER, "Petr Malý");
+                await state(CURATOR, jitka, role, "tester");
+                const mine = await state(MEMBER, jitka, role, "friend");
+                const caught = await refusal(
+                    propose([
+                        add(jitka, role, "tester"),
+                        add(secret, role, "tester"),
+                        add(jitka, "o_nothing", "tester"),
+                        {
+                            op: "delete_facts",
+                            facts: [mine],
+                            reason: "Not wanted",
+                        },
+                    ]),
+                );
+                expect(
+                    caught?.details?.issues?.map(({ change, reason }) => [
+                        change,
+                        reason,
+                    ]),
+                ).toEqual([
+                    [0, "nothing_changes"],
+                    [1, "unknown_record"],
+                    [2, "unknown_relation"],
+                    [3, "unknown_fact"],
+                ]);
+                const denied = await refusal(
+                    propose([add(jitka, role, "has a health problem")]),
+                );
+                expect(denied?.details?.issues).toMatchObject([
+                    { change: 0, reason: "refused" },
+                ]);
+            });
+
+            it("refuses a fact from a recording the curator cannot open", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const hidden = await state(CURATOR, jitka, role, "tester");
+                await db()
+                    .update(knowledgeFacts)
+                    .set({ origin: "recording" })
+                    .where(eq(knowledgeFacts.id, hidden));
+                const caught = await refusal(
+                    propose([
+                        { op: "delete_facts", facts: [hidden], reason: "No" },
+                    ]),
+                );
+                expect(caught?.details?.issues).toMatchObject([
+                    { reason: "refused", fact: hidden },
+                ]);
+            });
+
+            it("takes no two changes about one value, nor one about what another merges or deletes", async () => {
+                const role = await roleRelation();
+                const helps = await roleRelation("many");
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const twin = await person(ORG, "Jitka Dvorakova");
+                const two = await refusal(
+                    propose([add(jitka, role, "a"), add(jitka, role, "b")]),
+                );
+                expect(two?.details?.issues).toMatchObject([
+                    { change: 1, reason: "repeated" },
+                ]);
+                const merged = await refusal(
+                    propose([
+                        add(jitka, helps, "a"),
+                        {
+                            op: "merge_records",
+                            kind: "person",
+                            from: [twin],
+                            into: jitka,
+                            nameFrom: null,
+                            keepFacts: [],
+                            reason: "One person",
+                        },
+                    ]),
+                );
+                expect(merged?.details?.issues).toMatchObject([
+                    { change: 0, reason: "target_changed", record: jitka },
+                ]);
+                const deleted = await refusal(
+                    propose([
+                        add(jitka, helps, "a"),
+                        {
+                            op: "reject_relation",
+                            relation: helps,
+                            reason: "Not used",
+                        },
+                    ]),
+                );
+                expect(deleted?.details?.issues).toMatchObject([
+                    { change: 0, reason: "target_changed", relation: helps },
+                ]);
+                // Several values of a relation that keeps many are fine.
+                const both = await propose([
+                    add(jitka, helps, "a"),
+                    add(jitka, helps, "b"),
+                ]);
+                const decided = await decideProposalChanges(
+                    CURATOR,
+                    both.id,
+                    "apply",
+                    [0, 1],
+                );
+                expect(decided.map(({ outcome }) => outcome.state)).toEqual([
+                    "applied",
+                    "applied",
+                ]);
+                expect(await values(ORG)).toEqual(["a", "b"]);
+            });
+
+            it("adds to a member's own facts about an Organization person, not to the Organization's", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                await state(CURATOR, jitka, role, "tester");
+                const { id } = await proposeAlmanacChanges({
+                    authorUserId: CURATOR,
+                    scope: "personal",
+                    clientId: "claude",
+                    title: "My own notes",
+                    changes: [add(jitka, role, "lead")],
+                });
+                expect(await decideFirst(id)).toMatchObject({
+                    state: "applied",
+                });
+                expect(await values(ORG)).toEqual(["tester"]);
+                expect(await values(CURATOR)).toEqual(["lead"]);
+                const [org] = await factsOf(ORG);
+                const caught = await refusal(
+                    proposeAlmanacChanges({
+                        authorUserId: CURATOR,
+                        scope: "personal",
+                        clientId: "claude",
+                        title: "Wrong Almanac",
+                        changes: [
+                            {
+                                op: "delete_facts",
+                                facts: [org?.id ?? ""],
+                                reason: "Wrong",
+                            },
+                        ],
+                    }),
+                );
+                expect(caught?.details?.issues).toMatchObject([
+                    { reason: "unknown_fact" },
+                ]);
+            });
+
+            it("keeps no text of a fact proposed about someone erased", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const old = await state(CURATOR, jitka, role, "tester");
+                const added = await propose([add(jitka, role, "Jitka leads")]);
+                const helps = await roleRelation("many");
+                const helping = await propose([
+                    add(jitka, helps, "Jitka helps"),
+                ]);
+                const replaced = await propose([
+                    {
+                        op: "replace_fact",
+                        fact: old,
+                        object: { text: "Jitka tests" },
+                        reason: "Clearer",
+                    },
+                ]);
+                await deletePerson(CURATOR, jitka);
+                const rows = await db()
+                    .select({ changes: almanacChangeProposals.changes })
+                    .from(almanacChangeProposals);
+                expect(
+                    JSON.stringify(
+                        rows.map((row) => decryptJsonField(row.changes)),
+                    ),
+                ).not.toContain("Jitka");
+                for (const { id } of [added, helping, replaced]) {
+                    expect(await view(id)).toMatchObject({
+                        fact: { object: null },
+                    });
+                    expect(await decideFirst(id)).toMatchObject({
+                        state: "stale",
+                    });
+                }
+            });
+
+            let scanned = 0;
+            /** Two current values of a relation that keeps one, as an old import left them. */
+            async function conflict() {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const first = await state(CURATOR, jitka, role, "tester");
+                const second = await state(CURATOR, jitka, role, "lead", first);
+                await db()
+                    .update(knowledgeFacts)
+                    .set({ replacedByFactId: null })
+                    .where(eq(knowledgeFacts.id, first));
+                // Generations start over with each test's users; a scan kept
+                // in memory from another test must not match.
+                scanned += 1;
+                await db()
+                    .update(knowledgeScopeGenerations)
+                    .set({ generation: scanned * 1000 })
+                    .where(eq(knowledgeScopeGenerations.userId, ORG));
+                const { items } = (await callTool(
+                    careCaller(CURATOR, true),
+                    "list_almanac_care",
+                    { kind: "fact_conflict" },
+                )) as {
+                    items: {
+                        problem: string;
+                        options: { id: string; value: string }[];
+                    }[];
+                };
+                return { role, jitka, first, second, item: items[0] };
+            }
+
+            it("states no value beside several current ones, and deletes only down to one", async () => {
+                const { role, jitka, first, second } = await conflict();
+                const caught = await refusal(
+                    propose([add(jitka, role, "director")]),
+                );
+                expect(caught?.details?.issues).toMatchObject([
+                    { reason: "refused", record: jitka },
+                ]);
+                const corrected = await refusal(
+                    propose([
+                        {
+                            op: "replace_fact",
+                            fact: second,
+                            object: { text: "director" },
+                            reason: "Wrong",
+                        },
+                    ]),
+                );
+                expect(corrected?.details?.issues).toMatchObject([
+                    { reason: "refused" },
+                ]);
+                const { id } = await propose([
+                    { op: "delete_facts", facts: [first], reason: "Wrong" },
+                ]);
+                expect((await view(id))?.restored).toEqual([]);
+                await decideFirst(id);
+                expect(await values(ORG)).toEqual(["lead"]);
+            });
+
+            it("corrects no fact on a relation the Organization took over, before or after proposing", async () => {
+                const shared = await roleRelation("many");
+                const jitka = await person(CURATOR, "Jitka Dvořáková");
+                const own = await createPrivateType(CURATOR, {
+                    kind: "relation",
+                    label: "looks after",
+                    subjectTypes: ["person"],
+                    objectTypes: [],
+                    objectKind: "literal",
+                    cardinality: "many",
+                });
+                const mine = await state(CURATOR, jitka, own, "plants");
+                const correct = () =>
+                    proposeAlmanacChanges({
+                        authorUserId: CURATOR,
+                        scope: "personal",
+                        clientId: "claude",
+                        title: "My own notes",
+                        changes: [
+                            {
+                                op: "replace_fact",
+                                fact: mine,
+                                object: { text: "gardens" },
+                                reason: "Clearer",
+                            },
+                        ],
+                    });
+                const { id } = await correct();
+                await db()
+                    .update(knowledgeRelationTypes)
+                    .set({ adoptedAsKey: shared })
+                    .where(eq(knowledgeRelationTypes.key, own));
+                expect(await decideFirst(id)).toMatchObject({
+                    state: "stale",
+                    reason: "changed",
+                });
+                expect(await values(CURATOR)).toEqual(["plants"]);
+                expect(
+                    (await refusal(correct()))?.details?.issues,
+                ).toMatchObject([{ reason: "refused", relation: shared }]);
+            });
+
+            it("names a record merged later by the one that stayed", async () => {
+                const helps = await roleRelation("many");
+                const twin = await person(ORG, "Jitka Dvorakova");
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                const { id } = await propose([add(twin, helps, "design")]);
+                await decideFirst(id);
+                await db()
+                    .update(people)
+                    .set({ mergedIntoId: jitka })
+                    .where(eq(people.id, twin));
+                expect((await view(id))?.subjects).toMatchObject([
+                    { label: "Jitka Dvořáková", layer: "org" },
+                ]);
+            });
+
+            it("settles a conflict it lists: the other value becomes an earlier one", async () => {
+                const { first, second, item } = await conflict();
+                expect(item?.options.map(({ value }) => value).sort()).toEqual([
+                    "lead",
+                    "tester",
+                ]);
+                const { id } = await propose([
+                    {
+                        op: "settle_conflict",
+                        problem: item?.problem ?? "",
+                        keep: first,
+                        reason: "Still so",
+                    },
+                ]);
+                expect((await view(id))?.conflict?.options).toHaveLength(2);
+                expect(await decideFirst(id)).toMatchObject({
+                    state: "applied",
+                });
+                expect(await values(ORG)).toEqual(["tester"]);
+                const [earlier] = await db()
+                    .select()
+                    .from(knowledgeFacts)
+                    .where(eq(knowledgeFacts.id, second));
+                expect(earlier?.replacedByFactId).toBe(first);
+            });
+
+            it("settles no conflict that changed since", async () => {
+                const { first, second, item } = await conflict();
+                const { id } = await propose([
+                    {
+                        op: "settle_conflict",
+                        problem: item?.problem ?? "",
+                        keep: first,
+                        reason: "Still so",
+                    },
+                ]);
+                await db()
+                    .update(knowledgeFacts)
+                    .set({ updatedAt: new Date("2030-01-01T00:00:00Z") })
+                    .where(eq(knowledgeFacts.id, second));
+                expect(await decideFirst(id)).toMatchObject({
+                    state: "stale",
+                    reason: "changed",
+                });
+                expect(await values(ORG)).toEqual(["lead", "tester"]);
+            });
+
+            it("decides members' suggestions: one mapped, one created, one declined", async () => {
+                const mentors = await createOrgType(CURATOR, mentorsSpec);
+                for (const phrase of ["coaches", "tests", "likes"]) {
+                    await proposePhrase(MEMBER, phrase);
+                }
+                const byPhrase = new Map(
+                    (await listVocabularyProposals(CURATOR)).map((row) => [
+                        row.phrase,
+                        row.id,
+                    ]),
+                );
+                const decide = (
+                    phrase: string,
+                    decision: Extract<
+                        ProposedChange,
+                        { op: "decide_suggestion" }
+                    >["decision"],
+                ): ProposedChange => ({
+                    op: "decide_suggestion",
+                    suggestion: byPhrase.get(phrase) ?? "",
+                    decision,
+                    reason: "Tidy",
+                });
+                const { id } = await propose([
+                    decide("coaches", { action: "map", relation: mentors }),
+                    decide("tests", {
+                        action: "create",
+                        label: "checks",
+                        subjectTypes: ["person"],
+                        objectTypes: ["project"],
+                        cardinality: "many",
+                    }),
+                    decide("likes", { action: "decline" }),
+                ]);
+                const decided = await decideProposalChanges(
+                    CURATOR,
+                    id,
+                    "apply",
+                    [0, 1, 2],
+                );
+                expect(decided.map(({ outcome }) => outcome.state)).toEqual([
+                    "applied",
+                    "applied",
+                    "applied",
+                ]);
+                const after = await listVocabularyProposals(CURATOR);
+                expect(
+                    Object.fromEntries(
+                        after.map(({ phrase, status }) => [phrase, status]),
+                    ),
+                ).toEqual({
+                    coaches: "adopted",
+                    tests: "adopted",
+                    likes: "rejected",
+                });
+                expect(await relationKeys()).toHaveLength(2);
+                const again = await refusal(
+                    propose([decide("likes", { action: "decline" })]),
+                );
+                expect(again?.details?.issues).toMatchObject([
+                    { reason: "unknown_suggestion" },
+                ]);
+            });
+
+            it("creates no relation on a type another change merges away", async () => {
+                const gadget = await createOrgType(CURATOR, {
+                    kind: "entity",
+                    label: "Gadget",
+                });
+                await proposePhrase(MEMBER, "tests");
+                const [suggestion] = await listVocabularyProposals(CURATOR);
+                const caught = await refusal(
+                    propose([
+                        {
+                            op: "merge_types",
+                            from: [gadget],
+                            into: "product",
+                            reason: "All products",
+                        },
+                        {
+                            op: "decide_suggestion",
+                            suggestion: suggestion?.id ?? "",
+                            decision: {
+                                action: "create",
+                                label: "checks",
+                                subjectTypes: ["person"],
+                                objectTypes: [gadget],
+                                cardinality: "many",
+                            },
+                            reason: "Useful",
+                        },
+                    ]),
+                );
+                expect(caught?.details?.issues).toMatchObject([
+                    { change: 1, reason: "target_changed", type: gadget },
+                ]);
+            });
+
+            it("carries changes to facts through a backup as history, ids mapped", async () => {
+                const role = await roleRelation();
+                const jitka = await person(ORG, "Jitka Dvořáková");
+                await propose([add(jitka, role, "lead")]);
+                const archive = careArchiveSchema.parse(
+                    JSON.parse(
+                        JSON.stringify(
+                            await collectCareArchive({
+                                userId: ORG,
+                                orgUserId: ORG,
+                            } as never),
+                        ),
+                    ),
+                );
+                await db().delete(almanacChangeProposals);
+                const copy = await person(ORG, "Jitka Dvořáková");
+                await restoreCareArchive(CURATOR, archive, { [jitka]: copy });
+                const [restored] = await listChangeProposals(CURATOR);
+                expect(restored?.changes[0]).toMatchObject({
+                    op: "add_fact",
+                    subjects: [{ key: copy }],
+                    fact: { object: { text: "lead" } },
+                    state: "stale",
+                    staleReason: "restored",
+                });
+            });
+
+            it("takes every operation over MCP and lists what it states", async () => {
+                const { jitka, first, item } = await conflict();
+                const helps = await roleRelation("many");
+                const knows = await createOrgType(CURATOR, {
+                    ...mentorsSpec,
+                    label: "knows",
+                });
+                const petr = await person(ORG, "Petr Malý");
+                const wrong = await state(CURATOR, petr, helps, "desing");
+                const gone = await state(CURATOR, petr, helps, "nothing");
+                await proposePhrase(MEMBER, "tests");
+                const [suggestion] = await listVocabularyProposals(CURATOR);
+                const reason = "Tidy";
+                const curator = careCaller(CURATOR, true);
+                const subject = { kind: "person", id: jitka };
+                await callTool(curator, "propose_almanac_changes", {
+                    title: "Facts",
+                    changes: [
+                        {
+                            op: "add_fact",
+                            subject,
+                            relation: helps,
+                            object: { text: "design" },
+                            reason,
+                        },
+                        {
+                            op: "add_fact",
+                            subject,
+                            relation: knows,
+                            object: { kind: "person", id: petr },
+                            reason,
+                        },
+                        {
+                            op: "replace_fact",
+                            fact: wrong,
+                            object: { text: "design" },
+                            reason,
+                        },
+                        { op: "delete_facts", facts: [gone], reason },
+                        {
+                            op: "settle_conflict",
+                            problem: item?.problem,
+                            keep: first,
+                            reason,
+                        },
+                        {
+                            op: "decide_suggestion",
+                            suggestion: suggestion?.id,
+                            decision: {
+                                action: "create",
+                                label: "checks",
+                                subject_types: ["person"],
+                                object_types: ["project"],
+                                cardinality: "many",
+                            },
+                            reason,
+                        },
+                    ],
+                });
+                const { proposals } = (await callTool(
+                    curator,
+                    "list_almanac_proposals",
+                    {},
+                )) as { proposals: { id: string; changes: unknown[] }[] };
+                expect(proposals[0]?.changes).toMatchObject([
+                    { fact: { relation: "helps with", value: "design" } },
+                    { fact: { relation: "knows", value: "Petr Malý" } },
+                    { fact: { relation: "helps with", value: "design" } },
+                    { op: "delete_facts", fact: null },
+                    { op: "settle_conflict", fact: null },
+                    { op: "decide_suggestion", fact: null },
+                ]);
+                const decided = await decideProposalChanges(
+                    CURATOR,
+                    proposals[0]?.id ?? "",
+                    "apply",
+                    [0, 1, 2, 3, 4, 5],
+                );
+                expect(decided.map(({ outcome }) => outcome.state)).toEqual(
+                    Array(6).fill("applied"),
+                );
+            });
+
+            it("lists what needs care to its curator, and to a member only their own", async () => {
+                const { item } = await conflict();
+                const curator = careCaller(CURATOR, true);
+                const overview = await callTool(
+                    curator,
+                    "list_almanac_care",
+                    {},
+                );
+                expect(overview.items).toEqual([]);
+                expect(overview.counts).toContainEqual({
+                    kind: "fact_conflict",
+                    open: 1,
+                });
+                expect(item).toBeDefined();
+                const member = careCaller(MEMBER, false);
+                const own = await callTool(member, "list_almanac_care", {});
+                expect(own.scope).toBe("personal");
+                expect(own.counts).toEqual([
+                    { kind: "changed_fact", open: 0 },
+                    { kind: "organization_twin", open: 0 },
+                ]);
+                await expect(
+                    callTool(member, "list_almanac_care", { scope: "org" }),
+                ).rejects.toBeInstanceOf(McpToolError);
+                await expect(
+                    callTool(member, "list_almanac_care", {
+                        kind: "fact_conflict",
+                    }),
+                ).rejects.toBeInstanceOf(McpToolError);
+            });
+        });
+
         describe("a member's own Almanac", () => {
             const relatesPeople = {
                 kind: "relation" as const,
@@ -2927,6 +3711,82 @@ describeWithDatabase(
                 ).toBe("declined");
             });
 
+            it("refuses conflicts and suggestions, and lists a stored one without reading them", async () => {
+                const caught = await refusal(
+                    propose(MEMBER, [
+                        {
+                            op: "settle_conflict",
+                            problem: "problem",
+                            keep: "fact",
+                            reason: "Still so",
+                        },
+                        {
+                            op: "decide_suggestion",
+                            suggestion: "suggestion",
+                            decision: { action: "decline" },
+                            reason: "Not useful",
+                        },
+                    ]),
+                );
+                expect(caught?.details?.issues).toMatchObject([
+                    { change: 0, reason: "not_offered" },
+                    { change: 1, reason: "not_offered" },
+                ]);
+
+                await proposePhrase(CURATOR, "coaches");
+                const [phrase] = await listVocabularyProposals(CURATOR);
+                const mine = await thing(MEMBER, "Apolo");
+                const receipt = await propose(MEMBER, [
+                    {
+                        op: "reject_record",
+                        kind: "entity",
+                        record: mine,
+                        reason: "Tidy",
+                    },
+                ]);
+                const [row] = await db()
+                    .select()
+                    .from(almanacChangeProposals)
+                    .where(eq(almanacChangeProposals.id, receipt.id));
+                const stored = decryptJsonField(row?.changes) as {
+                    changes: { change: unknown }[];
+                };
+                const [first] = stored.changes;
+                stored.changes = [
+                    {
+                        ...first,
+                        change: {
+                            op: "settle_conflict",
+                            problem: "problem",
+                            keep: "fact",
+                            reason: "Still so",
+                        },
+                    },
+                    {
+                        ...first,
+                        change: {
+                            op: "decide_suggestion",
+                            suggestion: phrase?.id,
+                            decision: { action: "decline" },
+                            reason: "Not useful",
+                        },
+                    },
+                ];
+                await db()
+                    .update(almanacChangeProposals)
+                    .set({ changes: encryptJsonField(stored), openChanges: 2 })
+                    .where(eq(almanacChangeProposals.id, receipt.id));
+                const view = await own(MEMBER, receipt.id);
+                expect(view?.changes).toHaveLength(2);
+                expect(JSON.stringify(view)).not.toContain("coaches");
+                await expect(
+                    decideProposalChanges(MEMBER, receipt.id, "apply", [1]),
+                ).rejects.toMatchObject({ statusCode: 400 });
+                expect(
+                    (await listVocabularyProposals(CURATOR))[0]?.status,
+                ).toBe("open");
+            });
+
             it("goes stale when a share made the record the Organization's meanwhile", async () => {
                 const mine = await thing(MEMBER, "Apolo");
                 const receipt = await propose(MEMBER, [
@@ -3115,6 +3975,7 @@ describeWithDatabase(
                         (tool) => tool.name,
                     ),
                 ).toEqual([
+                    "list_almanac_care",
                     "propose_almanac_changes",
                     "list_almanac_proposals",
                 ]);
@@ -3123,7 +3984,7 @@ describeWithDatabase(
                         ...curator,
                         isCurator: false,
                     }),
-                ).toHaveLength(2);
+                ).toHaveLength(3);
                 expect(
                     allowedTools(CURATION_TOOLS, {
                         kind: "service",

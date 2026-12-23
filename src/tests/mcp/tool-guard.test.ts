@@ -85,6 +85,7 @@ describe("the MCP tool registry", () => {
             tool.anyOf.includes("knowledge:curate"),
         );
         expect(curation.map((tool) => tool.name).sort()).toEqual([
+            "list_almanac_care",
             "list_almanac_proposals",
             "propose_almanac_changes",
         ]);

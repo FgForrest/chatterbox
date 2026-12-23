@@ -178,7 +178,7 @@ export async function prepareMergeChoices(
     if (!(await mayJoin(tx, actorId, scope))) {
         throw new AppError(
             ErrorCode.FORBIDDEN,
-            "Only an Organization curator can compare and join",
+            "Only your own records, or the Organization's as its curator, can be compared and joined",
             403,
         );
     }

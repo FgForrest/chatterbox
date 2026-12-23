@@ -44,6 +44,7 @@ import {
 import { shareFingerprint } from "@/lib/knowledge/share-provenance";
 
 type Executor = Pick<typeof db, "select" | "execute">;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const THIN_IDLE_MS = 120 * 86400000;
 
@@ -430,115 +431,8 @@ export async function fixCareProblem(
             else
                 for (const s of await deleteEntityInTx(tx, actorId, target.id))
                     scopes.add(s);
-        } else if (problem.kind === "fact_conflict" && action === "keep") {
-            if (!problem.options.some((option) => option.id === optionId))
-                throw new AppError(
-                    ErrorCode.INVALID_INPUT,
-                    "Choose a current value",
-                    400,
-                );
-            const subject = problem.records[0];
-            const ids =
-                subject && problem.relationKey
-                    ? (
-                          await tx
-                              .select({ id: knowledgeFacts.id })
-                              .from(knowledgeFacts)
-                              .where(
-                                  and(
-                                      eq(knowledgeFacts.userId, scope),
-                                      eq(
-                                          knowledgeFacts.subjectKey,
-                                          `${subject.kind === "person" ? "p" : "e"}:${subject.id}`,
-                                      ),
-                                      eq(
-                                          knowledgeFacts.relationKey,
-                                          problem.relationKey,
-                                      ),
-                                      isNull(knowledgeFacts.replacedByFactId),
-                                  ),
-                              )
-                      ).map((row) => row.id)
-                    : [];
-            await lockRecordingsNaming(tx, { factIds: ids });
-            await tx
-                .update(knowledgeFacts)
-                .set({ replacedByFactId: optionId, updatedAt: new Date() })
-                .where(
-                    and(
-                        eq(knowledgeFacts.userId, scope),
-                        inArray(knowledgeFacts.id, ids),
-                        ne(knowledgeFacts.id, optionId ?? ""),
-                    ),
-                );
-        } else if (
-            problem.kind === "correction_conflict" &&
-            action === "keep"
-        ) {
-            const chosen = problem.options.find(
-                (option) => option.id === optionId,
-            );
-            if (!chosen)
-                throw new AppError(
-                    ErrorCode.INVALID_INPUT,
-                    "Choose a correction target",
-                    400,
-                );
-            const targets = problem.records;
-            await lockRecordingsNaming(tx, {
-                personIds: targets
-                    .filter((r) => r.kind === "person")
-                    .map((r) => r.id),
-                entityIds: targets
-                    .filter((r) => r.kind === "entity")
-                    .map((r) => r.id),
-            });
-            const aliases = await tx
-                .select()
-                .from(knowledgeAliases)
-                .where(
-                    and(
-                        eq(knowledgeAliases.userId, scope),
-                        eq(knowledgeAliases.kind, "heard_as"),
-                        eq(
-                            knowledgeAliases.textHmac,
-                            domainLookupHash("alias", problem.heard ?? ""),
-                        ),
-                    ),
-                );
-            const losing = aliases.filter(
-                (row) => (row.personId ?? row.entityId) !== chosen.targetId,
-            );
-            const ids = losing.flatMap((row) =>
-                row.correctionId ? [row.correctionId] : [],
-            );
-            if (ids.length) {
-                const [privateAlias] = await tx
-                    .select({ id: knowledgeAliases.id })
-                    .from(knowledgeAliases)
-                    .where(
-                        and(
-                            inArray(knowledgeAliases.correctionId, ids),
-                            ne(knowledgeAliases.userId, scope),
-                        ),
-                    )
-                    .limit(1);
-                if (privateAlias)
-                    throw new AppError(
-                        ErrorCode.CONFLICT,
-                        "Correction kept: other dependencies",
-                        409,
-                    );
-            }
-            if (ids.length)
-                await tx
-                    .delete(transcriptCorrections)
-                    .where(
-                        and(
-                            eq(transcriptCorrections.userId, scope),
-                            inArray(transcriptCorrections.id, ids),
-                        ),
-                    );
+        } else if (problem.kind !== "thin" && action === "keep") {
+            await settleConflictInTx(tx, scope, problem, optionId);
         } else
             throw new AppError(
                 ErrorCode.INVALID_INPUT,
@@ -547,6 +441,143 @@ export async function fixCareProblem(
             );
         await bumpScopeInTx(tx, scopes);
     });
+}
+
+/**
+ * Keep one option of a conflict: the other values of a relation that keeps
+ * one become earlier ones, the corrections pointing elsewhere are deleted.
+ * The caller holds the Organization-people lock, read `problem` under it,
+ * and bumps the scope.
+ */
+async function settleConflictInTx(
+    tx: Tx,
+    scope: string,
+    problem: CareProblem,
+    optionId: string | undefined,
+): Promise<void> {
+    if (problem.kind === "fact_conflict") {
+        if (!problem.options.some((option) => option.id === optionId))
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                "Choose a current value",
+                400,
+            );
+        const subject = problem.records[0];
+        const ids =
+            subject && problem.relationKey
+                ? (
+                      await tx
+                          .select({ id: knowledgeFacts.id })
+                          .from(knowledgeFacts)
+                          .where(
+                              and(
+                                  eq(knowledgeFacts.userId, scope),
+                                  eq(
+                                      knowledgeFacts.subjectKey,
+                                      `${subject.kind === "person" ? "p" : "e"}:${subject.id}`,
+                                  ),
+                                  eq(
+                                      knowledgeFacts.relationKey,
+                                      problem.relationKey,
+                                  ),
+                                  isNull(knowledgeFacts.replacedByFactId),
+                              ),
+                          )
+                  ).map((row) => row.id)
+                : [];
+        await lockRecordingsNaming(tx, { factIds: ids });
+        await tx
+            .update(knowledgeFacts)
+            .set({ replacedByFactId: optionId, updatedAt: new Date() })
+            .where(
+                and(
+                    eq(knowledgeFacts.userId, scope),
+                    inArray(knowledgeFacts.id, ids),
+                    ne(knowledgeFacts.id, optionId ?? ""),
+                ),
+            );
+        return;
+    }
+    const chosen = problem.options.find((option) => option.id === optionId);
+    if (!chosen)
+        throw new AppError(
+            ErrorCode.INVALID_INPUT,
+            "Choose a correction target",
+            400,
+        );
+    const targets = problem.records;
+    await lockRecordingsNaming(tx, {
+        personIds: targets.filter((r) => r.kind === "person").map((r) => r.id),
+        entityIds: targets.filter((r) => r.kind === "entity").map((r) => r.id),
+    });
+    const aliases = await tx
+        .select()
+        .from(knowledgeAliases)
+        .where(
+            and(
+                eq(knowledgeAliases.userId, scope),
+                eq(knowledgeAliases.kind, "heard_as"),
+                eq(
+                    knowledgeAliases.textHmac,
+                    domainLookupHash("alias", problem.heard ?? ""),
+                ),
+            ),
+        );
+    const losing = aliases.filter(
+        (row) => (row.personId ?? row.entityId) !== chosen.targetId,
+    );
+    const ids = losing.flatMap((row) =>
+        row.correctionId ? [row.correctionId] : [],
+    );
+    if (ids.length) {
+        const [privateAlias] = await tx
+            .select({ id: knowledgeAliases.id })
+            .from(knowledgeAliases)
+            .where(
+                and(
+                    inArray(knowledgeAliases.correctionId, ids),
+                    ne(knowledgeAliases.userId, scope),
+                ),
+            )
+            .limit(1);
+        if (privateAlias)
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "Correction kept: other dependencies",
+                409,
+            );
+    }
+    if (ids.length)
+        await tx
+            .delete(transcriptCorrections)
+            .where(
+                and(
+                    eq(transcriptCorrections.userId, scope),
+                    inArray(transcriptCorrections.id, ids),
+                ),
+            );
+}
+
+/** `settleConflictInTx` of the conflict `key`, as a curator's agent proposed it. 409 with `details.reason` `problemChanged` once it is another. */
+export async function settleCareConflictInTx(
+    tx: Tx,
+    scope: string,
+    key: string,
+    optionId: string,
+): Promise<void> {
+    const problem = (await detectCareProblems(scope, tx)).find(
+        (candidate) => candidate.key === key,
+    );
+    if (!problem || problem.kind === "thin") {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "The problem changed; reload",
+            409,
+            { reason: "problemChanged" },
+        );
+    }
+    await settleConflictInTx(tx, scope, problem, optionId);
+    await bumpScopeInTx(tx, [scope]);
 }
 
 export { CARE_RECORD_LIMIT };
