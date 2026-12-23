@@ -279,6 +279,7 @@ beforeEach(async () => {
             encryptedRecordingProtocol: 1,
             recordingFolderOverride: true,
             autoRecordPlatforms: [],
+            fetchedAt: new Date().toISOString(),
         },
     });
     h.tabs.set(7, { ...meeting });

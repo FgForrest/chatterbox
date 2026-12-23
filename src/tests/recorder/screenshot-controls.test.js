@@ -360,9 +360,6 @@ describe.each(["popup", "panel"])("%s screenshot controls", (variant) => {
             expect(el("screenshots").scrollIntoView).toHaveBeenCalledOnce();
             receive({ type: "scroll-to-screenshots", captureId, tabId: 7 });
             expect(el("screenshots").scrollIntoView).toHaveBeenCalledTimes(2);
-            expect(el("recording-shortcut-text").textContent).toBe(
-                `Shortcuts: recording Ctrl+Shift+U, screenshot ${shortcut}.`,
-            );
         }
         await update({ captureMode: "desktop" });
         expect(el("screenshots").hidden).toBe(true);
@@ -785,20 +782,11 @@ it("links to Chrome when there is no screenshot shortcut", async () => {
     expect(chrome.tabs.create).toHaveBeenCalledWith({ url: shortcutsUrl });
 });
 
-it("shows both assigned shortcuts before recording and in the panel, and gates screenshot copy on server support", async () => {
+it("lists no shortcuts before recording", async () => {
     state = { state: "idle" };
     await mount();
-    expect(chrome.commands.getAll).toHaveBeenCalledOnce();
-    expect(el("recording-shortcut-text").textContent).toBe(
-        `Shortcuts: recording Ctrl+Shift+U, screenshot ${shortcut}.`,
-    );
-    el("change-recording-shortcuts").click();
-    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: shortcutsUrl });
-    local.serverDefaults = {};
-    await update();
-    expect(el("recording-shortcut-text").textContent).toBe(
-        "Recording shortcut: Ctrl+Shift+U.",
-    );
+    expect(el("view-idle").hidden).toBe(false);
+    expect(document.body.textContent).not.toContain("Ctrl+Shift+U");
 });
 
 it("pages unseen tiles, shows a hatched missing preview, and releases image data at Stop", async () => {

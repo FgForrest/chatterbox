@@ -312,6 +312,7 @@ beforeEach(async () => {
         serverUrl: "https://recorder.example",
         nudgeEnabled: true,
         serverDefaults: {
+            fetchedAt: new Date().toISOString(),
             encryptedRecordingProtocol: 1,
             recordingFolderOverride: true,
             autoRecordPlatforms: [],

@@ -19,8 +19,8 @@ becomes audible. Read the participant reminder, click **Chatterbox** in Chrome's
 toolbar, then choose **Consent confirmed · Record this tab** in the popup. The
 pinned icon blinks for up to 20 seconds, and the **REC?** badge remains afterwards.
 If the icon is unpinned, open Chrome's puzzle-piece menu and click **Chatterbox**.
-Use the pin beside its name to keep it in the toolbar. An assigned shortcut starts
-capture directly. Close the notice with **×** to dismiss it for this meeting.
+Use the pin beside its name to keep it in the toolbar. While the notice is
+visible, the assigned recording shortcut confirms consent and starts capture directly. Close the notice with **×** to dismiss it for this meeting.
 When Chatterbox is unreachable, the notice tells you whether you can start
 recording offline.
 
@@ -111,7 +111,7 @@ responsibilities of the server operator.
 
 ## Meeting screenshots (0.12.0)
 
-On a server that supports screenshots, record a browser tab and click the camera or use the shortcut shown in the camera tooltip. Chrome may require the shortcut on the recorded tab to grant temporary access. Check or change both shortcuts in the popup, side panel or Options.
+On a server that supports screenshots, record a browser tab and click the camera or use the shortcut shown in the camera tooltip. Chrome may require the shortcut on the recorded tab to grant temporary access. Check or change both shortcuts in Options.
 
 The camera captures one image of the visible part of that tab. Click the pill's count to open the pictures in the side panel. Use the popup or panel to preview screenshots, delete them or undo a deletion. A recording and its screenshots are saved together: the recording waits until all of them are sent, and the extension keeps trying. If screenshots do not get through, a notification, the popup, the side panel and Options say why and let you try again or save the recording without them. Screenshots left out cannot be added later. If pictures remain on the device after saving, discard them from the completion view or Options without removing the saved recording.
 
@@ -340,7 +340,7 @@ yourself. Rebuilding with a different key changes the ID, in which case set
 | `tabCapture` | Records the current tab's audio directly, without the screen picker. |
 | `activeTab` | Grants temporary access to capture the visible part of the recorded tab on request. |
 | `sidePanel` | Shows the selected agenda alongside browser tabs after a user click. |
-| `alarms` | Agenda reminders one minute before timed meetings, auto-stop quiet timer, upload retry and completion polling, and the daily server-defaults refresh; survives worker suspension. |
+| `alarms` | Agenda reminders one minute before timed meetings, auto-stop quiet timer, upload retry and completion polling, and the daily server-defaults refresh (opening the popup, the panel or a meeting also refreshes them, at most every five minutes); survives worker suspension. |
 | `tabs` | Detects meeting URLs, finds marked recorder setup tabs and their titles for connection, tracks the recording tab, and opens a server-confirmed recording in your Chatterbox tab. |
 | `notifications` | "Meeting detected" prompt and "recording sent" confirmation. |
 | `storage` | Stores settings, an encrypted recorder token, and recording state. Encrypted audio chunks use the browser's private file system. |

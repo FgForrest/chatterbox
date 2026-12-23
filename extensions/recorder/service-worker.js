@@ -312,6 +312,8 @@ const METADATA_DRAIN_MS = 10_000;
 const CONNECTION_PAGES = [POPUP_URL, "agenda/agenda.html", "options/options.html", "picker/picker.html"];
 let connectionUpdates = Promise.resolve();
 let connectionProbe;
+const CONFIG_IN_USE_MS = 5 * 60_000;
+let configAskedAt = 0;
 let startupReconciliation;
 
 observeConnection(queueConnectionOutcome);
@@ -406,6 +408,17 @@ async function probeConnection(expectedPairing = null) {
     };
     connectionProbe = probe;
     return probe.pending;
+}
+
+/** The server may have changed since the daily refresh: ask again when the extension is about to be used. */
+async function refreshConfigInUse() {
+    const { serverDefaults } = await getSettings();
+    const now = Date.now();
+    const known = Math.max(configAskedAt, Date.parse(serverDefaults?.fetchedAt) || 0);
+    // During an outage the connection alarm asks.
+    if (now - known < CONFIG_IN_USE_MS || await serverUnavailable()) return;
+    configAskedAt = now;
+    await probeConnection().catch(() => {});
 }
 
 async function recoverConnection(expected) {
@@ -3630,6 +3643,7 @@ async function applyArmedUi(tabId, platform, mode) {
 }
 
 async function arm(tab, platform, mode) {
+    void refreshConfigInUse();
     const entry = await updateArmedTab(tab.id, (existing) => {
         const same = existing?.platformId === platform.id &&
             (!existing.meetingTarget || sameMeetingTarget(existing.meetingTarget, tab.url));
@@ -4812,6 +4826,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             closeAgendaPanel(message.tabId).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
             return true;
         case "get-state":
+            if ([POPUP_URL, "agenda/agenda.html"].some(path => isExtensionPage(sender.url, path))) void refreshConfigInUse();
             resumeCaptureOnWake().catch(() => {})
                 .then(getState)
                 .then(async (state) => {
