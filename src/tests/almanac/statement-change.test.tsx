@@ -34,10 +34,17 @@ function fact(id: string, text: string): RelationPageFact {
     };
 }
 
-function show(change: Partial<ChangeView> & Pick<ChangeView, "op">) {
+function show(
+    change: Partial<ChangeView> & Pick<ChangeView, "op">,
+    {
+        personal = false,
+        picked = false,
+    }: { personal?: boolean; picked?: boolean } = {},
+) {
     render(
         <ConfirmDialogProvider>
             <ChangeProposalList
+                personal={personal}
                 proposals={[
                     {
                         id: "proposal",
@@ -73,7 +80,7 @@ function show(change: Partial<ChangeView> & Pick<ChangeView, "op">) {
     );
     // Nothing an agent says of anyone is applied without being picked.
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
-        false,
+        picked,
     );
 }
 
@@ -263,6 +270,48 @@ describe("proposed changes to facts", () => {
     ])("says what applying does to %s, picking none", (_name, change, texts) => {
         show(change);
         for (const text of texts) expect(screen.getByText(text)).toBeTruthy();
+    });
+
+    it("picks a new nickname at first, being nothing anyone loses", () => {
+        show({ op: "add_name", name: { text: "Jituš" } }, { picked: true });
+        expect(screen.getByText(/Jituš/)).toBeTruthy();
+    });
+
+    it.each<[string, Partial<ChangeView> & Pick<ChangeView, "op">, RegExp]>([
+        [
+            "a deleted person",
+            { op: "delete_person" },
+            /^Deletes the person and 1 fact about them/,
+        ],
+        [
+            "a record that is no person",
+            { op: "person_to_thing" },
+            /^The record was never a person/,
+        ],
+        [
+            "an e-mail",
+            {
+                op: "set_email",
+                email: { from: null, to: "new@example.test", account: true },
+            },
+            /^Someone signs in here with this e-mail\.$/,
+        ],
+    ])("leaves members out of what it says to a member of %s", (_name, change, text) => {
+        show(change, { personal: true });
+        expect(screen.getByText(text)).toBeTruthy();
+        expect(screen.queryByText(/Members'|become theirs/)).toBeNull();
+    });
+
+    it.each([
+        [false, /corrections about them, members' included\./],
+        [true, /corrections about them\./],
+    ])("asks before deleting a person (own Almanac: %s)", async (personal, warning) => {
+        show({ op: "delete_person" }, { personal });
+        fireEvent.click(screen.getByRole("checkbox"));
+        fireEvent.click(
+            screen.getByRole("button", { name: "Apply selected (1)" }),
+        );
+        expect(await screen.findByText(warning)).toBeTruthy();
     });
 
     it("says when the conflict is gone", () => {

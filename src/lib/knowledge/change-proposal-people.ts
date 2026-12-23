@@ -207,6 +207,7 @@ async function misfits(
         )
         .orderBy(knowledgeFacts.id);
     if (rows.length === 0) return { own: [], others: [] };
+    // By key alone: keys of own relations are random, so a key names one relation whoever's it is.
     const relations = new Map(
         (
             await executor
