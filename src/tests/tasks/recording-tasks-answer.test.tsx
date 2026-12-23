@@ -222,6 +222,50 @@ describe("useRecordingTasks answer", () => {
         expect(shownAnswer(hook)).toBe("done");
     });
 
+    it("keeps another card's answer when one is refused", async () => {
+        const other = match(false);
+        const two = {
+            ...review(false),
+            matches: [
+                match(true),
+                {
+                    ...other,
+                    id: "match-2",
+                    candidate: { ...other.candidate, id: "second" },
+                },
+            ],
+        };
+        const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+            if (init?.method !== "PUT") return Response.json(two);
+            const { taskIds } = JSON.parse(String(init.body));
+            return taskIds[0] === "second"
+                ? Response.json(two)
+                : Response.json({ error: "Changed" }, { status: 409 });
+        });
+        vi.stubGlobal("fetch", fetch);
+        const hook = renderHook(() => useRecordingTasks("recording", 0));
+        await waitFor(() => expect(hook.result.current.cards).toHaveLength(2));
+        const [first, second] = hook.result.current.cards;
+        if (!first || !second) throw new Error("missing cards");
+        await act(async () => {
+            hook.result.current.answer(
+                second,
+                plainAnswer(second.candidates[0], "none"),
+            );
+        });
+        await act(async () => {
+            hook.result.current.answer(
+                first,
+                plainAnswer(first.candidates[0], "done"),
+            );
+        });
+        await waitFor(() =>
+            expect(
+                hook.result.current.cards.map((card) => card.answer.answer),
+            ).toEqual(["open", "none"]),
+        );
+    });
+
     it("goes back to the stored answer when the server refuses", async () => {
         const { hook } = await renderReview(() =>
             Response.json({ error: "Changed" }, { status: 409 }),

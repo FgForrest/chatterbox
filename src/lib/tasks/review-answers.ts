@@ -613,15 +613,13 @@ export async function answerEarlierTask(
             for (const row of updates)
                 if (row.taskId !== chosenId) await clearUpdate(context, row);
 
-            const evidenceRow =
-                mentions.find(
-                    (row) => row.taskId === (chosenId ?? taskIds[0]),
-                ) ?? updates[0];
-            if (!evidenceRow) throw versionConflict();
-            const evidence = rowEvidence(evidenceRow);
             const target = targets.find((row) => row.id === chosenId);
             if (target) {
                 const rows = updates.filter((row) => row.taskId === target.id);
+                const heard =
+                    mentions.find((row) => row.taskId === target.id) ?? rows[0];
+                if (!heard) throw versionConflict();
+                const evidence = rowEvidence(heard);
                 if (input.answer === "done" || input.answer === "drop") {
                     for (const row of rows)
                         if (row.kind !== input.answer)

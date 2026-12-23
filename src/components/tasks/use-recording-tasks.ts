@@ -256,7 +256,6 @@ export function useRecordingTasks(
                     : i18n("Could not save the task"),
             );
         }
-        setAnswers(new Map());
         await reload();
     };
 
@@ -377,12 +376,21 @@ export function useRecordingTasks(
             // What they last wrote into its new task decides if it may go.
             if (card.proposal) await pending.current.get(card.proposal.id);
             const { taskId, answer: kind } = chosen;
+            const forget = () =>
+                setAnswers((current) => {
+                    const next = new Map(current);
+                    next.delete(stored);
+                    return next;
+                });
             const fresh = await answerEarlierTask(recordingId, {
                 taskIds: card.candidates.map((candidate) => candidate.id),
                 taskId,
                 // Only the candidate is picked: nothing is decided yet.
                 answer: kind ?? "none",
                 ...change,
+            }).catch((error: unknown) => {
+                if (latestAnswer.current.get(stored) === chosen) forget();
+                throw error;
             });
             // A later answer is on its way; its result replaces this one.
             if (latestAnswer.current.get(stored) !== chosen) return;
@@ -401,12 +409,7 @@ export function useRecordingTasks(
                 dataRef.current = merge(dataRef.current);
             setData((current) => (current ? merge(current) : current));
             // What the server cannot tell from no answer stays shown here.
-            if (paired?.answer.answer === kind)
-                setAnswers((current) => {
-                    const next = new Map(current);
-                    next.delete(stored);
-                    return next;
-                });
+            if (paired?.answer.answer === kind) forget();
         });
     };
 

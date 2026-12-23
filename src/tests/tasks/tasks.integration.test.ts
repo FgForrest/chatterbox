@@ -1353,6 +1353,68 @@ describeWithDatabase("tasks (PostgreSQL)", () => {
             });
         });
 
+        it("keeps each task's own words on a card with several changes", async () => {
+            const [one, two] = [
+                await earlierTask("One"),
+                await earlierTask("Two"),
+            ];
+            const due = (taskId: string, quote: string) => ({
+                taskId,
+                kind: "due" as const,
+                dueDate: "2026-10-20",
+                duePhrase: null,
+                quote,
+                evidenceStartMs: 5_000,
+            });
+            await summarize(LATER, [], {
+                updates: [due(one.id, "words of one"), due(two.id, "of two")],
+            });
+            await db()
+                .delete(taskMentions)
+                .where(
+                    and(
+                        eq(taskMentions.itemId, LATER),
+                        eq(taskMentions.matchDecision, "suggested"),
+                    ),
+                );
+            const answered = await answerEarlierTask(alice, LATER, {
+                taskIds: [one.id, two.id],
+                taskId: two.id,
+                answer: "done",
+            });
+            expect(
+                answered.updates.find((row) => row.kind === "done"),
+            ).toMatchObject({ task: { id: two.id }, quote: "of two" });
+        });
+
+        it("does not select an assignee the summary was unsure of", async () => {
+            const task = await earlierTask();
+            await summarize(LATER, [], {
+                matches: [match(task.id, heard)],
+                updates: [
+                    {
+                        taskId: task.id,
+                        kind: "assignee",
+                        dueDate: null,
+                        duePhrase: null,
+                        assigneeHint: "Dana",
+                        assigneeCheck: true,
+                        quote: "Dana takes it",
+                        evidenceStartMs: 5_000,
+                    },
+                ],
+            });
+            const open = await answerEarlierTask(alice, LATER, {
+                taskIds: [task.id],
+                taskId: task.id,
+                answer: "open",
+            });
+            expect(open.updates).toMatchObject([
+                { kind: "assignee", ticked: false },
+            ]);
+            expect(open.matches).toMatchObject([{ ticked: true }]);
+        });
+
         it("changes only the picked one of several similar tasks", async () => {
             const first = await earlierTask("Send the signed contract");
             const second = await earlierTask("Send the supplier contract");
