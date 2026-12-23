@@ -2547,10 +2547,13 @@ async function viewsOf(
                 const made = outcome?.into
                     ? records.get(outcome.into)
                     : undefined;
+                let layer: NonNullable<ChangeView["into"]>["layer"] = "gone";
+                if (made) layer = "org";
+                else if (open) layer = "new";
                 into = {
                     key: outcome?.into ?? null,
                     label: (made ?? records.get(change.record))?.name ?? "",
-                    layer: made ? "org" : open ? "new" : "gone",
+                    layer,
                     subjectTypes: [],
                     objectTypes: [],
                     objectKind: "entity",

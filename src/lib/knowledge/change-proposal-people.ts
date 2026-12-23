@@ -319,9 +319,9 @@ async function leavingState(
 /**
  * The state a change to a person acts on, for its fingerprint: their name and
  * address, who was merged into them, whether they or a new address have an
- * account here, and of one that becomes a thing
- * the owner's facts that would not fit. Members' facts are left out, so
- * nothing they do makes a curator's proposal go stale. The facts a deletion
+ * account here, and of one that becomes a thing the owner's facts that would
+ * not fit. Members' facts are left out, so nothing they do makes a curator's
+ * proposal go stale. The facts a deletion
  * takes are stored with it instead.
  */
 export async function personChangeState(
@@ -340,28 +340,21 @@ export async function personChangeState(
             and(eq(people.mergedIntoId, person.id), eq(people.userId, ownerId)),
         )
         .orderBy(people.id);
-    return {
+    const state = {
         person: [person.id, person.name, person.emailHash],
         // They go with the person.
         merged: merged.map(({ id }) => id),
         linked: linked.has(person.id),
-        ...(change.op === "set_email"
-            ? {}
-            : await leavingState(executor, ownerId, change)),
-        ...(change.op === "set_email" && change.email
-            ? {
-                  account:
-                      (await accountEmails(executor, [change.email])).size > 0,
-              }
-            : {}),
-        ...(change.op === "person_to_thing"
-            ? {
-                  misfits: (
-                      await misfits(executor, ownerId, person.id, change.type)
-                  ).own,
-              }
-            : {}),
     };
+    if (change.op === "set_email") {
+        if (!change.email) return state;
+        const accounts = await accountEmails(executor, [change.email]);
+        return { ...state, account: accounts.size > 0 };
+    }
+    const leaving = await leavingState(executor, ownerId, change);
+    if (change.op === "delete_person") return { ...state, ...leaving };
+    const { own } = await misfits(executor, ownerId, person.id, change.type);
+    return { ...state, ...leaving, misfits: own };
 }
 
 const HAS_ACCOUNT: Record<PersonChange["op"], string> = {

@@ -3833,6 +3833,42 @@ describeWithDatabase(
                 ]);
             });
 
+            it("makes a thing of a member's own record and sets an e-mail in their own Almanac", async () => {
+                // The same thing of the Organization's is no obstacle: the twin sweep joins them later.
+                await createEntity(ORG, {
+                    typeKey: "organization",
+                    name: "Acme",
+                });
+                const acme = await person(MEMBER, "Acme");
+                const eva = await person(MEMBER, "Eva Malá");
+                const { id } = await personal([
+                    convert(acme),
+                    email(eva, "eva@example.test"),
+                ]);
+                const decided = await decideProposalChanges(
+                    MEMBER,
+                    id,
+                    "apply",
+                    [0, 1],
+                );
+                expect(decided.map(({ outcome }) => outcome.state)).toEqual([
+                    "applied",
+                    "applied",
+                ]);
+                const own = await db()
+                    .select()
+                    .from(knowledgeEntities)
+                    .where(eq(knowledgeEntities.userId, MEMBER));
+                expect(own.map((row) => row.id)).toEqual([
+                    decided[0]?.outcome.into,
+                ]);
+                const [row] = await db()
+                    .select({ email: people.primaryEmail })
+                    .from(people)
+                    .where(eq(people.id, eva));
+                expect(decryptText(row?.email ?? "")).toBe("eva@example.test");
+            });
+
             it("lets nothing else in a proposal name who goes, nor two become one thing", async () => {
                 const relation = await role();
                 const acme = await person(ORG, "Acme");
