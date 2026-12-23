@@ -4,6 +4,7 @@ import { knowledgeEntities, people } from "@/db/schema";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Executor = Pick<typeof db, "execute">;
 
 /** PostgreSQL transaction identity, shared by every publisher in one share. */
 export async function shareTransactionId(tx: Tx): Promise<string> {
@@ -16,7 +17,7 @@ export async function shareTransactionId(tx: Tx): Promise<string> {
 
 /** Refuse a record erasure if it would cascade into any source outside the removable additions. */
 export async function shareRecordHasOtherSources(
-    tx: Tx,
+    tx: Executor,
     input: {
         scope: string;
         kind: "person" | "entity";
@@ -87,7 +88,7 @@ export async function shareRecordHasOtherSources(
 
 /** Both sides of a merge protect the surviving and redirected records from share undo. */
 export async function shareRecordWasMerged(
-    tx: Tx,
+    tx: Executor,
     scope: string,
     kind: "person" | "entity",
     id: string,

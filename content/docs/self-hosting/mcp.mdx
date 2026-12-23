@@ -115,13 +115,19 @@ A person who curates the Organization can let their AI client propose changes
 to the Organization's Almanac:
 
 - **Relations**: merge relations that say the same thing, delete one nothing
-  should state, keep one a share brought, or give one a better name.
-- **Types of things**: merge, keep or rename them. Deleting a type is not
+  should state, keep one a share brought, give one a better name, create a new
+  one, or change what one relates and whether it keeps one value.
+- **Types of things**: merge, keep, rename or create them. Deleting a type is not
   offered.
 - **People and things**: merge duplicates, mark a pair as not duplicates,
   correct the name of a person, or the name, description or type of a thing.
 - **Things that do not belong**: reject a thing for good, such as a misheard
-  word. People are deleted instead, and their name is not remembered.
+  word, or allow a rejected name again. People are deleted instead, and their
+  name is not remembered.
+- **Missing things**: add a thing with its type and description. People are not
+  added this way.
+- **What a share added**: take back what sharing one recording or mail brought,
+  whole or in part.
 - **People**: delete one, turn a record that was never a person (a team, a
   company) into a thing, or set an e-mail.
 - **Other names**: add a nickname, remove a nickname or a misheard form, or take
@@ -145,7 +151,7 @@ curator there, does not connect over MCP.
 
 | Tool | What it does |
 | --- | --- |
-| `list_almanac_care` | What the app finds to tidy: how much of each kind, or the items of one kind, 20 per page. For the Organization: conflicting facts and corrections, likely duplicates, thin records, facts whose words changed, relations members suggested, and rejected names. For a person's own Almanac: facts whose words changed, and own records the Organization may have too. Recording titles and quotes only come with `transcripts:read`. |
+| `list_almanac_care` | What the app finds to tidy: how much of each kind, or the items of one kind, 20 per page. For the Organization: conflicting facts and corrections, likely duplicates, thin records, facts whose words changed, relations members suggested, and rejected names; when asked for `share_additions`, also what shares of the last two weeks added. For a person's own Almanac: facts whose words changed, and own records the Organization may have too. Recording titles and quotes only come with `transcripts:read`. |
 | `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in the app and counts the Organization's facts each change is about (for types, its things). |
 | `list_almanac_proposals` | The person's own proposals, and for the Organization other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
 
@@ -218,6 +224,21 @@ since the proposal, it is not applied and is marked out of date.
   that name into it, as deciding it in Review does.
 - One proposal cannot hold two changes about the same fact, nor a change about a
   record or relation that another of its changes merges or deletes.
+- What a proposal creates has a key or id only once it is applied
+  (`into` in `list_almanac_proposals`), so changes that use it go into a further
+  proposal. A name that exists already is refused, a rejected one until a
+  curator allows it again.
+- A relation given another shape stays the same relation. The Organization's
+  facts that the new shape does not take (`does_not_fit`), and those that would
+  stay current beside each other where it now keeps one value (`clash`), have to
+  be named in `drop_facts`, which deletes them. Members' facts that do not fit go
+  too, and of several values the one changed last stays current. A relation to
+  text cannot become one to things, or the reverse.
+- Taking back what a share added keeps whatever anyone edited, confirmed or used
+  since, as **Undo all additions from this share** in the folder does. The
+  recording or mail stays shared. If any of it came into use since the proposal,
+  nothing is taken back. Someone who has an account in Chatterbox, and their
+  e-mails, are never taken back this way.
 - Built-in relations and types do not change.
 - What members keep about the Organization's people and things follows the
   curator's change: it moves where it fits and goes where it does not. The
@@ -238,7 +259,8 @@ relations and types that are the person's own, curator or not:
 
 - merge people or things, correct the name of a person, or the name,
   description or type of a thing, and delete a thing;
-- rename or delete a relation, and rename a type of thing;
+- rename, delete or create a relation or change what it relates, rename or create
+  a type of thing, and add a thing;
 - add, correct or delete the person's own facts, also about one of the
   Organization's people or things;
 - delete a person, turn a record that is no person into a thing, or set an

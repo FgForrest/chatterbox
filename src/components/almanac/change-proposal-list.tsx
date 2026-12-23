@@ -14,6 +14,11 @@ import {
     StatementImpact,
     StatementSummary,
 } from "@/components/almanac/statement-change";
+import {
+    VOCABULARY_CHANGE_OPS,
+    VocabularyChangeImpact,
+    VocabularyChangeSummary,
+} from "@/components/almanac/vocabulary-change";
 import { useConfirm } from "@/components/confirm-dialog";
 import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import {
@@ -47,13 +52,19 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
     "person_to_thing",
     "delete_person",
     "reject_record",
+    "allow_rejected",
+    "undo_share_additions",
+    "create_thing",
     "merge_types",
     "rename_type",
     "keep_type",
+    "create_type",
     "merge_relations",
+    "reshape_relation",
     "reject_relation",
     "rename_relation",
     "keep_relation",
+    "create_relation",
     "decide_suggestion",
     "unknown",
 ];
@@ -67,6 +78,9 @@ const PRESELECTED: ReadonlySet<ChangeView["op"]> = new Set<ChangeView["op"]>([
     "keep_type",
     "rename_relation",
     "keep_relation",
+    "create_relation",
+    "create_type",
+    "create_thing",
 ]);
 
 /**
@@ -171,6 +185,16 @@ function ProposalCard({
                 i18n(
                     "Whoever signs in with a new e-mail gets the tasks assigned to that person.",
                 ),
+            chosen.some((change) => change.op === "reshape_relation") &&
+                (personal
+                    ? i18n(
+                          "Facts a relation's new shape has no place for are deleted.",
+                      )
+                    : i18n(
+                          "Facts a relation's new shape has no place for are deleted, members' included.",
+                      )),
+            chosen.some((change) => change.op === "undo_share_additions") &&
+                i18n("What a share added is removed; the item stays shared."),
             chosen.some((change) => change.op === "revert_correction") &&
                 i18n("Corrections taken back are deleted."),
             chosen.some(
@@ -369,6 +393,18 @@ function ProposalCard({
                 return i18n("Settle conflicts");
             case "decide_suggestion":
                 return i18n("Relations members suggested");
+            case "create_relation":
+                return i18n("New relations");
+            case "create_type":
+                return i18n("New types of things");
+            case "create_thing":
+                return i18n("New things");
+            case "reshape_relation":
+                return i18n("Change what relations relate");
+            case "allow_rejected":
+                return i18n("Allow rejected things again");
+            case "undo_share_additions":
+                return i18n("Take back what shares added");
             case "unknown":
                 return i18n("Changes this version does not know");
         }
@@ -556,6 +592,9 @@ function ChangeRow({
     } else if (PERSON_CHANGE_OPS.has(change.op)) {
         summary = <PersonChangeSummary change={change} />;
         impact = <PersonChangeImpact change={change} personal={personal} />;
+    } else if (VOCABULARY_CHANGE_OPS.has(change.op)) {
+        summary = <VocabularyChangeSummary change={change} />;
+        impact = <VocabularyChangeImpact change={change} personal={personal} />;
     } else if (change.op === "merge_records" && change.into) {
         summary = mergeLine(
             recordName,
@@ -846,6 +885,7 @@ function ChangeRow({
     const unfolded: { key: string; label: string }[] =
         change.op === "merge_relations" ||
         change.op === "reject_relation" ||
+        change.op === "reshape_relation" ||
         change.op === "reject_record" ||
         change.op === "delete_person" ||
         change.op === "person_to_thing" ||
