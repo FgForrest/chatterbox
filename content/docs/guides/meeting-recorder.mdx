@@ -228,6 +228,33 @@ including while you record. The notice shows only names and uses the meeting
 address, so it also works without an agenda. It lists colleagues who record
 the tab directly.
 
+## Take screenshots
+
+While you record a browser tab, you can save what is visible on it, such as a
+shared slide or a diagram. This needs extension 0.12.0 or later and a server that
+receives screenshots.
+
+Click the camera in the recording pill, the popup or the side panel, or press the
+shortcut on the recorded tab (**Alt+Shift+S** unless you or Chrome changed it).
+Each click takes one picture of the visible part of the recorded tab. Nothing is
+captured between clicks, and the extension's own controls are not in the picture.
+The camera is not available when you record another screen or app.
+
+The popup and the side panel show the pictures. You can delete one there while the
+recording runs and undo the deletion for a few seconds. A recording takes up to
+100 screenshots.
+
+A recording is saved together with its screenshots. If some cannot be sent, the
+recording waits in the browser and the extension keeps trying. To try at once,
+choose **Retry now** in the popup or the side panel, or **Retry upload** in Options.
+**Save without these screenshots** saves the recording now. Screenshots you leave
+out cannot be added later.
+
+Afterwards, find the screenshots in the recording's
+[transcript and gallery](../user-guide/transcripts#meeting-screenshots). Tell the
+other participants that you may take screenshots, as described in
+[A note on consent](#a-note-on-consent).
+
 ## Agendas
 
 When you prepare an agenda for a meeting in Chatterbox (see
@@ -400,7 +427,5 @@ is a reminder and an accountability record, not consent in itself. You are
 responsible for informing participants and complying with the laws and platform
 terms that apply to you.
 
-When a version of the extension that supports screenshots is connected to a
-server that enables capture, inform participants before taking screenshots.
-Screenshots already attached to a recording are available in its
-[transcript and gallery](../user-guide/transcripts#meeting-screenshots).
+The same applies to [screenshots](#take-screenshots): they can show the other
+participants and what they share. Inform participants before you take one.
