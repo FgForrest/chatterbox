@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { env } from "@/lib/env";
-import { AppError } from "@/lib/errors";
 import {
     CHANGE_OPS,
     type ChangeView,
     listProposalsPage,
     MAX_CHANGE_REASON,
+    MAX_DELETED_FACTS,
     MAX_KEPT_FACTS,
     MAX_OPEN_PROPOSALS,
     MAX_PROPOSAL_CHANGES,
@@ -16,75 +16,28 @@ import {
     proposeAlmanacChanges,
 } from "@/lib/knowledge/change-proposals";
 import { MAX_ENTITY_DESCRIPTION_LENGTH } from "@/lib/knowledge/entities";
+import { MAX_FACT_LITERAL_LENGTH } from "@/lib/knowledge/facts";
 import { MAX_ALMANAC_NAME_LENGTH } from "@/lib/knowledge/name-limits";
 import {
     MAX_MERGE_SOURCES,
     MAX_TYPE_LABEL_LENGTH,
 } from "@/lib/knowledge/vocabulary";
-import type { McpCaller } from "@/lib/mcp/caller";
 import { encodeOffset, parseOffset } from "@/lib/mcp/cursor";
-import { McpToolError } from "@/lib/mcp/errors";
 import { defineTool, type McpToolDef } from "@/lib/mcp/registry";
+import { listAlmanacCare } from "@/lib/mcp/tools/almanac-care";
+import {
+    almanacOf,
+    curationFailure,
+    isPerson,
+    scopeInput,
+} from "@/lib/mcp/tools/curation-scope";
 
 const PAGE = 10;
-
-const CURATORS_ONLY =
-    "Only an Organization curator; `scope: personal` is the person's own Almanac";
-
-/** A person; a service account has no Almanac and curates none. */
-function isPerson(
-    caller: McpCaller,
-): caller is Extract<McpCaller, { kind: "user" }> {
-    return caller.kind === "user";
-}
-
-/** Who calls and whose Almanac they mean: a curator the Organization's unless they say, anyone else their own. */
-function almanacOf(
-    caller: McpCaller,
-    asked: ProposalScope | undefined,
-): { userId: string; scope: ProposalScope } {
-    if (!isPerson(caller)) throw new McpToolError(CURATORS_ONLY, "denied");
-    const curates = caller.isCurator === true;
-    const scope = asked ?? (curates ? "org" : "personal");
-    if (scope === "org" && !curates) {
-        throw new McpToolError(CURATORS_ONLY, "denied");
-    }
-    return { userId: caller.userId, scope };
-}
-
-const scopeInput = z
-    .enum(["org", "personal"])
-    .optional()
-    .describe(
-        "Whose Almanac: `org`, the Organization's (curators only, and their default), or `personal`, the person's own records, relations and types (everyone else's default).",
-    );
 
 function proposalUrl(id: string, scope: ProposalScope): string {
     const query = new URLSearchParams({ proposal: id });
     const page = scope === "org" ? "care" : "review";
     return `${(env.APP_URL ?? "").replace(/\/+$/, "")}/almanac/${page}?${query}`;
-}
-
-function curationFailure(error: unknown): unknown {
-    if (!(error instanceof AppError)) return error;
-    const details =
-        error.details && typeof error.details === "object"
-            ? error.details
-            : undefined;
-    switch (error.statusCode) {
-        case 400:
-        case 409:
-            return new McpToolError(error.message, "invalid", details);
-        case 403:
-            return new McpToolError(CURATORS_ONLY, "denied");
-        case 404:
-            return new McpToolError(
-                "The Organization is not set up",
-                "invalid",
-            );
-        default:
-            return error;
-    }
 }
 
 const MEMBERS =
@@ -100,6 +53,18 @@ const reasonInput = z
     .max(MAX_CHANGE_REASON)
     .describe(
         "Why, for the person who decides, in your own words. Never quote recordings or mail, and name no person: reasons stay in the history after a person is erased.",
+    );
+
+const recordInput = z.object({ kind: kindInput, id: keyInput });
+const valueInput = z
+    .union([
+        recordInput,
+        z.object({
+            text: z.string().trim().min(1).max(MAX_FACT_LITERAL_LENGTH),
+        }),
+    ])
+    .describe(
+        "A person or thing (`kind`, `id`), or `text` for a relation to text.",
     );
 
 const changeInput = z.discriminatedUnion("op", [
@@ -216,6 +181,61 @@ const changeInput = z.discriminatedUnion("op", [
         record: keyInput,
         reason: reasonInput,
     }),
+    z.object({
+        op: z.literal("add_fact"),
+        subject: recordInput,
+        relation: keyInput,
+        object: valueInput,
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("replace_fact"),
+        fact: keyInput.describe("The id of the current fact that is wrong."),
+        object: valueInput,
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("delete_facts"),
+        facts: z.array(keyInput).min(1).max(MAX_DELETED_FACTS),
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("settle_conflict"),
+        problem: z
+            .string()
+            .trim()
+            .min(1)
+            .max(128)
+            .describe("`problem` of a conflict in `list_almanac_care`."),
+        keep: keyInput.describe("The id of its option that stays."),
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("decide_suggestion"),
+        suggestion: keyInput.describe(
+            "The id of a suggestion in `list_almanac_care`.",
+        ),
+        decision: z.discriminatedUnion("action", [
+            z.object({ action: z.literal("decline") }),
+            z.object({
+                action: z.literal("map"),
+                relation: keyInput.describe(
+                    "The built-in or Organization relation it means.",
+                ),
+            }),
+            z.object({
+                action: z.literal("create"),
+                label: labelInput,
+                subject_types: z.array(keyInput).min(1).max(20),
+                object_types: z
+                    .array(keyInput)
+                    .max(20)
+                    .describe("Empty for a relation to text."),
+                cardinality: z.enum(["one", "many"]),
+            }),
+        ]),
+        reason: reasonInput,
+    }),
 ]);
 
 type ChangeInput = z.output<typeof changeInput>;
@@ -253,6 +273,22 @@ function proposedChange(change: ChangeInput): ProposedChange {
                     ? {}
                     : { description: change.description || null }),
             };
+        case "decide_suggestion": {
+            const { decision } = change;
+            return {
+                ...change,
+                decision:
+                    decision.action === "create"
+                        ? {
+                              action: decision.action,
+                              label: decision.label,
+                              subjectTypes: decision.subject_types,
+                              objectTypes: decision.object_types,
+                              cardinality: decision.cardinality,
+                          }
+                        : decision,
+            };
+        }
         case "keep_type":
         case "keep_relation":
             return { ...change, reason: change.reason ?? null };
@@ -268,7 +304,7 @@ const proposeAlmanacChangesTool = defineTool({
     anyOf: ["knowledge:curate"],
     available: isPerson,
     title: "Propose changes to an Almanac",
-    description: `Propose changes to an Almanac (its relations, types of thing, people and things) for the person you work for to apply in the app: to the Organization's as its curator (\`scope: org\`, decided in Almanac, Care), or to the person's own (\`scope: personal\`, decided in Almanac, Review). A proposal changes one Almanac only, never the other's records, relations or types. What follows describes the Organization's; the person's own differs as said at the end. Nothing changes now: they apply or decline each change there, and only they see the proposal until then; other curators see a change once it is applied, with the title and its reason, and each is checked again then; one made out of date by then is not applied. Read first: \`list_types\` for relations and types, \`get_relation_facts\` (with \`target\`) for what relations state, \`list_knowledge\` and \`get_facts\` for people and things. Relations: \`merge_relations\` moves every fact of 1 to ${MAX_MERGE_SOURCES} Organization relations into one that takes them all, a built-in or Organization relation or a new one, and the merged relations go; the target must keep many values (\`cardinality: many\`), relate the same kind of object (things or text) and allow every subject and object type of each, so no fact is lost, and each fact keeps the merged relation's name as an earlier wording. \`reject_relation\` deletes an Organization relation and its facts: for a relation nothing should state. \`keep_relation\` marks a relation a share brought as decided (\`origin: from_share\`). \`rename_relation\` names it better. Types of thing: \`merge_types\` moves every thing of 1 to ${MAX_MERGE_SOURCES} Organization types into a built-in or Organization one, joining things of one name (refused with a \`clash\` when those disagree: merge them first); \`keep_type\` and \`rename_type\` as for relations; a type is never deleted. People and things of the Organization (\`scope: org\`), by id: \`merge_records\` folds 1 to ${MAX_MERGE_SOURCES} duplicates into one, whose further names and facts come along, for records of the very same person or thing only; things that are merely related stay apart. \`not_duplicates\` keeps a pair of similar records apart for good. \`update_record\` corrects the name of a person, or the name, description or type of a thing. \`reject_record\` deletes a thing that should not be there at all (a misheard word, a passing mention) with its facts, nicknames and corrections, and remembers its name, so that neither Learn nor sharing brings it back until a curator allows it again; no thing can be renamed to a rejected name meanwhile; a duplicate is merged, not rejected. Built-in relations and types do not change. Each relation, type or record may be changed by one change only, and one merged into may not be changed by another. At most ${MAX_PROPOSAL_CHANGES} changes, and ${MAX_OPEN_PROPOSALS} of your proposals waiting at once. Every problem found comes back together in \`details.issues\`, by change index. The answer links the proposal and counts that Almanac's own facts (of a type, its things) each change is about. ${MEMBERS} The person's own Almanac takes ${PERSONAL_CHANGE_OPS.map((op) => `\`${op}\``).join(", ")}, on what is the person's own: types and relations with \`origin: own\` in \`list_types\`, records with \`scope: personal\` in \`list_knowledge\`. There \`reject_record\` only deletes: the name is not remembered, so Learn may suggest it again. Only the person ever sees such a proposal.`,
+    description: `Propose changes to an Almanac (its relations, types of thing, people, things and facts) for the person you work for to apply in the app: to the Organization's as its curator (\`scope: org\`, decided in Almanac, Care), or to the person's own (\`scope: personal\`, decided in Almanac, Review). A proposal changes one Almanac only, never the other's records, relations or types. What follows describes the Organization's; the person's own differs as said at the end. Nothing changes now: they apply or decline each change there, and only they see the proposal until then; other curators see a change once it is applied, with the title and its reason, and each is checked again then; one made out of date by then is not applied. Read first: \`list_almanac_care\` for what needs attention, \`list_types\` for relations and types, \`get_relation_facts\` (with \`target\`) for what relations state, \`list_knowledge\` and \`get_facts\` for people and things. Relations: \`merge_relations\` moves every fact of 1 to ${MAX_MERGE_SOURCES} Organization relations into one that takes them all, a built-in or Organization relation or a new one, and the merged relations go; the target must keep many values (\`cardinality: many\`), relate the same kind of object (things or text) and allow every subject and object type of each, so no fact is lost, and each fact keeps the merged relation's name as an earlier wording. \`reject_relation\` deletes an Organization relation and its facts: for a relation nothing should state. \`keep_relation\` marks a relation a share brought as decided (\`origin: from_share\`). \`rename_relation\` names it better. Types of thing: \`merge_types\` moves every thing of 1 to ${MAX_MERGE_SOURCES} Organization types into a built-in or Organization one, joining things of one name (refused with a \`clash\` when those disagree: merge them first); \`keep_type\` and \`rename_type\` as for relations; a type is never deleted. People and things of the Organization (\`scope: org\`), by id: \`merge_records\` folds 1 to ${MAX_MERGE_SOURCES} duplicates into one, whose further names and facts come along, for records of the very same person or thing only; things that are merely related stay apart. \`not_duplicates\` keeps a pair of similar records apart for good. \`update_record\` corrects the name of a person, or the name, description or type of a thing. \`reject_record\` deletes a thing that should not be there at all (a misheard word, a passing mention) with its facts, nicknames and corrections, and remembers its name, so that neither Learn nor sharing brings it back until a curator allows it again; no thing can be renamed to a rejected name meanwhile; a duplicate is merged, not rejected. Facts, by id (\`get_facts\`): \`add_fact\` states one that is missing, \`replace_fact\` corrects what one says, \`delete_facts\` deletes up to ${MAX_DELETED_FACTS} that are wrong, with their quotes. A fact added or corrected counts as stated by hand by the person who applies it: no recording or mail is quoted for it, so propose only what they can vouch for, and never health, family, personality or performance of people. On a relation that keeps one value a new fact replaces the current one, and deleting the current one makes the value before it current again; the app shows both. Conflicts and suggestions, from \`list_almanac_care\`: \`settle_conflict\` keeps one option, the other values become earlier ones, corrections pointing elsewhere are deleted; \`decide_suggestion\` maps a relation members suggested to an existing one, creates it, or declines it. Two changes may not be about one fact, or about two values of a relation that keeps one, nor about what another change merges or deletes. Built-in relations and types do not change. Each relation, type or record may be changed by one change only, and one merged into may not be changed by another. At most ${MAX_PROPOSAL_CHANGES} changes, and ${MAX_OPEN_PROPOSALS} of your proposals waiting at once. Every problem found comes back together in \`details.issues\`, by change index. The answer links the proposal and counts that Almanac's own facts (of a type, its things) each change is about. ${MEMBERS} The person's own Almanac takes ${PERSONAL_CHANGE_OPS.map((op) => `\`${op}\``).join(", ")}, on what is the person's own: types and relations with \`origin: own\` in \`list_types\`, records with \`scope: personal\` in \`list_knowledge\`, facts with \`scope: personal\` in \`get_facts\`; a private fact may be about one of the Organization's people or things. There \`reject_record\` only deletes: the name is not remembered, so Learn may suggest it again. Only the person ever sees such a proposal.`,
     annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -351,7 +387,9 @@ const changeOutput = z.object({
         ),
     subjects: z
         .array(subjectOutput)
-        .describe("The relations, types, people or things it changes."),
+        .describe(
+            "The relations, types, people or things it changes; of deleted facts their relations, of a suggestion its words.",
+        ),
     into: z
         .object({
             key: z.string().nullable(),
@@ -360,6 +398,10 @@ const changeOutput = z.object({
         })
         .nullable(),
     label: z.string().nullable(),
+    fact: z
+        .object({ relation: z.string(), value: z.string().nullable() })
+        .nullable()
+        .describe("What a new or corrected fact states of its subject."),
     reason: z.string().nullable(),
     state: z.enum(["open", "applied", "declined", "stale"]),
     stale_reason: z.enum(["changed", "conflict", "restored"]).nullable(),
@@ -383,6 +425,12 @@ function changeOf(change: ChangeView): z.input<typeof changeOutput> {
               }
             : null,
         label: change.label ?? null,
+        fact: change.fact
+            ? {
+                  relation: change.fact.relation.label,
+                  value: change.fact.object?.text ?? null,
+              }
+            : null,
         reason: change.reason,
         state: change.state,
         stale_reason: change.staleReason,
@@ -454,8 +502,9 @@ const listAlmanacProposals = defineTool({
     },
 });
 
-/** Tools that propose changes to the Organization's Almanac or the person's own (`knowledge:curate`). */
+/** Tools that say what needs tidying and propose changes to the Organization's Almanac or the person's own (`knowledge:curate`). */
 export const CURATION_TOOLS: readonly McpToolDef[] = [
+    listAlmanacCare,
     proposeAlmanacChangesTool,
     listAlmanacProposals,
 ];

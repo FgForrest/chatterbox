@@ -86,7 +86,9 @@ When the fact is true of the person who speaks there now, drop it and add it on 
 
 ### Changes your agent proposed
 
-You can ask your AI client, connected over [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac), to tidy your own Almanac: merge people or things recorded twice, correct names, descriptions and types, delete things, and rename or delete your own relations. You do not need to be a curator. The client only proposes. The changes wait under **Review → Proposed by your agent**, and only you see them. Select the changes you want and choose **Apply selected** or **Decline selected**. Merges and deletions do not start selected, cannot be undone, and say what they move or delete.
+You can ask your AI client, connected over [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac), to tidy your own Almanac: merge people or things recorded twice, correct names, descriptions and types, delete things, rename or delete your own relations, and add, correct or delete your own facts. You do not need to be a curator. The client only proposes. The changes wait under **Review → Proposed by your agent**, and only you see them. Select the changes you want and choose **Apply selected** or **Decline selected**. Merges, deletions and changes to facts do not start selected and say what they move, replace or delete. What is merged or deleted cannot be brought back.
+
+A fact your agent adds or corrects counts as entered by hand: no recording or mail backs it, so select it only if you know it is true.
 
 A change is checked again when you apply it. If what it is about changed meanwhile, or the record became the Organization's, it is not applied and says why. Things you delete this way may be suggested by Learn again. Your own full backup holds these proposals, and a restore brings them back as history.
 
@@ -105,11 +107,19 @@ People named by one word and your own people with an email are not listed, and n
 
 For changes to your own Almanac, see [Changes your agent proposed](#changes-your-agent-proposed).
 
-A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait. Only you see what your client proposed, because it may repeat what it read in your private recordings. Other curators see a change, with its reason and the proposal's title, once you apply it; they can neither see nor decide the rest.
+A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. It can also add, correct or delete facts, settle conflicting facts and corrections, and decide the relations members suggested. Ask it what needs tidying: it reads the same lists you see in Care and Review. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait. Only you see what your client proposed, because it may repeat what it read in your private recordings. Other curators see a change, with its reason and the proposal's title, once you apply it; they can neither see nor decide the rest.
 
-Each proposal lists its changes by kind, with the agent's reason and what the change does to the Organization's facts. **Show the facts** lists them with the recordings and mail they come from, as far as you can open those. Small corrections (new names, descriptions, what stays) start selected. Merges and deletions do not: select those you want, or **Select all**, then choose **Apply selected** or **Decline selected**. Deleting a relation deletes its facts, members' facts included, so applying it asks first.
+Each proposal lists its changes by kind, with the agent's reason and what the change does to the Organization's facts. **Show the facts** lists them with the recordings and mail they come from, as far as you can open those. Small corrections (new names, descriptions, what stays) start selected. Merges, deletions, and changes to facts, conflicts and suggested relations do not: select those you want, or **Select all**, then choose **Apply selected** or **Decline selected**. Deleting a relation deletes its facts, members' facts included, so applying it asks first.
 
 A change is checked again when you apply it. If what it is about, or the Organization's facts a deletion would take, changed since the proposal, or the change no longer fits the Almanac (a name was taken meanwhile), it is not applied and says why. Merging relations loses nothing: every account's facts move to the relation merged into and keep the old name as an earlier wording. Members' private facts are never counted or shown. Decided changes stay as history, which the agent reads too.
+
+Changes to facts say what else happens to them:
+
+- A fact added or corrected counts as entered by hand. No recording or mail is quoted for it.
+- Where a relation keeps one value, a new one makes the current value an earlier one, and deleting the current value brings the one before it back. Both are listed.
+- A corrected or deleted fact goes with its quotes.
+- Settling a conflict marks the value that stays. The others become earlier values; corrections pointing elsewhere are deleted.
+- A suggested relation shows what it becomes and how many members suggested it.
 
 Merging people or things does what **Merge…** below does, for up to ten records at once, and cannot be undone. Where the records disagree on something that has one value, the change names it, and **Show the facts** marks the one that stays. Tasks assigned to merged people move as well, and with them the access to tasks assigned directly, so apply it only for records of the same person.
 

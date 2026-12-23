@@ -1,12 +1,12 @@
 ---
 title: An agent's Almanac proposal belongs to the person it works for, for the Organization's Almanac or their own
 date: 2026-12-23
-updated: 2026-12-23 16:59
+updated: 2026-12-23 17:50
 status: accepted
 kind: feature
 issues: []
-prs: [612, 613]
-areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
+prs: [612, 613, 614]
+areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
 supersedes: [2026-12-21-almanac-changes-proposed-over-mcp]
 superseded-by: []
 relates: []
@@ -22,6 +22,10 @@ the list unreadable.
 
 A member who curates nothing can have their agent propose changes to their own Almanac as well. Only
 they see and decide those, under **Review**.
+
+Proposals also change facts, settle conflicts and decide the relations members suggested, and a
+read-only tool, `list_almanac_care`, tells the agent what needs tidying. A fact proposed this way
+counts as entered by hand.
 
 ## Why
 
@@ -75,6 +79,19 @@ people who are not curators.
 - **Rejected because:** a proposal changes nothing until the person applies it to what is theirs, so
   there is nothing to protect them from. The Organization's owner decided against it.
 
+### Proposed facts: entered by hand by whoever applies them (chosen)
+
+- **Pros:** says truthfully what backs the fact: a person who vouches for it. No quote to check.
+- **Cons:** a fact the agent read in a transcript loses its link to it.
+
+### Proposed facts: with a quote from a recording (declined)
+
+- **Pros:** a proposed fact would be as well supported as one Learn finds.
+- **Cons:** the quote has to be found in the transcript as it is when applied, its speaker confirmed,
+  and withdrawn with the recording's share.
+- **Rejected because:** Learn already does this with its own review. An agent's claim of a source that
+  nobody verified would be worse than none.
+
 ## Decision
 
 **Chosen: the author alone until a change is applied, and members under the same permission.** The Organization's owner decided it. The
@@ -98,6 +115,20 @@ shared queue would win if proposals ever carried no free text.
   curator cannot bring their private proposals into the Organization's history.
 - Erasing one of the Organization's people clears their name from everyone's proposals, since the
   person may have been private when proposed.
+- Changes to facts (`change-proposal-statements.ts`) store ids and the new value only. Old values, a
+  suggestion's words and what a conflict states are read when shown, so history does not keep what
+  was deleted. The text proposed about a person is blanked when they are erased.
+- What makes a fact change stale is the whole chain of its value, earlier ones included, since a
+  deletion can bring one back. A conflict is stale when its key is no longer found. It is not tried
+  out when proposed, because finding it takes a scan.
+- While a relation that keeps one value has several current ones, adding and correcting are refused:
+  the fact writer replaces one of them, so the card would promise more than happens.
+- A fact whose source the author cannot open is refused, so a proposal deletes nothing unseen.
+- Overlaps are refused when proposing: two changes about one fact or one value, or one about a record
+  or relation that another merges or deletes.
+- `list_almanac_care` gives recording titles and quotes only with `transcripts:read`, for recordings
+  the caller may read over MCP. Additions by shares are left out: Care does not list them since
+  `2026-11-18-remove-per-share-review-from-care`.
 - Lists go through `visibleTo` (the query) and `asSeenBy` (the changes): of another curator's
   proposal only applied changes remain. Declined and stale ones stay with the author, since nobody
   chose to publish them. A page of the MCP list may hold fewer proposals than its limit.
@@ -121,8 +152,14 @@ shared queue would win if proposals ever carried no free text.
   404, records and relations of the same name of others stay, Organization-only operations are
   refused also when stored, backup and restore. `src/tests/almanac/review-page.test.tsx`: the section.
 
+- The same file, "facts, conflicts and suggestions": each operation applied, stale and refused, what a
+  deletion brings back, erasure, backup. `src/tests/knowledge/evidence-review.integration.test.ts`:
+  quotes only with transcript access.
+
 ## Consequences & open follow-ups
 
+- Conflicts and duplicates are detected in the Organization's Almanac only, so a member's agent has
+  to find its own by reading.
 - Another curator's agent no longer reads what a colleague declined, so it may propose the same change
   again to its own curator.
 - After the upgrade, a proposal still open disappears for every curator but its author.

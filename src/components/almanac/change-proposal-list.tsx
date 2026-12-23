@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { useExtracted, useFormatter } from "next-intl";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import {
+    StatementImpact,
+    StatementSummary,
+} from "@/components/almanac/statement-change";
 import { useConfirm } from "@/components/confirm-dialog";
 import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import {
@@ -24,6 +28,10 @@ import type { RelationPageFact } from "@/lib/knowledge/fact-page";
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 
 const GROUP_ORDER: readonly ChangeView["op"][] = [
+    "settle_conflict",
+    "add_fact",
+    "replace_fact",
+    "delete_facts",
     "merge_records",
     "not_duplicates",
     "update_record",
@@ -35,6 +43,7 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
     "reject_relation",
     "rename_relation",
     "keep_relation",
+    "decide_suggestion",
     "unknown",
 ];
 
@@ -134,6 +143,30 @@ function ProposalCard({
                     : i18n(
                           "Rejecting a thing deletes it with all facts, notes, nicknames and corrections about it, members' included.",
                       )),
+            chosen.some(
+                (change) =>
+                    change.op === "delete_facts" ||
+                    change.op === "replace_fact",
+            ) &&
+                i18n(
+                    "Facts deleted or corrected go with the quotes that supported them.",
+                ),
+            chosen.some(
+                (change) =>
+                    change.op === "settle_conflict" &&
+                    change.conflict?.heard !== undefined,
+            ) &&
+                i18n(
+                    "Corrections pointing at someone or something else are deleted.",
+                ),
+            chosen.some(
+                (change) =>
+                    change.suggestion !== undefined &&
+                    change.suggestion.decision !== "decline",
+            ) &&
+                i18n(
+                    "Members' own relations of a suggested name turn into the Organization's.",
+                ),
         ].filter((sentence) => sentence !== false);
         if (
             decision === "apply" &&
@@ -284,6 +317,16 @@ function ProposalCard({
                 return personal
                     ? i18n("Delete things")
                     : i18n("Reject things for good");
+            case "add_fact":
+                return i18n("Add facts");
+            case "replace_fact":
+                return i18n("Correct facts");
+            case "delete_facts":
+                return i18n("Delete facts");
+            case "settle_conflict":
+                return i18n("Settle conflicts");
+            case "decide_suggestion":
+                return i18n("Relations members suggested");
             case "unknown":
                 return i18n("Changes this version does not know");
         }
@@ -459,7 +502,16 @@ function ChangeRow({
 
     let summary: ReactNode;
     let impact: ReactNode = null;
-    if (change.op === "merge_records" && change.into) {
+    if (
+        change.op === "add_fact" ||
+        change.op === "replace_fact" ||
+        change.op === "delete_facts" ||
+        change.op === "settle_conflict" ||
+        change.op === "decide_suggestion"
+    ) {
+        summary = <StatementSummary change={change} />;
+        impact = <StatementImpact change={change} />;
+    } else if (change.op === "merge_records" && change.into) {
         summary = mergeLine(
             recordName,
             recordName({

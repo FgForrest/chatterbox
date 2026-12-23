@@ -30,7 +30,7 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (jen lidem, nikdy servisnímu účtu) |
+| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals` (jen lidem, nikdy servisnímu účtu) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -128,6 +128,11 @@ Organizace:
   opravit jméno osoby nebo název, popis či typ věci.
 - **Věci, které do Almanachu nepatří**: odmítnout věc natrvalo, například
   přeslechnuté slovo. Osoby odmítnout nejde.
+- **Fakta**: přidat chybějící, opravit chybný, nebo smazat až 50 najednou.
+- **Rozpory**: určit, která z více hodnot vztahu s jedinou hodnotou platí, nebo
+  koho znamená přeslechnutá podoba.
+- **Vztahy navržené členy**: přiřadit k existujícímu vztahu, vytvořit, nebo
+  odmítnout.
 
 Všichni ostatní mohou nechat svého klienta navrhnout změny
 [ve vlastním Almanachu](#proposing-changes-to-your-own-almanac).
@@ -141,6 +146,7 @@ Organizace, se přes MCP nepřipojuje.
 
 | Nástroj | Co dělá |
 | --- | --- |
+| `list_almanac_care` | Co aplikace našla k úklidu: počty podle druhu, nebo položky jednoho druhu po 20 na stránku. U Organizace rozporná fakta a opravy, pravděpodobné duplicity, slabé záznamy, fakta, u kterých se změnila slova, vztahy navržené členy a odmítnuté názvy. U vlastního Almanachu fakta, u kterých se změnila slova, a vlastní záznamy, které možná má i Organizace. Názvy nahrávek a citace jen s `transcripts:read`. |
 | `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v aplikaci a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
 | `list_almanac_proposals` | Vlastní návrhy daného člověka a u Organizace i provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
 
@@ -174,6 +180,24 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   členové vedou jen pro sebe, zůstanou. Neprovede se, pokud věci od návrhu
   přibyl fakt; věc s více než 500 fakty nelze takto odmítnout. Kurátor ji může
   v Péči znovu povolit.
+- Přidaný nebo opravený fakt platí jako zapsaný ručně tím, kdo změnu provede.
+  Neopírá se o žádnou nahrávku ani e-mail a Péče i Kontrola to uvádějí. Fakta o
+  zdraví, rodině, povaze nebo výkonu lidí se odmítnou jako všude jinde.
+- U vztahu s jedinou hodnotou se z dosavadní hodnoty stane dřívější, když
+  přibude nová. Když se platná hodnota smaže, začne znovu platit ta předchozí.
+  Návrh ukazuje obojí. Opravený nebo smazaný fakt zmizí i s citacemi. Dokud platí
+  víc hodnot najednou, jde jen vyřešit rozpor nebo smazat fakta tak, aby zbyl
+  jeden.
+- Fakt z nahrávky nebo e-mailu, který daný člověk nemůže otevřít, nejde návrhem
+  opravit ani smazat. Opravit nejde ani fakt, jehož vztah převzala Organizace:
+  přidejte ho se vztahem Organizace a starý smažte.
+- Vyřešení rozporu ponechá ostatní hodnoty jako dřívější. Opravy, které ukazují
+  na někoho nebo něco jiného, se smažou. Pokud se rozpor od návrhu změnil,
+  nestane se nic.
+- Přiřazení nebo vytvoření navrženého vztahu na něj převede i vlastní vztahy
+  členů s tímto názvem, stejně jako rozhodnutí v Kontrole.
+- V jednom návrhu nemohou být dvě změny o témž faktu ani změna záznamu nebo
+  vztahu, který jiná jeho změna slučuje nebo maže.
 - Vestavěné vztahy a typy se nemění.
 - Soukromá fakta a věci členů se nikdy nepočítají. Záznam, který nepatří
   Organizaci, je odmítnut stejně, ať existuje, nebo ne.
@@ -193,7 +217,11 @@ jen danému člověku, ať je kurátorem, nebo ne:
 
 - sloučit lidi nebo věci, opravit jméno osoby nebo název, popis či typ věci a
   věc smazat;
-- přejmenovat nebo smazat vztah a přejmenovat typ věci.
+- přejmenovat nebo smazat vztah a přejmenovat typ věci;
+- přidat, opravit nebo smazat vlastní fakta, i když se týkají lidí nebo věcí
+  Organizace.
+
+Rozpory a duplicity se hledají jen v Almanachu Organizace.
 
 O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Navrhl Váš
 agent**. Nikdo jiný takový návrh nevidí, ani kurátoři. Název smazané věci si
