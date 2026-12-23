@@ -2,6 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { getExtracted } from "next-intl/server";
 import { ChangedFacts } from "@/components/almanac/changed-facts";
+import { OrganizationTwins } from "@/components/almanac/organization-twins";
 import { SuggestedRelations } from "@/components/people/suggested-relations";
 import { db } from "@/db";
 import { chatterItems } from "@/db/schema";
@@ -9,6 +10,7 @@ import { requireAuth } from "@/lib/auth-server";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { itemDetailHref } from "@/lib/item-detail";
 import { changedFactsFor } from "@/lib/knowledge/evidence-review";
+import { organizationTwins } from "@/lib/knowledge/organization-twins";
 import { groupPhrases } from "@/lib/knowledge/phrase-groups";
 import {
     listVocabularyProposals,
@@ -29,9 +31,10 @@ export default async function ReviewQueuePage() {
     const i18n = await getExtracted();
     const organization = await userCuratesOrganizationNow(session.user.id);
     const orgUserId = await getOrgUserId();
-    const [rows, changed] = await Promise.all([
+    const [rows, changed, twins] = await Promise.all([
         reviewQueue(session.user.id),
         changedFactsFor(session.user.id),
+        organizationTwins(session.user.id),
     ]);
     const taskRows = await recordingsAwaitingTaskReview(
         await taskViewer({ id: session.user.id, email: session.user.email }),
@@ -81,7 +84,8 @@ export default async function ReviewQueuePage() {
     const nothingWaits =
         rows.length === 0 &&
         taskRows.length === 0 &&
-        changed.own.facts.length === 0;
+        changed.own.facts.length === 0 &&
+        twins.twins.length === 0;
 
     return (
         <div className="mx-auto max-w-3xl space-y-8">
@@ -173,6 +177,19 @@ export default async function ReviewQueuePage() {
                         )}
                     </p>
                     <ChangedFacts {...changed.own} />
+                </section>
+            )}
+            {twins.twins.length > 0 && (
+                <section className="space-y-3">
+                    <h2 className="text-lg font-semibold">
+                        {i18n("Perhaps the same in the Organization")}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                        {i18n(
+                            "Your own records whose name looks like another form of a name the Organization has. Merging moves your nicknames, facts and transcript links to the Organization's record, and your name for it stays as your nickname. Your facts and notes stay visible only to you. It cannot be undone.",
+                        )}
+                    </p>
+                    <OrganizationTwins {...twins} />
                 </section>
             )}
             {changed.organization.facts.length > 0 && (

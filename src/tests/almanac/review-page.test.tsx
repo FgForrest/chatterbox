@@ -22,6 +22,14 @@ vi.mock("@/components/almanac/changed-facts", () => ({
 vi.mock("@/lib/knowledge/evidence-review", () => ({
     changedFactsFor: vi.fn(),
 }));
+vi.mock("@/components/almanac/organization-twins", () => ({
+    OrganizationTwins: ({ twins, more }: Twins) => (
+        <p>{`${twins.map((twin) => twin.own.id).join()} +${more}`}</p>
+    ),
+}));
+vi.mock("@/lib/knowledge/organization-twins", () => ({
+    organizationTwins: vi.fn(),
+}));
 vi.mock("@/lib/auth-server", () => ({
     requireAuth: vi.fn(async () => ({
         user: { id: "user-1", email: "person@example.test" },
@@ -59,9 +67,14 @@ import {
     type ChangedFacts,
     changedFactsFor,
 } from "@/lib/knowledge/evidence-review";
+import {
+    type OrganizationTwin,
+    organizationTwins,
+} from "@/lib/knowledge/organization-twins";
 import { reviewQueue } from "@/lib/learn/pending";
 import { recordingsAwaitingTaskReview } from "@/lib/tasks/tasks";
 
+type Twins = Awaited<ReturnType<typeof organizationTwins>>;
 const NONE: ChangedFacts = { facts: [], more: 0 };
 const changed = (evidenceId: string, more = 0): ChangedFacts => ({
     facts: [{ evidenceId } as ChangedFact],
@@ -74,6 +87,7 @@ describe("Waiting for review links", () => {
             own: NONE,
             organization: NONE,
         });
+        vi.mocked(organizationTwins).mockResolvedValue({ twins: [], more: 0 });
         vi.mocked(userCuratesOrganizationNow).mockResolvedValue(false);
         vi.mocked(reviewQueue).mockResolvedValue([]);
         vi.mocked(recordingsAwaitingTaskReview).mockResolvedValue([]);
@@ -82,6 +96,23 @@ describe("Waiting for review links", () => {
     afterEach(() => {
         cleanup();
         vi.clearAllMocks();
+    });
+
+    it("offers the viewer's own records that may be the Organization's", async () => {
+        vi.mocked(organizationTwins).mockResolvedValue({
+            twins: [{ own: { id: "e-own" } } as OrganizationTwin],
+            more: 2,
+        });
+
+        render(await ReviewQueuePage());
+
+        expect(
+            screen.getByRole("heading", {
+                name: "Perhaps the same in the Organization",
+            }),
+        ).toBeTruthy();
+        expect(screen.getByText("e-own +2")).toBeTruthy();
+        expect(screen.queryByText("Nothing waits for your review.")).toBeNull();
     });
 
     it("opens a mail Learn review in the dashboard pane", async () => {

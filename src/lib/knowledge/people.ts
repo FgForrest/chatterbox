@@ -23,6 +23,7 @@ import {
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { addFormerNameInTx } from "@/lib/knowledge/aliases";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
 import { forgetProposedNamesInTx } from "@/lib/knowledge/change-proposal-erasure";
 import { type Entity, getEntity } from "@/lib/knowledge/entities";
@@ -880,7 +881,8 @@ export async function mergeOrgPeopleInTx(
  * `actorId` must be able to change the loser: their own person, or, for
  * a curator, an Organization person. The target may be the
  * actor's own or an Organization person, so anyone can fold a private
- * duplicate into the shared record, but never the reverse.
+ * duplicate into the shared record, but never the reverse. The name it had
+ * stays as the actor's own nickname for them.
  * Comparison choices require two live Organization records and current
  * curator access; the name and conflicting facts are chosen atomically,
  * with both primary emails and the other name retained.
@@ -961,6 +963,12 @@ export async function mergePeople(
         }
         if (loser.ownerRole !== "org" && keep.ownerRole === "org") {
             await moveNotesToOverlay(tx, loser, winnerId);
+            await addFormerNameInTx(
+                tx,
+                loser.userId,
+                { personId: winnerId },
+                { former: loser.displayName, current: keep.displayName },
+            );
         }
         await bumpScopeInTx(tx, scopes);
     });
@@ -1199,6 +1207,32 @@ export async function promotePersonInTx(
         .returning({ id: people.id });
     // Deleted since it was read: there is nobody to promote.
     return promoted?.id ?? null;
+}
+
+/**
+ * Fold a private person into the Organization's with the same primary email,
+ * as `promotePersonInTx` would; without one they stay private. The name they
+ * had stays as their owner's nickname for them. The caller holds the
+ * Organization-people lock and bumps the scopes. Whether they were folded.
+ */
+export async function foldPersonTwinInTx(
+    tx: Tx,
+    personId: string,
+    orgUserId: string,
+): Promise<boolean> {
+    const plan = await planPersonPromotionInTx(tx, personId, orgUserId);
+    if (!plan?.row || !plan.foldInto) return false;
+    const keep = await readPersonRow(tx, plan.foldInto);
+    if (!keep) return false;
+    await mergeInTx(tx, keep.id, plan.row.id);
+    await moveNotesToOverlay(tx, plan.row, keep.id);
+    await addFormerNameInTx(
+        tx,
+        plan.row.userId,
+        { personId: keep.id },
+        { former: plan.row.displayName, current: keep.displayName },
+    );
+    return true;
 }
 
 async function meetAccountStatus(

@@ -1695,11 +1695,16 @@ async function collectArchiveEntries(
         await appendJson(path, care);
         manifest.careDecisions = { path, provenance: "not-included" };
     }
-    if (scope.kind === "organization" && !publishedOnly) {
+    if (!publishedOnly) {
         const dismissals = await executor
             .select()
             .from(almanacDuplicateDismissals)
-            .where(eq(almanacDuplicateDismissals.userId, scope.orgUserId));
+            .where(
+                eq(
+                    almanacDuplicateDismissals.userId,
+                    scope.kind === "personal" ? scope.userId : scope.orgUserId,
+                ),
+            );
         if (dismissals.length > 0) {
             const path = "knowledge/duplicate-dismissals.json";
             await appendJson(path, dismissals);

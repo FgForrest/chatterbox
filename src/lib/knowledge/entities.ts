@@ -28,6 +28,7 @@ import {
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { addFormerNameInTx } from "@/lib/knowledge/aliases";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
 import { deleteFactsNamingInTx } from "@/lib/knowledge/fact-chains";
 import { moveFactsInTx } from "@/lib/knowledge/fact-merge";
@@ -929,7 +930,8 @@ export async function mergeOrgEntitiesInTx(
  * may compare Organization things of different types and keep the survivor's
  * type when their current facts still fit. A private loser's description goes
  * with it into the survivor: as the description when both are the actor's,
- * as the actor's private notes on an Organization survivor.
+ * as the actor's private notes on an Organization survivor, where the name
+ * it had also stays as the actor's own nickname.
  */
 export async function mergeEntities(
     actorUserId: string,
@@ -978,6 +980,14 @@ export async function mergeEntities(
         });
         await mergeEntitiesInTx(tx, winnerId, loserId);
         await mergeDescriptionInTx(tx, keep, loser, winnerId);
+        if (loser.ownerRole !== "org" && keep.ownerRole === "org") {
+            await addFormerNameInTx(
+                tx,
+                loser.userId,
+                { entityId: winnerId },
+                { former: loser.name, current: keep.name },
+            );
+        }
         if (prepared) {
             await finishChosenMergeInTx(
                 tx,
@@ -1282,10 +1292,7 @@ export async function promoteEntityInTx(
 
     const { row, typeKey, foldInto } = plan;
     if (foldInto) {
-        await mergeEntitiesInTx(tx, foldInto, row.id);
-        if (row.description) {
-            await appendEntityNotes(tx, foldInto, row.userId, row.description);
-        }
+        await foldIntoOrgInTx(tx, foldInto, row);
         return foldInto;
     }
 
@@ -1304,4 +1311,33 @@ export async function promoteEntityInTx(
         .where(eq(knowledgeEntities.id, row.id))
         .returning({ id: knowledgeEntities.id });
     return promoted?.id ?? null;
+}
+
+/** A private entity into the Organization's of its name and type. */
+async function foldIntoOrgInTx(
+    tx: Tx,
+    orgEntityId: string,
+    row: EntityRow,
+): Promise<void> {
+    await mergeEntitiesInTx(tx, orgEntityId, row.id);
+    if (row.description) {
+        await appendEntityNotes(tx, orgEntityId, row.userId, row.description);
+    }
+}
+
+/**
+ * Fold a private entity into the Organization's when it has one of the same
+ * name and type, exactly as `promoteEntityInTx` would; without one it stays
+ * private. The caller holds the Organization-people lock and bumps the
+ * scopes, as there. Whether it was folded.
+ */
+export async function foldEntityTwinInTx(
+    tx: Tx,
+    entityId: string,
+    orgUserId: string,
+): Promise<boolean> {
+    const plan = await planEntityPromotionInTx(tx, entityId, orgUserId);
+    if (plan?.kind !== "promote" || !plan.foldInto) return false;
+    await foldIntoOrgInTx(tx, plan.foldInto, plan.row);
+    return true;
 }

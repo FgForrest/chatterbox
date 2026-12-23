@@ -94,7 +94,16 @@ U každého faktu vidíte slova, podle kterých byl potvrzen, slova, která jsou
 
 Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte na stránce této osoby. Seznam ukazuje 50 nejnovějších, další se objeví, jak budete rozhodovat. Kurátoři vidí fakta Organizace z cizích nahrávek v samostatném seznamu, který se do odznaku nepočítá.
 
-<span id="care-agent-proposals" />
+### Vaše vlastní záznamy, které má i Organizace
+
+Jakmile má Organizace stejnou osobu nebo věc jako Vy, Váš vlastní záznam se s jejím během několika minut sám sloučí. Stejná je osoba se stejným hlavním e-mailem nebo věc se stejným názvem a typem. Vaše přezdívky, fakta a odkazy z přepisů se přesunou k záznamu Organizace. Vaše fakta zůstanou soukromá a z Vašich poznámek nebo popisu se tam stanou Vaše soukromé poznámky. Sloučení nejde vrátit.
+
+**Možná totéž v Organizaci** v **Kontrole** ukazuje Vaše vlastní záznamy, jejichž název se tomu v Organizaci jen podobá: jiný pád, zdrobnělina nebo překlep. Tento seznam vidíte jen Vy a odznak ho nepočítá.
+
+- **Sloučit** udělá totéž co výše a Váš název zůstane u záznamu jako Vaše přezdívka.
+- **Nejsou stejní** ponechá oba záznamy a dvojici už nenabídne. Osobní záloha toto rozhodnutí obsahuje v `knowledge/duplicate-dismissals.json`, žádný import ho ale zatím neobnovuje.
+
+Osoby pojmenované jediným slovem, Vaše vlastní osoby s e-mailem a věci různých typů se tu neukazují. Záznam můžete sloučit i sami na jeho stránce volbou **Sloučit do…**; dvě věci musí mít stejný typ.
 
 ## Péče: návrhy od agenta
 

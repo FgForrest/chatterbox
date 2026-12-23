@@ -84,6 +84,17 @@ Each fact shows the words it was confirmed from, the words there now, and a link
 
 When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings in a separate list, which the badge does not count.
 
+### Your own records the Organization has too
+
+Once the Organization has the same person or thing as you, your own record is merged into the Organization's by itself, within a few minutes. The same means a person with the same primary email, or a thing with the same name and type. Your nicknames, facts and transcript links move to the Organization's record. Your facts stay private, and your notes or description become your private notes there. This cannot be undone.
+
+**Perhaps the same in the Organization** under **Review** lists your own records whose name only looks like one the Organization has: an inflected form, a nickname or a typo. Only you see this list, and the badge does not count it.
+
+- **Merge** does the same as above, and your name for the record stays as your nickname for it.
+- **Not the same** keeps both records and does not offer the pair again. A personal backup holds this decision in `knowledge/duplicate-dismissals.json`; no importer restores it yet.
+
+People named by one word and your own people with an email are not listed, and neither are things of different types. You can merge a record yourself from its page with **Merge into…**; two things must have the same type.
+
 ## Care: agent proposals
 
 A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait.
