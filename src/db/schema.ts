@@ -5564,11 +5564,11 @@ export const almanacChangeProposals = pgTable(
         id: text("id")
             .primaryKey()
             .$defaultFn(() => nanoid()),
-        // The organization account.
+        // Whose Almanac it changes: the organization account, or the member.
         userId: text("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
-        // The curator whose agent proposed it; set null so the history
+        // The person whose agent proposed it; set null so the history
         // outlives the account.
         authorUserId: text("author_user_id").references(() => users.id, {
             onDelete: "set null",

@@ -12,7 +12,8 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import { addAliasInTx } from "@/lib/knowledge/aliases";
 import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
-import { getOrgUserId } from "@/lib/org/config";
+import { visibleOwnerCondition } from "@/lib/knowledge/org-people";
+import { getOrgUserId, isOrgAccount } from "@/lib/org/config";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = Pick<typeof db, "select">;
@@ -112,7 +113,8 @@ export async function mergeState(
                 ]),
                 or(
                     isNull(knowledgeRelationTypes.userId),
-                    eq(knowledgeRelationTypes.userId, scope),
+                    // A member's facts use the Organization's relations too.
+                    visibleOwnerCondition(knowledgeRelationTypes.userId, scope),
                 ),
             ),
         )
@@ -151,7 +153,20 @@ export async function mergeState(
     return { records, facts, relations, clashes, version };
 }
 
-/** Validate explicit name and fact choices against the comparison the curator actually saw. */
+/** Whether `actorId` may join records of `scope`: their own, or the Organization's as its curator. */
+async function mayJoin(
+    tx: Tx,
+    actorId: string,
+    scope: string,
+): Promise<boolean> {
+    if (scope === actorId && !(await isOrgAccount(scope, tx))) return true;
+    return (
+        (await userCuratesOrganizationNow(actorId)) &&
+        (await getOrgUserId()) === scope
+    );
+}
+
+/** Validate explicit name and fact choices against the comparison the person actually saw. */
 export async function prepareMergeChoices(
     tx: Tx,
     actorId: string,
@@ -160,10 +175,7 @@ export async function prepareMergeChoices(
     ids: string[],
     choices: MergeChoices,
 ) {
-    if (
-        !(await userCuratesOrganizationNow(actorId)) ||
-        (await getOrgUserId()) !== scope
-    ) {
+    if (!(await mayJoin(tx, actorId, scope))) {
         throw new AppError(
             ErrorCode.FORBIDDEN,
             "Only an Organization curator can compare and join",

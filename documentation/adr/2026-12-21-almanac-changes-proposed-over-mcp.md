@@ -26,7 +26,8 @@ rejecting things (#597). Deleting a type of thing or a person is not offered.
 
 **Superseded in part:** a proposal is no longer shared by all curators. Only the curator whose agent
 sent it sees and decides it until a change is applied, the cap and the badge count their own, and
-merges and deletions start unselected
+merges and deletions start unselected. People who curate nothing have the tools too, for their own
+Almanac
 ([proposals belong to their curator](2026-12-23-almanac-proposals-belong-to-their-curator.md)). The
 rest of this record holds.
 

@@ -32,6 +32,8 @@ const content = z.object({
 export const careArchiveSchema = z.object({
     version: z.literal(1),
     provenance: z.literal("not-included"),
+    /** Set in a member's own backup: it restores to their Almanac only. */
+    scope: z.literal("personal").optional(),
     duplicates: z
         .array(
             z.object({
@@ -58,11 +60,26 @@ export const careArchiveSchema = z.object({
 });
 export type CareArchive = z.infer<typeof careArchiveSchema>;
 
-/** Organization decisions are portable; share undo fingerprints are deliberately not archived. */
+/**
+ * Organization decisions are portable; share undo fingerprints are
+ * deliberately not archived. A member's archive carries the proposals for
+ * their own Almanac, if any: the rest is Care's.
+ */
 export async function collectCareArchive(
     scope: ArchiveScope,
 ): Promise<CareArchive | null> {
-    if (scope.kind !== "organization") return null;
+    if (scope.kind === "personal") {
+        const proposals = await collectProposalArchive(scope.userId);
+        if (proposals.length === 0) return null;
+        return {
+            version: 1,
+            provenance: "not-included",
+            scope: "personal",
+            duplicates: [],
+            problems: [],
+            proposals,
+        };
+    }
     const [rows, proposals] = await Promise.all([
         db
             .select()

@@ -59,7 +59,7 @@ export const GRANT_DESCRIPTIONS: Readonly<Record<Grant, string>> = {
     "tasks:write": "MCP: change tasks",
     "mail:read": "MCP: read mail",
     "knowledge:curate":
-        "MCP: propose changes to the Organization's knowledge (curators only)",
+        "MCP: propose changes to one's own knowledge, and as a curator to the Organization's",
 };
 
 const CAPABILITY_SET = new Set<string>(CAPABILITIES);

@@ -73,7 +73,7 @@ When you merge one relation into another, each fact moved keeps the old relation
 
 ![What waits for review](images/almanac-review.png)
 
-**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews and the facts to check below. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
+**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews, the facts to check below and the changes your agent proposed. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
 
 **Facts to check** lists facts whose source changed after someone confirmed them: the recording was transcribed again and other words stand there now, or another person was named as the speaker. Such a fact is not shown or used anywhere until you decide. A fact that another recording still supports, or that someone entered by hand, stays as it is and does not appear here.
 
@@ -83,6 +83,12 @@ Each fact shows the words it was confirmed from, the words there now, and a link
 - **Drop** removes that source, and the fact with it when no other source is left.
 
 When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings in a separate list, which the badge does not count.
+
+### Changes your agent proposed
+
+You can ask your AI client, connected over [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac), to tidy your own Almanac: merge people or things recorded twice, correct names, descriptions and types, delete things, and rename or delete your own relations. You do not need to be a curator. The client only proposes. The changes wait under **Review → Proposed by your agent**, and only you see them. Select the changes you want and choose **Apply selected** or **Decline selected**. Merges and deletions do not start selected, cannot be undone, and say what they move or delete.
+
+A change is checked again when you apply it. If what it is about changed meanwhile, or the record became the Organization's, it is not applied and says why. Things you delete this way may be suggested by Learn again. Your own full backup holds these proposals, and a restore brings them back as history.
 
 ### Your own records the Organization has too
 
@@ -96,6 +102,8 @@ Once the Organization has the same person or thing as you, your own record is me
 People named by one word and your own people with an email are not listed, and neither are things of different types. You can merge a record yourself from its page with **Merge into…**; two things must have the same type.
 
 ## Care: agent proposals
+
+For changes to your own Almanac, see [Changes your agent proposed](#changes-your-agent-proposed).
 
 A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait. Only you see what your client proposed, because it may repeat what it read in your private recordings. Other curators see a change, with its reason and the proposal's title, once you apply it; they can neither see nor decide the rest.
 
@@ -131,7 +139,7 @@ The **Care** badge counts open duplicate pairs, conflicting facts, corrections p
 - **Corrections pointing two ways** finds a heard-as form targeting different Organization records. Keep the correct target to remove corrections to the others, or dismiss.
 - **Thin records** have exactly one item mention, no facts in either direction and no use or edit in 120 days. **Delete** keeps the record if deletion could touch private knowledge or another source. Records with private dependencies, assigned tasks or merge history are excluded; **Keep** dismisses the problem. Missing e-mail is never a problem type.
 
-A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals, rejected things and agent proposals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares. Proposals come back as history; a change nobody decided before the backup comes back as not applied.
+A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals, rejected things and agent proposals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares. Proposals come back as history; a change nobody decided before the backup comes back as not applied. A member's own backup holds the proposals for their own Almanac in a file of the same name, marked `scope: "personal"`; the same request restores it for whoever sends it.
 
 Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8 JSON, including `archive` and `idMap`. For larger archives, split `duplicates`, `problems`, `rejectedThings` and `proposals` into subsets, each wrapped as a version 1 archive with `provenance: "not-included"`, and send them sequentially. Include only the ID mappings needed by each subset. A single decision at the schema limits fits within this bound. Each request commits independently; retries are idempotent, and response counts apply to that request. A 413 response commits nothing: split that subset and retry.
 

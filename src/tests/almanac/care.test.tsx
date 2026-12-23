@@ -18,10 +18,12 @@ import CareLoading from "@/app/(app)/almanac/care/loading";
 import CarePage from "@/app/(app)/almanac/care/page";
 import { AlmanacTabs } from "@/components/almanac/almanac-tabs";
 import { CareQueue } from "@/components/almanac/care-queue";
+import { ChangeProposalList } from "@/components/almanac/change-proposal-list";
 import { EntityActions } from "@/components/almanac/entity-actions";
 import { mergeLikelihoods } from "@/components/almanac/merge-likelihoods";
 import { MergeTargetPicker } from "@/components/almanac/merge-target-picker";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
+import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import { PersonActions } from "@/components/people/person-actions";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { messagesForLocale } from "@/lib/i18n/messages";
@@ -94,6 +96,7 @@ vi.mock("@/lib/knowledge/rejected-things", () => ({
     listRejectedThings: vi.fn(async () => []),
 }));
 vi.mock("@/components/learn/review-events", () => ({
+    announceLearnReviewsChanged: vi.fn(),
     usePendingReviews: () => 0,
 }));
 vi.mock("sonner", () => ({
@@ -1239,6 +1242,55 @@ describe("Almanac curator care", () => {
             expect(screen.getByText(/Joins 2 things/)).toBeTruthy();
             expect(screen.getByText("Not duplicates")).toBeTruthy();
             expect(screen.getByText(/Atlas Pro \(Tool\)/)).toBeTruthy();
+        });
+
+        it("speaks of the person's own Almanac in Review, and has the badge count again", async () => {
+            decide("applied");
+            vi.mocked(announceLearnReviewsChanged).mockClear();
+            render(
+                <ConfirmDialogProvider>
+                    <ChangeProposalList
+                        personal
+                        proposals={[
+                            {
+                                ...proposal,
+                                openChanges: 2,
+                                changes: [
+                                    { ...reject, index: 0 },
+                                    {
+                                        ...reject,
+                                        index: 1,
+                                        op: "reject_record",
+                                        recordKind: "entity",
+                                        alsoNamed: ["Veltrex"],
+                                    },
+                                ],
+                            },
+                        ]}
+                    />
+                </ConfirmDialogProvider>,
+            );
+            expect(screen.getByText("Delete things")).toBeTruthy();
+            expect(screen.getByText(/name is not remembered/)).toBeTruthy();
+            for (const checkbox of screen.getAllByRole("checkbox")) {
+                expect(checkbox.getAttribute("aria-checked")).not.toBe("true");
+            }
+            fireEvent.click(
+                screen.getByRole("button", { name: "Select all (2)" }),
+            );
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (2)" }),
+            );
+            const dialog = await screen.findByRole("alertdialog");
+            expect(document.body.textContent).not.toMatch(
+                /Organization|[Cc]urator|members|Care|Veltrex/,
+            );
+            fireEvent.click(
+                within(dialog).getByRole("button", { name: "Apply" }),
+            );
+            await waitFor(() =>
+                expect(announceLearnReviewsChanged).toHaveBeenCalledTimes(1),
+            );
         });
 
         it("hides the section when no proposal exists", () => {

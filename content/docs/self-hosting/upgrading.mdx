@@ -138,6 +138,22 @@ on.
 - Once the server has received a screenshot, roll back only to 2026.45 or later,
   which can store, back up and delete screenshots.
 
+### Almanac proposals over MCP
+
+Releases after 2026.46 change who an AI client connected over
+[MCP](mcp#proposing-changes) can propose Almanac changes for. There is no new
+setting, permission or migration.
+
+- Every person whose client carries `knowledge:curate` now has the two proposal
+  tools, for their own Almanac. Before, only curators saw them. To keep the
+  tools from a client, take `knowledge:curate` out of its scope. The
+  Organization's Almanac still needs `org.curate`.
+- A client reads the tool list when it connects, so people may have to
+  reconnect it.
+- An Organization proposal is seen and decided only by the curator whose client
+  sent it. One still open at the upgrade disappears for the other curators, so
+  decide them before you upgrade.
+
 ## Backing up before an upgrade
 
 Before upgrading, create a logical `pg_dump` of the Chatterbox database. Also back
