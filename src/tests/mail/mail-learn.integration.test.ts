@@ -107,7 +107,11 @@ vi.mock("openai", async (importOriginal) => {
 
 import { ALL_ITEM_KINDS } from "@/lib/content/item-kinds";
 import { encrypt } from "@/lib/encryption";
-import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
+import {
+    decryptJsonField,
+    decryptText,
+    encryptJsonField,
+} from "@/lib/encryption/fields";
 import {
     addRecordingToFolder,
     createFolder,
@@ -126,7 +130,12 @@ import {
     learnFingerprintHmac,
     learnJobHandler,
 } from "@/lib/learn/learn-job-handler";
-import { decideReviewItem, finishReview, loadReview } from "@/lib/learn/review";
+import {
+    decideReviewItem,
+    finishKnownFactsOnly,
+    finishReview,
+    loadReview,
+} from "@/lib/learn/review";
 import { newRecordFingerprint } from "@/lib/learn/validate-new-records";
 import { ensureMailbox } from "@/lib/mail/addresses";
 import { authenticateMessage } from "@/lib/mail/dkim";
@@ -649,6 +658,79 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
                 evidence: [expect.anything()],
             }),
         ]);
+    });
+
+    it("asks nothing about a known fact whose writer the mail names, and links it", async () => {
+        const access = await requireRecordingView(
+            "u-jan",
+            firstMail,
+            "private",
+            { kinds: ALL_ITEM_KINDS },
+        );
+        const participants = await db()
+            .select()
+            .from(mailParticipants)
+            .where(eq(mailParticipants.itemId, firstMail));
+        const eva = participants.find((row) => row.ref === "p2")?.personId;
+        const fact = (
+            await db()
+                .select()
+                .from(knowledgeFacts)
+                .where(eq(knowledgeFacts.userId, "u-jan"))
+        ).find((row) => row.subjectPersonId === eva);
+        const [evidence] = await db()
+            .select()
+            .from(knowledgeFactEvidence)
+            .where(eq(knowledgeFactEvidence.factId, fact?.id ?? ""));
+        const [{ id: _id, ...earlier }] = await db()
+            .select()
+            .from(learnRuns)
+            .where(eq(learnRuns.itemId, firstMail));
+        const [run] = await db()
+            .insert(learnRuns)
+            .values({
+                ...earlier,
+                jobId: null,
+                status: "ready",
+                finishedAt: null,
+                createdAt: new Date(),
+            })
+            .returning();
+        await db()
+            .insert(learnReviewItems)
+            .values({
+                runId: run?.id ?? "",
+                userId: "u-jan",
+                kind: "fact",
+                fingerprintHmac: "known-writer",
+                payload: encryptJsonField({
+                    subject: { speakerLabel: "p2" },
+                    relationKey: fact?.relationKey,
+                    object: { entityId: fact?.objectEntityId },
+                    text: {
+                        segmentIndex: evidence?.segmentIndex,
+                        charStart: evidence?.charStart,
+                        charEnd: evidence?.charEnd,
+                    },
+                    provenance: evidence?.provenance ?? null,
+                    speakerLabel: "p2",
+                }),
+                preTicked: false,
+                dependsOnLabel: "p2",
+            });
+        expect((await loadReview(access)).items).toMatchObject([
+            { kind: "fact", knownTo: true },
+        ]);
+        expect(await finishKnownFactsOnly(run?.id ?? "", "u-jan")).toBe(true);
+        expect(
+            await db()
+                .select({
+                    kind: learnReviewItems.kind,
+                    outcome: learnReviewItems.outcome,
+                })
+                .from(learnReviewItems)
+                .where(eq(learnReviewItems.runId, run?.id ?? "")),
+        ).toEqual([{ kind: "known_fact", outcome: "applied" }]);
     });
 
     it("shares a mail's facts into the Organization, and takes them back with it", async () => {

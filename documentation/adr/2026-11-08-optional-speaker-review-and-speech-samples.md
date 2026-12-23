@@ -1,14 +1,14 @@
 ---
 title: Show every unanswered speaker without making optional naming hold processing
 date: 2026-11-08
-updated: 2026-12-08 03:28
-status: accepted
+updated: 2026-12-22 23:50
+status: superseded
 kind: feature
 issues: [354]
 prs: []
 areas: [src/lib/learn, src/lib/pipeline/presentation.ts, src/lib/transcript/speech-samples.ts, src/components/learn, src/components/dashboard/transcription-panel.tsx]
 supersedes: [2026-09-30-learn]
-superseded-by: []
+superseded-by: [2026-12-22-known-facts-leave-the-review]
 relates: [2026-09-14-speaker-identity-without-biometrics, 2026-12-07-learn-speaker-candidates]
 ---
 
@@ -19,6 +19,10 @@ reviews. Rows added by the application carry `unmentioned: true`. They are oppor
 someone, never findings that require review. Listening samples replay bounded parts of the existing
 recording, selected in the browser from transcript timing and text; no derived audio is stored.
 The maintainer approved these rules on 2026-11-08.
+
+**Superseded in part** by [known facts leave the review](2026-12-22-known-facts-leave-the-review.md).
+Processing reads no longer count non-speaker findings in SQL alone: they also decrypt proposed facts,
+to leave out those the Almanac holds. The other rules still hold.
 
 ## Why
 
