@@ -89,6 +89,7 @@ Jakmile jsou změny úkolů připravené, otevře se za shrnutím vložený prve
 
 - U úkolu, který byl jen zmíněn, je předvybráno **Nechat otevřený**. Pokud shrnutí navrhuje úkol dokončit, zrušit, posunout nebo předat někomu jinému, karta to napíše a příslušnou volbu zvýrazní, nic ale nevybere za vás. Bez volby se nic nezmění.
 - Když je podobných dřívějších úkolů více, nejdřív vyberte ten, o kterém byla řeč. Do té doby jsou dostupné jen volby **Založit nový** a **Nic nedělat**. Úkoly, které nevyberete, se nezmění.
+- Pokud dřívější úkol patří Organizaci a tato položka ještě není sdílená, změní se úkol až po jejím sdílení. Karta to napíše a navržená hodnota je označená **(návrh)**. Stejná značka se objeví, když o úkolu [rozhoduje někdo jiný](#routed-proposals).
 - Výrok starší než poslední úprava úkolu se zobrazí v části **Dřívější zmínka** a nevyžaduje rozhodnutí.
 
 Část **Nové úkoly** ukazuje, co shrnutí našlo poprvé:
