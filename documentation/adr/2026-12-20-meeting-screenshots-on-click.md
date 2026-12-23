@@ -5,7 +5,7 @@ updated: 2026-12-23 14:40
 status: superseded
 kind: feature
 issues: [547]
-prs: [550, 555, 557, 580, 584]
+prs: [550, 555, 557, 580, 584, 609]
 areas: [extensions/recorder, src/lib/recording-sessions, src/app/api/v1/recording-sessions, src/app/api/v1/recorder/config, src/db/queries/recording-screenshots.ts, src/db/queries/storage-deletions.ts, src/db/schema.ts]
 supersedes: [2026-10-22-meeting-recorder-banner, 2026-11-11-recorder-panel-recording-block]
 superseded-by: [2026-12-20-recording-and-screenshots-as-one]
@@ -199,4 +199,4 @@ strip of previews.
 - **2026-12-15**: lifecycle, retention, quotas and backup merged (PR #555).
 - **2026-12-16**: web and MCP merged (PR #557).
 - **2026-12-20**: permission behaviour confirmed in Chromium; extension logic and controls built.
-- **2026-12-23**: 2026.45 released with the gate closed; the maintainer lets extension 0.12.0 go to the Store first; the gate opened.
+- **2026-12-23**: 2026.45 released with the gate closed; the maintainer lets extension 0.12.0 go to the Store first; the gate opened (PR #609).
