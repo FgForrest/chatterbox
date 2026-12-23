@@ -5,7 +5,7 @@ updated: 2026-12-23 17:50
 status: accepted
 kind: feature
 issues: []
-prs: [612, 613]
+prs: [612, 613, 614]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
 supersedes: [2026-12-21-almanac-changes-proposed-over-mcp]
 superseded-by: []
