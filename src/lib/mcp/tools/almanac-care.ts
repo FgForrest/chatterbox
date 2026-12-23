@@ -208,7 +208,9 @@ async function changedFactItems(
                 : null,
         }),
     );
-    return { items, more: own.more + organization.more };
+    // Others' recordings only bring the Organization's facts.
+    const more = own.more + (scope === "org" ? organization.more : 0);
+    return { items, more };
 }
 
 /** Everything of the asked kinds, in the order the app lists it, and the kinds whose list was cut. */
@@ -336,7 +338,7 @@ export const listAlmanacCare = defineTool({
                 }),
             )
             .describe(
-                "Of the kind asked for, or of all; `more` when others wait beyond those counted.",
+                "Of the kind asked for, or of all; `more` when others may wait beyond those counted.",
             ),
         items: z.array(itemSchema),
         next_cursor: z.string().nullable(),

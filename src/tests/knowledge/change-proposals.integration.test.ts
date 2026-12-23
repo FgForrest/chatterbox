@@ -3204,6 +3204,23 @@ describeWithDatabase(
                 });
             });
 
+            it.each([
+                ["old", "new"],
+                ["person:old", "person:new"],
+            ])("maps the option %s a restored conflict keeps", (keep, kept) => {
+                expect(
+                    mapStatement(
+                        {
+                            op: "settle_conflict",
+                            problem: "problem",
+                            keep,
+                            reason: "Still so",
+                        },
+                        (id) => (id === "old" ? "new" : id),
+                    ),
+                ).toMatchObject({ keep: kept, problem: "problem" });
+            });
+
             it("maps the types of a relation to create to the restored ones", () => {
                 expect(
                     mapStatement(

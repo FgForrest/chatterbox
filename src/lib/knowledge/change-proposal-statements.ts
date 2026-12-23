@@ -164,6 +164,8 @@ export function mapStatement(
         case "settle_conflict":
             return {
                 ...change,
+                // A fact's id, or of a correction `kind:id`.
+                keep: change.keep.replace(/[^:]+$/, mapId),
                 ...(change.records
                     ? { records: change.records.map(mapRef) }
                     : {}),
