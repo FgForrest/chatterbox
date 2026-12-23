@@ -656,6 +656,38 @@ describe("screenshot capture source and caller", () => {
         });
     });
 
+    it.each([
+        "take-screenshot",
+        "open-screenshots",
+    ])("accepts %s from the pill after the meeting page changed its address", async (type) => {
+        seed();
+        chrome.scripting.executeScript.mockImplementation(async () => [
+            {
+                documentId,
+                frameId: 0,
+                result: {
+                    url: meeting.url,
+                    mounted: true,
+                    visible: true,
+                    hidden: true,
+                },
+            },
+        ]);
+        const loadedAs = { ...pill, url: `${meeting.url}?authuser=0` };
+        const ask = (sender) =>
+            message({ type, captureId, gesture: true }, sender);
+        expect(await ask(loadedAs)).toMatchObject({ ok: true });
+        expect(
+            await ask({ ...loadedAs, documentId: "another-document" }),
+        ).toMatchObject({ ok: false });
+        expect(
+            await ask({
+                ...pill,
+                url: meeting.url.replace("abc-defg-hij", "xyz-defg-hij"),
+            }),
+        ).toMatchObject({ ok: false });
+    });
+
     it("fails closed when the injected inspection cannot prove that the pill is hidden", async () => {
         seed();
         chrome.scripting.executeScript.mockResolvedValue([

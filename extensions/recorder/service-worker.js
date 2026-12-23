@@ -4512,7 +4512,8 @@ async function takeScreenshot(message, sender, commandTab) {
         const meta = await check();
         const tab = await visibleScreenshotTab(state.tabId, windowId);
         request.windowId = tab.windowId;
-        if (pill && (sender.url !== tab.url || !sameMeetingTarget(state.meetingTarget, tab.url))) {
+        // Chrome may report the address the page was loaded with; documentId proves it is the same page.
+        if (pill && !sameMeetingTarget(state.meetingTarget, tab.url)) {
             throw new Error("unrecognizedSender");
         }
         const validate = async () => {
@@ -4594,7 +4595,7 @@ async function handleScreenshotCommand(message, sender, pill, opened) {
         if (message.gesture !== true) throw new Error("unrecognizedSender");
         const tab = await chrome.tabs.get(state.tabId).catch(() => null);
         if (!tab || (pill && tab.windowId !== sender.tab.windowId)) throw new Error("screenshotWrongTab");
-        if (pill && (!(await validScreenshotPill(sender, state)) || sender.url !== tab.url ||
+        if (pill && (!(await validScreenshotPill(sender, state)) ||
             !(await currentScreenshotDocument(tab, sender.documentId)))) throw new Error("unrecognizedSender");
         if (popup && message.tabId !== state.tabId) throw new Error("screenshotWrongTab");
         const key = await (opened ?? openAgendaPanel({ tabId: tab.id }));

@@ -85,11 +85,13 @@ The privacy policy, store listing, permission explanations, and in-extension con
 
 - Keyboard shortcuts are listed only in Options, no longer in the popup, the side panel and the in-meeting notice. They work as before.
 - After a server upgrade, new features such as screenshots show up when you open the extension or a meeting, without waiting for the daily check.
+- The camera in the recording bar works on Google Meet pages that change their address after loading.
 
 **Česky**
 
 - Klávesové zkratky najdete jen v Možnostech, v okně rozšíření, bočním panelu ani ve výzvě ve schůzce už nejsou. Fungují stejně jako dřív.
 - Po aktualizaci serveru se nové funkce, třeba snímky, objeví hned po otevření rozšíření nebo schůzky, bez čekání na denní kontrolu.
+- Fotoaparát v pilulce funguje i na stránkách Google Meet, které po načtení změní adresu.
 
 ## What changed in 0.12.0
 
