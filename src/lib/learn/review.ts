@@ -2452,7 +2452,8 @@ function finishInTx(
             );
         const [savedSummary] =
             isRecordingRun(latest) &&
-            rows.some((row) => row.kind === "correction")
+            ((run.stats?.fixed ?? 0) > 0 ||
+                rows.some((row) => row.kind === "correction"))
                 ? await tx
                       .select({
                           transcriptionId: aiEnhancements.transcriptionId,

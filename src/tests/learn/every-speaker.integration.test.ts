@@ -96,10 +96,8 @@ import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { readItemKnowledge } from "@/lib/knowledge/read-item-knowledge";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
-import {
-    learnFingerprintHmac,
-    learnJobHandler,
-} from "@/lib/learn/learn-job-handler";
+import { learnFingerprintHmac } from "@/lib/learn/fingerprint-hmac";
+import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import {
     pendingReviewCount,
     recordingsNeedingReview,

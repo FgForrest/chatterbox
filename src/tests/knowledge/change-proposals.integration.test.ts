@@ -1584,7 +1584,13 @@ describeWithDatabase(
                 expect(refused?.details?.issues).toEqual([
                     expect.objectContaining({
                         reason: "clash",
-                        records: [asTool, asProduct].sort(),
+                        // The database's order of ids, not JavaScript's.
+                        records: expect.toSatisfy(
+                            (ids: string[]) =>
+                                ids.length === 2 &&
+                                ids.includes(asTool) &&
+                                ids.includes(asProduct),
+                        ),
                     }),
                 ]);
             });
