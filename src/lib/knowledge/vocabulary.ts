@@ -33,6 +33,8 @@ import { foldEntityInTx } from "@/lib/knowledge/entities";
 import {
     deleteFactsInTx,
     deleteFactsNamingInTx,
+    factGroupOf,
+    settleSingleValuedInTx,
 } from "@/lib/knowledge/fact-chains";
 import { rekeyRelationInTx } from "@/lib/knowledge/fact-merge";
 import { relationFits } from "@/lib/knowledge/fact-rules";
@@ -539,12 +541,7 @@ export async function createPrivateType(
 ): Promise<string> {
     // The organization account's types are the Organization's.
     if (await isOrgAccount(userId)) throw organizationOnly();
-    return db.transaction(async (tx) => {
-        const key = await insertTypeInTx(tx, userId, userId, "u", spec);
-        await bumpVocabularyVersionInTx(tx);
-        await bumpScopeInTx(tx, [userId]);
-        return key;
-    });
+    return db.transaction((tx) => createTypeInTx(tx, userId, userId, spec));
 }
 
 /** Create an Organization type as its curator, keeping the actor as its author. */
@@ -553,18 +550,32 @@ export async function createOrgType(
     spec: NewTypeSpec,
 ): Promise<string> {
     const ownerUserId = await organizationOwner(actorUserId);
-    return db.transaction(async (tx) => {
-        const key = await insertTypeInTx(
-            tx,
-            ownerUserId,
-            actorUserId,
-            "o",
-            spec,
-        );
-        await bumpVocabularyVersionInTx(tx);
-        await bumpScopeInTx(tx, [ownerUserId]);
-        return key;
-    });
+    return db.transaction((tx) =>
+        createTypeInTx(tx, ownerUserId, actorUserId, spec),
+    );
+}
+
+/**
+ * Create a type in `ownerUserId`'s vocabulary inside the caller's
+ * transaction, which checked that the actor may change it. Returns its key.
+ */
+export async function createTypeInTx(
+    tx: Tx,
+    ownerUserId: string,
+    actorUserId: string,
+    spec: NewTypeSpec,
+): Promise<string> {
+    const prefix = (await isOrgAccount(ownerUserId)) ? "o" : "u";
+    const key = await insertTypeInTx(
+        tx,
+        ownerUserId,
+        actorUserId,
+        prefix,
+        spec,
+    );
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, [ownerUserId]);
+    return key;
 }
 
 /**
@@ -638,6 +649,72 @@ export async function renameTypeInTx(
         ownerUserId,
         ...(await scopesUsingTypeInTx(tx, kind, key)),
     ]);
+}
+
+/** What a relation relates, and how many values it keeps. */
+export type RelationReshape = Pick<
+    RelationType,
+    "subjectTypes" | "objectTypes" | "cardinality"
+>;
+
+/**
+ * Give one of the owner's relations another shape, in place: it keeps its
+ * key, its facts and what members and suggestions adopted as it. Every
+ * account's facts the new shape does not take go, and where it keeps one
+ * value now, an account's several current values are settled to the one
+ * changed last. The caller, which holds the Organization-people lock,
+ * checked the owner's own facts: `dropFacts` go too.
+ */
+export async function reshapeRelationInTx(
+    tx: Tx,
+    {
+        ownerUserId,
+        key,
+        shape,
+        dropFacts,
+    }: {
+        ownerUserId: string;
+        key: string;
+        shape: RelationReshape;
+        dropFacts: readonly string[];
+    },
+): Promise<void> {
+    const { id } = await lockOwnType(tx, "relation", ownerUserId, key);
+    await assertEntityTypesUsable(tx, ownerUserId, [
+        ...shape.subjectTypes,
+        ...shape.objectTypes,
+    ]);
+    const objectKind = shape.objectTypes.length > 0 ? "entity" : "literal";
+    const misfits = await misfittingFacts(tx, key, { ...shape, objectKind });
+    const going = [...new Set([...misfits.map((row) => row.id), ...dropFacts])];
+    await lockRecordingsNaming(tx, { factIds: going });
+    const scopes = await scopesUsingTypeInTx(tx, "relation", key);
+    scopes.add(ownerUserId);
+    // Before the facts go: what they leave is settled by the new shape.
+    await tx
+        .update(knowledgeRelationTypes)
+        .set({
+            subjectTypes: [...new Set(shape.subjectTypes)],
+            objectTypes: [...new Set(shape.objectTypes)],
+            cardinality: shape.cardinality,
+            adoptedFromShare: false,
+            updatedAt: new Date(),
+        })
+        .where(eq(knowledgeRelationTypes.id, id));
+    await deleteFactsInTx(tx, going);
+    if (shape.cardinality === "one") {
+        const left = await tx
+            .select({
+                userId: knowledgeFacts.userId,
+                subjectKey: knowledgeFacts.subjectKey,
+                relationKey: knowledgeFacts.relationKey,
+            })
+            .from(knowledgeFacts)
+            .where(eq(knowledgeFacts.relationKey, key));
+        await settleSingleValuedInTx(tx, new Set(left.map(factGroupOf)));
+    }
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, scopes);
 }
 
 /** One of an account's own types, as it tends them (`listOwnTypes`). */
@@ -1777,9 +1854,34 @@ async function factsNotFittingInTx(
             ),
         )
         .limit(1);
-    const facts = await tx
+    if (!shape) {
+        const facts = await tx
+            .select({ id: knowledgeFacts.id })
+            .from(knowledgeFacts)
+            .where(
+                and(
+                    eq(knowledgeFacts.userId, userId),
+                    eq(knowledgeFacts.relationKey, relationKey),
+                ),
+            );
+        return facts.map((fact) => fact.id);
+    }
+    return (await misfittingFacts(tx, relationKey, shape, userId)).map(
+        (fact) => fact.id,
+    );
+}
+
+/** The facts of a relation, `ownerUserId`'s or without one everyone's, that `shape` does not take (`relationFits`). */
+export async function misfittingFacts(
+    executor: Executor,
+    relationKey: string,
+    shape: Pick<RelationType, "subjectTypes" | "objectTypes" | "objectKind">,
+    ownerUserId?: string,
+): Promise<{ id: string; userId: string }[]> {
+    const facts = await executor
         .select({
             id: knowledgeFacts.id,
+            userId: knowledgeFacts.userId,
             subjectPersonId: knowledgeFacts.subjectPersonId,
             subjectEntityId: knowledgeFacts.subjectEntityId,
             objectPersonId: knowledgeFacts.objectPersonId,
@@ -1788,11 +1890,13 @@ async function factsNotFittingInTx(
         .from(knowledgeFacts)
         .where(
             and(
-                eq(knowledgeFacts.userId, userId),
                 eq(knowledgeFacts.relationKey, relationKey),
+                ownerUserId
+                    ? eq(knowledgeFacts.userId, ownerUserId)
+                    : undefined,
             ),
-        );
-    if (!shape) return facts.map((fact) => fact.id);
+        )
+        .orderBy(asc(knowledgeFacts.id));
     const entityIds = facts.flatMap((fact) =>
         [fact.subjectEntityId, fact.objectEntityId].filter(
             (id): id is string => id !== null,
@@ -1801,13 +1905,17 @@ async function factsNotFittingInTx(
     const types = new Map(
         entityIds.length > 0
             ? (
-                  await tx
+                  await executor
                       .select({
                           id: knowledgeEntities.id,
                           typeKey: knowledgeEntities.typeKey,
                       })
                       .from(knowledgeEntities)
-                      .where(inArray(knowledgeEntities.id, entityIds))
+                      .where(
+                          inArray(knowledgeEntities.id, [
+                              ...new Set(entityIds),
+                          ]),
+                      )
               ).map((row) => [row.id, row.typeKey])
             : [],
     );
@@ -1817,11 +1925,7 @@ async function factsNotFittingInTx(
         .filter(
             (fact) =>
                 !relationFits(
-                    {
-                        subjectTypes: shape.subjectTypes,
-                        objectTypes: shape.objectTypes,
-                        objectKind: shape.objectKind,
-                    },
+                    shape,
                     typeOf(fact.subjectPersonId, fact.subjectEntityId),
                     fact.objectPersonId || fact.objectEntityId
                         ? {
@@ -1833,7 +1937,7 @@ async function factsNotFittingInTx(
                         : { literal: true },
                 ),
         )
-        .map((fact) => fact.id);
+        .map(({ id, userId }) => ({ id, userId }));
 }
 
 /**

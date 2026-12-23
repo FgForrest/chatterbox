@@ -11,7 +11,7 @@
  * `almanac_duplicate_dismissals`, written under the Organization-people lock.
  */
 
-import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { db } from "@/db";
 import {
     almanacDuplicateDismissals,
@@ -186,6 +186,35 @@ export async function listRejectedThings(
     });
 }
 
+/** The rejected names among `ids` (of their rows) in `orgUserId`'s Almanac, by id. */
+export async function rejectedNamesById(
+    executor: Executor,
+    orgUserId: string,
+    ids: readonly string[],
+): Promise<Map<string, RejectedName>> {
+    if (ids.length === 0) return new Map();
+    const rows = await executor
+        .select({
+            id: almanacDuplicateDismissals.id,
+            kind: almanacDuplicateDismissals.kind,
+            problemData: almanacDuplicateDismissals.problemData,
+        })
+        .from(almanacDuplicateDismissals)
+        .where(
+            and(
+                inArray(almanacDuplicateDismissals.id, [...new Set(ids)]),
+                eq(almanacDuplicateDismissals.userId, orgUserId),
+                eq(almanacDuplicateDismissals.kind, KIND),
+            ),
+        );
+    return new Map(
+        rows.flatMap((row) => {
+            const rejected = rejectedNameOf(row);
+            return rejected ? [[row.id, rejected] as const] : [];
+        }),
+    );
+}
+
 /**
  * Let Learn and sharing bring a rejected thing back, as a curator. The thing
  * deleted does not return. 404 for one that is not rejected (any more).
@@ -196,24 +225,32 @@ export async function allowRejectedThing(
 ): Promise<void> {
     await db.transaction(async (tx) => {
         await lockOrgPeople(tx);
-        const orgUserId = await requireCareCurator(actorId);
-        const [allowed] = await tx
-            .delete(almanacDuplicateDismissals)
-            .where(
-                and(
-                    eq(almanacDuplicateDismissals.id, id),
-                    eq(almanacDuplicateDismissals.userId, orgUserId),
-                    eq(almanacDuplicateDismissals.kind, KIND),
-                ),
-            )
-            .returning({ id: almanacDuplicateDismissals.id });
-        if (!allowed) {
-            throw new AppError(
-                ErrorCode.NOT_FOUND,
-                "Rejected thing not found",
-                404,
-            );
-        }
-        await bumpScopeInTx(tx, [orgUserId]);
+        await allowRejectedInTx(tx, await requireCareCurator(actorId), id);
     });
+}
+
+/** `allowRejectedThing` inside the caller's transaction, under the Organization-people lock, the curator checked. */
+export async function allowRejectedInTx(
+    tx: Tx,
+    orgUserId: string,
+    id: string,
+): Promise<void> {
+    const [allowed] = await tx
+        .delete(almanacDuplicateDismissals)
+        .where(
+            and(
+                eq(almanacDuplicateDismissals.id, id),
+                eq(almanacDuplicateDismissals.userId, orgUserId),
+                eq(almanacDuplicateDismissals.kind, KIND),
+            ),
+        )
+        .returning({ id: almanacDuplicateDismissals.id });
+    if (!allowed) {
+        throw new AppError(
+            ErrorCode.NOT_FOUND,
+            "Rejected thing not found",
+            404,
+        );
+    }
+    await bumpScopeInTx(tx, [orgUserId]);
 }

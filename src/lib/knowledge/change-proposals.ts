@@ -55,7 +55,29 @@ import { AppError, ErrorCode } from "@/lib/errors";
 import { MAX_ALIAS_LENGTH } from "@/lib/knowledge/aliases";
 import { openCareProblems } from "@/lib/knowledge/care";
 import { requireCareCurator } from "@/lib/knowledge/care-access";
+import {
+    applyCreationInTx,
+    CREATION_OPS,
+    type CreationChange,
+    creationState,
+    isCreation,
+    mapCreation,
+    typesOfCreation,
+} from "@/lib/knowledge/change-proposal-creations";
 import type { CorrectedRecording } from "@/lib/knowledge/change-proposal-names";
+import {
+    applyOrganizationChangeInTx,
+    isOrganizationChange,
+    MAX_UNDONE_ADDITIONS,
+    mapOrganizationChange,
+    ORGANIZATION_OPS,
+    type OrganizationChange,
+    type OrganizationIssue,
+    organizationChangeIssues,
+    organizationChangeState,
+    recordsOfFacts,
+    recordsOfUndo,
+} from "@/lib/knowledge/change-proposal-organization";
 import {
     applyPersonChangeInTx,
     type EmailView,
@@ -88,6 +110,13 @@ import {
     thingsJoinedByTypes,
     thingsMergedInto,
 } from "@/lib/knowledge/change-proposal-records";
+import {
+    applyReshapeInTx,
+    type ReshapeChange,
+    type ReshapeIssue,
+    reshapeEffect,
+    reshapeIssues,
+} from "@/lib/knowledge/change-proposal-reshape";
 import {
     type ConflictView,
     type CorrectionView,
@@ -124,7 +153,16 @@ import {
     lockOrgPeopleShared,
     visibleOwnerCondition,
 } from "@/lib/knowledge/org-people";
+import {
+    type RejectedName,
+    rejectedNamesById,
+} from "@/lib/knowledge/rejected-things";
 import { replanExports } from "@/lib/knowledge/route-helpers";
+import {
+    previewShareUndo,
+    type ShareUndoView,
+    shareUndoView,
+} from "@/lib/knowledge/share-review";
 import {
     cleanTypeLabel,
     deleteTypeInTx,
@@ -173,6 +211,9 @@ export const CHANGE_OPS = [
     "reject_record",
     ...PERSON_OPS,
     ...STATEMENT_OPS,
+    ...CREATION_OPS,
+    "reshape_relation",
+    ...ORGANIZATION_OPS,
 ] as const;
 
 /** Whose Almanac a proposal is for: the Organization's, or the author's own. */
@@ -193,6 +234,8 @@ export const PERSONAL_CHANGE_OPS = [
     "remove_name",
     "revert_correction",
     ...PERSON_OPS,
+    ...CREATION_OPS,
+    "reshape_relation",
 ] as const satisfies readonly (typeof CHANGE_OPS)[number][];
 
 /** Whether an Almanac of this scope takes the operation. */
@@ -255,7 +298,10 @@ export type ProposedChange =
     | RelationChange
     | TypeChange
     | RecordChange
-    | StatementChange;
+    | StatementChange
+    | CreationChange
+    | ReshapeChange
+    | OrganizationChange;
 
 function isTypeChange(change: ProposedChange): change is TypeChange {
     return (
@@ -294,7 +340,7 @@ export interface ChangeOutcome {
     /** Who decided; null when nobody did (a restore). */
     by: string | null;
     reason?: StaleReason;
-    /** Of an applied merge of relations, the one the facts now use. */
+    /** Of an applied merge of relations, the one the facts now use; of something made, its key or id. */
     into?: string;
 }
 
@@ -322,6 +368,13 @@ const valueSchema = z.union([
     z.object({ text: z.string().max(MAX_FACT_LITERAL_LENGTH) }),
     refSchema,
 ]);
+
+/** What a new or reshaped relation relates; no object types for one to text. */
+const shapeSchema = {
+    subjectTypes: z.array(keySchema).min(1).max(MAX_TARGET_TYPES),
+    objectTypes: z.array(keySchema).max(MAX_TARGET_TYPES),
+    cardinality: z.enum(["one", "many"]),
+};
 
 const changeSchema = z.discriminatedUnion("op", [
     z.object({
@@ -488,11 +541,54 @@ const changeSchema = z.discriminatedUnion("op", [
         ]),
         reason: reasonSchema,
     }),
+    z.object({
+        op: z.literal("create_relation"),
+        label: labelSchema,
+        ...shapeSchema,
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("create_type"),
+        label: labelSchema,
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("create_thing"),
+        type: keySchema,
+        name: z.string().max(MAX_ALMANAC_NAME_LENGTH),
+        description: z.string().max(MAX_ENTITY_DESCRIPTION_LENGTH).nullable(),
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("reshape_relation"),
+        relation: keySchema,
+        ...shapeSchema,
+        dropFacts: z.array(keySchema).max(MAX_DELETED_FACTS),
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("allow_rejected"),
+        rejected: keySchema,
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("undo_share_additions"),
+        share: keySchema,
+        additions: z
+            .array(keySchema)
+            .min(1)
+            .max(MAX_UNDONE_ADDITIONS)
+            .nullable(),
+        reason: reasonSchema,
+    }),
 ]);
+
+/** Most people and things a stored change says it is about: both sides of every fact a share added, and its records. */
+const MAX_ABOUT = MAX_UNDONE_ADDITIONS * 3;
 
 const storedChangeSchema = z.object({
     change: changeSchema,
-    /** The names of relations and types when proposed, and of a thing once it is rejected, by key: history outlives them. Never those of other records. */
+    /** The names of relations and types when proposed, and of a thing once it is rejected or a rejected name to allow, by key: history outlives them. Never those of other records. */
     labels: z.record(
         keySchema,
         z
@@ -514,10 +610,7 @@ const storedChangeSchema = z.object({
      * facts are named by id, and gone once deleted, but
      * erasing a person must still find the change.
      */
-    about: z
-        .array(keySchema)
-        .max(MAX_DELETED_FACTS * 2)
-        .optional(),
+    about: z.array(keySchema).max(MAX_ABOUT).optional(),
 });
 
 const outcomeSchema = z.object({
@@ -612,7 +705,9 @@ function keysOf(change: ProposedChange): {
     subjects: string[];
     target: string | null;
 } {
-    if (isStatementChange(change)) return { subjects: [], target: null };
+    if (isStatementChange(change) || isCreation(change)) {
+        return { subjects: [], target: null };
+    }
     switch (change.op) {
         case "merge_relations":
             return {
@@ -633,6 +728,10 @@ function keysOf(change: ProposedChange): {
         case "person_to_thing":
         case "set_email":
             return { subjects: [change.record], target: null };
+        case "allow_rejected":
+            return { subjects: [change.rejected], target: null };
+        case "undo_share_additions":
+            return { subjects: [change.share], target: null };
         default:
             return { subjects: [change.relation], target: null };
     }
@@ -645,16 +744,16 @@ function allKeysOf(change: ProposedChange): string[] {
 
 /** Every relation a change names: those it changes and the one it merges into. */
 function relationKeysOf(change: ProposedChange): string[] {
-    return isTypeChange(change) ||
-        isRecordChange(change) ||
-        isStatementChange(change)
-        ? []
-        : allKeysOf(change);
+    return namespaceOf(change) === "relation" ? allKeysOf(change) : [];
 }
 
 /** Every type of thing a change names. */
 function typeKeysOf(change: ProposedChange): string[] {
     if (isTypeChange(change)) return allKeysOf(change);
+    if (isCreation(change)) return typesOfCreation(change);
+    if (change.op === "reshape_relation") {
+        return [...change.subjectTypes, ...change.objectTypes];
+    }
     if (change.op === "update_record" && change.type) return [change.type];
     return change.op === "person_to_thing" ? [change.type] : [];
 }
@@ -787,6 +886,10 @@ async function typeChangeState(
     return { state, joined, clashing };
 }
 
+function stateDigest(state: unknown): string {
+    return createHash("sha256").update(JSON.stringify(state)).digest("hex");
+}
+
 /**
  * The state a change acts on, as one digest: the name of every type it
  * names, what `recordChangeState` reads of records, or the name and shape of
@@ -799,22 +902,22 @@ async function changeFingerprint(
     ownerId: string,
     change: ProposedChange,
 ): Promise<string> {
-    if (
-        isTypeChange(change) ||
-        isRecordChange(change) ||
-        isStatementChange(change)
-    ) {
+    if (namespaceOf(change) !== "relation") {
         let state: unknown;
-        if (isStatementChange(change)) {
+        if (isCreation(change)) {
+            state = await creationState(executor, ownerId, change);
+        } else if (isOrganizationChange(change)) {
+            state = await organizationChangeState(executor, ownerId, change);
+        } else if (isStatementChange(change)) {
             state = await statementState(executor, ownerId, change);
         } else if (isPersonChange(change)) {
             state = await personChangeState(executor, ownerId, change);
         } else if (isRecordChange(change)) {
             state = await recordChangeState(executor, ownerId, change);
-        } else {
+        } else if (isTypeChange(change)) {
             state = await typeChangeState(executor, ownerId, change);
         }
-        return createHash("sha256").update(JSON.stringify(state)).digest("hex");
+        return stateDigest(state);
     }
     const keys = [...new Set(relationKeysOf(change))];
     const relations = await relationsOf(executor, ownerId, keys);
@@ -847,9 +950,11 @@ async function changeFingerprint(
                       .orderBy(asc(knowledgeFacts.id))
               ).map((row) => row.id)
             : [];
-    return createHash("sha256")
-        .update(JSON.stringify({ state, facts }))
-        .digest("hex");
+    const effect =
+        change.op === "reshape_relation"
+            ? { effect: await reshapeEffect(executor, ownerId, change) }
+            : {};
+    return stateDigest({ state, facts, ...effect });
 }
 
 /** Why a proposal, or one of its changes, cannot be stored. */
@@ -861,6 +966,8 @@ export type ProposalIssueReason =
     | "unknown_type"
     | "unknown_record"
     | StatementIssue["reason"]
+    | ReshapeIssue["reason"]
+    | OrganizationIssue["reason"]
     | "label_invalid"
     | "label_taken"
     | "clash"
@@ -1147,39 +1254,121 @@ async function checkPersonChange(
         ...dropped,
         ...found.flatMap((issue) => issue.factIds ?? []),
     ]);
-    const issues = found.map(
-        ({ factIds, ...issue }): ProposalIssue => ({
-            change: index,
-            ...issue,
-            ...(factIds
-                ? {
-                      facts: factIds.map((id) => {
-                          const fact = readable.get(id);
-                          return {
-                              id,
-                              value: fact
-                                  ? `${fact.subject.text}: ${fact.relation.label}: ${fact.object.text}`
-                                  : null,
-                          };
-                      }),
-                  }
-                : {}),
-        }),
-    );
+    const issues = found.map((issue) => issueWithFacts(index, issue, readable));
     if (issues.length > 0) return issues;
-    const hidden = dropped.find((id) => !readable.has(id));
-    if (hidden) {
-        return [
-            {
-                change: index,
-                reason: "refused",
-                fact: hidden,
-                message:
-                    "The person cannot open where this fact comes from, so they cannot decide about it",
-            },
-        ];
-    }
+    const hidden = hiddenFactIssue(index, dropped, readable);
+    if (hidden) return [hidden];
     return changeFingerprint(db, ownerId, change);
+}
+
+/** An issue naming facts by id, with what they state where the author may read it. */
+function issueWithFacts(
+    index: number,
+    {
+        factIds,
+        ...issue
+    }: Omit<ProposalIssue, "change" | "facts"> & { factIds?: string[] },
+    readable: ReadonlyMap<string, RelationPageFact>,
+): ProposalIssue {
+    return {
+        change: index,
+        ...issue,
+        ...(factIds
+            ? {
+                  facts: factIds.map((id) => {
+                      const fact = readable.get(id);
+                      return {
+                          id,
+                          value: fact
+                              ? `${fact.subject.text}: ${fact.relation.label}: ${fact.object.text}`
+                              : null,
+                      };
+                  }),
+              }
+            : {}),
+    };
+}
+
+/** The issue of a change deleting a fact its author may not read. */
+function hiddenFactIssue(
+    index: number,
+    dropped: readonly string[],
+    readable: ReadonlyMap<string, RelationPageFact>,
+): ProposalIssue | null {
+    const hidden = dropped.find((id) => !readable.has(id));
+    return hidden
+        ? {
+              change: index,
+              reason: "refused",
+              fact: hidden,
+              message:
+                  "The person cannot open where this fact comes from, so they cannot decide about it",
+          }
+        : null;
+}
+
+/** Check a new shape of one of the owner's relations: its problems, or its fingerprint. */
+async function checkReshape(
+    ownerId: string,
+    actorId: string,
+    index: number,
+    change: ReshapeChange,
+    relation: RelationRow,
+    types: ReadonlyMap<string, AlmanacType>,
+): Promise<ProposalIssue[] | string> {
+    const found = await reshapeIssues(
+        db,
+        ownerId,
+        change,
+        relation,
+        new Set(types.keys()),
+    );
+    const readable = await readableOwnedFacts(actorId, ownerId, [
+        ...change.dropFacts,
+        ...found.flatMap((issue) => issue.factIds ?? []),
+    ]);
+    if (found.length > 0) {
+        return found.map((issue) => issueWithFacts(index, issue, readable));
+    }
+    const hidden = hiddenFactIssue(index, change.dropFacts, readable);
+    return hidden ? [hidden] : changeFingerprint(db, ownerId, change);
+}
+
+/** Check something new against the types there are, then by making it and rolling back: its problems, or its fingerprint. */
+async function checkCreation(
+    ownerId: string,
+    actorId: string,
+    index: number,
+    change: CreationChange,
+    types: ReadonlyMap<string, AlmanacType>,
+): Promise<ProposalIssue[] | string> {
+    const unknown = typesOfCreation(change).filter(
+        (key) =>
+            !types.has(key) ||
+            (change.op === "create_thing" && key === "person"),
+    );
+    if (unknown.length > 0) {
+        return [...new Set(unknown)].map((type) => ({
+            change: index,
+            reason: "unknown_type",
+            type,
+            message:
+                "Not a type of thing this Almanac knows; one the proposal makes can be used once it is applied",
+        }));
+    }
+    const tried = await tryChange(ownerId, actorId, change);
+    if (typeof tried === "string") return tried;
+    const details = (tried.details ?? {}) as { existingId?: unknown };
+    return [
+        typeof details.existingId === "string"
+            ? {
+                  change: index,
+                  reason: "label_taken",
+                  record: details.existingId,
+                  message: tried.message,
+              }
+            : { change: index, reason: "refused", message: tried.message },
+    ];
 }
 
 /** Two new names of types that are the same name. */
@@ -1189,7 +1378,9 @@ function clashesBetweenTypeChanges(
     const issues: ProposalIssue[] = [];
     const names = new Set<string>();
     for (const [index, change] of changes.entries()) {
-        if (change.op !== "rename_type") continue;
+        if (change.op !== "rename_type" && change.op !== "create_type") {
+            continue;
+        }
         const name = typeLabelHmac(
             "entity",
             change.label.trim().replace(/\s+/g, " "),
@@ -1198,7 +1389,7 @@ function clashesBetweenTypeChanges(
             issues.push({
                 change: index,
                 reason: "label_taken",
-                type: change.type,
+                ...(change.op === "rename_type" ? { type: change.type } : {}),
                 message: "Another change gives this name",
             });
         }
@@ -1225,6 +1416,30 @@ function clashesBetweenRecordChanges(
     const names = new Set<string>();
     const emails = new Set<string>();
     for (const [index, change] of changes.entries()) {
+        if (isCreation(change) || change.op === "reshape_relation") {
+            const type = typeKeysOf(change).find((key) => mergedTypes.has(key));
+            if (type) {
+                issues.push({
+                    change: index,
+                    reason: "target_changed",
+                    type,
+                    message:
+                        "Another change merges this type of thing; propose what uses it once that is decided",
+                });
+            }
+        }
+        if (change.op === "create_thing") {
+            const key = `${change.type}:${entityNameHmac(change.name)}`;
+            if (names.has(key)) {
+                issues.push({
+                    change: index,
+                    reason: "label_taken",
+                    message:
+                        "Another change gives a thing of this type this name",
+                });
+            }
+            names.add(key);
+        }
         if (!isRecordChange(change)) continue;
         if (change.op === "set_email" && change.email) {
             const email = change.email.trim().toLowerCase();
@@ -1328,6 +1543,8 @@ function clashesWithRejections(
                     other.kind === "entity" &&
                     other.name !== undefined &&
                     names.has(entityNameHmac(other.name))) ||
+                    (other.op === "create_thing" &&
+                        names.has(entityNameHmac(other.name))) ||
                     (other.op === "person_to_thing" &&
                         names.has(
                             entityNameHmac(
@@ -1369,6 +1586,13 @@ function recordsDeletedBy(changes: readonly ProposedChange[]): string[] {
     );
 }
 
+/** The rejections `changes` lift. */
+function rejectionsOf(changes: readonly ProposedChange[]): string[] {
+    return changes.flatMap((change) =>
+        change.op === "allow_rejected" ? [change.rejected] : [],
+    );
+}
+
 /** Whether one of `changes` merges the record `id` into another, deletes it or makes it something else. */
 function goesAway(changes: readonly ProposedChange[], id: string): boolean {
     return changes.some(
@@ -1385,6 +1609,9 @@ function goesAway(changes: readonly ProposedChange[], id: string): boolean {
 function namespaceOf(change: ProposedChange): string {
     if (isRecordChange(change)) return "record";
     if (isStatementChange(change)) return "statement";
+    if (isCreation(change)) return "creation";
+    if (change.op === "allow_rejected") return "rejected";
+    if (change.op === "undo_share_additions") return "share";
     return isTypeChange(change) ? "type" : "relation";
 }
 
@@ -1453,7 +1680,9 @@ function clashesWithStatements(
     );
     const relations = new Set(
         changes.flatMap((change) =>
-            change.op === "merge_relations" || change.op === "reject_relation"
+            change.op === "merge_relations" ||
+            change.op === "reject_relation" ||
+            change.op === "reshape_relation"
                 ? relationKeysOf(change)
                 : [],
         ),
@@ -1497,11 +1726,50 @@ function clashesWithStatements(
                 ...(relation ? { relation } : {}),
                 ...(type ? { type } : {}),
                 message:
-                    "Another change merges or deletes what this one is about; propose it once that is decided",
+                    "Another change merges, reshapes or deletes what this one is about; propose it once that is decided",
             });
         }
     }
     return issues;
+}
+
+/**
+ * Taking back what a share added is refused beside any other change to the
+ * same people and things: whichever is applied first would make the other
+ * out of date. `about` has the records each undo concerns.
+ */
+function clashesWithUndo(
+    changes: readonly ProposedChange[],
+    statements: ReadonlyMap<number, PreparedStatement>,
+    about: ReadonlyMap<number, readonly string[]>,
+): ProposalIssue[] {
+    const recordsBeside = (index: number): readonly string[] => {
+        const change = changes[index];
+        const undone = about.get(index);
+        if (!change || undone) return undone ?? [];
+        if (isRecordChange(change)) return recordIdsOf(change);
+        const prepared = statements.get(index);
+        return prepared && "reach" in prepared ? prepared.reach.records : [];
+    };
+    return [...about].flatMap(([index, own]) => {
+        const records = new Set(own);
+        const record = changes
+            .flatMap((_, other) =>
+                other === index ? [] : recordsBeside(other),
+            )
+            .find((id) => records.has(id));
+        return record
+            ? [
+                  {
+                      change: index,
+                      reason: "target_changed" as const,
+                      record,
+                      message:
+                          "Another change is about something this share added; propose one of them once the other is decided",
+                  },
+              ]
+            : [];
+    });
 }
 
 /**
@@ -1592,6 +1860,30 @@ async function checkProposal(
 
     const statements = await prepareStatements(ownerId, actorId, changes);
     issues.push(...clashesWithStatements(changes, statements));
+    const undone = new Map<number, { count: number; records: string[] }>();
+    for (const [index, change] of changes.entries()) {
+        if (change.op !== "undo_share_additions") continue;
+        const preview = await previewShareUndo(
+            db,
+            ownerId,
+            change.share,
+            change.additions,
+        );
+        if (!preview) continue;
+        undone.set(index, {
+            count: preview.removed.length,
+            records: await recordsOfUndo(db, preview),
+        });
+    }
+    issues.push(
+        ...clashesWithUndo(
+            changes,
+            statements,
+            new Map(
+                [...undone].map(([index, { records }]) => [index, records]),
+            ),
+        ),
+    );
     const relationLabels = new Map(
         statements.size > 0
             ? (await vocabularyVisibleTo(ownerId)).relationTypes.map(
@@ -1617,6 +1909,7 @@ async function checkProposal(
         recordCounts,
         rejectedFacts,
         mergedNames,
+        rejectedNames,
     ] = await Promise.all([
         relationsOf(db, ownerId, allKeys),
         factCountsOf(db, ownerId, allKeys),
@@ -1643,6 +1936,7 @@ async function checkProposal(
         factCountsOfRecords(db, ownerId, recordIds),
         factsNamingRecords(db, ownerId, deletedRecords),
         thingsMergedInto(db, ownerId, deletedRecords),
+        rejectedNamesById(db, ownerId, rejectionsOf(changes)),
     ]);
     issues.push(
         ...clashesBetweenRecordChanges(changes, records),
@@ -1769,6 +2063,58 @@ async function checkProposal(
                         message: tried.message,
                     });
                 }
+            }
+        } else if (isCreation(change)) {
+            if (change.op === "create_relation") {
+                const label = await freeLabel(index, change.label);
+                if (!label) continue;
+                ready = { ...change, label };
+            }
+            const found = await checkCreation(
+                ownerId,
+                actorId,
+                index,
+                ready as CreationChange,
+                types,
+            );
+            if (typeof found === "string") fingerprint = found;
+            else issues.push(...found);
+            for (const key of typesOfCreation(change)) {
+                const type = types.get(key);
+                if (type) labels[key] = type.label;
+            }
+        } else if (isOrganizationChange(change)) {
+            const found = await organizationChangeIssues(db, ownerId, change);
+            issues.push(...found.map((issue) => ({ change: index, ...issue })));
+            if (change.op === "allow_rejected") {
+                const name = rejectedNames.get(change.rejected)?.name;
+                if (name) labels[change.rejected] = name;
+            } else {
+                const undo = undone.get(index);
+                orgFacts[change.share] = undo?.count ?? 0;
+                if (found.length === 0) about = undo?.records;
+            }
+        } else if (change.op === "reshape_relation") {
+            const relation = orgRelation(index, change.relation);
+            if (!relation) continue;
+            labels[relation.key] = relation.label;
+            for (const key of typeKeysOf(change)) {
+                const type = types.get(key);
+                if (type) labels[key] = type.label;
+            }
+            orgFacts[relation.key] = counts.get(relation.key) ?? 0;
+            const found = await checkReshape(
+                ownerId,
+                actorId,
+                index,
+                change,
+                relation,
+                types,
+            );
+            if (typeof found === "string") fingerprint = found;
+            else issues.push(...found);
+            if (change.dropFacts.length > 0) {
+                about = await recordsOfFacts(db, change.dropFacts);
             }
         } else if (isTypeChange(change) || isRecordChange(change)) {
             const found = await checkTypeOrRecordChange(
@@ -1980,6 +2326,7 @@ export async function proposeAlmanacChanges({
                 .map(({ change }) => change as ProposedChange)
                 .filter(isStatementChange),
         );
+        await assertConcernedUnchangedInTx(tx, ownerId, stored);
         const [inserted] = await tx
             .insert(almanacChangeProposals)
             .values({
@@ -2005,6 +2352,50 @@ export async function proposeAlmanacChanges({
             ),
         })),
     };
+}
+
+/**
+ * Refuse (409) a proposal whose dropped facts, or what a share's undo takes,
+ * are no longer about the people and things it was checked for: one of them
+ * may be erased, and its reason name them.
+ */
+async function assertConcernedUnchangedInTx(
+    tx: Tx,
+    ownerId: string,
+    stored: readonly Pick<StoredChange, "change" | "about">[],
+): Promise<void> {
+    for (const { change: raw, about = [] } of stored) {
+        const change = raw as ProposedChange;
+        let concerned: string[];
+        let gone = false;
+        if (change.op === "reshape_relation") {
+            const facts = await relationsOfFacts(tx, ownerId, change.dropFacts);
+            gone = facts.size !== new Set(change.dropFacts).size;
+            concerned = await recordsOfFacts(tx, change.dropFacts);
+        } else if (change.op === "undo_share_additions") {
+            const preview = await previewShareUndo(
+                tx,
+                ownerId,
+                change.share,
+                change.additions,
+            );
+            concerned = preview ? await recordsOfUndo(tx, preview) : [];
+        } else {
+            continue;
+        }
+        const now = new Set(concerned);
+        if (
+            gone ||
+            now.size !== about.length ||
+            about.some((id) => !now.has(id))
+        ) {
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "The Almanac changed meanwhile; read it again and propose anew",
+                409,
+            );
+        }
+    }
 }
 
 /** Refuse (409) one more proposal of an author who has {@link MAX_OPEN_PROPOSALS} waiting. */
@@ -2077,7 +2468,7 @@ export interface ChangeView {
     subjects: ChangeSubjectView[];
     /** Of a change to records. */
     recordKind?: DuplicateKind;
-    /** Of a merge, what is merged into; `layer: "new"` is a relation it makes. The types and kind of object are a relation's. */
+    /** Of a merge, what is merged into, and what a creation makes; `layer: "new"` is not made yet. The types and kind of object are a relation's. */
     into?: {
         key: string | null;
         label: string;
@@ -2118,11 +2509,26 @@ export interface ChangeView {
     name?: NameView;
     /** Of a correction to take back, while it is open and the reader may open its recording. */
     correction?: CorrectionView;
+    /** Of a new relation, or one given another shape, how many values it keeps. */
+    cardinality?: "one" | "many";
+    /** Of a relation given another shape, what it relates then, and now while it is open. */
+    reshape?: { from: ShapeView | null; to: ShapeView };
+    /** Of a new thing. */
+    description?: string | null;
+    /** Of a share's additions to take back; the rest while it is open. */
+    share?: { removed: number } & Partial<ShareUndoView>;
     reason: string | null;
     state: ChangeState;
     staleReason: StaleReason | null;
     decidedAt: string | null;
     decidedBy: string | null;
+}
+
+/** What a relation relates, with the names of the types. */
+export interface ShapeView {
+    subjectTypes: TypeLabel[];
+    objectTypes: TypeLabel[];
+    cardinality: "one" | "many";
 }
 
 /** A proposal, for Care and for the agent. */
@@ -2238,6 +2644,85 @@ function updateView(
     };
 }
 
+function reshapeView(
+    change: ReshapeChange,
+    now: RelationRow | undefined,
+    typeOf: (key: string) => TypeLabel,
+): NonNullable<ChangeView["reshape"]> {
+    const shapeOf = (
+        shape: Pick<
+            RelationRow,
+            "subjectTypes" | "objectTypes" | "cardinality"
+        >,
+    ): ShapeView => ({
+        subjectTypes: shape.subjectTypes.map(typeOf),
+        objectTypes: shape.objectTypes.map(typeOf),
+        cardinality: shape.cardinality,
+    });
+    return { from: now ? shapeOf(now) : null, to: shapeOf(change) };
+}
+
+/** What a creation makes, or made: `there` is what of its kind there is now. */
+function creationView(
+    change: CreationChange,
+    outcome: ChangeOutcome | null,
+    there: ReadonlyMap<string, unknown>,
+    typeOf: (key: string) => TypeLabel,
+): Pick<ChangeView, "into" | "cardinality" | "description"> {
+    const key = outcome?.into ?? null;
+    let layer: NonNullable<ChangeView["into"]>["layer"] = "gone";
+    if (!outcome) layer = "new";
+    else if (key && there.has(key)) layer = "org";
+    const relates = change.op === "create_relation" ? change : null;
+    return {
+        into: {
+            key,
+            label: change.op === "create_thing" ? change.name : change.label,
+            layer,
+            subjectTypes: (relates?.subjectTypes ?? []).map(typeOf),
+            objectTypes: (relates?.objectTypes ?? []).map(typeOf),
+            objectKind:
+                relates?.objectTypes.length === 0 ? "literal" : "entity",
+            ...(change.op === "create_thing"
+                ? { type: typeOf(change.type) }
+                : {}),
+        },
+        ...(relates ? { cardinality: relates.cardinality } : {}),
+        ...(change.op === "create_thing"
+            ? { description: change.description }
+            : {}),
+    };
+}
+
+/** A rejected name to allow, or a share's additions to take back; `share` while that is open. */
+function organizationView(
+    change: OrganizationChange,
+    open: boolean,
+    { labels, orgFacts }: StoredChange,
+    rejectedNames: ReadonlyMap<string, RejectedName>,
+    share: ShareUndoView | undefined,
+    typeOf: (key: string) => TypeLabel,
+): Pick<ChangeView, "subjects" | "share"> {
+    if (change.op === "undo_share_additions") {
+        return {
+            subjects: [],
+            share: { removed: orgFacts[change.share] ?? 0, ...share },
+        };
+    }
+    const now = rejectedNames.get(change.rejected);
+    return {
+        subjects: [
+            {
+                key: change.rejected,
+                label: now?.name ?? labels[change.rejected] ?? "",
+                layer: now || !open ? "org" : "gone",
+                orgFacts: 0,
+                ...(now ? { type: typeOf(now.typeKey) } : {}),
+            },
+        ],
+    };
+}
+
 /**
  * What a curator or member should see of open changes to people: what names
  * the person, the e-mail now, and the facts that go or become current again.
@@ -2313,6 +2798,53 @@ async function personViews(
     );
 }
 
+/** What open changes of a relation's shape do to its facts, as far as the reader may read them. */
+async function reshapeViews(
+    actorId: string,
+    ownerId: string,
+    changes: readonly ProposedChange[],
+): Promise<Map<ProposedChange, Pick<ChangeView, "affected" | "restored">>> {
+    const own = changes.filter((change) => change.op === "reshape_relation");
+    const effects = await Promise.all(
+        own.map((change) => reshapeEffect(db, ownerId, change)),
+    );
+    const readable = await readableOwnedFacts(
+        actorId,
+        ownerId,
+        own.flatMap((change, index) => [
+            ...change.dropFacts,
+            ...(effects[index]?.restored ?? []),
+        ]),
+    );
+    const factsOf = (ids: readonly string[]) =>
+        ids.map((id) => readable.get(id) ?? null);
+    return new Map(
+        own.map((change, index) => [
+            change,
+            {
+                affected: factsOf(change.dropFacts),
+                restored: factsOf(effects[index]?.restored ?? []),
+            },
+        ]),
+    );
+}
+
+/** What open changes would take back of shares. */
+async function shareViews(
+    ownerId: string,
+    changes: readonly ProposedChange[],
+): Promise<Map<ProposedChange, ShareUndoView | null>> {
+    const own = changes.filter(
+        (change) => change.op === "undo_share_additions",
+    );
+    const views = await Promise.all(
+        own.map((change) =>
+            shareUndoView(ownerId, change.share, change.additions),
+        ),
+    );
+    return new Map(own.map((change, index) => [change, views[index] ?? null]));
+}
+
 /** Read proposals for a reader: current names and counts for open changes. */
 async function viewsOf(
     actorId: string,
@@ -2353,7 +2885,12 @@ async function viewsOf(
             outcomes.flatMap((outcome) => outcome?.into ?? []),
         ),
     ];
-    const namedTypes = allChanges.flatMap(typeKeysOf);
+    const namedTypes = [
+        ...allChanges.flatMap(typeKeysOf),
+        ...parsed.flatMap(({ outcomes }) =>
+            outcomes.flatMap((outcome) => outcome?.into ?? []),
+        ),
+    ];
     const openChanges = parsed.flatMap(({ changes, outcomes }) =>
         changes
             .filter((_, index) => !outcomes[index])
@@ -2371,6 +2908,9 @@ async function viewsOf(
         names,
         rejectedFacts,
         mergedNames,
+        rejectedNames,
+        reshaped,
+        shares,
     ] = await Promise.all([
         relationsOf(db, ownerId, keys),
         factCountsOf(db, ownerId, keys),
@@ -2402,6 +2942,9 @@ async function viewsOf(
             : [],
         factsNamingRecords(db, ownerId, deletedRecords),
         thingsMergedInto(db, ownerId, deletedRecords),
+        rejectedNamesById(db, ownerId, rejectionsOf(openChanges)),
+        reshapeViews(actorId, ownerId, openChanges),
+        shareViews(ownerId, openChanges),
     ]);
     const nameOf = new Map(
         names.map((user) => [user.id, user.name || user.email]),
@@ -2419,6 +2962,7 @@ async function viewsOf(
         ...typeKeys,
         ...namedTypes,
         ...[...records.values()].flatMap((record) => record.typeKey ?? []),
+        ...[...rejectedNames.values()].map(({ typeKey }) => typeKey),
     ]);
     const stated = await statementViews(
         actorId,
@@ -2477,6 +3021,41 @@ async function viewsOf(
                     index,
                     op: change.op,
                     ...(stated.get(change) ?? { subjects: [] }),
+                    reason: change.reason,
+                    ...standing,
+                };
+            }
+            if (isCreation(change)) {
+                return {
+                    index,
+                    op: change.op,
+                    subjects: [],
+                    ...creationView(
+                        change,
+                        outcome,
+                        {
+                            create_relation: relations,
+                            create_type: types,
+                            create_thing: records,
+                        }[change.op],
+                        (key) => typeOf(key, labels[key]),
+                    ),
+                    reason: change.reason,
+                    ...standing,
+                };
+            }
+            if (isOrganizationChange(change)) {
+                return {
+                    index,
+                    op: change.op,
+                    ...organizationView(
+                        change,
+                        open,
+                        stored,
+                        rejectedNames,
+                        shares.get(change) ?? undefined,
+                        typeOf,
+                    ),
                     reason: change.reason,
                     ...standing,
                 };
@@ -2619,6 +3198,16 @@ async function viewsOf(
                 ...(isPersonChange(change) && open ? persons.get(change) : {}),
                 ...(change.op === "merge_types" && open
                     ? { joined: live.joined.get(change) ?? 0 }
+                    : {}),
+                ...(change.op === "reshape_relation"
+                    ? {
+                          reshape: reshapeView(
+                              change,
+                              open ? relations.get(change.relation) : undefined,
+                              (key) => typeOf(key, labels[key]),
+                          ),
+                          ...(open ? reshaped.get(change) : {}),
+                      }
                     : {}),
                 ...(change.op === "reject_record" && open
                     ? {
@@ -2811,9 +3400,11 @@ export async function requireProposalSubject(
 }
 
 interface Applied {
+    /** The state it found once it held every lock, where that is later than the fingerprint's. */
+    actedOn?: unknown;
     /** Of a transcript a correction was taken out of. */
     corrected?: CorrectedRecording | null;
-    /** Of a merge of relations, the one the facts now use; of a person made a thing, that thing. */
+    /** Of a merge of relations, the one the facts now use; of something made, its key or id. */
     into?: string;
     /** Accounts whose exports carry a name that changed. */
     replan?: Iterable<string>;
@@ -2840,6 +3431,12 @@ async function applyChangeInTx(
     }
     if (isPersonChange(change)) {
         return applyPersonChangeInTx(tx, ownerId, actorId, change);
+    }
+    if (isCreation(change)) {
+        return { into: await applyCreationInTx(tx, ownerId, actorId, change) };
+    }
+    if (isOrganizationChange(change)) {
+        return applyOrganizationChangeInTx(tx, ownerId, actorId, change);
     }
     switch (change.op) {
         case "merge_relations":
@@ -2873,6 +3470,9 @@ async function applyChangeInTx(
                 key: change.relation,
                 label: change.label,
             });
+            return {};
+        case "reshape_relation":
+            await applyReshapeInTx(tx, ownerId, change);
             return {};
         case "merge_types":
             await mergeEntityTypesInTx(tx, ownerId, change.from, change.into);
@@ -3008,8 +3608,27 @@ async function applyStoredChangeInTx(
         };
     }
     try {
-        const { into, replan, corrected } = await tx.transaction((savepoint) =>
-            applyChangeInTx(savepoint as Tx, ownerId, actorId, change),
+        const { into, replan, corrected } = await tx.transaction(
+            async (savepoint) => {
+                const applied = await applyChangeInTx(
+                    savepoint as Tx,
+                    ownerId,
+                    actorId,
+                    change,
+                );
+                if (
+                    applied.actedOn !== undefined &&
+                    stateDigest(applied.actedOn) !== stored.fingerprint
+                ) {
+                    throw new AppError(
+                        ErrorCode.CONFLICT,
+                        "What the change is about changed meanwhile",
+                        409,
+                        { reason: "problemChanged" },
+                    );
+                }
+                return applied;
+            },
         );
         return {
             outcome: {
@@ -3252,6 +3871,10 @@ export async function restoreProposalsInTx(
     const restoredAt = new Date().toISOString();
     const mapChange = (change: ProposedChange): ProposedChange => {
         if (isStatementChange(change)) return mapStatement(change, mapId);
+        if (isCreation(change)) return mapCreation(change, mapId);
+        if (isOrganizationChange(change)) {
+            return mapOrganizationChange(change, mapId);
+        }
         switch (change.op) {
             case "merge_relations":
                 return {
@@ -3296,6 +3919,14 @@ export async function restoreProposalsInTx(
                     ...change,
                     record: mapId(change.record),
                     type: mapId(change.type),
+                    dropFacts: change.dropFacts.map(mapId),
+                };
+            case "reshape_relation":
+                return {
+                    ...change,
+                    relation: mapId(change.relation),
+                    subjectTypes: change.subjectTypes.map(mapId),
+                    objectTypes: change.objectTypes.map(mapId),
                     dropFacts: change.dropFacts.map(mapId),
                 };
             case "update_record":
