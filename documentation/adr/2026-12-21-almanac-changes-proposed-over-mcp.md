@@ -1,14 +1,14 @@
 ---
 title: A curator's agent proposes Almanac changes over MCP, and a curator applies them in the app
 date: 2026-12-21
-updated: 2026-12-22 20:50
-status: accepted
+updated: 2026-12-23 16:20
+status: superseded
 kind: feature
 issues: []
 prs: [592, 596, 597, 598]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-records.ts, src/lib/mcp/tools/curation.ts, src/app/api/knowledge/change-proposals, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/rejected-things.ts, src/lib/knowledge/vocabulary.ts, src/app/api/knowledge/types/route.ts, src/components/people/type-creator.tsx, src/lib/authz/catalog.ts, src/lib/mcp/registry.ts, src/db/schema.ts]
 supersedes: [2026-10-07-external-mcp-server]
-superseded-by: []
+superseded-by: [2026-12-23-almanac-proposals-belong-to-their-curator]
 relates: [2026-10-14-identity-provider-authorization]
 ---
 
@@ -23,6 +23,12 @@ changes under **Almanac → Care → Agent proposals**. Each change is checked a
 one whose relations or Organization facts changed since the proposal is not applied and says so.
 Relations shipped first (#592); types of thing, people and things follow the same path (#596), then
 rejecting things (#597). Deleting a type of thing or a person is not offered.
+
+**Superseded in part:** a proposal is no longer shared by all curators. Only the curator whose agent
+sent it sees and decides it until a change is applied, the cap and the badge count their own, and
+merges and deletions start unselected
+([proposals belong to their curator](2026-12-23-almanac-proposals-belong-to-their-curator.md)). The
+rest of this record holds.
 
 ## Why
 

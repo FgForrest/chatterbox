@@ -881,7 +881,7 @@ describe("Almanac curator care", () => {
             );
         }
 
-        it("opens on open proposals with every change selected and the impact of each", () => {
+        it("opens on open proposals, selecting nothing that merges or deletes, with the impact of each", () => {
             renderQueue([proposal]);
             expect(
                 screen.getByRole("button", { name: /Agent proposals \(2\)/ }),
@@ -891,7 +891,8 @@ describe("Almanac curator care", () => {
                 (screen.getAllByRole("checkbox") as HTMLInputElement[]).map(
                     (box) => box.checked,
                 ),
-            ).toEqual([true, true]);
+            ).toEqual([false, false]);
+            expect(screen.getByText(/Only you see this proposal/)).toBeTruthy();
             expect(
                 screen.getByText(/Moves 5 facts of the Organization/),
             ).toBeTruthy();
@@ -906,7 +907,7 @@ describe("Almanac curator care", () => {
         it("applies only the selected changes without a confirmation when nothing is deleted", async () => {
             const fetch = decide("applied");
             renderQueue([proposal]);
-            fireEvent.click(screen.getAllByRole("checkbox")[1]);
+            fireEvent.click(screen.getAllByRole("checkbox")[0]);
             fireEvent.click(
                 screen.getByRole("button", { name: "Apply selected (1)" }),
             );
@@ -931,6 +932,9 @@ describe("Almanac curator care", () => {
             const fetch = decide("applied");
             renderQueue([proposal]);
             fireEvent.click(
+                screen.getByRole("button", { name: "Select all (2)" }),
+            );
+            fireEvent.click(
                 screen.getByRole("button", { name: "Apply selected (2)" }),
             );
             const dialog = await screen.findByRole("alertdialog");
@@ -946,6 +950,9 @@ describe("Almanac curator care", () => {
             const fetch = decide("declined");
             renderQueue([proposal]);
             fireEvent.click(
+                screen.getByRole("button", { name: "Select all (2)" }),
+            );
+            fireEvent.click(
                 screen.getByRole("button", { name: "Decline selected (2)" }),
             );
             await waitFor(() =>
@@ -960,6 +967,40 @@ describe("Almanac curator care", () => {
                 ),
             );
             expect(await screen.findAllByText(/^Declined/)).toHaveLength(2);
+        });
+
+        it("selects small changes at first, and applies none a newer version stored", async () => {
+            const fetch = decide("applied");
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 2,
+                    changes: [
+                        { ...reject, index: 0, op: "keep_relation" },
+                        { ...reject, index: 1, op: "unknown", subjects: [] },
+                    ],
+                },
+            ]);
+            const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+            expect(boxes.map((box) => box.checked)).toEqual([true, false]);
+            fireEvent.click(boxes[1]);
+            expect(
+                screen.getByRole("button", { name: "Decline selected (2)" }),
+            ).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (1)" }),
+            );
+            await waitFor(() =>
+                expect(fetch).toHaveBeenCalledWith(
+                    "/api/knowledge/change-proposals/proposal-1",
+                    expect.objectContaining({
+                        body: JSON.stringify({
+                            decision: "apply",
+                            changes: [0],
+                        }),
+                    }),
+                ),
+            );
         });
 
         it("shows decided proposals only as history and starts on duplicates", () => {
@@ -1136,6 +1177,7 @@ describe("Almanac curator care", () => {
             expect(
                 screen.getByText(/Deletes the thing and 2 facts/),
             ).toBeTruthy();
+            fireEvent.click(screen.getByRole("checkbox"));
             fireEvent.click(
                 screen.getByRole("button", { name: "Apply selected (1)" }),
             );
