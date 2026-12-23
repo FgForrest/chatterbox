@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { env } from "@/lib/env";
+import { MAX_ALIAS_LENGTH } from "@/lib/knowledge/aliases";
+import { MAX_PERSON_EMAIL } from "@/lib/knowledge/change-proposal-people";
 import {
     CHANGE_OPS,
     type ChangeView,
@@ -41,7 +43,7 @@ function proposalUrl(id: string, scope: ProposalScope): string {
 }
 
 const MEMBERS =
-    "Members' private facts and things are never counted here. A merge moves theirs as well and deletes nothing; a rejection deletes theirs too, except that a member whose own relation the Organization had adopted gets that relation back with the facts it takes. Rejecting a thing leaves alone the things members keep for themselves, whatever their name. Merging people also moves the tasks assigned to them, and with those the access to tasks assigned directly.";
+    "Members' private facts and things are never counted here. A merge moves theirs as well and deletes nothing; a rejection deletes theirs too, except that a member whose own relation the Organization had adopted gets that relation back with the facts it takes. Rejecting a thing leaves alone the things members keep for themselves, whatever their name. Deleting a person or making a thing of one reaches members' private facts, notes, nicknames, recordings and tasks too; private facts that do not fit the thing go. Merging people also moves the tasks assigned to them, and with those the access to tasks assigned directly; so does a new e-mail that belongs to a member.";
 
 const kindInput = z.enum(["person", "entity"]);
 const keyInput = z.string().trim().min(1).max(100);
@@ -52,7 +54,7 @@ const reasonInput = z
     .min(1)
     .max(MAX_CHANGE_REASON)
     .describe(
-        "Why, for the person who decides, in your own words. Never quote recordings or mail, and name no person: reasons stay in the history after a person is erased.",
+        "Why, for the person who decides, in your own words. Never quote recordings or mail, and name no person: other curators read it once the change is applied.",
     );
 
 const recordInput = z.object({ kind: kindInput, id: keyInput });
@@ -177,8 +179,71 @@ const changeInput = z.discriminatedUnion("op", [
         op: z.literal("reject_record"),
         kind: z
             .literal("entity")
-            .describe("Things only; people are erased in the app."),
+            .describe("Things only; for people `delete_person`."),
         record: keyInput,
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("delete_person"),
+        record: keyInput.describe("The id of a person of the Almanac."),
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("person_to_thing"),
+        record: keyInput.describe(
+            "The id of a record among people that is no person.",
+        ),
+        type: keyInput.describe("The key of the type of thing it becomes."),
+        drop_facts: z
+            .array(keyInput)
+            .max(MAX_DELETED_FACTS)
+            .optional()
+            .describe(
+                "Ids of its facts to delete because their relations do not take such a thing; a `does_not_fit` issue lists them.",
+            ),
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("set_email"),
+        record: keyInput.describe("The id of a person of the Almanac."),
+        email: z
+            .string()
+            .trim()
+            .min(1)
+            .max(MAX_PERSON_EMAIL)
+            .nullable()
+            .describe("Their main e-mail address; null clears it."),
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("add_name"),
+        target: recordInput,
+        name: z
+            .string()
+            .trim()
+            .min(1)
+            .max(MAX_ALIAS_LENGTH)
+            .describe("A nickname or another name people use."),
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("remove_name"),
+        target: recordInput,
+        name: z
+            .string()
+            .trim()
+            .min(1)
+            .max(MAX_ALIAS_LENGTH)
+            .describe(
+                "A nickname or misheard form as `get_entity` gives it (`alias` or `heard_as`).",
+            ),
+        reason: reasonInput,
+    }),
+    z.object({
+        op: z.literal("revert_correction"),
+        correction: keyInput.describe(
+            "The id of a correction in `list_mishearings`.",
+        ),
         reason: reasonInput,
     }),
     z.object({
@@ -266,6 +331,18 @@ function proposedChange(change: ChangeInput): ProposedChange {
                 keepFacts: change.keep_facts ?? [],
                 reason: change.reason,
             };
+        case "delete_person":
+        case "set_email":
+            return { ...change, kind: "person" };
+        case "person_to_thing":
+            return {
+                op: change.op,
+                kind: "person",
+                record: change.record,
+                type: change.type,
+                dropFacts: change.drop_facts ?? [],
+                reason: change.reason,
+            };
         case "update_record":
             return {
                 ...change,
@@ -304,7 +381,7 @@ const proposeAlmanacChangesTool = defineTool({
     anyOf: ["knowledge:curate"],
     available: isPerson,
     title: "Propose changes to an Almanac",
-    description: `Propose changes to an Almanac (its relations, types of thing, people, things and facts) for the person you work for to apply in the app: to the Organization's as its curator (\`scope: org\`, decided in Almanac, Care), or to the person's own (\`scope: personal\`, decided in Almanac, Review). A proposal changes one Almanac only, never the other's records, relations or types. What follows describes the Organization's; the person's own differs as said at the end. Nothing changes now: they apply or decline each change there, and only they see the proposal until then; other curators see a change once it is applied, with the title and its reason, and each is checked again then; one made out of date by then is not applied. Read first: \`list_almanac_care\` for what needs attention, \`list_types\` for relations and types, \`get_relation_facts\` (with \`target\`) for what relations state, \`list_knowledge\` and \`get_facts\` for people and things. Relations: \`merge_relations\` moves every fact of 1 to ${MAX_MERGE_SOURCES} Organization relations into one that takes them all, a built-in or Organization relation or a new one, and the merged relations go; the target must keep many values (\`cardinality: many\`), relate the same kind of object (things or text) and allow every subject and object type of each, so no fact is lost, and each fact keeps the merged relation's name as an earlier wording. \`reject_relation\` deletes an Organization relation and its facts: for a relation nothing should state. \`keep_relation\` marks a relation a share brought as decided (\`origin: from_share\`). \`rename_relation\` names it better. Types of thing: \`merge_types\` moves every thing of 1 to ${MAX_MERGE_SOURCES} Organization types into a built-in or Organization one, joining things of one name (refused with a \`clash\` when those disagree: merge them first); \`keep_type\` and \`rename_type\` as for relations; a type is never deleted. People and things of the Organization (\`scope: org\`), by id: \`merge_records\` folds 1 to ${MAX_MERGE_SOURCES} duplicates into one, whose further names and facts come along, for records of the very same person or thing only; things that are merely related stay apart. \`not_duplicates\` keeps a pair of similar records apart for good. \`update_record\` corrects the name of a person, or the name, description or type of a thing. \`reject_record\` deletes a thing that should not be there at all (a misheard word, a passing mention) with its facts, nicknames and corrections, and remembers its name, so that neither Learn nor sharing brings it back until a curator allows it again; no thing can be renamed to a rejected name meanwhile; a duplicate is merged, not rejected. Facts, by id (\`get_facts\`): \`add_fact\` states one that is missing, \`replace_fact\` corrects what one says, \`delete_facts\` deletes up to ${MAX_DELETED_FACTS} that are wrong, with their quotes. A fact added or corrected counts as stated by hand by the person who applies it: no recording or mail is quoted for it, so propose only what they can vouch for, and never health, family, personality or performance of people. On a relation that keeps one value a new fact replaces the current one, and deleting the current one makes the value before it current again; the app shows both. Conflicts and suggestions, from \`list_almanac_care\`: \`settle_conflict\` keeps one option, the other values become earlier ones, corrections pointing elsewhere are deleted; \`decide_suggestion\` maps a relation members suggested to an existing one, creates it, or declines it. Two changes may not be about one fact, or about two values of a relation that keeps one, nor about what another change merges or deletes. Built-in relations and types do not change. Each relation, type or record may be changed by one change only, and one merged into may not be changed by another. At most ${MAX_PROPOSAL_CHANGES} changes, and ${MAX_OPEN_PROPOSALS} of your proposals waiting at once. Every problem found comes back together in \`details.issues\`, by change index. The answer links the proposal and counts that Almanac's own facts (of a type, its things) each change is about. ${MEMBERS} The person's own Almanac takes ${PERSONAL_CHANGE_OPS.map((op) => `\`${op}\``).join(", ")}, on what is the person's own: types and relations with \`origin: own\` in \`list_types\`, records with \`scope: personal\` in \`list_knowledge\`, facts with \`scope: personal\` in \`get_facts\`; a private fact may be about one of the Organization's people or things. There \`reject_record\` only deletes: the name is not remembered, so Learn may suggest it again. Only the person ever sees such a proposal.`,
+    description: `Propose changes to an Almanac (its relations, types of thing, people, things and facts) for the person you work for to apply in the app: to the Organization's as its curator (\`scope: org\`, decided in Almanac, Care), or to the person's own (\`scope: personal\`, decided in Almanac, Review). A proposal changes one Almanac only, never the other's records, relations or types. What follows describes the Organization's; the person's own differs as said at the end. Nothing changes now: they apply or decline each change there, and only they see the proposal until then; other curators see a change once it is applied, with the title and its reason, and each is checked again then; one made out of date by then is not applied. Read first: \`list_almanac_care\` for what needs attention, \`list_types\` for relations and types, \`get_relation_facts\` (with \`target\`) for what relations state, \`list_knowledge\` and \`get_facts\` for people and things. Relations: \`merge_relations\` moves every fact of 1 to ${MAX_MERGE_SOURCES} Organization relations into one that takes them all, a built-in or Organization relation or a new one, and the merged relations go; the target must keep many values (\`cardinality: many\`), relate the same kind of object (things or text) and allow every subject and object type of each, so no fact is lost, and each fact keeps the merged relation's name as an earlier wording. \`reject_relation\` deletes an Organization relation and its facts: for a relation nothing should state. \`keep_relation\` marks a relation a share brought as decided (\`origin: from_share\`). \`rename_relation\` names it better. Types of thing: \`merge_types\` moves every thing of 1 to ${MAX_MERGE_SOURCES} Organization types into a built-in or Organization one, joining things of one name (refused with a \`clash\` when those disagree: merge them first); \`keep_type\` and \`rename_type\` as for relations; a type is never deleted. People and things of the Organization (\`scope: org\`), by id: \`merge_records\` folds 1 to ${MAX_MERGE_SOURCES} duplicates into one, whose further names and facts come along, for records of the very same person or thing only; things that are merely related stay apart. \`not_duplicates\` keeps a pair of similar records apart for good. \`update_record\` corrects the name of a person, or the name, description or type of a thing. \`reject_record\` deletes a thing that should not be there at all (a misheard word, a passing mention) with its facts, nicknames and corrections, and remembers its name, so that neither Learn nor sharing brings it back until a curator allows it again; no thing can be renamed to a rejected name meanwhile; a duplicate is merged, not rejected. \`delete_person\` deletes a person for good, with every fact, nickname, note and correction about them; what they said in recordings and their tasks stay, assigned to nobody; the name is not remembered, so Learn may suggest it again, and what proposals said of the person is taken out of them. \`person_to_thing\` makes a thing of a record that was never a person (a team, a company, a product): facts that fit, nicknames, notes and corrections move along, what only a person has (being a speaker, tasks, e-mail) does not. \`set_email\` sets or clears a person's main address. None of the three takes a person who has an account in the app. Names of people and things: \`add_name\` adds a nickname, \`remove_name\` takes back a nickname or a misheard form (corrections already made in transcripts stay), \`revert_correction\` makes one place of a transcript read as it was heard, and forgets the misheard form it taught. Facts, by id (\`get_facts\`): \`add_fact\` states one that is missing, \`replace_fact\` corrects what one says, \`delete_facts\` deletes up to ${MAX_DELETED_FACTS} that are wrong, with their quotes. A fact added or corrected counts as stated by hand by the person who applies it: no recording or mail is quoted for it, so propose only what they can vouch for, and never health, family, personality or performance of people. On a relation that keeps one value a new fact replaces the current one, and deleting the current one makes the value before it current again; the app shows both. Conflicts and suggestions, from \`list_almanac_care\`: \`settle_conflict\` keeps one option, the other values become earlier ones, corrections pointing elsewhere are deleted; \`decide_suggestion\` maps a relation members suggested to an existing one, creates it, or declines it. Two changes may not be about one fact, or about two values of a relation that keeps one, nor about what another change merges or deletes. Built-in relations and types do not change. Each relation, type or record may be changed by one change only, and one merged into may not be changed by another. At most ${MAX_PROPOSAL_CHANGES} changes, and ${MAX_OPEN_PROPOSALS} of your proposals waiting at once. Every problem found comes back together in \`details.issues\`, by change index. The answer links the proposal and counts that Almanac's own facts (of a type, its things) each change is about. ${MEMBERS} The person's own Almanac takes ${PERSONAL_CHANGE_OPS.map((op) => `\`${op}\``).join(", ")}, on what is the person's own: types and relations with \`origin: own\` in \`list_types\`, records with \`scope: personal\` in \`list_knowledge\`, facts with \`scope: personal\` in \`get_facts\`; a private fact or nickname may be about one of the Organization's people or things. There \`reject_record\` only deletes: the name is not remembered, so Learn may suggest it again. Only the person ever sees such a proposal.`,
     annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -397,7 +474,12 @@ const changeOutput = z.object({
             new: z.boolean(),
         })
         .nullable(),
-    label: z.string().nullable(),
+    label: z
+        .string()
+        .nullable()
+        .describe(
+            "The new name, the nickname added or removed, or the e-mail set.",
+        ),
     fact: z
         .object({ relation: z.string(), value: z.string().nullable() })
         .nullable()
@@ -424,7 +506,7 @@ function changeOf(change: ChangeView): z.input<typeof changeOutput> {
                   new: change.into.layer === "new",
               }
             : null,
-        label: change.label ?? null,
+        label: change.label ?? change.name?.text ?? change.email?.to ?? null,
         fact: change.fact
             ? {
                   relation: change.fact.relation.label,

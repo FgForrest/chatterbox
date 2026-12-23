@@ -121,7 +121,11 @@ to the Organization's Almanac:
 - **People and things**: merge duplicates, mark a pair as not duplicates,
   correct the name of a person, or the name, description or type of a thing.
 - **Things that do not belong**: reject a thing for good, such as a misheard
-  word. People cannot be rejected.
+  word. People are deleted instead, and their name is not remembered.
+- **People**: delete one, turn a record that was never a person (a team, a
+  company) into a thing, or set an e-mail.
+- **Other names**: add a nickname, remove a nickname or a misheard form, or take
+  back a correction in a transcript.
 - **Facts**: add one that is missing, correct one that is wrong, or delete up to
   50 at once.
 - **Conflicts**: choose which of several values of a relation that keeps one is
@@ -186,6 +190,27 @@ since the proposal, it is not applied and is marked out of date.
   deleted by a proposal. Nor can one be corrected whose relation the
   Organization took over: add it with the Organization's relation and delete the
   old one.
+- Deleting a person deletes them as **Delete** on their page does, with everyone's
+  facts, notes, nicknames and corrections about them. Recordings lose their
+  speaker's name and tasks their assignee. Other proposals lose what they said of
+  the person, the agent's reasons included, and texts of proposals about others
+  that name them in full. Not applied if the person gained a fact since the
+  proposal, or the first recording, task or correction; one with over 500 facts
+  is refused.
+- A person made a thing keeps the name. Facts, nicknames, notes and corrections
+  move, members' included; being a speaker, tasks and e-mails do not. Facts whose
+  relation does not take such a thing (`does_not_fit`) have to be named in
+  `drop_facts`, which deletes them. Refused when a thing of that type and name
+  exists already, or while a relation that keeps one value has several.
+- A person who has an account in Chatterbox, by any e-mail the Almanac knows them
+  by, is never deleted, made a thing or given another e-mail this way.
+- A new e-mail that is a member's gives that member the tasks assigned to the
+  person, and access to those assigned directly. The proposal says so.
+- A nickname is removed by its text. Corrections already made in transcripts
+  stay. Taking a correction back makes that one place read as it was heard and
+  forgets the misheard form it taught; `list_mishearings` gives the ids
+  (`corrections`) and whose Almanac each belongs to. For the Organization only in
+  recordings shared now, for a person's own Almanac in those that are not.
 - Settling a conflict keeps the other values as earlier ones. Corrections that
   point at someone or something else are deleted. If the conflict changed since
   the proposal, nothing happens.
@@ -194,6 +219,9 @@ since the proposal, it is not applied and is marked out of date.
 - One proposal cannot hold two changes about the same fact, nor a change about a
   record or relation that another of its changes merges or deletes.
 - Built-in relations and types do not change.
+- What members keep about the Organization's people and things follows the
+  curator's change: it moves where it fits and goes where it does not. The
+  proposal says that this may happen, never what or whose.
 - Members' private facts and things are never counted, and a record that is not
   the Organization's is refused the same way whether or not it exists.
 
@@ -212,7 +240,11 @@ relations and types that are the person's own, curator or not:
   description or type of a thing, and delete a thing;
 - rename or delete a relation, and rename a type of thing;
 - add, correct or delete the person's own facts, also about one of the
-  Organization's people or things.
+  Organization's people or things;
+- delete a person, turn a record that is no person into a thing, or set an
+  e-mail;
+- add or remove the person's own nicknames, also for one of the Organization's
+  people or things, and take back own corrections in transcripts.
 
 Conflicts and duplicates are looked for in the Organization's Almanac only.
 

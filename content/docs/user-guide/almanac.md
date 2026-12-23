@@ -86,7 +86,7 @@ When the fact is true of the person who speaks there now, drop it and add it on 
 
 ### Changes your agent proposed
 
-You can ask your AI client, connected over [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac), to tidy your own Almanac: merge people or things recorded twice, correct names, descriptions and types, delete things, rename or delete your own relations, and add, correct or delete your own facts. You do not need to be a curator. The client only proposes. The changes wait under **Review → Proposed by your agent**, and only you see them. Select the changes you want and choose **Apply selected** or **Decline selected**. Merges, deletions and changes to facts do not start selected and say what they move, replace or delete. What is merged or deleted cannot be brought back.
+You can ask your AI client, connected over [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac), to tidy your own Almanac: merge people or things recorded twice, correct names, descriptions and types, delete things, rename or delete your own relations, add, correct or delete your own facts, delete people or turn records that are no people into things, set e-mails, add or remove your own nicknames, and take back your corrections in transcripts. You do not need to be a curator. The client only proposes. The changes wait under **Review → Proposed by your agent**, and only you see them. Select the changes you want and choose **Apply selected** or **Decline selected**. Merges, deletions and changes to facts do not start selected and say what they move, replace or delete. What is merged or deleted cannot be brought back.
 
 A fact your agent adds or corrects counts as entered by hand: no recording or mail backs it, so select it only if you know it is true.
 
@@ -107,7 +107,7 @@ People named by one word and your own people with an email are not listed, and n
 
 For changes to your own Almanac, see [Changes your agent proposed](#changes-your-agent-proposed).
 
-A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. It can also add, correct or delete facts, settle conflicting facts and corrections, and decide the relations members suggested. Ask it what needs tidying: it reads the same lists you see in Care and Review. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait. Only you see what your client proposed, because it may repeat what it read in your private recordings. Other curators see a change, with its reason and the proposal's title, once you apply it; they can neither see nor decide the rest.
+A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. It can also add, correct or delete facts, settle conflicting facts and corrections, decide the relations members suggested, delete people, turn a record that was never a person into a thing, set e-mails, add and remove other names, and take back corrections in transcripts. Ask it what needs tidying: it reads the same lists you see in Care and Review. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait. Only you see what your client proposed, because it may repeat what it read in your private recordings. Other curators see a change, with its reason and the proposal's title, once you apply it; they can neither see nor decide the rest.
 
 Each proposal lists its changes by kind, with the agent's reason and what the change does to the Organization's facts. **Show the facts** lists them with the recordings and mail they come from, as far as you can open those. Small corrections (new names, descriptions, what stays) start selected. Merges, deletions, and changes to facts, conflicts and suggested relations do not: select those you want, or **Select all**, then choose **Apply selected** or **Decline selected**. Deleting a relation deletes its facts, members' facts included, so applying it asks first.
 
@@ -125,7 +125,15 @@ Merging people or things does what **Merge…** below does, for up to ten record
 
 Rejecting a thing is for what should not be in the Almanac at all, such as a misheard word. It deletes the thing with all facts, notes, nicknames and corrections about it, members' included, so applying it asks first. Chatterbox then remembers its name: Learn does not suggest it for the Organization again, and sharing a recording or mail does not add it. Things members keep for themselves stay, and what a shared item says about a rejected thing stays private.
 
-**Almanac → Care → Rejected things** lists them. **Allow again** lets Learn and sharing bring one back; it does not restore what was deleted. Renaming one of the Organization's things to that name by hand allows it too; an agent cannot propose such a name.
+Deleting a person takes everything about them, members' facts, notes and nicknames included. The change lists how many of the Organization's facts, recordings, tasks, other names and corrections it touches. The name is not remembered. What other proposals said of the person is taken out of them.
+
+A record that was never a person, such as a team or a company, can become a thing of the same name. Its facts, nicknames, notes and corrections move, members' included. Facts such a thing cannot have are listed and deleted. It is no longer a speaker and has no tasks or e-mail.
+
+Someone with an account in Chatterbox is not deleted, turned into a thing or given another e-mail by an agent's proposal. Do that on their page. If a new e-mail belongs to a member, the change says that the tasks assigned to that person become theirs.
+
+Your decision as a curator also applies to what members keep for themselves about the Organization's people and things: it moves along where it fits and is deleted where it does not. The change says that this may happen, but never what or whose.
+
+**Almanac → Care → Rejected things** lists rejected things. **Allow again** lets Learn and sharing bring one back; it does not restore what was deleted. Renaming one of the Organization's things to that name by hand allows it too; an agent cannot propose such a name.
 
 ## Care: possible duplicates
 

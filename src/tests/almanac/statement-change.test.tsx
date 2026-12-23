@@ -186,6 +186,85 @@ describe("proposed changes to facts", () => {
         vi.unstubAllGlobals();
     });
 
+    it.each<[string, Partial<ChangeView> & Pick<ChangeView, "op">, RegExp[]]>([
+        [
+            "a deleted person",
+            {
+                op: "delete_person",
+                usage: { names: 1, corrections: 2, recordings: 3, tasks: 4 },
+            },
+            [
+                /Deletes the person and 1 fact about them/,
+                /No longer the speaker in 3 recordings/,
+                /4 tasks stay, assigned to nobody/,
+                /Members' own facts, notes and nicknames about this person/,
+            ],
+        ],
+        [
+            "a record that is no person",
+            {
+                op: "person_to_thing",
+                into: {
+                    key: null,
+                    label: "Acme",
+                    layer: "new",
+                    subjectTypes: [],
+                    objectTypes: [],
+                    objectKind: "entity",
+                    type: { key: "o_client", label: "Client" },
+                },
+                affected: [fact("f1", "tester")],
+            },
+            [
+                /a thing: Client/,
+                /Its facts, nicknames, notes and corrections move along/,
+                /Deletes the facts such a thing cannot have/,
+                /their facts that do not fit are deleted/,
+            ],
+        ],
+        [
+            "an e-mail of a member",
+            {
+                op: "set_email",
+                email: {
+                    from: "old@example.test",
+                    to: "new@example.test",
+                    account: true,
+                },
+            },
+            [
+                /^new@example.test$/,
+                /E-mail now: old@example.test/,
+                /tasks assigned to this person become theirs/,
+            ],
+        ],
+        [
+            "a misheard form",
+            { op: "remove_name", name: { text: "yitka", misheard: true } },
+            [/yitka/, /A form transcription misheard/],
+        ],
+        [
+            "a correction taken back",
+            {
+                op: "revert_correction",
+                correction: {
+                    heard: "yitka",
+                    replacement: "Jitka",
+                    recording: { id: "r1", title: "Weekly", view: "org" },
+                },
+            },
+            [/"yitka"/, /reads as it was heard there again/, /^Weekly$/],
+        ],
+        [
+            "a correction nobody can open",
+            { op: "revert_correction" },
+            [/you cannot open its recording/],
+        ],
+    ])("says what applying does to %s, picking none", (_name, change, texts) => {
+        show(change);
+        for (const text of texts) expect(screen.getByText(text)).toBeTruthy();
+    });
+
     it("says when the conflict is gone", () => {
         show({
             op: "settle_conflict",

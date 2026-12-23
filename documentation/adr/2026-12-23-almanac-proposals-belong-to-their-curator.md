@@ -1,12 +1,12 @@
 ---
 title: An agent's Almanac proposal belongs to the person it works for, for the Organization's Almanac or their own
 date: 2026-12-23
-updated: 2026-12-23 17:50
+updated: 2026-12-23 23:00
 status: accepted
 kind: feature
 issues: []
 prs: [612, 613, 614]
-areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
+areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/change-proposal-people.ts, src/lib/knowledge/change-proposal-names.ts, src/lib/knowledge/change-proposal-erasure.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
 supersedes: [2026-12-21-almanac-changes-proposed-over-mcp]
 superseded-by: []
 relates: []
@@ -26,6 +26,9 @@ they see and decide those, under **Review**.
 Proposals also change facts, settle conflicts and decide the relations members suggested, and a
 read-only tool, `list_almanac_care`, tells the agent what needs tidying. A fact proposed this way
 counts as entered by hand.
+
+Proposals also delete people, turn a record that was never a person into a thing, set e-mails, add
+and remove nicknames and misheard forms, and take back corrections in transcripts.
 
 ## Why
 
@@ -92,6 +95,19 @@ people who are not curators.
 - **Rejected because:** Learn already does this with its own review. An agent's claim of a source that
   nobody verified would be worse than none.
 
+### Members' private knowledge follows the curator's change (chosen)
+
+- **Pros:** a record that is wrong for the Organization can be put right. The curator learns only
+  that private facts may move or go.
+- **Cons:** a member can lose a private fact about an Organization record without being asked.
+
+### Refuse a change that would lose a member's private fact (declined)
+
+- **Pros:** nobody loses anything unasked.
+- **Cons:** the refusal itself tells the curator that someone keeps private facts about the record.
+- **Rejected because:** the record could then never be corrected, and nobody could be told why. The
+  Organization's owner decided for the curator.
+
 ## Decision
 
 **Chosen: the author alone until a change is applied, and members under the same permission.** The Organization's owner decided it. The
@@ -141,6 +157,25 @@ shared queue would win if proposals ever carried no free text.
 - The Organization account's full backup carries every proposal, open ones of all curators included.
   A backup a curator makes carries published content only and no proposals.
 
+- Changes to people (`change-proposal-people.ts`) are not tried out when proposed, since a trial
+  deletion locks recordings and everyone's proposals. One list of checks, `personChangeIssues`, serves
+  proposing and applying.
+- Whoever has an account, by any address the Almanac knows them by, is refused for deletion,
+  conversion and a new e-mail. Without the last, clearing the address first would let the rest through.
+- What of a converted person's facts does not fit is worked out for every account. The owner's block
+  the proposal until named; members' go silently and are in neither the issues nor the fingerprint.
+- Erasing a person takes the reasons of every change concerning them out of proposals, found by the
+  ids of their facts and corrections before those are deleted, and by `about` where a change names
+  facts only. Titles and other reasons go when a word may be the person's name; Czech declines names,
+  so the match is by stem and rather takes too much. In proposals about others the full name must
+  appear, and one of a single word is left, since it may be anyone's. A nickname or private record counts only where the proposal's owner or author uses it, since what disappears
+  would otherwise tell the curator of a member's private nickname.
+- A deletion or conversion goes stale when a value it would bring back changes, or when a record that
+  nothing named gets its first recording, task or correction. Later ones do not, since the card shows
+  the numbers as they are and a person in use gains some daily.
+- A nickname is stored by text and record. The words of a correction are not stored: they are read
+  when shown, and only while its recording is one the reader may open.
+
 ## Verification
 
 - `src/tests/knowledge/change-proposals.integration.test.ts`: another curator sees, reads facts of
@@ -155,6 +190,8 @@ shared queue would win if proposals ever carried no free text.
 - The same file, "facts, conflicts and suggestions": each operation applied, stale and refused, what a
   deletion brings back, erasure, backup. `src/tests/knowledge/evidence-review.integration.test.ts`:
   quotes only with transcript access.
+- The same file, "people, names and corrections": what moves and goes of everyone's, what is counted,
+  accounts refused, stale cases, erasure of titles and reasons.
 
 ## Consequences & open follow-ups
 
@@ -168,6 +205,12 @@ shared queue would win if proposals ever carried no free text.
 - An image before this one ignores `scope` in the archive, so a curator who restores their own backup
   there puts their proposals into the Organization's history.
 - A restored proposal whose author does not exist on the instance shows applied changes only.
+
+- A task or recording that names a person in the moment between the check and the deletion loses its
+  assignee or speaker, as when the person is deleted on their page.
+- The facts a deletion card unfolds are the current ones; earlier values are only counted.
+- Changes of one proposal can still make each other out of date (a relation deleted under a fact a
+  conversion drops, a conflict settled over a correction taken back). Nothing wrong is applied.
 
 ## Related work
 

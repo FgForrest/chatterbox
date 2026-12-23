@@ -1,6 +1,12 @@
 import { db } from "@/db";
 import { openCareProblems } from "@/lib/knowledge/care";
 import {
+    type CorrectionView,
+    isNameChange,
+    type NameView,
+    nameViews,
+} from "@/lib/knowledge/change-proposal-names";
+import {
     type FactValue,
     type RecordRef,
     refNames,
@@ -60,8 +66,17 @@ export interface SuggestionView {
 /** The part of a change's view that says what it states or decides. */
 export type StatementView = Pick<
     ChangeView,
-    "subjects" | "fact" | "affected" | "restored" | "conflict" | "suggestion"
+    | "subjects"
+    | "fact"
+    | "affected"
+    | "restored"
+    | "conflict"
+    | "suggestion"
+    | "name"
+    | "correction"
 >;
+
+export type { CorrectionView, NameView };
 
 /**
  * Changes to statements as `viewerId` reads them: names and values as they
@@ -87,24 +102,31 @@ export async function statementViews(
     const decides =
         !personal &&
         statements.some(({ change }) => change.op === "decide_suggestion");
-    const [names, vocabulary, facts, problems, phrases] = await Promise.all([
-        refNames(
-            db,
-            viewerId,
-            statements.flatMap(({ change }) => refsOf(change)),
-        ),
-        vocabularyVisibleTo(viewerId),
-        readableOwnedFacts(
-            viewerId,
-            ownerId,
-            [...effects.values()].flatMap(({ affected, restored }) => [
-                ...affected,
-                ...restored,
-            ]),
-        ),
-        settles ? openCareProblems(viewerId) : [],
-        decides ? readVocabularyProposalInbox(db) : [],
-    ]);
+    const [names, vocabulary, facts, problems, phrases, named] =
+        await Promise.all([
+            refNames(
+                db,
+                viewerId,
+                statements.flatMap(({ change }) => refsOf(change)),
+            ),
+            vocabularyVisibleTo(viewerId),
+            readableOwnedFacts(
+                viewerId,
+                ownerId,
+                [...effects.values()].flatMap(({ affected, restored }) => [
+                    ...affected,
+                    ...restored,
+                ]),
+            ),
+            settles ? openCareProblems(viewerId) : [],
+            decides ? readVocabularyProposalInbox(db) : [],
+            nameViews(
+                db,
+                viewerId,
+                ownerId,
+                open.map(({ change }) => change).filter(isNameChange),
+            ),
+        ]);
     const relationLabels = new Map(
         vocabulary.relationTypes.map(({ key, label }) => [key, label]),
     );
@@ -149,6 +171,18 @@ export async function statementViews(
               }
             : {};
         switch (change.op) {
+            case "add_name":
+            case "remove_name":
+            case "revert_correction":
+                return {
+                    subjects: change.target
+                        ? [recordView(change.target, 0)]
+                        : [],
+                    ...(change.op === "revert_correction"
+                        ? {}
+                        : { name: { text: change.name } }),
+                    ...named.get(change),
+                };
             case "add_fact":
             case "replace_fact": {
                 const count = change.op === "replace_fact" ? 1 : 0;
