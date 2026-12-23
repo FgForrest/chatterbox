@@ -496,13 +496,11 @@ describe("speaker candidates on validated rows", () => {
             },
         ],
         language: "cs",
-        provider: null,
         people,
         entities: new Map(),
         relations: new Map(),
         answeredLabels: new Map(),
         recorderPersonId: "jitka",
-        confirmedHeardAs: new Set(),
         knownFacts: new Map(),
         dismissed: new Set(),
     };

@@ -22,7 +22,6 @@ import {
 import { recentLearnSpeakers } from "@/db/queries/learn-speaker-history";
 import {
     chatterItems,
-    knowledgeAliases,
     knowledgeScopeGenerations,
     knowledgeVocabularyVersion,
     learnDismissals,
@@ -31,7 +30,6 @@ import {
     mailContents,
     mailLearnedParts,
     recordings,
-    transcriptCorrections,
     transcriptions,
     transcriptSpeakerRejections,
     transcriptSpeakers,
@@ -41,7 +39,7 @@ import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { readItemContent } from "@/lib/content/read-item-content";
 import type { ContentParticipant, ContentSegment } from "@/lib/content/types";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
-import { decryptText, encryptJsonField } from "@/lib/encryption/fields";
+import { encryptJsonField } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { itemScopeAlmanacUsage } from "@/lib/folders/item-scope";
@@ -116,7 +114,6 @@ import { findEntities, type LearnToolContext } from "@/lib/learn/tools";
 import {
     currentFactKey,
     factKey,
-    heardAsKey,
     type LearnRunFrame,
     prepareSpeakerCandidateAttachment,
     type ReviewCandidate,
@@ -145,7 +142,6 @@ import {
     contentWriterScope,
     sharingOrgUserId,
 } from "@/lib/sharing/writer";
-import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
 import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import "@/lib/learn/review-message-catalog";
@@ -445,79 +441,6 @@ async function fenceOf(
 }
 
 /**
- * A heard form and the name its correction wrote, as compared: in its own
- * language and transcription provider, as a heard form is kept.
- */
-function heardFormKey(
-    target: { personId: string } | { entityId: string },
-    heard: string,
-    wrote: string,
-    language: string | null,
-    provider: string | null,
-): string {
-    const fold = (text: string) => text.trim().normalize("NFC").toLowerCase();
-    return JSON.stringify([
-        "personId" in target ? target.personId : target.entityId,
-        fold(heard),
-        fold(wrote),
-        transcriptionLanguageKey(language),
-        provider ?? "",
-    ]);
-}
-
-/**
- * The heard forms in the run's scopes whose correction wrote the record's
- * name exactly (`heardFormKey` of heard, target, what it wrote, language
- * and provider).
- */
-async function heardFormsWritingName(
-    run: AnyRun,
-    shared: boolean,
-): Promise<Set<string>> {
-    const scopes = readableScopes(
-        { kind: "recording", ownerUserId: run.userId, shared },
-        await sharingOrgUserId(),
-    );
-    const rows = await db
-        .select({
-            text: knowledgeAliases.text,
-            personId: knowledgeAliases.personId,
-            entityId: knowledgeAliases.entityId,
-            language: knowledgeAliases.language,
-            provider: knowledgeAliases.provider,
-            replacement: transcriptCorrections.replacement,
-        })
-        .from(knowledgeAliases)
-        .innerJoin(
-            transcriptCorrections,
-            eq(transcriptCorrections.id, knowledgeAliases.correctionId),
-        )
-        .where(
-            and(
-                eq(knowledgeAliases.kind, "heard_as"),
-                inArray(knowledgeAliases.userId, scopes),
-            ),
-        );
-    const found = new Set<string>();
-    for (const row of rows) {
-        if (!row.replacement) continue;
-        const target = row.personId
-            ? { personId: row.personId }
-            : { entityId: row.entityId ?? "" };
-        found.add(
-            heardFormKey(
-                target,
-                decryptText(row.text),
-                decryptText(row.replacement),
-                row.language,
-                row.provider,
-            ),
-        );
-    }
-    return found;
-}
-
-/**
  * The person who made the recording: the record in the run's scopes that
  * carries the recording owner's account email. Null without one.
  */
@@ -556,12 +479,6 @@ async function knowledgeFrame(run: AnyRun) {
         string,
         { typeKey: string; name: string; aliases: string[] }
     >();
-    // A heard form pre-ticks only a rewrite the person accepted word for
-    // word: their correction wrote exactly the record's name. One they
-    // accepted in another grammatical form ("Terradomě" for "Terra doma")
-    // says nothing about the base name elsewhere.
-    const wroteName = await heardFormsWritingName(run, shared);
-    const confirmedHeardAs = new Set<string>();
     for (const item of view.items) {
         const aliases = item.names
             .filter((name) => name.kind === "alias")
@@ -574,30 +491,6 @@ async function knowledgeFrame(run: AnyRun) {
                 name: item.name,
                 aliases,
             });
-        }
-        for (const name of item.names) {
-            if (name.kind !== "heard_as") continue;
-            if (
-                !wroteName.has(
-                    heardFormKey(
-                        name.target,
-                        name.text,
-                        item.name,
-                        name.language,
-                        name.provider,
-                    ),
-                )
-            ) {
-                continue;
-            }
-            confirmedHeardAs.add(
-                heardAsKey(
-                    name.target,
-                    name.text,
-                    name.language,
-                    name.provider,
-                ),
-            );
         }
     }
     const literalKey = (literal: string) => objectKeyOf({ literal });
@@ -638,7 +531,6 @@ async function knowledgeFrame(run: AnyRun) {
                 relation,
             ]),
         ),
-        confirmedHeardAs,
         knownFacts,
         foreignFacts,
         currentFacts,
@@ -656,7 +548,6 @@ async function frameFor(
         revision: number;
         turns: NonNullable<ReturnType<typeof readTranscriptTurns>>;
         language: string | null;
-        provider: string | null;
     },
 ): Promise<LearnRunFrame> {
     const known = await knowledgeFrame(run);
@@ -697,7 +588,6 @@ async function frameFor(
         transcriptKey: `${run.transcriptionId}@${run.transcriptRevision}`,
         turns: transcript.turns,
         language: transcript.language,
-        provider: transcript.provider,
         answeredLabels: new Map(
             answered
                 .filter(
@@ -971,7 +861,6 @@ async function runLearnJob({
             revision: transcript.revision,
             turns,
             language: contentLanguage,
-            provider: transcript.provider,
         });
         const labels = [...new Set(turns.map((turn) => turn.speaker))];
         const { chat, bridge, provider, baseUrl, model, payerUserId } =
@@ -1155,7 +1044,6 @@ async function runLearnJob({
                 revision: transcript.revision,
                 turns,
                 language: contentLanguage,
-                provider: transcript.provider,
             });
             const validationFrame = {
                 ...frame,
@@ -1721,7 +1609,6 @@ async function runMailLearnJob(
                 transcriptKey: `${run.itemId}@${content.revision}`,
                 turns,
                 language: content.language,
-                provider: null,
                 answeredLabels,
                 recorderPersonId: null,
                 corrected: [],

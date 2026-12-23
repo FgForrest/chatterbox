@@ -35,13 +35,11 @@ const frame: LearnRunFrame = {
     currentRevision: 1,
     turns,
     language: "ces",
-    provider: "fixture-stt",
     people: new Map(),
     entities: new Map(),
     entityTypes: new Set(["organization", "product", "term", "project"]),
     relations: new Map(),
     answeredLabels: new Map(),
-    confirmedHeardAs: new Set(),
     knownFacts: new Map(),
     dismissed: new Set(),
 };

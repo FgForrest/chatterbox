@@ -89,10 +89,10 @@ name, started ticked; every other correction started unticked.
 ## Consequences & open follow-ups
 
 - Reviews already waiting keep their corrections to tick.
-- Corrections of things no longer teach heard forms by themselves, so Speechmatics' `sounds_like` and
-  the pre-tick rule get fewer new ones. A person can still add one in the Almanac.
-- Unreachable for new runs: the pre-tick lookup (`heardFormsWritingName`). It stays until its removal is
-  decided.
+- Corrections of things no longer teach heard forms by themselves, so Speechmatics' `sounds_like`
+  gets fewer new ones. A person can still add one in the Almanac.
+- New runs tick no correction in advance any more, and the lookup that did is removed. The stored tick
+  stays for reviews already waiting and for old archives.
 
 ## Related work
 
