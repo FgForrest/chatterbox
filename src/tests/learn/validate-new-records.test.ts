@@ -42,7 +42,6 @@ function frame(overrides: Partial<LearnRunFrame> = {}): LearnRunFrame {
         transcriptKey: "t1@1",
         turns: TURNS,
         language: "cs",
-        provider: "openai",
         people: new Map([
             ["p-marek", { name: "Marek Holub", aliases: ["Holoubek"] }],
         ]),
@@ -69,7 +68,6 @@ function frame(overrides: Partial<LearnRunFrame> = {}): LearnRunFrame {
             ],
         ]),
         answeredLabels: new Map(),
-        confirmedHeardAs: new Set(),
         knownFacts: new Map(),
         dismissed: new Set(),
         ...overrides,

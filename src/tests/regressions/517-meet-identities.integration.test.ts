@@ -697,7 +697,6 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
                 revision: 0,
                 currentRevision: 0,
                 language: "en",
-                provider: null,
                 turns: [
                     {
                         speaker: LABEL,
@@ -710,7 +709,6 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
                 entities: new Map(),
                 relations: new Map(),
                 answeredLabels: new Map(),
-                confirmedHeardAs: new Set(),
                 knownFacts: new Map(),
                 dismissed: new Set(),
                 speakerCandidates: roster?.attendees,
@@ -1492,7 +1490,6 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
                     revision: 0,
                     currentRevision: 0,
                     language: "en",
-                    provider: null,
                     turns: [
                         {
                             speaker: LABEL,
@@ -1508,7 +1505,6 @@ describe.skipIf(!url)("Meet identities from live speaker answers", () => {
                     entities: new Map(),
                     relations: new Map(),
                     answeredLabels: new Map(),
-                    confirmedHeardAs: new Set(),
                     knownFacts: new Map(),
                     dismissed: new Set(),
                     speakerCandidates: roster?.attendees,

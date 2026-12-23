@@ -263,12 +263,10 @@ const turns = [0, 1].map((n) => ({
         transcriptKey: `${transcriptId}@0`,
         turns,
         language: "en",
-        provider: null,
         people: new Map(),
         entities: new Map(),
         relations: new Map(),
         answeredLabels: new Map(),
-        confirmedHeardAs: new Set(),
         knownFacts: new Map(),
         dismissed: new Set(),
     });

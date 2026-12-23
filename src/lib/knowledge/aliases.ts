@@ -312,9 +312,8 @@ export async function aliasTextsVisibleTo(
 /**
  * Remember how the transcription heard a name a person just corrected, in
  * the scope the correction was made in (`scopeUserId`: the owner on a
- * private recording, the organization account on a shared one). The next
- * run may then pre-tick the same correction. Only a person's confirmation
- * teaches: callers skip pre-ticked corrections, and bump `scopeUserId`.
+ * private recording, the organization account on a shared one). Only a
+ * person's confirmation teaches: callers skip pre-ticked corrections, and bump `scopeUserId`.
  * Inflected forms already covered by a heard-as name in the same language
  * and provider are omitted.
  */
