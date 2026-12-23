@@ -173,6 +173,103 @@ describe("#221 explicit processing response", () => {
         });
     });
 
+    it.each([
+        {
+            rerun: { learn: true, summary: true },
+            skipped: false,
+            learn: "pending",
+            summary: "pending",
+            taskReview: "pending",
+        },
+        {
+            rerun: { learn: false, summary: true },
+            skipped: false,
+            learn: "done",
+            summary: "pending",
+            taskReview: "pending",
+        },
+        {
+            rerun: { learn: true, summary: false },
+            skipped: false,
+            learn: "pending",
+            summary: "done",
+            taskReview: "done",
+        },
+        {
+            rerun: { learn: true, summary: true },
+            skipped: true,
+            learn: "pending",
+            summary: "pending",
+            taskReview: "done",
+        },
+    ] as const)("shows the steps a new transcript runs again as first-run pending ($rerun, Task review skipped: $skipped)", ({
+        rerun,
+        skipped,
+        learn,
+        summary,
+        taskReview,
+    }) => {
+        const transcription = {
+            ...job("processing"),
+            kind: "transcription",
+            unbound: true,
+        };
+        const firstRun = projectProcessing(
+            { ...base, phases: {} },
+            [transcription],
+            owner,
+            now,
+        );
+        const { steps } = projectProcessing(
+            {
+                ...processed,
+                taskReviewSkipped: skipped,
+                rerunAfterTranscript: rerun,
+            },
+            [transcription],
+            owner,
+            now,
+        );
+
+        expect(steps.transcribe.state).toBe("running");
+        expect(steps.learn.state).toBe(learn);
+        expect(steps.summary.state).toBe(summary);
+        expect(steps.taskReview.state).toBe(taskReview);
+        if (learn === "pending")
+            expect(steps.learn).toEqual(firstRun.steps.learn);
+        if (summary === "pending")
+            expect(steps.summary).toEqual(firstRun.steps.summary);
+        if (taskReview === "pending")
+            expect(steps.taskReview).toEqual(firstRun.steps.taskReview);
+    });
+
+    it("leaves a Learn step that is not done as it is when a new transcript runs Learn again", () => {
+        const waiting = {
+            ...processed,
+            learnFindingsWaiting: 1,
+            phases: {
+                ...processed.phases,
+                learn: {
+                    ...completed,
+                    state: "waiting" as const,
+                    reason: "review_pending",
+                },
+            },
+        };
+        const before = projectProcessing(waiting, [], owner, now);
+        const after = projectProcessing(
+            {
+                ...waiting,
+                rerunAfterTranscript: { learn: true, summary: false },
+            },
+            [],
+            owner,
+            now,
+        );
+        expect(after.steps.learn).toEqual(before.steps.learn);
+        expect(after.steps.learn.actions).toEqual(["reviewLearn"]);
+    });
+
     it("checks again within five seconds while an advance is pending", () => {
         const idle = projectProcessing(base, [], owner, now);
         const permissions = { ...owner, advancePending: true };
@@ -266,6 +363,133 @@ describe("#221 explicit processing response", () => {
             waitingFor: { status: "retry", retryAt },
         });
         expect(result.nextCheckInMs).toBe(60_000);
+    });
+    it("offers the owner Learn again on an outdated manual-only item", () => {
+        const outdated = {
+            ...completed,
+            state: "outdated" as const,
+            reason: "content_changed",
+        };
+        const data = {
+            ...processed,
+            manualOnly: true,
+            phases: { ...processed.phases, learn: outdated, summary: outdated },
+        };
+        const { steps } = projectProcessing(data, [], owner, now);
+        expect(steps.learn).toMatchObject({
+            state: "outdated",
+            actions: ["learn"],
+        });
+        expect(steps.summary.actions).toEqual([]);
+        expect(
+            projectProcessing(
+                data,
+                [],
+                { canChange: false, canFile: false },
+                now,
+            ).steps.learn.actions,
+        ).toEqual([]);
+    });
+    it.each([
+        [false, "content_changed", ["learn"]],
+        [true, "content_changed", []],
+        [false, "profile_changed", []],
+    ] as const)("offers Learn on an outdated step only when the profile's Learn is manual (automatic: %s, %s)", (automaticLearn, reason, actions) => {
+        const outdated = { ...completed, state: "outdated" as const, reason };
+        const data: ProcessingInput = {
+            ...processed,
+            profile: {
+                id: "profile-veln",
+                name: "Meetings",
+                scope: "personal",
+                revisionId: "revision-veln",
+                automatic: {
+                    transcribe: true,
+                    learn: automaticLearn,
+                    summary: false,
+                },
+            },
+            phases: { ...processed.phases, learn: outdated },
+        };
+        const { steps } = projectProcessing(data, [], owner, now);
+        expect(steps.learn).toMatchObject({ state: "outdated", actions });
+        expect(
+            projectProcessing(
+                data,
+                [],
+                { canChange: false, canFile: false },
+                now,
+            ).steps.learn.actions,
+        ).toEqual([]);
+    });
+    it.each([
+        {
+            item: "an imported summary in a manual-only item",
+            manualOnly: true,
+            onlyImportedSummary: true,
+            summary: { state: "manual", actions: ["summarize"] },
+        },
+        {
+            item: "an own summary in a manual-only item",
+            manualOnly: true,
+            onlyImportedSummary: false,
+            summary: { state: "done", reason: "content-available" },
+        },
+        {
+            item: "an imported summary outside manual-only",
+            manualOnly: false,
+            onlyImportedSummary: true,
+            summary: { state: "done", reason: "content-available" },
+        },
+    ] as const)("projects Summary without a record from $item", ({
+        manualOnly,
+        onlyImportedSummary,
+        summary,
+    }) => {
+        const data: ProcessingInput = {
+            ...base,
+            manualOnly,
+            onlyImportedSummary,
+            outputs: { ...base.outputs, summary: true },
+        };
+        expect(
+            projectProcessing(data, [], owner, now).steps.summary,
+        ).toMatchObject(summary);
+    });
+    it("reads only an imported summary as missing beside a provider-skipped summary step", () => {
+        const input = { contentId: "content-veln", contentRevision: 1 };
+        const project = (summary: boolean, onlyImportedSummary: boolean) =>
+            projectProcessing(
+                {
+                    ...base,
+                    manualOnly: true,
+                    onlyImportedSummary,
+                    outputs: { ...base.outputs, summary },
+                    phases: {
+                        summary: {
+                            ...completed,
+                            steps: {
+                                title: { ...completed, ...input },
+                                summary: {
+                                    ...completed,
+                                    ...input,
+                                    state: "skipped",
+                                    reason: "no_provider",
+                                },
+                            },
+                        },
+                    },
+                },
+                [],
+                owner,
+                now,
+            ).steps.summary;
+        expect(project(false, false)).toMatchObject({
+            state: "manual",
+            reason: "no_provider",
+            actions: ["summarize"],
+        });
+        expect(project(true, true)).toEqual(project(false, false));
     });
     it.each([
         "review_pending_timeout",

@@ -101,7 +101,6 @@ const { ref, proxy } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: proxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ENCRYPTION_KEY:
@@ -133,10 +132,9 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn(),
     removeRecordingSidecar: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: async () => true }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 vi.mock("@/lib/auth-server", () => ({
     requireApiSessionActor: async () => ({
@@ -155,9 +153,13 @@ vi.mock("@/lib/tasks/route-helpers", () => ({
     invalid: (message: string) => new Error(message),
     readTaskBody: (request: Request) => request.json(),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({ deleteFile: vi.fn() }),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({ deleteFile: vi.fn() });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 const url = getTestDatabaseUrl();
 function viewer(userId: string): TaskViewer {
@@ -1652,6 +1654,7 @@ describe.skipIf(!url)("#253 assignee task desk", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "author" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive",
         });

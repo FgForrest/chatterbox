@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
+import { recordingItemJoin } from "@/db/items";
 import { receivedItemCondition } from "@/db/queries/item-shares";
 import { type ChatterItemKind, chatterItems, recordings } from "@/db/schema";
 import { holderAccess } from "@/lib/authz/access-state";
@@ -16,6 +17,16 @@ import {
     taskViewer,
     taskViewerById,
 } from "@/lib/tasks/access";
+
+/**
+ * Join condition from a recording to its item, for reads that show what the item holds. The item
+ * keeps its own tombstone, which {@link mcpRecordingCondition} does not see.
+ */
+export const liveRecordingItemJoin = and(
+    recordingItemJoin,
+    eq(chatterItems.userId, recordings.userId),
+    isNull(chatterItems.deletedAt),
+);
 
 /**
  * SQL over `recordings`: the recordings this caller may read, as the

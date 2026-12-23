@@ -57,7 +57,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -71,10 +70,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -87,18 +82,10 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { markRecordingDeleted } from "@/db/items";
 import { deleteTranscriptsForRecording } from "@/db/queries/retention";
 import { encryptText } from "@/lib/encryption/fields";
 import { createEntity } from "@/lib/knowledge/entities";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-    deleteFact,
-    type FactArgs,
-    listFacts,
-    withdrawEvidence,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact, type FactArgs } from "@/lib/knowledge/facts";
 import { deletePerson } from "@/lib/knowledge/people";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import {
@@ -110,7 +97,12 @@ import {
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import {
+    confirmFactFromRecording,
+    shownFacts,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
+import { tombstoneRecording } from "@/tests/integration/tombstone-recording";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -307,15 +299,19 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
     describe("the life of one fact", () => {
         it("is confirmed from a recording, with the words said there", async () => {
             const id = await confirmFrom(MARCH);
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([
                 expect.objectContaining({
                     id,
                     scope: "personal",
                     relationKey: "leads",
-                    object: { entityId: orion },
+                    other: { kind: "entity", id: orion, text: "Orion" },
                     origin: "recording",
-                    supportedEvidence: 1,
-                    lastSaidAt: new Date("2026-03-03T12:04:00Z"),
+                    evidence: [
+                        expect.objectContaining({
+                            recordingId: MARCH,
+                            recordedAt: "2026-03-03T12:04:00.000Z",
+                        }),
+                    ],
                 }),
             ]);
             const [row] = await evidence();
@@ -336,7 +332,7 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                     transcriptRevision: await revisionOf(MARCH),
                 }),
             ]);
-            expect(await listFacts(ALICE, { personId: jan })).toHaveLength(1);
+            expect(await shownFacts(ALICE, { personId: jan })).toHaveLength(1);
         });
 
         it("goes to review, not away, when the words at its time change", async () => {
@@ -349,7 +345,7 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 },
             ]);
             expect((await evidence())[0]?.status).toBe("wording_changed");
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([]);
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([]);
             expect(await db().select().from(knowledgeFacts)).toHaveLength(1);
         });
 
@@ -445,22 +441,20 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
             expect((await evidence())[0]?.status).toBe("supported");
             await rename(pavel);
             expect((await evidence())[0]?.status).toBe("speaker_changed");
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([]);
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([]);
         });
 
         it("counts only where it was said on recordings the viewer can open", async () => {
             await confirmFrom(MARCH);
             await recording(JUNE, "2026-06-14T09:00:00Z");
             await confirmFrom(JUNE);
-            await markRecordingDeleted(db(), {
+            await tombstoneRecording(db(), {
                 id: JUNE,
                 userId: ALICE,
-                at: new Date(),
             });
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([
                 expect.objectContaining({
-                    supportedEvidence: 1,
-                    lastSaidAt: new Date("2026-03-03T12:04:00Z"),
+                    evidence: [expect.objectContaining({ recordingId: MARCH })],
                 }),
             ]);
         });
@@ -469,10 +463,12 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
             await confirmFrom(MARCH);
             await recording(JUNE, "2026-06-14T09:00:00Z");
             await confirmFrom(JUNE);
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([
                 expect.objectContaining({
-                    supportedEvidence: 2,
-                    lastSaidAt: new Date("2026-06-14T09:00:00Z"),
+                    evidence: [
+                        expect.objectContaining({ recordingId: JUNE }),
+                        expect.objectContaining({ recordingId: MARCH }),
+                    ],
                 }),
             ]);
 
@@ -482,8 +478,10 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 governor(),
                 new Date(),
             );
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([
-                expect.objectContaining({ supportedEvidence: 1 }),
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([
+                expect.objectContaining({
+                    evidence: [expect.objectContaining({ recordingId: JUNE })],
+                }),
             ]);
 
             await deleteTranscriptsForRecording(
@@ -492,44 +490,6 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 governor(),
                 new Date(),
             );
-            expect(await db().select().from(knowledgeFacts)).toEqual([]);
-        });
-
-        it("goes when its last evidence is dropped, unless someone entered it by hand", async () => {
-            const id = await confirmFrom(MARCH);
-            const [row] = await db()
-                .select({ id: knowledgeFactEvidence.id })
-                .from(knowledgeFactEvidence);
-            const drop = async () =>
-                withdrawEvidence({
-                    ownerUserId: ALICE,
-                    transcriptionId: await transcriptOf(MARCH),
-                    evidenceId: row?.id ?? "",
-                    actorUserId: ALICE,
-                    orgUserId,
-                });
-            await confirmManualFact(ALICE, {
-                ...janLeadsOrion,
-                subject: { personId: jan },
-                object: { entityId: orion },
-            });
-            await drop();
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([
-                expect.objectContaining({ id, origin: "manual" }),
-            ]);
-
-            await deleteFact(ALICE, id);
-            await confirmFrom(MARCH);
-            const [again] = await db()
-                .select({ id: knowledgeFactEvidence.id })
-                .from(knowledgeFactEvidence);
-            await withdrawEvidence({
-                ownerUserId: ALICE,
-                transcriptionId: await transcriptOf(MARCH),
-                evidenceId: again?.id ?? "",
-                actorUserId: ALICE,
-                orgUserId,
-            });
             expect(await db().select().from(knowledgeFacts)).toEqual([]);
         });
     });
@@ -551,13 +511,13 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
             });
             const atAcme = await worksFor(acme, atTavesi);
             expect(
-                (await listFacts(ALICE, { personId: jan })).map((f) => f.id),
+                (await shownFacts(ALICE, { personId: jan })).map((f) => f.id),
             ).toEqual([atAcme]);
 
             // Back to Tavesi: the old fact is current again.
             expect(await worksFor(tavesi, atAcme)).toBe(atTavesi);
             expect(
-                (await listFacts(ALICE, { personId: jan })).map((f) => f.id),
+                (await shownFacts(ALICE, { personId: jan })).map((f) => f.id),
             ).toEqual([atTavesi]);
             // Confirming the current one again changes nothing.
             expect(await worksFor(tavesi, null)).toBe(atTavesi);
@@ -571,7 +531,7 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 expectedCurrentFactId: atTavesi,
             });
             expect(
-                (await listFacts(ALICE, { personId: jan })).map((f) => f.id),
+                (await shownFacts(ALICE, { personId: jan })).map((f) => f.id),
             ).toEqual([atAcme]);
             await deleteTranscriptsForRecording(
                 MARCH,
@@ -580,7 +540,7 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 new Date(),
             );
             expect(
-                (await listFacts(ALICE, { personId: jan })).map((f) => f.id),
+                (await shownFacts(ALICE, { personId: jan })).map((f) => f.id),
             ).toEqual([atTavesi]);
         });
     });
@@ -606,8 +566,10 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 relationKey: "has_role",
                 object: { literal: " CTO " },
             });
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([
-                expect.objectContaining({ object: { literal: "CTO" } }),
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([
+                expect.objectContaining({
+                    other: { kind: "literal", text: "CTO" },
+                }),
             ]);
         });
 
@@ -665,7 +627,7 @@ describeWithDatabase("facts and evidence (PostgreSQL)", () => {
                 object: { personId: pavel },
             });
             expect(
-                (await listFacts(ALICE, { personId: jan }))[0]?.relationKey,
+                (await shownFacts(ALICE, { personId: jan }))[0]?.relationKey,
             ).toBe(shared);
         });
 

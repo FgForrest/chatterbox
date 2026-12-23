@@ -8,6 +8,7 @@ import {
     GripVertical,
     IndentDecrease,
     IndentIncrease,
+    SquarePen,
     Trash2,
 } from "lucide-react";
 import { useExtracted, useFormatter } from "next-intl";
@@ -33,6 +34,7 @@ import {
 } from "@/lib/meetings/point-order";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import { cn } from "@/lib/utils";
+import { useWorkInProgress } from "@/lib/work-in-progress";
 import { AgendaBlockGroup } from "./agenda-block-group";
 import {
     outlineDrop,
@@ -402,6 +404,8 @@ function PointNote({
     onSave,
     collaborative = false,
     bindings,
+    open = false,
+    onClose,
 }: {
     point: MeetingPoint;
     editable: boolean;
@@ -411,6 +415,8 @@ function PointNote({
     ) => Promise<boolean> | undefined;
     collaborative?: boolean;
     bindings: PointBindings;
+    open?: boolean;
+    onClose?: () => void;
 }) {
     const i18n = useExtracted();
     const format = useFormatter();
@@ -437,8 +443,15 @@ function PointNote({
     useEffect(() => {
         if (!focused.current && !dirty.current) setDraft(point.note ?? "");
     }, [point.note]);
+    useEffect(() => {
+        if (open) input.current?.focus();
+    }, [open]);
     return (
-        <div className="ml-7 flex items-center gap-2 text-xs text-muted-foreground">
+        // Hidden rather than unmounted: a pending collaborative flush must stay bound for the Discussed tick.
+        <div
+            hidden={!point.note && !open}
+            className="ml-7 flex items-center gap-2 text-xs text-muted-foreground"
+        >
             {point.noteAt && (
                 <time dateTime={point.noteAt}>
                     {format.dateTime(new Date(point.noteAt), {
@@ -474,6 +487,7 @@ function PointNote({
                         }}
                         onBlur={() => {
                             focused.current = false;
+                            if (!draft.trim()) onClose?.();
                             if (textSync.enabled) {
                                 void textSync.flush();
                                 return;
@@ -628,6 +642,22 @@ export function OutlineEditor({
         if (!hasBindings(point)) return remove(point);
         return flushPoint(point).then(remove);
     };
+    const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(
+        () => new Set(),
+    );
+    const [notesLive, setNotesLive] = useState(live);
+    if (notesLive !== live) {
+        setNotesLive(live);
+        setOpenNotes(new Set());
+    }
+    const setNoteOpen = (id: string, open: boolean) =>
+        setOpenNotes((current) => {
+            if (current.has(id) === open) return current;
+            const next = new Set(current);
+            if (open) next.add(id);
+            else next.delete(id);
+            return next;
+        });
     const [insertion, setInsertion] = useState<Insertion | null>(null);
     const [newText, setNewText] = useState("");
     const newDraft = useRef("");
@@ -693,6 +723,7 @@ export function OutlineEditor({
         afterId: aliases.get(entry.afterId ?? "") ?? entry.afterId,
         parentId: aliases.get(entry.parentId ?? "") ?? entry.parentId,
     });
+    useWorkInProgress(queued.length > 0 || failedAdds.length > 0);
     for (const [index, entry] of queued.entries()) {
         const resolved = resolveInsertion(entry);
         const pending =
@@ -1131,6 +1162,8 @@ export function OutlineEditor({
         const canRemove =
             detail.permissions.manage ||
             descendants.every((row) => row.point.authorUserId === userId);
+        const noteEditable = canEdit && !point.id.startsWith("pending-");
+        const noteShown = Boolean(point.note) || openNotes.has(point.id);
         const dragHandle = (
             <ActionTooltip label={i18n("Drag")}>
                 <button
@@ -1406,7 +1439,7 @@ export function OutlineEditor({
                         )}
                         {point.discussedAt && (
                             <time
-                                className="text-xs text-muted-foreground"
+                                className="pt-2 text-xs text-muted-foreground"
                                 dateTime={point.discussedAt}
                             >
                                 {format.dateTime(new Date(point.discussedAt), {
@@ -1414,6 +1447,25 @@ export function OutlineEditor({
                                     minute: "2-digit",
                                 })}
                             </time>
+                        )}
+                        {live && noteEditable && (
+                            <ActionTooltip label={i18n("Add a note")}>
+                                <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={i18n("Add a note to {point}", {
+                                        point: point.text,
+                                    })}
+                                    // Invisible, not removed: the times and the tasks' pencils keep their column.
+                                    className={cn(
+                                        "shrink-0 text-muted-foreground hover:text-primary",
+                                        noteShown && "invisible",
+                                    )}
+                                    onClick={() => setNoteOpen(point.id, true)}
+                                >
+                                    <SquarePen className="size-4" />
+                                </Button>
+                            </ActionTooltip>
                         )}
                         {editable && (
                             <div className="agenda-actions flex h-[34px] shrink-0 items-center gap-0.5">
@@ -1495,9 +1547,9 @@ export function OutlineEditor({
                             bindings={bindings.current}
                             point={point}
                             collaborative={detail.textProtocol === 1}
-                            editable={
-                                canEdit && !point.id.startsWith("pending-")
-                            }
+                            editable={noteEditable}
+                            open={openNotes.has(point.id)}
+                            onClose={() => setNoteOpen(point.id, false)}
                             onSave={(note, version) =>
                                 onPatch({ ...point, version }, { note })
                             }

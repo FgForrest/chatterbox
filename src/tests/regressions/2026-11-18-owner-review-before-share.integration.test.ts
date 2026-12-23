@@ -115,7 +115,6 @@ const { dbRef, dbProxy, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -141,14 +140,7 @@ vi.mock("@/lib/auth-server", () => ({
         return { session: { user }, actor: { kind: "user", actorId: id } };
     }),
 }));
-vi.mock("@/lib/knowledge/availability", () => ({
-    isLearnDeploymentAvailable: () => true,
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -885,7 +877,9 @@ describeWithDatabase("owner review before first Organization share", () => {
                 }),
             );
         } else {
-            expect(await executeIntendedShares(OWNER, ITEM)).toEqual([]);
+            expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual(
+                [],
+            );
             const orgRun = await learnRun("failed", "org");
             expect((await skip(orgRun, orgUserId, "org")).status).toBe(403);
             expect((await skip(orgRun)).status).toBe(403);
@@ -925,10 +919,12 @@ describeWithDatabase("owner review before first Organization share", () => {
             }),
         );
         expect(blocked.actions).not.toContainEqual({ type: "executeShares" });
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([taskProblem]);
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([
+            taskProblem,
+        ]);
         await acceptReview(await owner(), ITEM);
         expect((await plan()).actions).toEqual([{ type: "executeShares" }]);
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([]);
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([]);
     });
 
     it("ignores failed or ready Learn on a non-preferred transcript", async () => {
@@ -989,7 +985,7 @@ describeWithDatabase("owner review before first Organization share", () => {
         }
         await propose();
         expect(await gate()).toEqual([learnProblem, taskProblem]);
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([
             learnProblem,
             taskProblem,
         ]);
@@ -1030,7 +1026,7 @@ describeWithDatabase("owner review before first Organization share", () => {
         expect((await plan()).actions).toContainEqual({
             type: "executeShares",
         });
-        expect(await executeIntendedShares(OWNER, ITEM)).toEqual([]);
+        expect((await executeIntendedShares(OWNER, ITEM)).problems).toEqual([]);
         expect(
             (await listRecordingTasks(viewer, ITEM))?.taskReviewSkipped,
         ).toBe(decision === "skip");

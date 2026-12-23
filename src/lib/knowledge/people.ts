@@ -22,9 +22,10 @@ import {
     users,
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { addFormerNameInTx } from "@/lib/knowledge/aliases";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
+import { forgetProposedNamesInTx } from "@/lib/knowledge/change-proposal-erasure";
 import { type Entity, getEntity } from "@/lib/knowledge/entities";
 import { deleteFactsNamingInTx } from "@/lib/knowledge/fact-chains";
 import { moveFactsInTx } from "@/lib/knowledge/fact-merge";
@@ -422,24 +423,23 @@ export async function updatePerson(
         // against the Organization's people and must not race an edit of it.
         await lockOrgPeople(tx);
         await updatePersonInTx(tx, actorId, personId, changes, manual);
-        // A new name reads differently everywhere the person is named.
-        await bumpScopeInTx(
-            tx,
-            await scopesNamingInTx(tx, { personIds: [personId] }),
-        );
     });
     const updated = await getPerson(actorId, personId);
     if (!updated) throw personNotFound();
     return updated;
 }
 
-async function updatePersonInTx(
+/**
+ * `updatePerson` inside the caller's transaction, which holds the
+ * Organization-people lock. Returns the scopes whose knowledge names them.
+ */
+export async function updatePersonInTx(
     tx: Tx,
     actorId: string,
     personId: string,
     changes: { displayName?: string; primaryEmail?: string | null },
     manual?: { confirmedPerson: boolean },
-): Promise<void> {
+): Promise<Set<string>> {
     const row = await requireManageable(tx, actorId, personId);
     if (row.mergedIntoId) throw personNotFound();
 
@@ -481,6 +481,10 @@ async function updatePersonInTx(
         .update(people)
         .set(set)
         .where(and(eq(people.id, personId), eq(people.userId, row.userId)));
+    // A new name reads differently everywhere the person is named.
+    const scopes = await scopesNamingInTx(tx, { personIds: [personId] });
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
 }
 
 /** Adds a thing suggested while renaming a person the actor may edit. */
@@ -564,17 +568,15 @@ async function mergeInTx(
             .where(inArray(transcriptSpeakers.id, plan.repointLoserIds));
     }
 
-    if (!env.IS_HOSTED) {
-        const [from] = await tx
-            .select({ id: people.id, userId: people.userId })
-            .from(people)
-            .where(eq(people.id, loserId));
-        const [to] = await tx
-            .select({ id: people.id, userId: people.userId })
-            .from(people)
-            .where(eq(people.id, winnerId));
-        if (from && to) await mergeMeetPersonInTx(tx, from, to);
-    }
+    const [from] = await tx
+        .select({ id: people.id, userId: people.userId })
+        .from(people)
+        .where(eq(people.id, loserId));
+    const [to] = await tx
+        .select({ id: people.id, userId: people.userId })
+        .from(people)
+        .where(eq(people.id, winnerId));
+    if (from && to) await mergeMeetPersonInTx(tx, from, to);
 
     // "Not this person" said about the loser is said about the same human.
     const loserRejections = await tx
@@ -732,6 +734,130 @@ async function settleContradictions(tx: Tx, personId: string): Promise<void> {
 }
 
 /**
+ * After `losers` were folded into `keep`, all of one scope: give the
+ * survivor the name chosen, the first primary email a mail client could
+ * use and the others as further emails, and settle the facts chosen.
+ */
+async function finishChosenMergeInTx(
+    tx: Tx,
+    actorId: string,
+    keep: PersonRow,
+    losers: readonly PersonRow[],
+    prepared: Awaited<ReturnType<typeof prepareMergeChoices>>,
+): Promise<void> {
+    const rows = [keep, ...losers];
+    const primaryEmail =
+        rows
+            .map((row) => row.primaryEmail)
+            .find(
+                (value) => value && !isInternalMailAddress(decryptText(value)),
+            ) ?? null;
+    const primaryHash = primaryEmail
+        ? lookupHash(decryptText(primaryEmail))
+        : null;
+    for (const row of rows) {
+        if (!row.primaryEmail) continue;
+        const email = decryptText(row.primaryEmail);
+        const hash = lookupHash(email);
+        if (isInternalMailAddress(email) || hash === primaryHash) continue;
+        const [held] = await tx
+            .select({ personId: personEmails.personId })
+            .from(personEmails)
+            .where(
+                and(
+                    eq(personEmails.userId, keep.userId),
+                    eq(personEmails.emailHash, hash),
+                ),
+            )
+            .limit(1);
+        if (held && held.personId !== keep.id)
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "An email belongs to another person",
+                409,
+                { reason: "email_conflict" },
+            );
+        await tx
+            .insert(personEmails)
+            .values({
+                userId: keep.userId,
+                personId: keep.id,
+                email: row.primaryEmail,
+                emailHash: hash,
+            })
+            .onConflictDoNothing();
+    }
+    if (primaryHash)
+        await tx
+            .delete(personEmails)
+            .where(
+                and(
+                    eq(personEmails.userId, keep.userId),
+                    eq(personEmails.personId, keep.id),
+                    eq(personEmails.emailHash, primaryHash),
+                ),
+            );
+    await tx
+        .update(people)
+        .set({
+            displayName: encryptText(prepared.name),
+            primaryEmail,
+            primaryEmailHash: primaryHash,
+            updatedAt: new Date(),
+        })
+        .where(and(eq(people.id, keep.id), eq(people.userId, keep.userId)));
+    await finishMergeChoices(
+        tx,
+        keep.userId,
+        actorId,
+        "person",
+        keep.id,
+        losers.map((loser) => loser.id),
+        prepared,
+    );
+}
+
+/**
+ * Fold the Organization's people `loserIds` into `keepId` as a curator, the
+ * name and the facts that clash chosen for all of them at once
+ * (`mergeState`). Inside the caller's transaction, under the
+ * Organization-people lock. Returns the scopes whose knowledge names them.
+ */
+export async function mergeOrgPeopleInTx(
+    tx: Tx,
+    actorId: string,
+    orgUserId: string,
+    keepId: string,
+    loserIds: readonly string[],
+    choices: MergeChoices,
+): Promise<Set<string>> {
+    const ids = [keepId, ...loserIds];
+    // Refuses a record that is not a live one of the Organization's.
+    const prepared = await prepareMergeChoices(
+        tx,
+        actorId,
+        orgUserId,
+        "person",
+        ids,
+        choices,
+    );
+    const keep = await readPersonRow(tx, keepId);
+    const losers: PersonRow[] = [];
+    for (const id of loserIds) {
+        const row = await readPersonRow(tx, id);
+        if (row) losers.push(row);
+    }
+    if (!keep || losers.length !== loserIds.length) throw personNotFound();
+    const scopes = await scopesNamingInTx(tx, { personIds: ids });
+    // All of them before the first moves, in one order.
+    await lockRecordingsNaming(tx, { personIds: ids });
+    for (const loser of losers) await mergeInTx(tx, keepId, loser.id);
+    await finishChosenMergeInTx(tx, actorId, keep, losers, prepared);
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
+}
+
+/**
  * Fold `loserId` into `keepId`.
  *
  * Two people become one constantly: a name typed into the speaker picker and
@@ -755,7 +881,8 @@ async function settleContradictions(tx: Tx, personId: string): Promise<void> {
  * `actorId` must be able to change the loser: their own person, or, for
  * a curator, an Organization person. The target may be the
  * actor's own or an Organization person, so anyone can fold a private
- * duplicate into the shared record, but never the reverse.
+ * duplicate into the shared record, but never the reverse. The name it had
+ * stays as the actor's own nickname for them.
  * Comparison choices require two live Organization records and current
  * curator access; the name and conflicting facts are chosen atomically,
  * with both primary emails and the other name retained.
@@ -802,82 +929,7 @@ export async function mergePeople(
         });
         await mergeInTx(tx, winnerId, loserId);
         if (prepared) {
-            const primaryEmail =
-                [keep.primaryEmail, loser.primaryEmail].find(
-                    (value) =>
-                        value && !isInternalMailAddress(decryptText(value)),
-                ) ?? null;
-            const primaryHash = primaryEmail
-                ? lookupHash(decryptText(primaryEmail))
-                : null;
-            for (const row of [keep, loser]) {
-                if (!row.primaryEmail) continue;
-                const email = decryptText(row.primaryEmail);
-                const hash = lookupHash(email);
-                if (isInternalMailAddress(email) || hash === primaryHash)
-                    continue;
-                const [held] = await tx
-                    .select({ personId: personEmails.personId })
-                    .from(personEmails)
-                    .where(
-                        and(
-                            eq(personEmails.userId, keep.userId),
-                            eq(personEmails.emailHash, hash),
-                        ),
-                    )
-                    .limit(1);
-                if (held && held.personId !== winnerId)
-                    throw new AppError(
-                        ErrorCode.CONFLICT,
-                        "An email belongs to another person",
-                        409,
-                        { reason: "email_conflict" },
-                    );
-                await tx
-                    .insert(personEmails)
-                    .values({
-                        userId: keep.userId,
-                        personId: winnerId,
-                        email: row.primaryEmail,
-                        emailHash: hash,
-                    })
-                    .onConflictDoNothing();
-            }
-            if (primaryHash)
-                await tx
-                    .delete(personEmails)
-                    .where(
-                        and(
-                            eq(personEmails.userId, keep.userId),
-                            eq(personEmails.personId, winnerId),
-                            eq(personEmails.emailHash, primaryHash),
-                        ),
-                    );
-            await tx
-                .update(people)
-                .set({
-                    displayName: encryptText(prepared.name),
-                    primaryEmail,
-                    primaryEmailHash: primaryEmail
-                        ? lookupHash(decryptText(primaryEmail))
-                        : null,
-                    updatedAt: new Date(),
-                })
-                .where(
-                    and(
-                        eq(people.id, winnerId),
-                        eq(people.userId, keep.userId),
-                    ),
-                );
-            await finishMergeChoices(
-                tx,
-                keep.userId,
-                actorId,
-                "person",
-                winnerId,
-                loserId,
-                prepared,
-            );
+            await finishChosenMergeInTx(tx, actorId, keep, [loser], prepared);
         } else if (loser.ownerRole === "org" && loser.primaryEmail) {
             const email = decryptText(loser.primaryEmail);
             if (!isInternalMailAddress(email)) {
@@ -911,6 +963,12 @@ export async function mergePeople(
         }
         if (loser.ownerRole !== "org" && keep.ownerRole === "org") {
             await moveNotesToOverlay(tx, loser, winnerId);
+            await addFormerNameInTx(
+                tx,
+                loser.userId,
+                { personId: winnerId },
+                { former: loser.displayName, current: keep.displayName },
+            );
         }
         await bumpScopeInTx(tx, scopes);
     });
@@ -958,19 +1016,24 @@ export async function deletePersonInTx(
         .select({ id: people.id })
         .from(people)
         .where(or(eq(people.id, personId), eq(people.mergedIntoId, personId)));
+    if (row.ownerRole === "org") {
+        await forgetProposedNamesInTx(
+            tx,
+            row.userId,
+            doomed.map((person) => person.id),
+        );
+    }
     await lockRecordingsNaming(tx, {
         personIds: doomed.map((person) => person.id),
     });
     const scopes = await scopesNamingInTx(tx, {
         personIds: doomed.map((person) => person.id),
     });
-    if (!env.IS_HOSTED) {
-        await eraseMeetPersonInTx(
-            tx,
-            { userId: row.userId, organization: row.ownerRole === "org" },
-            personId,
-        );
-    }
+    await eraseMeetPersonInTx(
+        tx,
+        { userId: row.userId, organization: row.ownerRole === "org" },
+        personId,
+    );
     if (row.ownerRole === "org") {
         await tx
             .update(transcriptSpeakers)
@@ -1146,6 +1209,32 @@ export async function promotePersonInTx(
     return promoted?.id ?? null;
 }
 
+/**
+ * Fold a private person into the Organization's with the same primary email,
+ * as `promotePersonInTx` would; without one they stay private. The name they
+ * had stays as their owner's nickname for them. The caller holds the
+ * Organization-people lock and bumps the scopes. Whether they were folded.
+ */
+export async function foldPersonTwinInTx(
+    tx: Tx,
+    personId: string,
+    orgUserId: string,
+): Promise<boolean> {
+    const plan = await planPersonPromotionInTx(tx, personId, orgUserId);
+    if (!plan?.row || !plan.foldInto) return false;
+    const keep = await readPersonRow(tx, plan.foldInto);
+    if (!keep) return false;
+    await mergeInTx(tx, keep.id, plan.row.id);
+    await moveNotesToOverlay(tx, plan.row, keep.id);
+    await addFormerNameInTx(
+        tx,
+        plan.row.userId,
+        { personId: keep.id },
+        { former: plan.row.displayName, current: keep.displayName },
+    );
+    return true;
+}
+
 async function meetAccountStatus(
     executor: Pick<typeof db, "select" | "execute">,
     scope: MeetScope,
@@ -1181,7 +1270,6 @@ export async function personMeetAccountStatus(
     actorId: string,
     personId: string,
 ) {
-    if (env.IS_HOSTED) return null;
     const row = await requireManageable(db, actorId, personId);
     if (row.mergedIntoId) return null;
     return meetAccountStatus(
@@ -1197,7 +1285,6 @@ export async function changePersonMeetAccount(
     personId: string,
     action: { action: "unlink" } | { action: "undo"; id: string },
 ) {
-    if (env.IS_HOSTED) throw personNotFound();
     return db.transaction(async (tx) => {
         await lockOrgPeople(tx);
         const row = await requireManageable(tx, actorId, personId);

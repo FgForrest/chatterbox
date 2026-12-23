@@ -19,13 +19,12 @@ import { geminiTranscribe } from "@/lib/transcription/gemini-transcribe";
 
 vi.mock("@/lib/ai/provider-fetch", () => ({
     providerFetch: vi.fn(),
-    fetchWithoutIdleTimeout: (...args: Parameters<typeof globalThis.fetch>) =>
+    vendorFetch: (...args: Parameters<typeof globalThis.fetch>) =>
         globalThis.fetch(...args),
 }));
 vi.mock("@/lib/transcription/ffmpeg", () => ({ transcodeToMp3: vi.fn() }));
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProvider: vi.fn(async () => ({
-        kind: "credential",
         payerUserId: "payer",
         organizationCredential: false,
         reserveCall: async () => undefined,

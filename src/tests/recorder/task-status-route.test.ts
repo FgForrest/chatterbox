@@ -19,7 +19,6 @@ vi.mock("@/lib/tasks/tasks", () => ({ updateTask: h.update }));
 vi.mock("@/db", () => ({
     db: { select: () => ({ from: () => ({ where: h.where }) }) },
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { PATCH } from "@/app/api/v1/recorder/agendas/[id]/tasks/[taskId]/route";
 

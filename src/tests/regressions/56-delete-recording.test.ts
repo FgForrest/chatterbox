@@ -12,8 +12,9 @@
  *   1. The sync worker skips tombstoned rows (no download, no DB write).
  *   2. The sync worker still updates a non-tombstoned row when versions differ.
  *   3. DELETE /api/recordings/[id] enforces userId scope (404 for other users).
- *   4. DELETE deletes the storage object, child rows, and tombstones the
- *      recording row — in that order — inside a single DB transaction.
+ *   4. DELETE deletes the storage object under the recording lock, then the
+ *      child rows, and tombstones the recording row — in that order — inside
+ *      a single DB transaction (#551).
  *   5. DELETE refuses to tombstone when the storage provider fails for any
  *      reason other than "already gone", so retries don't leak orphan blobs.
  */
@@ -65,8 +66,8 @@ vi.mock("@/lib/auth", () => ({
 // Routes go through requireApiSession (auth + suspension check) which
 // throws AppError on failure. The tests reuse the same
 // `auth.api.getSession` mock and forward through here. Suspension is
-// treated as never-set in these regression tests; admin-side behavior
-// is covered by src/tests/admin/*.
+// treated as never-set in these regression tests; its check is covered by
+// src/tests/auth/api-suspension.test.ts.
 vi.mock("@/lib/auth-server", async () => {
     const { auth } = await import("@/lib/auth");
     const { AppError, ErrorCode } = await import("@/lib/errors");
@@ -105,13 +106,17 @@ vi.mock("@/lib/profiles/resolve", () => ({
     }),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),
@@ -142,7 +147,7 @@ vi.mock("@/lib/webhooks/emit", () => ({
 
 import { db } from "@/db";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 
 describe("Issue #56 — delete recording tombstone", () => {
@@ -207,9 +212,7 @@ describe("Issue #56 — delete recording tombstone", () => {
 
     beforeEach(async () => {
         vi.clearAllMocks();
-        storageMock = (await (createUserStorageProvider as Mock)(
-            mockUserId,
-        )) as typeof storageMock;
+        storageMock = (createMediaStorage as Mock)() as typeof storageMock;
         storageMock.uploadFile.mockClear();
         storageMock.downloadFile.mockClear();
         storageMock.deleteFile.mockClear();
@@ -335,6 +338,7 @@ import {
     chatterItems,
     learnSeenNames,
     meetingAgendas,
+    recordingScreenshots,
     recordings as recordingsTable,
     recordingTasks,
     taskMentions,
@@ -343,7 +347,7 @@ import {
     users,
 } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { createUserStorageProvider as createStorage } from "@/lib/storage/factory";
+import { createMediaStorage as createStorage } from "@/lib/storage/factory";
 import { emitEvent } from "@/lib/webhooks/emit";
 
 describe("DELETE /api/recordings/[id]", () => {
@@ -405,6 +409,7 @@ describe("DELETE /api/recordings/[id]", () => {
                                             limit: vi.fn().mockResolvedValue([
                                                 {
                                                     deletedAt: lockedDeletedAt,
+                                                    storagePath,
                                                 },
                                             ]),
                                         }),
@@ -462,7 +467,21 @@ describe("DELETE /api/recordings/[id]", () => {
                             if (table === users) {
                                 return {
                                     where: vi.fn().mockReturnValue({
+                                        for: vi
+                                            .fn()
+                                            .mockResolvedValue([
+                                                { id: userId },
+                                            ]),
                                         limit: vi.fn().mockResolvedValue([]),
+                                    }),
+                                };
+                            }
+                            if (table === recordingScreenshots) {
+                                return {
+                                    where: vi.fn().mockReturnValue({
+                                        orderBy: vi.fn().mockReturnValue({
+                                            for: vi.fn().mockResolvedValue([]),
+                                        }),
                                     }),
                                 };
                             }
@@ -640,9 +659,12 @@ describe("DELETE /api/recordings/[id]", () => {
         );
     });
 
-    it("deletes storage, then child rows + webhook payloads + tombstone in one tx", async () => {
-        const deleteFile = vi.fn().mockResolvedValue(undefined);
-        (createStorage as Mock).mockResolvedValue({
+    it("deletes storage under the recording lock, then child rows + webhook payloads + tombstone in one tx", async () => {
+        const writesBeforeStorage: number[] = [];
+        const deleteFile = vi.fn(async () => {
+            writesBeforeStorage.push(txCalls.length);
+        });
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,
@@ -664,11 +686,18 @@ describe("DELETE /api/recordings/[id]", () => {
             expect.anything(),
             { id: recordingId, userId, at: expect.any(Date) },
         );
-        expect(deleteFile).toHaveBeenCalledWith(storagePath);
-        // Storage delete must happen before the DB transaction opens.
-        expect(deleteFile.mock.invocationCallOrder[0]).toBeLessThan(
+        // Bounded by a timeout, so slow storage cannot hold the locks.
+        expect(deleteFile).toHaveBeenCalledWith(
+            storagePath,
+            expect.any(AbortSignal),
+        );
+        // Storage delete runs inside the transaction, under the recording
+        // lock, before any child-row write.
+        expect(deleteFile.mock.invocationCallOrder[0]).toBeGreaterThan(
             (db.transaction as Mock).mock.invocationCallOrder[0],
         );
+        expect(writesBeforeStorage).toHaveLength(7);
+        expect(new Set(writesBeforeStorage)).toEqual(new Set([0]));
         // All writes ran in the same transaction…
         expect(txCalls).toHaveLength(16);
         // …in this order: queued jobs → transcriptions → ai_enhancements →
@@ -720,7 +749,7 @@ describe("DELETE /api/recordings/[id]", () => {
         const deleteFile = vi
             .fn()
             .mockRejectedValue(new Error("S3 internal error 503"));
-        (createStorage as Mock).mockResolvedValue({
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,
@@ -731,8 +760,10 @@ describe("DELETE /api/recordings/[id]", () => {
 
         const res = await deleteRecording(makeRequest(), { params });
         expect(res.status).toBe(500);
-        // No tombstone, no orphan: retry is safe.
-        expect(db.transaction).not.toHaveBeenCalled();
+        // The transaction fails before any write, so it rolls back with no
+        // tombstone and no orphan: retry is safe.
+        expect(db.transaction).toHaveBeenCalledTimes(1);
+        expect(txCalls).toHaveLength(0);
         expect(emitEvent).not.toHaveBeenCalled();
     });
 
@@ -742,7 +773,7 @@ describe("DELETE /api/recordings/[id]", () => {
             .mockRejectedValue(
                 new Error("Failed to delete file from local storage: ENOENT"),
             );
-        (createStorage as Mock).mockResolvedValue({
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,
@@ -787,7 +818,7 @@ describe("DELETE /api/recordings/[id]", () => {
         // false from the cb so no child-row deletes, no webhook payload
         // redaction, no second `recording.deleted` emit fire.
         const deleteFile = vi.fn().mockResolvedValue(undefined);
-        (createStorage as Mock).mockResolvedValue({
+        (createStorage as Mock).mockReturnValue({
             uploadFile: vi.fn(),
             downloadFile: vi.fn(),
             deleteFile,
@@ -800,6 +831,7 @@ describe("DELETE /api/recordings/[id]", () => {
 
         const res = await deleteRecording(makeRequest(), { params });
         expect(res.status).toBe(200);
+        expect(deleteFile).not.toHaveBeenCalled();
         expect(txCalls).toHaveLength(0);
         expect(emitEvent).not.toHaveBeenCalled();
     });

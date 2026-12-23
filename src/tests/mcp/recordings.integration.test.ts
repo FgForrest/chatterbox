@@ -15,6 +15,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+    chatterItems,
     knowledgeFactEvidence,
     knowledgeFacts,
     recordingFolderAssignments,
@@ -53,7 +54,6 @@ const { dbProxy, dbRef, mockEnv, audit, allowScan } = vi.hoisted(() => {
         audit: vi.fn(),
         allowScan: vi.fn(async () => true),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             APP_URL: "https://riffado.example.test",
             ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -71,10 +71,6 @@ vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: audit }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: allowScan }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -289,6 +285,16 @@ describeWithDatabase("MCP recording tools (PostgreSQL)", () => {
             deletedAt: new Date("2026-09-07T10:00:00Z"),
         });
         await insertRecording(db(), {
+            id: "r6",
+            userId: ALICE,
+            title: "Pricing whose item alone is deleted",
+            startTime: new Date("2026-09-06T09:00:00Z"),
+        });
+        await db()
+            .update(chatterItems)
+            .set({ deletedAt: new Date("2026-09-07T10:00:00Z") })
+            .where(eq(chatterItems.id, "r6"));
+        await insertRecording(db(), {
             id: "r8",
             userId: BOB,
             title: "All hands",
@@ -475,6 +481,7 @@ describeWithDatabase("MCP recording tools (PostgreSQL)", () => {
             ];
             expect(all).not.toContain("r2");
             expect(all).not.toContain("r5");
+            expect(all).not.toContain("r6");
         });
 
         it("names an owner's private speakers to the owner alone", async () => {

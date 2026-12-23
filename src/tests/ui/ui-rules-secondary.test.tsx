@@ -10,11 +10,9 @@ import {
 import type { TranslationValues } from "use-intl";
 import { useNow } from "use-intl/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import AdminBillingPage from "@/app/(hosted)/admin/(gated)/billing/page";
 import { HelpDrawer } from "@/components/help/help-drawer";
 import { KnownFacts, OtherNames } from "@/components/people/known-facts";
 import { PersonDetail } from "@/components/people/person-detail";
-import { TemplateList } from "@/components/settings/template-list";
 import { SettingsNavSidebar } from "@/components/settings-nav-sidebar";
 import { AccessSection } from "@/components/settings-sections/access-section";
 import { PlaudAccountSection } from "@/components/settings-sections/plaud-account-section";
@@ -34,28 +32,9 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("@/lib/auth-client", () => ({ signIn: { social: vi.fn() } }));
-vi.mock("@/lib/hosted/admin/guard", () => ({
-    requireAdminPage: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("@/components/confirm-dialog", () => ({ useConfirm: () => vi.fn() }));
 vi.mock("@/components/plaud-connect-tabs", () => ({
     PlaudConnectTabs: () => null,
-}));
-vi.mock("@/db/queries/admin-billing", () => ({
-    billingOverview: async () => ({
-        counts: {},
-        activeMrrByCurrency: [],
-        unknownLivePriceGroups: [],
-    }),
-    listGraceUsers: async () => [
-        {
-            userId: "user",
-            email: "robin@example.com",
-            plan: "free",
-            deletionAt: new Date().toISOString(),
-        },
-    ],
-    listSubscriptions: async () => ({ total: 2, rows: [] }),
 }));
 
 beforeEach(() => {
@@ -71,21 +50,6 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
-});
-
-it("uses the shared block count for billing sections", async () => {
-    render(await AdminBillingPage({ searchParams: Promise.resolve({}) }));
-    for (const [title, count] of [
-        ["Accounts in grace", "1"],
-        ["Subscriptions", "2"],
-    ]) {
-        const heading = screen.getByRole("heading", {
-            name: new RegExp(title),
-        });
-        const badge = heading.querySelector('[data-slot="heading-count"]');
-        expect(badge?.textContent).toBe(count);
-        expect(heading.textContent).not.toContain("(");
-    }
 });
 
 it("uses the shared block count for a person's recordings", () => {
@@ -127,6 +91,7 @@ it.each([
                             other: { kind: "literal", text: "Example" },
                             scope: "personal",
                             origin: "recording",
+                            earlierWordings: [],
                             evidence: [
                                 {
                                     recordingId: "recording",
@@ -174,7 +139,6 @@ it("keeps developer navigation neutral while another section is open", () => {
             activeSection="providers"
             keyboardSelectedIndex={0}
             onSectionChange={vi.fn()}
-            isHosted={false}
         />,
     );
     const nav = screen.getByRole("button", {
@@ -200,38 +164,6 @@ it("keeps disconnect neutral at rest and red on hover/focus", async () => {
     expect(trigger.classList.contains("text-destructive")).toBe(false);
     expect(trigger.classList.contains("text-muted-foreground")).toBe(true);
     expect(trigger.classList.contains("hover:text-red-600")).toBe(true);
-    expect(trigger.classList.contains("focus-visible:text-red-600")).toBe(true);
-});
-
-it("keeps template deletion neutral, including the disabled last template", () => {
-    render(
-        <TemplateList
-            field="summaryPrompt"
-            kind={{ presets: {}, fallbackId: "custom" }}
-            presetCopy={{}}
-            initialConfig={{
-                selectedPrompt: "custom",
-                templates: [
-                    {
-                        id: "custom",
-                        name: "Example template",
-                        prompt: "Summarize",
-                        createdAt: "2026-10-01T00:00:00Z",
-                    },
-                ],
-            }}
-            heading="Templates"
-            promptHelp="Instructions"
-        />,
-    );
-    const trigger = screen.getByRole("button", {
-        name: "Delete Example template",
-    });
-    expect(trigger).toHaveProperty("disabled", true);
-    expect(
-        trigger.querySelector("svg")?.classList.contains("text-destructive"),
-    ).toBe(false);
-    expect(trigger.classList.contains("text-muted-foreground")).toBe(true);
     expect(trigger.classList.contains("focus-visible:text-red-600")).toBe(true);
 });
 

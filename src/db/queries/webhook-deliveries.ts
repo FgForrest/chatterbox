@@ -4,7 +4,7 @@ import { webhookDeliveries, webhookEndpoints } from "@/db/schema";
 
 /**
  * Fair-share parameters for the delivery worker. Per-user cap prevents one
- * noisy account from starving everyone else's queue (hosted invariant);
+ * noisy account from starving everyone else's queue;
  * total cap bounds per-tick work so a single tick can't OOM under burst.
  */
 const DELIVERY_LIMIT = 50;
@@ -184,7 +184,7 @@ export async function reloadClaimedDeliveryForSend(
  * decides not to POST (e.g. endpoint disabled mid-flight).
  *
  * userId is asserted so a bug in the worker can't bleed a release across
- * users -- the hosted multi-tenancy invariant applies even here.
+ * users.
  */
 export async function releaseClaimedDelivery(
     delivery: typeof webhookDeliveries.$inferSelect,

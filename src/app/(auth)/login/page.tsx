@@ -1,14 +1,11 @@
 import { redirect } from "next/navigation";
 import { getExtracted, getLocale } from "next-intl/server";
-import {
-    HostedAuthChrome,
-    SelfHostAuthChrome,
-} from "@/components/auth/auth-chrome";
+import { AuthChrome } from "@/components/auth/auth-chrome";
 import { LoginForm } from "@/components/auth/login-form";
 import { SsoLogin } from "@/components/auth/sso-login";
 import { loginReturnPath } from "@/lib/auth/return-path";
 import { getSession } from "@/lib/auth-server";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { env } from "@/lib/env";
 import { isSmtpConfigured } from "@/lib/smtp";
 import { isSsoEnabled } from "@/lib/sso/config";
@@ -23,7 +20,7 @@ interface LoginPageProps {
 export default async function LoginPage({ searchParams }: LoginPageProps) {
     const i18n = await getExtracted();
     const locale = await getLocale();
-    const name = deploymentProductName(locale);
+    const name = productName(locale);
     const instanceSubtitle = i18n("Sign in to your {name} instance.", {
         name,
     });
@@ -36,39 +33,23 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 
     if (isSsoEnabled()) {
         return (
-            <SelfHostAuthChrome
-                title={i18n("Sign in")}
-                subtitle={instanceSubtitle}
-            >
+            <AuthChrome title={i18n("Sign in")} subtitle={instanceSubtitle}>
                 <SsoLogin
                     providerName={env.OIDC_PROVIDER_NAME}
                     error={Array.isArray(error) ? error[0] : error}
                     returnTo={clientReturnTo}
                 />
-            </SelfHostAuthChrome>
-        );
-    }
-
-    const formProps = {
-        returnTo: clientReturnTo,
-        registrationEnabled: !env.DISABLE_REGISTRATION,
-        smtpConfigured: isSmtpConfigured(),
-    };
-
-    if (env.IS_HOSTED) {
-        return (
-            <HostedAuthChrome
-                title={i18n("Sign in")}
-                subtitle={i18n("Welcome back to {name}.", { name })}
-            >
-                <LoginForm {...formProps} />
-            </HostedAuthChrome>
+            </AuthChrome>
         );
     }
 
     return (
-        <SelfHostAuthChrome title={i18n("Sign in")} subtitle={instanceSubtitle}>
-            <LoginForm {...formProps} />
-        </SelfHostAuthChrome>
+        <AuthChrome title={i18n("Sign in")} subtitle={instanceSubtitle}>
+            <LoginForm
+                returnTo={clientReturnTo}
+                registrationEnabled={!env.DISABLE_REGISTRATION}
+                smtpConfigured={isSmtpConfigured()}
+            />
+        </AuthChrome>
     );
 }

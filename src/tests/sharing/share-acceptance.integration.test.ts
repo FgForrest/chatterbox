@@ -42,7 +42,6 @@ import {
 const { ref, mockEnv } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     mockEnv: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         MAIL_DOMAIN: "mail.example.com",
@@ -65,12 +64,14 @@ vi.mock("@/db", () => ({
     ),
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/events/personal", () => ({ notifyPersonShareChanged: vi.fn() }));
+vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn(),
+    notifyPersonShareChanged: vi.fn(),
+}));
 vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
         user: { id: request.headers.get("x-test-user") ?? "owner" },

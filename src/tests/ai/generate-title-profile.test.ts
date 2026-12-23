@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
     resolveStepProvider: vi.fn(),
 }));
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 vi.mock("@/lib/recordings/read-language", () => ({
     readConfirmedLanguage: mocks.confirmedLanguage,
@@ -31,9 +31,6 @@ vi.mock("@/lib/profiles/providers", () => ({
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordChatCompletionUsage: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 
 import { generateTitleFromTranscription } from "@/lib/ai/generate-title";
 import { AppError, ErrorCode } from "@/lib/errors";
@@ -49,7 +46,6 @@ function selectRows(rows: unknown[]) {
 
 function mockTitleProvider(baseUrl: string | null) {
     mocks.resolveStepProvider.mockResolvedValue({
-        kind: "credential",
         credential: {
             id: "credential-1",
             provider: "OpenAI",
@@ -193,7 +189,6 @@ describe("profile-backed title generation", () => {
         selectRows([{ source: "riffado", detectedLanguage: "en" }]);
         selectRows([{ uiLocale: "en" }]);
         mocks.resolveStepProvider.mockResolvedValueOnce({
-            kind: "credential",
             credential: {
                 id: "credential-without-model",
                 provider: "Custom",

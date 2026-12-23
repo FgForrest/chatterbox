@@ -60,7 +60,6 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -80,7 +79,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
     refreshExistingRecordingSidecars: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 const url = getTestDatabaseUrl();
 const viewer: TaskViewer = {
@@ -499,6 +498,7 @@ describe.skipIf(!url)("task status history (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "test/archive.zip",
         });

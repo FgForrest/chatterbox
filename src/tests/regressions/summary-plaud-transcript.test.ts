@@ -76,7 +76,6 @@ const { dbProxy, dbRef, createCompletion } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "local",
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -91,15 +90,11 @@ vi.mock("@/lib/org/config", () => ({
     isOrgScopeVisible: () => false,
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
     refreshExistingRecordingSidecars: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));

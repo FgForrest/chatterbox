@@ -37,29 +37,29 @@ vi.mock("@/lib/encryption/fields", async () => {
     };
 });
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("fake-mp3-bytes")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 const audioCreate = vi.fn();
 const chatCreate = vi.fn();
 
-vi.mock("openai", () => {
-    const MockOpenAI = vi.fn(() => ({
-        audio: { transcriptions: { create: audioCreate } },
-        chat: { completions: { create: chatCreate } },
-    }));
-    return { OpenAI: MockOpenAI };
-});
+vi.mock("openai", () => ({
+    OpenAI: class {
+        audio = { transcriptions: { create: audioCreate } };
+        chat = { completions: { create: chatCreate } };
+    },
+    APIError: class extends Error {},
+}));
 
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock("@/lib/env", () => ({
@@ -68,11 +68,6 @@ vi.mock("@/lib/env", () => ({
         WHISPER_COMPRESS_BITRATE_KBPS: 12,
         WHISPER_REQUEST_TIMEOUT_MS: 60 * 60 * 1000,
     },
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/transcription/ffmpeg", () => ({
@@ -118,9 +113,13 @@ vi.mock("@/lib/pipeline/trigger", () => ({
 }));
 
 import { db } from "@/db";
+import { ProviderHostNotAllowedError } from "@/lib/ai/validate-base-url";
+import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { resolveMeetingRoster } from "@/lib/integrations/google/meeting-roster";
+import { describeJobError, isRetryableError } from "@/lib/jobs/retryable";
 import { loadRecordingAgenda } from "@/lib/meetings/pipeline-context";
+import { parseAllowedHosts } from "@/lib/net/allowed-hosts";
 import { almanacTermsFor } from "@/lib/transcription/almanac-terms";
 import { transcribeRecording } from "@/lib/transcription/transcribe-recording";
 import { emitEvent } from "@/lib/webhooks/emit";
@@ -295,6 +294,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     audioCreate.mockReset();
     chatCreate.mockReset();
+    env.AI_PROVIDER_ALLOWED_HOSTS = undefined;
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -329,6 +329,43 @@ describe("Transcription base URL routing", () => {
             "user-sm",
             "rec-sm",
             { error: "Enter a valid absolute URL using HTTP or HTTPS." },
+        );
+    });
+
+    it.each([
+        ["Speechmatics", "asr.api.speechmatics.com"],
+        ["ElevenLabs", "api.elevenlabs.io"],
+        ["Google Gemini", "generativelanguage.googleapis.com"],
+        ["OpenAI", "api.openai.com"],
+        ["OpenRouter", "api.openai.com"],
+    ])("says why %s may not be reached and leaves it at that", async (provider, host) => {
+        vi.stubGlobal("fetch", vi.fn());
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("localhost");
+        // The way the SDK passes on what its fetch throws.
+        const connectionError = new Error("Connection error.", {
+            cause: new ProviderHostNotAllowedError(new URL(`https://${host}`)),
+        });
+        audioCreate.mockRejectedValue(connectionError);
+        chatCreate.mockRejectedValue(connectionError);
+        mockDbForCredential({
+            provider,
+            baseUrl: null,
+            defaultModel: "gemini-example",
+        });
+
+        const error = await transcribeRecording("user-sm", "rec-sm").catch(
+            (error: unknown) => error,
+        );
+        expect(error).toBeInstanceOf(ProviderHostNotAllowedError);
+        expect(isRetryableError(error)).toBe(false);
+        const { message } = describeJobError(error);
+        expect(message).toContain(`does not allow AI requests to ${host}.`);
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        expect(emitEvent).toHaveBeenCalledExactlyOnceWith(
+            "transcription.failed",
+            "user-sm",
+            "rec-sm",
+            { error: message },
         );
     });
 

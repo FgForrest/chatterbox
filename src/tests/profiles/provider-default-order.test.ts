@@ -177,7 +177,7 @@ describe("provider-default terminal behavior", () => {
         ]);
     });
 
-    it("returns no credential before the transcription managed fallback", () => {
+    it("returns no transcription candidate without any credential", () => {
         expect(
             defaultProviderCandidates(
                 "transcription" satisfies ResolutionStep,
@@ -244,21 +244,6 @@ describe("chat credential fallback", () => {
                     provider: "OpenAI",
                     disabledAt: new Date("2026-01-01T00:00:00.000Z"),
                     createdAt: new Date("2026-01-01T00:00:00.000Z"),
-                },
-                ...credentials,
-            ]),
-        ).toEqual([{ source: "member-fallback", providerId: "own-chat" }]);
-    });
-
-    it("skips a managed credential", () => {
-        expect(
-            defaultProviderCandidates("summary", empty(), null, [
-                {
-                    id: "riffado-included",
-                    provider: "Mynah",
-                    managed: true,
-                    disabledAt: null,
-                    createdAt: new Date(0),
                 },
                 ...credentials,
             ]),

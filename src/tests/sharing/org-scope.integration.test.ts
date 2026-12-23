@@ -65,7 +65,6 @@ const { dbProxy, dbRef, mockEnv, hooks } = vi.hoisted(() => {
         // the Organization's.
         hooks: { afterPublish: null as null | (() => Promise<void>) },
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as "shared" | "local",
             ORG_ACCOUNT_EMAIL: "org@example.test" as string | undefined,
             ORG_ACCOUNT_PASSWORD: "organization-password" as string | undefined,
@@ -80,10 +79,6 @@ const { dbProxy, dbRef, mockEnv, hooks } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));

@@ -88,8 +88,8 @@ export function isRetryableError(error: unknown): boolean {
  *
  * Always the MAPPED message, never `error.message`: a raw provider error can
  * carry upstream request details or key fragments, and this row is read back
- * by the browser. The unredacted error still reaches the console and PostHog,
- * where it belongs.
+ * by the browser. The unredacted error still reaches the console, where it
+ * belongs.
  */
 export function describeJobError(error: unknown): {
     message: string;
@@ -122,7 +122,6 @@ const STATUS_BY_CODE: Partial<Record<ErrorCode, number>> = {
     [ErrorCode.AI_CONTEXT_LENGTH_EXCEEDED]: 400,
     [ErrorCode.AI_RATE_LIMITED]: 429,
     [ErrorCode.RATE_LIMITED]: 429,
-    [ErrorCode.MYNAH_BUDGET_EXHAUSTED]: 402,
     [ErrorCode.UPSTREAM_BAD_RESPONSE]: 502,
     [ErrorCode.SERVICE_UNAVAILABLE]: 503,
 };

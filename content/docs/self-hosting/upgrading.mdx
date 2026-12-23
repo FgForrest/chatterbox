@@ -21,6 +21,19 @@ healthy via `/api/health` once ready. There is no separate "migration
 container" — failure to migrate is failure to start, which is the
 behaviour you want.
 
+Pages that are open during the upgrade notice the new version and reload
+by themselves once nobody uses them. A page with unsaved text, a running
+upload, an open dialog or playback waits until that is done and shows a
+notice with a **Reload** button meanwhile.
+
+Two limits apply:
+
+- The upgrade that first brings this feature is not covered. Pages opened
+  before it still run the old code, so ask people to save their work first.
+- A page reloads itself at most twice in 30 minutes, for example while
+  several servers are replaced one by one. After that it only shows the
+  notice.
+
 ## Processing pipeline release
 
 No configuration change is required. Pull the new image and restart it as
@@ -105,6 +118,17 @@ docker compose pull && docker compose up -d
 
 Do not start the previous image against the upgraded database. It can show
 settled proposals as pending and accepting one can apply an obsolete change.
+
+### Meeting screenshots
+
+The screenshot lifecycle and backup update adds two storage measurement
+columns on normal startup. It requires no settings changes and leaves receipt
+of new screenshots off. Before enabling screenshot intake in a later release,
+upgrade all app and background worker processes to a version with screenshot
+lifecycle and backup support. Once a screenshot upload or cleanup record
+exists, keep the screenshot migrations and roll back only to a version that
+supports screenshot lifecycle and backup. A custom `RECORDER_NOTICE_TEXT`
+stays in effect, so review it when enabling screenshot intake.
 
 ## Backing up before an upgrade
 

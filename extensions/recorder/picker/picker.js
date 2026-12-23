@@ -2,7 +2,7 @@ import "../lib/recording-stop.js";
 import { createCaptureHost, openSystemAudio } from "../lib/capture-host.js";
 import { captureRefusalNotice } from "../lib/capture-refusals.js";
 import { mountConnectionNotice } from "../lib/connection-notice.js";
-import { RECORDER_WINDOW_WIDTH, STATE } from "../lib/constants.js";
+import { PICKER_WINDOW_SIZE, RECORDER_WINDOW_WIDTH, SOURCE_SPEECH_DB, STATE } from "../lib/constants.js";
 import { fitWindowToContent } from "../lib/fit-window.js";
 import { localizeDocument, t } from "../lib/i18n.js";
 import { formatBufferedBytes } from "../lib/pending-recordings.js";
@@ -26,7 +26,9 @@ const micBar = document.getElementById("picker-mic-bar");
 const systemBar = document.getElementById("picker-system-bar");
 const silentHint = document.getElementById("picker-silent");
 const refusalNote = document.getElementById("picker-refusal");
-const SILENT_DB = -50;
+const sourceEndedCard = document.getElementById("picker-source-ended");
+const sourceError = document.getElementById("picker-source-error");
+const shareAgain = document.getElementById("picker-share-again");
 const SILENT_HINT_MS = 20_000;
 const recordingFolder = createRecordingFolder({
     container: document.getElementById("picker-folder-row"), prefix: "picker-folder",
@@ -51,7 +53,7 @@ const connectionNotice = mountConnectionNotice(status, {
     },
 });
 const recordingStop = globalThis.recorderRecordingStop.bindRecordingStop(stop, {
-    t, send: (message) => chrome.runtime.sendMessage(message), primaryClass: "primary",
+    t, send: (message) => chrome.runtime.sendMessage(message), primaryClass: "primary", logoSrc: "../icons/icon-48.png",
     onStopped: () => { status.textContent = t("finishing"); },
     onError: showError,
 });
@@ -72,7 +74,7 @@ function setLevel(element, db) {
 // A shared window, screen or wrong tab records no meeting audio: say so
 // while there is still time to share the meeting tab instead.
 function noteSystemLevel(db) {
-    if (!recording || db > SILENT_DB) {
+    if (!recording || db > SOURCE_SPEECH_DB || currentState?.sourceEndedAt) {
         systemSilentSince = null;
         silentHint.hidden = true;
         return;
@@ -100,6 +102,12 @@ function renderRefusal(state) {
     refusalNote.textContent = refusal ? captureRefusalNotice(refusal) : "";
 }
 
+function renderSourceEnded(ended) {
+    if (ended) silentHint.hidden = true;
+    else sourceError.hidden = true;
+    sourceEndedCard.hidden = !ended;
+}
+
 function renderState(state) {
     if (state.state === STATE.idle && completed) {
         window.close();
@@ -113,6 +121,7 @@ function renderState(state) {
     renderRefusal(state);
     const live = state.state === STATE.recording && !state.stopped;
     recordingStop.update(state, live);
+    renderSourceEnded(live && Boolean(state.sourceEndedAt));
     const sealed = state.protocol === 2;
     const local = sealed && unavailable;
     connectionNotice.update({ recording: live, starting: state.startConnectionError || state.connecting,
@@ -221,8 +230,12 @@ const capture = createCaptureHost({
     },
 });
 
+function stopStream(stream) {
+    for (const track of stream?.getTracks() ?? []) track.stop();
+}
+
 function releaseSystemStream() {
-    for (const track of systemStream?.getTracks() ?? []) track.stop();
+    stopStream(systemStream);
     systemStream = null;
 }
 
@@ -232,12 +245,13 @@ function chooseDesktopMedia() {
             chooseRequestId = chrome.desktopCapture.chooseDesktopMedia(
                 ["tab", "screen", "audio"],
                 async (streamId, options) => {
+                    chooseRequestId = null;
                     if (chrome.runtime.lastError) {
                         reject(new Error(chrome.runtime.lastError.message ?? t("couldNotCapture")));
                         return;
                     }
                     if (!streamId) {
-                        resolve(false);
+                        resolve(null);
                         return;
                     }
                     if (options?.canRequestAudioTrack !== true) {
@@ -245,12 +259,12 @@ function chooseDesktopMedia() {
                         return;
                     }
                     try {
-                        systemStream = await openSystemAudio(streamId);
-                        if (systemStream.getAudioTracks().length === 0) {
-                            releaseSystemStream();
+                        const stream = await openSystemAudio(streamId);
+                        if (stream.getAudioTracks().length === 0) {
+                            stopStream(stream);
                             throw new Error(t("sourceHasNoAudio"));
                         }
-                        resolve(true);
+                        resolve(stream);
                     } catch (error) {
                         reject(error);
                     }
@@ -262,15 +276,36 @@ function chooseDesktopMedia() {
     });
 }
 
-async function fitToRecorder() {
-    document.body.classList.add("recorder-picker");
+async function resizeWindow(size) {
     const current = await chrome.windows.getCurrent().catch(() => null);
     if (current?.state === "normal") {
-        await chrome.windows
-            .update(current.id, { width: RECORDER_WINDOW_WIDTH })
-            .catch(() => {});
+        await chrome.windows.update(current.id, size).catch(() => {});
     }
+}
+
+async function fitToRecorder() {
+    document.body.classList.add("recorder-picker");
+    await resizeWindow({ width: RECORDER_WINDOW_WIDTH });
     fitWindowToContent();
+}
+
+async function chooseSourceAgain() {
+    shareAgain.disabled = true;
+    sourceError.hidden = true;
+    // Keeps fitWindowToContent from shrinking the window under Chrome's dialog.
+    document.documentElement.classList.add("choosing-source");
+    await resizeWindow({ width: PICKER_WINDOW_SIZE.width, height: PICKER_WINDOW_SIZE.height });
+    try {
+        const stream = await chooseDesktopMedia();
+        if (stream && !capture.replaceSystemSource(stream)) stopStream(stream);
+    } catch (error) {
+        sourceError.textContent = error?.message ?? String(error);
+        sourceError.hidden = false;
+    } finally {
+        shareAgain.disabled = false;
+        document.documentElement.classList.remove("choosing-source");
+        await resizeWindow({ width: RECORDER_WINDOW_WIDTH });
+    }
 }
 
 async function report(type, error) {
@@ -285,6 +320,8 @@ cancel.addEventListener("click", async () => {
     await report("desktop-picker-cancelled").catch(() => {});
     window.close();
 });
+
+shareAgain.addEventListener("click", () => void chooseSourceAgain());
 
 minimize.addEventListener("click", async () => {
     const current = await chrome.windows.getCurrent();
@@ -338,8 +375,8 @@ void chrome.storage.session.get("recordingState").then(({ recordingState }) => {
 (async () => {
     try {
         if (!requestId) throw new Error(t("couldNotStart"));
-        const chosen = await chooseDesktopMedia();
-        if (!chosen) {
+        systemStream = await chooseDesktopMedia();
+        if (!systemStream) {
             await report("desktop-picker-cancelled");
             window.close();
             return;

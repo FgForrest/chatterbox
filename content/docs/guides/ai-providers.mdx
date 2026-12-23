@@ -174,6 +174,42 @@ If you need to minimise that trust boundary, run a local provider (LM
 Studio or Ollama) on the same machine as a self-host instance. Both
 transcription and summarization stay on your hardware.
 
+## Limiting where AI requests go
+
+By default, anyone with an account can add a provider at any address the
+server can reach, including services on its private network. The operator
+can limit this with `AI_PROVIDER_ALLOWED_HOSTS` in `.env`, a
+comma-separated list of hosts:
+
+| Situation                                  | Value                                              |
+| ------------------------------------------ | -------------------------------------------------- |
+| Any address (the default)                  | *(unset)*                                          |
+| Only the services your company approved    | `api.openai.com, agent-bridge:8787, ollama:11434`  |
+| An instance open to people you don't know  | `public, agent-bridge:8787`                        |
+
+- `host` allows all its ports, `host:port` only that one.
+- `*.example.com` allows every subdomain, not `example.com` itself.
+- `public` allows any address on the public internet and nothing on a
+  private network. A private server needs its own entry beside it.
+
+The list applies to personal and Organization providers alike, when a
+provider is saved and again on every request. A provider added earlier
+whose host is not on the list stops working, and its error names the host.
+Chatterbox does not switch to another provider. With a list set, redirects
+from a provider are refused.
+
+A blank **Base URL** uses the vendor's own address, which has to be on the
+list too: `api.openai.com`, `generativelanguage.googleapis.com`,
+`api.elevenlabs.io` or `asr.api.speechmatics.com`.
+
+A server that only `public` covers is cut off after five minutes without
+any data. If long transcriptions fail for that reason, name the server as
+well, for example `public, api.openai.com`.
+
+The list does not cover webhooks (see [Webhook target
+hardening](../reference/security-model#webhook-target-hardening)) or the
+embedding service, whose address only the operator sets.
+
 ## Choosing a provider for a run
 
 Open **Settings → Profiles** to choose a provider and model for each step in
@@ -232,8 +268,7 @@ profile sequence: the later automatic steps continue according to the item's
 assigned profile.
 
 Automatic summaries require an enhancement provider selected by the profile.
-The included managed transcription provider is transcription-only, so a hosted
-account using only that provider needs another provider for summary steps.
+A transcription-only provider such as ElevenLabs cannot run a summary step.
 
 ### Cost guardrails
 

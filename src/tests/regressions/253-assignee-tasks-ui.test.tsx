@@ -57,7 +57,7 @@ vi.mock("@/components/learn/review-events", () => ({
 vi.mock("@/components/tasks/use-pending-tasks", () => ({
     usePendingTasks: () => 0,
 }));
-vi.mock("@/components/product-name-provider", () => ({
+vi.mock("@/hooks/use-product-name", () => ({
     useProductName: () => "Example",
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -540,8 +540,8 @@ describe("#253 task desk UI", () => {
             update: vi.fn(),
             add: vi.fn(),
             merge: vi.fn(),
-            tickUpdate: vi.fn(),
-            tickMatch: vi.fn(),
+            cards: [],
+            answer: vi.fn(),
             mergeInto: vi.fn(),
             undoMatch: vi.fn(),
             accept: vi.fn(),

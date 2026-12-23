@@ -3,9 +3,9 @@ import { env } from "./env";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 16;
-const KEY_LENGTH = 32;
 
-function getEncryptionKey(): Buffer {
+/** The 32-byte `ENCRYPTION_KEY`; throws when it is missing or malformed. */
+export function getEncryptionKey(): Buffer {
     const keyHex = env.ENCRYPTION_KEY;
     if (!keyHex || keyHex.length !== 64) {
         throw new Error(
@@ -64,38 +64,27 @@ export function decrypt(ciphertext: string): string {
     }
 }
 
-export function encryptJSON<T>(data: T): string {
-    return encrypt(JSON.stringify(data));
-}
-
-export function decryptJSON<T>(ciphertext: string): T {
-    const decrypted = decrypt(ciphertext);
-    return JSON.parse(decrypted) as T;
-}
-
-/** Generate a random AES-256 key as hex. */
-export function generateEncryptionKey(): string {
-    return randomBytes(KEY_LENGTH).toString("hex");
-}
-
 const BUFFER_MAGIC = Buffer.from("RFE1");
 const BUFFER_IV_LENGTH = 12;
 const BUFFER_TAG_LENGTH = 16;
+export const ENCRYPTED_BUFFER_OVERHEAD =
+    BUFFER_MAGIC.length + BUFFER_IV_LENGTH + BUFFER_TAG_LENGTH;
 
 /**
  * AES-256-GCM over bytes, for files (a raw mail): `RFE1`, a 12-byte IV, the
  * 16-byte tag, then the ciphertext. Binary, so a 36 MB message stays one.
  */
-export function encryptBuffer(plaintext: Buffer): Buffer {
+export function encryptBuffer(plaintext: Buffer, aad?: Buffer): Buffer {
     const iv = randomBytes(BUFFER_IV_LENGTH);
     const cipher = createCipheriv(ALGORITHM, getEncryptionKey(), iv);
+    if (aad) cipher.setAAD(aad);
     const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     return Buffer.concat([BUFFER_MAGIC, iv, cipher.getAuthTag(), encrypted]);
 }
 
 /** Decrypts what `encryptBuffer` produced; throws on any tampering. */
-export function decryptBuffer(ciphertext: Buffer): Buffer {
-    const header = BUFFER_MAGIC.length + BUFFER_IV_LENGTH + BUFFER_TAG_LENGTH;
+export function decryptBuffer(ciphertext: Buffer, aad?: Buffer): Buffer {
+    const header = ENCRYPTED_BUFFER_OVERHEAD;
     if (
         ciphertext.length < header ||
         !ciphertext.subarray(0, BUFFER_MAGIC.length).equals(BUFFER_MAGIC)
@@ -111,6 +100,7 @@ export function decryptBuffer(ciphertext: Buffer): Buffer {
         header,
     );
     const decipher = createDecipheriv(ALGORITHM, getEncryptionKey(), iv);
+    if (aad) decipher.setAAD(aad);
     decipher.setAuthTag(tag);
     return Buffer.concat([
         decipher.update(ciphertext.subarray(header)),

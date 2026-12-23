@@ -1,4 +1,4 @@
-import { formatBufferedBytes, pendingRecordingBytes, pendingRecordingStatus } from "../lib/pending-recordings.js";
+import { formatBufferedBytes, pendingRecordingBytes, pendingRecordingStatus, screenshotOutcomeText } from "../lib/pending-recordings.js";
 import { serverUnavailable } from "../lib/server-connection.js";
 import { supportsAgendas } from "../lib/agendas.js";
 import {
@@ -399,7 +399,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
         setupFlow = changes[SETUP_FLOW_KEY].newValue ?? null;
         void renderSetup();
     }
-    if (area === "local" && changes.serverDefaults) void renderAgendaSettings();
+    if (area === "local" && changes.serverDefaults) {
+        void renderAgendaSettings();
+        void renderServerDefaults();
+    }
     if (area === "local" && changes[CAPTURE_REFUSALS_KEY]) void renderCaptureRefusals();
     if (area === "local" && (changes.encryptedApiKey || changes.serverUrl)) {
         void restore();
@@ -486,7 +489,8 @@ async function renderPendingBuffers() {
         listPendingCaptures(), getSettings(), serverUnavailable(), chrome.storage.session.get("recordingState"),
     ]);
     const active = stored.recordingState;
-    const pending = all.filter(({ id, meta }) => !meta?.cleanupPending && !(active?.captureId === id && !active.stopped));
+    const pending = all.filter(({ id, meta }) => !meta?.cleanupPending && !(active?.captureId === id && !active.stopped) &&
+        (!meta?.audioPublished || meta.screenshotOutcome?.unverified || Object.keys(meta.screenshotOutcome?.omitted ?? {}).length));
     const [captures, titles] = await Promise.all([
         Promise.all(pending.map(async (entry) => ({
             ...entry,
@@ -526,6 +530,34 @@ async function renderPendingBuffers() {
         summary.className = model.local ? "pending-local" : "";
         summary.textContent = [gap ? t("recordingBufferGap") : model.title, model.reason, model.days && t("offlineWaitingDays", String(model.days))]
             .filter(Boolean).join(" ");
+        if (meta?.audioPublished) {
+            summary.textContent = [model.title, screenshotOutcomeText(meta.screenshotOutcome)].filter(Boolean).join(" ");
+            const discard = document.createElement("button");
+            discard.type = "button";
+            discard.textContent = t("screenshotsDiscard");
+            const status = document.createElement("p");
+            status.setAttribute("role", "status");
+            discard.addEventListener("click", async () => {
+                if (pendingBufferRetries.has(id)) return;
+                pendingBufferRetries.add(id);
+                discard.disabled = true;
+                try {
+                    const reply = await chrome.runtime.sendMessage({ type: "discard-local-screenshots", captureId: id });
+                    if (!reply?.ok) throw new Error(reply?.error ?? t("screenshotActionFailed"));
+                    pendingBufferMessages.delete(id);
+                } catch (error) {
+                    pendingBufferMessages.set(id, { text: error.message, error: true });
+                } finally {
+                    pendingBufferRetries.delete(id);
+                    await renderPendingBuffers();
+                }
+            });
+            discard.disabled = pendingBufferRetries.has(id);
+            setStatus(status, pendingBufferMessages.get(id)?.text ?? "", false);
+            item.append(label, info, summary, discard, status);
+            list.append(item);
+            continue;
+        }
         const check = document.createElement("input");
         check.type = "checkbox";
         check.setAttribute("aria-label", t("discard"));
@@ -575,7 +607,7 @@ async function renderPendingBuffers() {
                 await renderPendingBuffers();
             }
         }
-        retry.addEventListener("click", () => resume("retry-buffer"));
+        retry.addEventListener("click", () => model.hold ? resume("retry-screenshots", { captureId: id }) : resume("retry-buffer"));
         save.addEventListener("click", () => {
             if (window.confirm(t("savePlayablePrefixConfirm"))) return resume("save-buffer-prefix");
         });
@@ -594,6 +626,14 @@ async function renderPendingBuffers() {
         const actions = document.createElement("div");
         actions.className = "row";
         actions.append(retry, check, button);
+        if (model.leaveOut) {
+            const without = document.createElement("button");
+            without.type = "button";
+            without.textContent = t("screenshotsSaveWithout");
+            without.disabled = busy;
+            without.addEventListener("click", () => resume("complete-without-screenshots", { captureId: id, ids: model.hold.ids }));
+            retry.after(without);
+        }
         if (gap && !model.other && !folderRefused && meta.verifiedPrefix >= 0) actions.append(save);
         item.append(label, info, summary);
         list.append(item);
@@ -696,6 +736,11 @@ async function renderServerDefaults() {
     const settings = await getSettings();
     const node = el("server-defaults");
     const server = settings.serverDefaults;
+    el("notice-text").placeholder = effectiveNoticeText(settings);
+    for (const key of ["dataUseCapture", "dataUseProcessing", "dataUseDisclosure"]) {
+        document.querySelector(`[data-i18n="${key}"]`).textContent = t(server?.screenshots === 1 ? `${key}Screenshots` : key);
+    }
+    void renderShortcut();
     if (!server) {
         node.textContent = settings.serverUrl ? t("noDefaults") : "";
         return;
@@ -786,14 +831,15 @@ async function updateAckVisibility() {
 }
 
 async function renderShortcut() {
-    try {
-        const commands = await chrome.commands.getAll();
-        const toggle = commands.find((c) => c.name === "toggle-recording");
-        el("shortcut").textContent = toggle?.shortcut || t("notSet");
-    } catch {
-        el("shortcut").textContent = t("unknown");
-    }
+    const [commands, settings] = await Promise.all([chrome.commands.getAll().catch(() => []), getSettings()]);
+    const supportsScreenshots = settings.serverDefaults?.screenshots === 1;
+    const toggle = commands.find(command => command.name === "toggle-recording")?.shortcut || t("notSet");
+    const screenshot = commands.find(command => command.name === "take-screenshot")?.shortcut || t("notSet");
+    el("shortcut").textContent = supportsScreenshots
+        ? t("recordingShortcuts", [toggle, screenshot])
+        : t("recordingShortcut", toggle);
 }
+window.addEventListener("focus", () => void renderShortcut());
 
 el("open-shortcuts").addEventListener("click", () => {
     chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
@@ -989,7 +1035,6 @@ async function restore() {
         renderServerDefaults(),
         renderAgendaSettings(),
         renderPlatformTable(),
-        renderShortcut(),
     ]);
     await renderSetup();
     if (params.has("microphone") && micPermission !== "granted") {

@@ -4,15 +4,14 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { captureServerException } from "@/lib/posthog-server";
 import { isSsoEnabled } from "@/lib/sso/config";
 
 /**
- * Whether this deployment shows the Organization scope at all: self-host in
- * `shared` mode. `local` keeps every account strictly private.
+ * Whether this deployment shows the Organization scope at all: the `shared`
+ * mode. `local` keeps every account strictly private.
  */
 export function isOrgScopeVisible(): boolean {
-    return !env.IS_HOSTED && env.SELF_HOST_MODE === "shared";
+    return env.SELF_HOST_MODE === "shared";
 }
 
 /**
@@ -31,17 +30,6 @@ export function isOrgScopeEnabled(): boolean {
     );
 }
 
-async function selectOrgAccountId(
-    executor: Pick<typeof db, "select"> = db,
-): Promise<string | null> {
-    const [row] = await executor
-        .select({ id: users.id })
-        .from(users)
-        .where(sql`${users.role} = 'org'`)
-        .limit(1);
-    return row?.id ?? null;
-}
-
 /**
  * Id of the organization account, or null when the scope is not visible or
  * no account was ever created. Resolved by role, so it outlives its env vars.
@@ -51,21 +39,14 @@ export const getOrgUserId = cache(
         executor: Pick<typeof db, "select"> = db,
     ): Promise<string | null> => {
         if (!isOrgScopeVisible()) return null;
-        return selectOrgAccountId(executor);
+        const [row] = await executor
+            .select({ id: users.id })
+            .from(users)
+            .where(sql`${users.role} = 'org'`)
+            .limit(1);
+        return row?.id ?? null;
     },
 );
-
-/**
- * Id of the organization account whatever the deployment mode.
- *
- * For protections that must outlive a mode switch: audio a recording's
- * colleagues relied on stays protected even if the instance is switched to
- * `local` later.
- */
-export async function findOrgAccountId(): Promise<string | null> {
-    if (env.IS_HOSTED) return null;
-    return selectOrgAccountId();
-}
 
 /** Reject a change to the Organization scope while it is read-only. */
 export function assertOrgScopeWritable(): void {
@@ -119,22 +100,17 @@ export async function assertNotOrgAccount(
     recorder?: { surface: string; sessionId?: string },
 ): Promise<void> {
     if (await isOrgAccount(userId)) {
-        const error = new AppError(
+        if (recorder && firstRefusalInWindow(userId, recorder.surface)) {
+            console.warn("[recorder] Organization account refused", {
+                userId,
+                ...recorder,
+            });
+        }
+        throw new AppError(
             ErrorCode.FORBIDDEN,
             "The organization account cannot own recordings",
             403,
         );
-        if (recorder && firstRefusalInWindow(userId, recorder.surface)) {
-            const context = { userId, ...recorder };
-            console.warn("[recorder] Organization account refused", context);
-            captureServerException(error, {
-                source: "recorder",
-                distinctId: userId,
-                reason: "organization_account_refused",
-                ...context,
-            });
-        }
-        throw error;
     }
 }
 

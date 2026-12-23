@@ -86,7 +86,7 @@ export interface SpeakerCandidate {
     alreadyAnswered?: true;
 }
 
-/** Run-local data available to the speaker picker, with history grouped by person. */
+/** Run-local data available to the speaker picker. */
 export interface SpeakerRankingInput {
     language: string | null;
     locale?: string;
@@ -94,7 +94,6 @@ export interface SpeakerRankingInput {
     people: People;
     recorderId: string | null;
     rosterIds: readonly string[];
-    recent: ReadonlyMap<string, number>;
     answered: ReadonlyMap<string, string | null>;
     dismissed: readonly { label: string; personId: string }[];
 }
@@ -504,21 +503,12 @@ export function speakerExclusions(
  * Rank up to eight people for every unanswered label. The run's review
  * locale, the Organization account's for Organization runs, decides membership
  * at a tied cutoff. The picker reorders the stored people in the viewer's locale.
- * Scores are available for offline replay.
+ * Scores are available for offline replay. Speaker signals and tie order are
+ * prepared once; the returned function scores them against the history and
+ * resolves ambiguous names against the live people.
  */
-export function rankSpeakerCandidates(
-    input: SpeakerRankingInput,
-    wasDismissed?: (label: string, personId: string) => boolean,
-    { excludeAddressees = EXCLUDE_ADDRESSEES } = {},
-): Map<string, SpeakerCandidate[]> {
-    return prepareSpeakerCandidateRanking(input, wasDismissed, {
-        excludeAddressees,
-    })(input.recent);
-}
-
-/** Prepare speaker signals and tie order, resolving name ambiguity against the live set at scoring. */
 export function prepareSpeakerCandidateRanking(
-    input: Omit<SpeakerRankingInput, "recent">,
+    input: SpeakerRankingInput,
     wasDismissed?: (label: string, personId: string) => boolean,
     { excludeAddressees = EXCLUDE_ADDRESSEES } = {},
 ): (

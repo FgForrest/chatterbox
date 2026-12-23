@@ -46,7 +46,6 @@ services:
       ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       APP_URL: http://localhost:3310
       HOSTNAME: 0.0.0.0
-      IS_HOSTED: "false"
       DISABLE_REGISTRATION: "false"
       DISABLE_UPDATE_CHECK: "true"
       SELF_HOST_MODE: shared

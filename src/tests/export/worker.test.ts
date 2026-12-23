@@ -7,6 +7,8 @@ const {
     buildArchiveMock,
     emailMock,
     storageMock,
+    mediaStorageMock,
+    plainStorageMock,
     envMock,
     resolveArchiveScopeMock,
     mayUseDelegatedBackupMock,
@@ -30,6 +32,8 @@ const {
     storageMock: {
         deleteFile: vi.fn(),
     },
+    mediaStorageMock: { name: "media" },
+    plainStorageMock: { name: "plain" },
     envMock: { APP_URL: "https://app.example.com" },
     resolveArchiveScopeMock: vi.fn<(userId: string) => Promise<ArchiveScope>>(
         async (userId) => ({ kind: "personal", userId }),
@@ -50,7 +54,8 @@ vi.mock("@/lib/export/delegated-access", () => ({
 vi.mock("@/lib/notifications/email", () => emailMock);
 vi.mock("@/lib/env", () => ({ env: envMock }));
 vi.mock("@/lib/storage/factory", () => ({
-    createStorageProvider: () => storageMock,
+    createMediaStorage: () => mediaStorageMock,
+    createPlainStorage: () => plainStorageMock,
     createBackupStorageProvider: () => storageMock,
 }));
 
@@ -116,6 +121,9 @@ describe("export worker tick", () => {
             expect.objectContaining({
                 scope: { kind: "personal", userId: "user-1" },
                 storageKey: "exports/user-1/job-1-token-1.zip",
+                sourceStorage: mediaStorageMock,
+                mailStorage: plainStorageMock,
+                destinationStorage: storageMock,
             }),
         );
         expect(queriesMock.completeExportJob).toHaveBeenCalledWith({

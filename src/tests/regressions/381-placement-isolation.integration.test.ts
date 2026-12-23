@@ -35,7 +35,6 @@ const { ref, mockEnv, authority } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
@@ -92,10 +91,6 @@ vi.mock("@/lib/notifications/person-share", () => ({
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({

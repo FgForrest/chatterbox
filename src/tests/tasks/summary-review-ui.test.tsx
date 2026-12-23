@@ -91,17 +91,15 @@ it("offers Review tasks and applies the owner-selected proposals", async () => {
         merge: vi.fn(async () => false),
         mergeInto: vi.fn(async () => false),
         undoMatch: vi.fn(async () => {}),
-        tickUpdate: vi.fn(),
-        tickMatch: vi.fn(),
+        cards: [],
+        answer: vi.fn(),
         accept: vi.fn(async () => false),
     };
     render(
         <TaskReviewLink state={state} speakers={[]} organizationOnly={false} />,
     );
     fireEvent.click(screen.getByRole("button", { name: /Review tasks/ }));
-    fireEvent.click(
-        screen.getByRole("button", { name: /Apply selected changes/ }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(state.accept).toHaveBeenCalledOnce());
 });
 
@@ -153,8 +151,8 @@ it("suppresses the summary fallback when proposals are hidden from a colleague",
                 merge: vi.fn(async () => false),
                 mergeInto: vi.fn(async () => false),
                 undoMatch: vi.fn(async () => {}),
-                tickUpdate: vi.fn(),
-                tickMatch: vi.fn(),
+                cards: [],
+                answer: vi.fn(),
                 accept: vi.fn(async () => false),
             }}
             speakers={[]}
@@ -189,8 +187,8 @@ function reviewState(
         merge: vi.fn(async () => false),
         mergeInto: vi.fn(async () => false),
         undoMatch: vi.fn(async () => {}),
-        tickUpdate: vi.fn(),
-        tickMatch: vi.fn(),
+        cards: [],
+        answer: vi.fn(),
         accept: vi.fn(async () => true),
         skip: vi.fn(),
         touch: vi.fn(),
@@ -239,9 +237,7 @@ describe.each([
             />,
         );
         expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
-        expect(
-            screen.getByRole("button", { name: "Apply selected changes" }),
-        ).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
     });
     it("ticks the Tasks group, shows its mixed state, and offers Finish without tasks", async () => {
         const current = reviewState();
@@ -253,7 +249,7 @@ describe.each([
         current.waiting = 2;
         const view = await open(current);
         const group = screen.getByRole("checkbox", {
-            name: "Tick all: Tasks",
+            name: "Tick all: New tasks",
         }) as HTMLInputElement;
         expect(group.indeterminate).toBe(true);
         expect(screen.getByText("1 of 2 selected")).toBeTruthy();
@@ -331,9 +327,7 @@ it.each([
     fireEvent.click(
         screen.getByRole("button", { name: "Skipped proposals (1)" }),
     );
-    fireEvent.click(
-        screen.getByRole("button", { name: "Apply selected changes" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(current.accept).toHaveBeenCalledOnce();
     const finished = {
         ...current,

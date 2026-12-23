@@ -6,21 +6,7 @@ import {
     sanitizeDatabaseError,
     sanitizeDatabaseLogArgument,
 } from "@/lib/database-error";
-import { apiHandler, ErrorCode, errorResponse } from "@/lib/errors";
-import { captureServerExceptionImmediate } from "@/lib/posthog-server";
-
-const { captureExceptionImmediate } = vi.hoisted(() => ({
-    captureExceptionImmediate: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: true, POSTHOG_KEY: "example-key" },
-}));
-vi.mock("posthog-node", () => ({
-    PostHog: class {
-        captureExceptionImmediate = captureExceptionImmediate;
-    },
-}));
+import { apiHandler, ErrorCode } from "@/lib/errors";
 
 const secret = "private-bound-value";
 const literal = "private-inline-value";
@@ -45,7 +31,6 @@ function queryError(code = "23514") {
 
 afterEach(() => {
     vi.restoreAllMocks();
-    captureExceptionImmediate.mockClear();
 });
 
 describe("database error diagnostics", () => {
@@ -87,18 +72,12 @@ describe("database error diagnostics", () => {
         ).toBe("[worker] ordinary diagnostic");
     });
 
-    it.each([
-        "handler",
-        "response",
-    ])("keeps the normal API envelope and sanitizes %s logs and capture", async (path) => {
+    it("keeps the normal API envelope and sanitizes the logs", async () => {
         const log = vi.spyOn(console, "error").mockImplementation(() => {});
         const error = queryError();
-        const response =
-            path === "response"
-                ? errorResponse(error)
-                : await apiHandler(() => {
-                      throw error;
-                  })(new Request("https://example.com/api/items"));
+        const response = await apiHandler(() => {
+            throw error;
+        })(new Request("https://example.com/api/items"));
 
         expect(response.status).toBe(500);
         expect(await response.json()).toMatchObject({
@@ -106,16 +85,16 @@ describe("database error diagnostics", () => {
             error: "An unexpected error occurred",
             details: { errorId: expect.stringMatching(/^err_/) },
         });
-        for (const mock of [log, captureExceptionImmediate]) {
-            const diagnostic = inspect(mock.mock.calls);
-            expect(diagnostic).toContain("SQLSTATE=23514");
-            expect(diagnostic).not.toContain(secret);
-            expect(diagnostic).not.toContain(literal);
-        }
+        const diagnostic = inspect(log.mock.calls);
+        expect(diagnostic).toContain("SQLSTATE=23514");
+        expect(diagnostic).not.toContain(secret);
+        expect(diagnostic).not.toContain(literal);
     });
 
     it("preserves unique violation responses", async () => {
-        const response = errorResponse(queryError("23505"));
+        const response = await apiHandler(() => {
+            throw queryError("23505");
+        })(new Request("https://example.com/api/items"));
 
         expect(response.status).toBe(409);
         expect(await response.json()).toEqual({
@@ -124,23 +103,13 @@ describe("database error diagnostics", () => {
         });
     });
 
-    it("sanitizes the awaited path used for fatal errors", async () => {
-        const error = new AggregateError([queryError()], "batch failed");
-        await captureServerExceptionImmediate(error, {
-            source: "process:uncaughtException",
-        });
-
-        expect(captureExceptionImmediate).toHaveBeenCalledWith(
-            expect.objectContaining({
-                message: expect.stringContaining(
-                    "constraint=recordings_size_check",
-                ),
-            }),
-            "server",
-            { source: "process:uncaughtException" },
+    it("finds the database error inside an aggregate of failures", () => {
+        const sanitized = sanitizeDatabaseLogArgument(
+            new AggregateError([queryError()], "batch failed"),
         );
-        expect(inspect(captureExceptionImmediate.mock.calls)).not.toContain(
-            secret,
+        expect(inspect(sanitized)).toContain(
+            "constraint=recordings_size_check",
         );
+        expect(inspect(sanitized)).not.toContain(secret);
     });
 });

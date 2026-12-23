@@ -163,35 +163,97 @@ button.link {
     flex: 1;
 }
 
-.stop-agenda-choice {
+.stop-dialog {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-    flex: 1;
-    min-width: 0;
+    place-items: center;
+    padding: 12px;
+    background: rgb(20 30 45 / 0.4);
 }
 
-.stop-agenda-choice .hint {
-    grid-column: 1 / -1;
+/* The popup and recorder window size to their content; keep room for the whole dialog. */
+body:has(.stop-dialog) {
+    min-height: 320px;
+}
+
+.stop-dialog-card {
+    box-sizing: border-box;
+    display: grid;
+    gap: 10px;
+    width: min(360px, 100%);
+    max-height: calc(100vh - 24px);
+    overflow: auto;
+    padding: 16px;
+    border: 1px solid var(--primary);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--foreground);
+    box-shadow:
+        0 16px 40px -14px rgb(20 30 45 / 0.5),
+        0 2px 6px rgb(20 30 45 / 0.12);
+}
+
+.stop-dialog-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.stop-dialog-logo {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+}
+
+.stop-dialog-card h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.35;
+}
+
+.stop-dialog-card p {
     margin: 0;
 }
 
-.stop-agenda-choice button {
+.stop-dialog-card .hint {
+    font-size: 12px;
+}
+
+.stop-dialog-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.stop-dialog-actions.stacked {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.stop-dialog-actions button {
     box-sizing: border-box;
+    width: 100%;
     overflow-wrap: anywhere;
 }
 
-.recorder-controls .stop-agenda-choice,
+@media (prefers-reduced-motion: no-preference) {
+    .stop-dialog {
+        animation: stop-dialog-in 120ms ease-out;
+    }
+}
+
+@keyframes stop-dialog-in {
+    from {
+        opacity: 0;
+    }
+}
+
 .recorder-controls .stop-error {
     grid-column: 1 / -1;
-}
-
-#picker-controls:has(.stop-agenda-choice) {
-    flex-wrap: wrap;
-}
-
-#picker-controls .stop-agenda-choice {
-    flex-basis: 100%;
 }
 
 .check {
@@ -572,3 +634,157 @@ input[type="checkbox"] {
 .connection-notice.local-notice strong { color: var(--local); }
 
 .connection-notice.offline-capable-notice strong { color: inherit; }
+
+.action-popup #view-recording {
+    display: grid;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+}
+.action-popup #view-recording > :is(.recording-status-row, .meter, .field, .screenshots, p) {
+    margin: 0;
+}
+.action-popup .agenda-empty + #view-recording { margin-top: 12px; }
+.action-popup #recording-folder-row > :is(.hint, .error):empty { display: none; }
+#recording-shortcuts { margin: 12px 0 0; }
+#screenshot-stop-status { margin: 12px 0; }
+#view-completed > a { margin-inline-end: 10px; color: var(--primary); }
+
+.recording-status-row,
+.screenshots-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.recording-status-row {
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+.recording-status-row .status { margin: 0; }
+.recording-status-row #stop { margin-inline-start: auto; }
+.recording-status-row .stop-error { flex-basis: 100%; }
+
+button.recording-icon {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+}
+.recording-icon svg { width: 17px; height: 17px; }
+#stop.recording-icon {
+    width: 40px;
+    height: 40px;
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-color: var(--primary);
+}
+#stop.recording-icon span {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    background: currentColor;
+}
+
+.screenshots {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    margin-bottom: 10px;
+    font-size: 12px;
+}
+.screenshots p { margin: 0; }
+.screenshots-empty {
+    padding: 10px 12px;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    color: var(--muted-foreground);
+}
+.screenshot-strip {
+    display: flex;
+    overflow-x: auto;
+    gap: 8px;
+    margin: 0 -4px;
+    padding: 4px;
+    scroll-padding: 4px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+}
+.screenshot-strip:empty,
+#screenshot-undos:empty { display: none; }
+.screenshot-tile {
+    position: relative;
+    flex: none;
+    width: min(94px, calc((100% - 16px) / 3));
+    aspect-ratio: 16 / 9;
+    scroll-snap-align: start;
+}
+.action-popup .screenshot-tile { width: 76px; }
+button.screenshot-open {
+    position: relative;
+    box-sizing: border-box;
+    display: block;
+    overflow: hidden;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    background: repeating-linear-gradient(135deg, var(--muted) 0 6px, var(--surface) 6px 12px);
+}
+.screenshot-open:has(img) { cursor: zoom-in; }
+.screenshot-open img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.screenshot-time {
+    position: absolute;
+    inset: auto auto 3px 3px;
+    border-radius: 4px;
+    padding: 2px 4px;
+    color: white;
+    background: rgb(20 30 45 / 0.85);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+}
+button.screenshot-delete {
+    position: absolute;
+    inset: 2px 2px auto auto;
+    width: 22px;
+    height: 22px;
+    font-size: 16px;
+    line-height: 1;
+    opacity: 0;
+}
+.screenshot-tile:hover .screenshot-delete,
+.screenshot-tile:focus-within .screenshot-delete { opacity: 1; }
+@media (hover: none) { .screenshot-tile .screenshot-delete { opacity: 1; } }
+.screenshot-undo { color: var(--muted-foreground); }
+.screenshot-undo + .screenshot-undo { margin-top: 4px; }
+
+#screenshot-preview {
+    box-sizing: border-box;
+    width: min(94%, 520px);
+    padding: 10px;
+    color: var(--foreground);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+#screenshot-preview::backdrop { background: rgb(20 30 45 / 0.55); }
+#close-screenshot-preview { width: 30px; height: 30px; font-size: 18px; }
+#screenshot-preview-image { margin-top: 8px; }
+#screenshot-preview-image img { display: block; width: 100%; max-height: 65vh; object-fit: contain; }
+.action-popup:has(#screenshot-preview[open]) { min-height: 280px; }
+.recorder-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+@media (prefers-reduced-motion: reduce) {
+    .status .dot { animation: none; }
+    .meter .bar div { transition: none; }
+}

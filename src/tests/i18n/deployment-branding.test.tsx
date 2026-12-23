@@ -10,14 +10,12 @@ import {
 import type { ReactElement, ReactNode } from "react";
 import { IntlProvider } from "use-intl/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProductNameProvider } from "@/components/product-name-provider";
 import type { AppLocale } from "@/lib/i18n/config";
 import { messagesForLocale } from "@/lib/i18n/messages";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
 
 const { envState, serverState } = vi.hoisted(() => ({
     envState: {
-        IS_HOSTED: false,
         DOCS_REPOSITORY: "example/project",
     },
     serverState: { locale: "en" as "en" | "cs-CZ" },
@@ -79,8 +77,6 @@ vi.mock("@/hooks/use-transcription-summary", () => ({
         isSummarizing: false,
         summaryProgress: null,
         summaryElapsedMs: 0,
-        summaryExpanded: true,
-        setSummaryExpanded: vi.fn(),
         summaryPreset: "general",
         setSummaryPreset: vi.fn(),
         summaryPromptOptions: [{ id: "general", name: "General" }],
@@ -126,41 +122,34 @@ import { EraseRecordingMenu } from "@/components/recordings/erase-recording-menu
 import { StorageSection } from "@/components/settings-sections/storage-section";
 import { SyncSection } from "@/components/settings-sections/sync-section";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { managedFolderDescription } from "@/lib/folder-exports/drive-provider";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 
 interface BrandWrapperProps {
     children: ReactNode;
-    isHosted: boolean;
     locale: AppLocale;
 }
 
-function BrandWrapper({ children, isHosted, locale }: BrandWrapperProps) {
+function BrandWrapper({ children, locale }: BrandWrapperProps) {
     return (
         <IntlProvider locale={locale} messages={messagesForLocale(locale)}>
-            <ProductNameProvider isHosted={isHosted}>
-                <TooltipProvider>{children}</TooltipProvider>
-            </ProductNameProvider>
+            <TooltipProvider>{children}</TooltipProvider>
         </IntlProvider>
     );
 }
 
-function renderFor(ui: ReactElement, isHosted: boolean, locale: AppLocale) {
+function renderFor(ui: ReactElement, locale: AppLocale) {
     return render(ui, {
         wrapper: ({ children }) => (
-            <BrandWrapper isHosted={isHosted} locale={locale}>
-                {children}
-            </BrandWrapper>
+            <BrandWrapper locale={locale}>{children}</BrandWrapper>
         ),
     });
 }
 
 const cases = [
-    [false, "en", "Chatterbox"],
-    [false, "cs-CZ", "Klepna"],
-    [true, "en", "Riffado"],
-    [true, "cs-CZ", "Riffado"],
+    ["en", "Chatterbox"],
+    ["cs-CZ", "Klepna"],
 ] as const;
 
 function completedProcessing(): ItemProcessingPresentation {
@@ -198,11 +187,8 @@ function completedProcessing(): ItemProcessingPresentation {
     });
 }
 
-describe.each(
-    cases,
-)("deployment branding (hosted=%s, locale=%s)", (isHosted, locale, expectedName) => {
+describe.each(cases)("product name in %s", (locale, expectedName) => {
     beforeEach(() => {
-        envState.IS_HOSTED = isHosted;
         serverState.locale = locale;
         vi.stubGlobal(
             "fetch",
@@ -216,7 +202,6 @@ describe.each(
                         totalDurationMs: 0,
                         largest: [],
                         diskFreeBytes: null,
-                        quotaBytes: null,
                     });
                 }
                 if (url.endsWith("/exports")) {
@@ -256,7 +241,6 @@ describe.each(
                 onTranscribe={vi.fn()}
                 processing={completedProcessing()}
             />,
-            isHosted,
             locale,
         );
 
@@ -264,7 +248,7 @@ describe.each(
     });
 
     it("renders the storage hints", async () => {
-        renderFor(<StorageSection />, isHosted, locale);
+        renderFor(<StorageSection />, locale);
 
         await waitFor(() => {
             expect(
@@ -287,7 +271,6 @@ describe.each(
                 onDeleteLocal={vi.fn()}
                 onChanged={vi.fn()}
             />,
-            isHosted,
             locale,
         );
 
@@ -318,7 +301,7 @@ describe.each(
     });
 
     it("renders the sync description", () => {
-        renderFor(<SyncSection />, isHosted, locale);
+        renderFor(<SyncSection />, locale);
 
         expect(
             screen.getAllByText(new RegExp(expectedName)).length,
@@ -326,7 +309,7 @@ describe.each(
     });
 
     it("renders the Plaud connector hint", () => {
-        renderFor(<PlaudConnectTabs onConnected={vi.fn()} />, isHosted, locale);
+        renderFor(<PlaudConnectTabs onConnected={vi.fn()} />, locale);
 
         expect(
             screen.getAllByText(new RegExp(expectedName)).length,
@@ -354,7 +337,6 @@ describe.each(
                 privateTree
                 reopen="form"
             />,
-            isHosted,
             locale,
         );
 
@@ -364,9 +346,7 @@ describe.each(
     });
 
     it("renders the Drive managed-folder description", () => {
-        render(
-            <p>{managedFolderDescription(deploymentProductName(locale))}</p>,
-        );
+        render(<p>{managedFolderDescription(productName(locale))}</p>);
 
         expect(screen.getByText(new RegExp(expectedName))).toBeTruthy();
     });

@@ -305,7 +305,6 @@ function openMail(
             onboardingCompleted: true,
         },
         plaudNeedsReconnect: false,
-        isHosted: false,
         exportProviders: { filesystem: false, googleDrive: false, mail: false },
         initialFolderOrganization: snapshot(),
         organizationLibrary: {

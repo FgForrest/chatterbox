@@ -52,7 +52,8 @@ function recordingHref(evidence: PageEvidence): string {
     });
 }
 
-function Side({ side }: { side: FactSide }) {
+/** One side of a fact: a link to the person or the thing, or its text. */
+export function FactSideName({ side }: { side: FactSide }) {
     if (side.kind === "literal" || !side.id) {
         return <span className="font-medium">{side.text}</span>;
     }
@@ -72,12 +73,53 @@ function Side({ side }: { side: FactSide }) {
     );
 }
 
+/**
+ * Where a fact was said or written, each a link to the recording (at the
+ * moment) or the mail; a mail's quoted part marked as an earlier writer's.
+ */
+export function FactEvidenceLinks({
+    evidence: list,
+}: {
+    evidence: readonly PageEvidence[];
+}) {
+    const i18n = useExtracted();
+    if (list.length === 0) return null;
+    return (
+        <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+            {list.map((evidence) => (
+                <li key={`${evidence.recordingId}-${evidence.startMs}`}>
+                    <Link
+                        href={recordingHref(evidence)}
+                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                    >
+                        {evidence.kind === "mail" ? (
+                            <Mail className="size-3 text-muted-foreground" />
+                        ) : (
+                            <ArrowUpRight className="size-3 text-muted-foreground" />
+                        )}
+                        {evidence.title}
+                        {evidence.startMs !== null &&
+                            ` ${timestamp(evidence.startMs)}`}
+                    </Link>
+                    {evidence.quoted && (
+                        <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
+                            {i18n("quoted from an earlier message")}
+                        </span>
+                    )}
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 /** What the viewer may change on a page's facts. */
 export interface FactEditing {
     subject: { kind: "person" | "entity"; id: string; typeKey: string };
     relations: readonly FactRelation[];
     typeLabels: Record<string, string>;
     canCurateOrganization?: boolean;
+    /** A fact added here is the Organization's: it takes no private relation. */
+    addsOrganizationFacts?: boolean;
 }
 
 /**
@@ -136,7 +178,13 @@ export function KnownFacts({
                     open
                     onOpenChange={setAdding}
                     subject={editing.subject}
-                    relations={editing.relations}
+                    relations={
+                        editing.addsOrganizationFacts
+                            ? editing.relations.filter(
+                                  (relation) => relation.shared,
+                              )
+                            : editing.relations
+                    }
                     typeLabels={editing.typeLabels}
                 />
             )}
@@ -169,8 +217,9 @@ export function KnownFacts({
             <Plus className="size-4" /> {i18n("Add a fact")}
         </Button>
     );
-    const groups = relations.flatMap((relation) =>
-        (["subject", "object"] as const).flatMap((direction) => {
+    const groups = relations.flatMap((relation) => {
+        const label = labels.relation(relation.key, relation.label);
+        return (["subject", "object"] as const).flatMap((direction) => {
             const facts = relation.facts.filter(
                 (fact) => fact.direction === direction,
             );
@@ -179,18 +228,16 @@ export function KnownFacts({
                 : [
                       {
                           key: `${relation.key}|${direction}`,
+                          label,
                           heading:
                               direction === "subject"
-                                  ? labels.relation(
-                                        relation.key,
-                                        relation.label,
-                                    )
-                                  : `${labels.relation(relation.key, relation.label)} ${name}`,
+                                  ? label
+                                  : `${label} ${name}`,
                           facts,
                       },
                   ];
-        }),
-    );
+        });
+    });
 
     if (groups.length === 0) {
         return (
@@ -232,6 +279,9 @@ export function KnownFacts({
                                     .map((item) => item.recordingId),
                             ).size;
                             const latest = fact.evidence[0];
+                            const wordings = fact.earlierWordings.filter(
+                                (wording) => wording !== group.label,
+                            );
                             return (
                                 <li
                                     key={fact.id}
@@ -239,7 +289,7 @@ export function KnownFacts({
                                 >
                                     <div className="flex items-start justify-between gap-2">
                                         <p className="min-w-0">
-                                            <Side side={fact.other} />
+                                            <FactSideName side={fact.other} />
                                         </p>
                                         {own &&
                                             (erasing === fact.id ? (
@@ -338,40 +388,20 @@ export function KnownFacts({
                                                 ),
                                             })}`}
                                     </p>
-                                    {fact.evidence.length > 0 && (
-                                        <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
-                                            {fact.evidence.map((evidence) => (
-                                                <li
-                                                    key={`${evidence.recordingId}-${evidence.startMs}`}
-                                                >
-                                                    <Link
-                                                        href={recordingHref(
-                                                            evidence,
-                                                        )}
-                                                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                                                    >
-                                                        {evidence.kind ===
-                                                        "mail" ? (
-                                                            <Mail className="size-3 text-muted-foreground" />
-                                                        ) : (
-                                                            <ArrowUpRight className="size-3 text-muted-foreground" />
-                                                        )}
-                                                        {evidence.title}
-                                                        {evidence.startMs !==
-                                                            null &&
-                                                            ` ${timestamp(evidence.startMs)}`}
-                                                    </Link>
-                                                    {evidence.quoted && (
-                                                        <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">
-                                                            {i18n(
-                                                                "quoted from an earlier message",
-                                                            )}
-                                                        </span>
-                                                    )}
-                                                </li>
-                                            ))}
-                                        </ul>
+                                    {wordings.length > 0 && (
+                                        <p className="mt-1 text-xs text-muted-foreground">
+                                            {i18n(
+                                                "Original wording: {wordings}",
+                                                {
+                                                    wordings:
+                                                        wordings.join(", "),
+                                                },
+                                            )}
+                                        </p>
                                     )}
+                                    <FactEvidenceLinks
+                                        evidence={fact.evidence}
+                                    />
                                 </li>
                             );
                         })}

@@ -31,7 +31,6 @@ import {
 import { pipelineDriver } from "@/lib/pipeline/driver";
 import { itemScopeFingerprint } from "@/lib/pipeline/scope-fingerprint";
 import { readProcessing } from "@/lib/pipeline/state";
-import { captureServerEvent } from "@/lib/posthog-server";
 import {
     BUILTIN_PROMPTS_VERSION,
     resolveSummaryPrompt,
@@ -48,7 +47,7 @@ import {
 } from "@/lib/recordings/language";
 import type { TitleInputFence } from "@/lib/recordings/title-input";
 import type { RecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { resolveRunContext } from "@/lib/sharing/run-context";
 import {
     contentWriterRefusalNow,
@@ -100,7 +99,7 @@ export interface GenerateSummaryOptions {
     presetId?: string;
     /** Exact immutable profile revision selected for this manual run. */
     profileRevisionId?: string;
-    /** Analytics `trigger` property on the `summary_generated` event. */
+    /** Who asked for the summary. Defaults to a person. */
     trigger?: "manual" | "auto";
     /**
      * Called as multi-pass work advances. Never called on the single-pass
@@ -160,14 +159,6 @@ export interface GenerateSummaryResult {
          */
         detail: string;
     };
-}
-
-/** Coarse length bucket -- never send raw transcript length or content. */
-function bucketLength(chars: number): string {
-    if (chars < 2_000) return "short";
-    if (chars < 10_000) return "medium";
-    if (chars < 50_000) return "long";
-    return "very_long";
 }
 
 /**
@@ -716,24 +707,7 @@ export async function generateSummaryForRecording(
         "summary",
         "riffado",
     );
-    await notifyIfShared(recordingId);
-
-    await captureServerEvent({
-        distinctId: ctx.actorUserId,
-        event: "summary_generated",
-        properties: {
-            trigger: opts.trigger ?? "manual",
-            provider: credentials.provider,
-            transcript_length_bucket: bucketLength(transcriptText.length),
-            // Counts only -- never prompt or transcript content. Recorded
-            // because a degraded run (fewer passes used than requested, or no
-            // merge) is otherwise indistinguishable from a clean one.
-            multi_pass: multiPass !== undefined,
-            multi_pass_rounds: multiPass?.roundsRequested,
-            multi_pass_passes_used: multiPass?.passesUsed,
-            multi_pass_merged: multiPass?.merged,
-        },
-    });
+    await notifyItemChanged(recordingId);
 
     return {
         ownerUserId: ctx.ownerUserId,

@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { sniffAudio } from "@/lib/audio/sniff";
 import { planAdvance } from "@/lib/pipeline/plan";
 import type { PipelineFacts } from "@/lib/pipeline/types";
-import { cutAudio } from "@/lib/recordings/cut-audio";
 import {
     cutTranscript,
     cutTurn,
@@ -16,6 +15,7 @@ import {
 } from "@/lib/recordings/cut-range";
 import { containingTurnIndex, sentenceStarts } from "@/lib/topics/timeline";
 import { runFfmpeg } from "@/lib/transcription/ffmpeg";
+import { cutAudio } from "@/tests/helpers/cut-audio";
 
 function hasFfmpeg(): boolean {
     const probe = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" });

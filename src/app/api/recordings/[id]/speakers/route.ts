@@ -5,6 +5,7 @@ import { recordings, transcriptions } from "@/db/schema";
 import { requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import {
     getTranscriptSpeakers,
@@ -22,7 +23,7 @@ import {
     requestedRecordingView,
     requireRecordingView,
 } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { assertMayChange } from "@/lib/sharing/writer";
 
 type IdContext = { params: Promise<{ id: string }> };
@@ -399,7 +400,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
             );
 
         await refreshExistingRecordingSidecars(ownerUserId, id);
-        await notifyIfShared(id);
+        await notifyItemChanged(id, readEventOrigin(request.headers));
     }
 
     const speakers = await getTranscriptSpeakers(

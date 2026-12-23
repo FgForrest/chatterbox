@@ -1,13 +1,16 @@
+import * as nodeCrypto from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
     decrypt,
     decryptBuffer,
-    decryptJSON,
     encrypt,
     encryptBuffer,
-    encryptJSON,
-    generateEncryptionKey,
 } from "../lib/encryption";
+
+vi.mock("node:crypto", async (importOriginal) => {
+    const original = await importOriginal<typeof nodeCrypto>();
+    return { ...original, randomBytes: vi.fn(original.randomBytes) };
+});
 
 vi.mock("../lib/env", () => ({
     env: {
@@ -76,46 +79,41 @@ describe("Encryption", () => {
             expect(() => decrypt(tampered)).toThrow();
         });
     });
-
-    describe("encryptJSON/decryptJSON", () => {
-        it("should encrypt and decrypt JSON objects", () => {
-            const data = { name: "John", age: 30, active: true };
-            const encrypted = encryptJSON(data);
-            const decrypted = decryptJSON<typeof data>(encrypted);
-
-            expect(decrypted).toEqual(data);
-        });
-
-        it("should handle nested objects", () => {
-            const data = {
-                user: { name: "John", address: { city: "NYC" } },
-                tags: ["admin", "user"],
-            };
-            const encrypted = encryptJSON(data);
-            const decrypted = decryptJSON<typeof data>(encrypted);
-
-            expect(decrypted).toEqual(data);
-        });
-    });
-
-    describe("generateEncryptionKey", () => {
-        it("should generate a valid 64-character hex key", () => {
-            const key = generateEncryptionKey();
-
-            expect(key).toHaveLength(64);
-            expect(/^[0-9a-fA-F]+$/.test(key)).toBe(true);
-        });
-
-        it("should generate unique keys", () => {
-            const key1 = generateEncryptionKey();
-            const key2 = generateEncryptionKey();
-
-            expect(key1).not.toBe(key2);
-        });
-    });
 });
 
 describe("buffer encryption", () => {
+    const legacy = Buffer.from(
+        "52464531000102030405060708090a0b27a30a919563569aeb6250c0cf2c2125c47cfb70768b4728e8aabe331adad1b329ab71b3d1",
+        "hex",
+    );
+    const plainMail = Buffer.from("Example raw message\r\n");
+
+    it("decrypts legacy RFE1 without AAD and keeps the fixed-IV wire format", () => {
+        expect(decryptBuffer(legacy)).toEqual(plainMail);
+        vi.mocked(nodeCrypto.randomBytes).mockImplementationOnce(() =>
+            Buffer.from("000102030405060708090a0b", "hex"),
+        );
+        expect(encryptBuffer(plainMail)).toEqual(legacy);
+    });
+
+    it("authenticates the screenshot owner and server ID", () => {
+        const image = Buffer.from("screenshot bytes");
+        const aad = Buffer.from("screenshot:owner:shot");
+        const encrypted = encryptBuffer(image, aad);
+        expect(decryptBuffer(encrypted, aad)).toEqual(image);
+        expect(() => decryptBuffer(encrypted)).toThrow();
+        for (const value of [
+            "screenshot:other:shot",
+            "screenshot:owner:other",
+        ]) {
+            expect(() =>
+                decryptBuffer(encrypted, Buffer.from(value)),
+            ).toThrow();
+        }
+        encrypted[encrypted.length - 1] ^= 1;
+        expect(() => decryptBuffer(encrypted, aad)).toThrow();
+    });
+
     it("round-trips bytes and refuses tampered ones", () => {
         const plain = Buffer.from([0, 1, 2, 255, 13, 10, 0]);
         const sealed = encryptBuffer(plain);

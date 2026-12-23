@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
-    IS_HOSTED: false,
     MCP_AUDIENCE: undefined as string | undefined,
     MCP_ALLOWED_CLIENTS: [] as string[],
     MCP_PUBLIC_CLIENTS: [] as string[],
@@ -34,7 +33,6 @@ function configureSso(issuer = "https://id.example.com/realms/acme"): void {
 }
 
 function resetEnv(): void {
-    mockEnv.IS_HOSTED = false;
     mockEnv.MCP_AUDIENCE = undefined;
     mockEnv.MCP_ALLOWED_CLIENTS = [];
     mockEnv.MCP_PUBLIC_CLIENTS = [];
@@ -67,13 +65,6 @@ describe("isMcpEnabled", () => {
         mockEnv.MCP_AUDIENCE = "riffado-mcp";
         configureSso();
         expect(isMcpEnabled()).toBe(true);
-    });
-
-    it("is off on hosted, which ignores single sign-on", () => {
-        mockEnv.IS_HOSTED = true;
-        mockEnv.MCP_AUDIENCE = "riffado-mcp";
-        configureSso();
-        expect(isMcpEnabled()).toBe(false);
     });
 });
 

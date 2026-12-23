@@ -8,7 +8,6 @@ const h = vi.hoisted(() => ({
     })),
     redirect: vi.fn<() => Promise<string | null>>(async () => null),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({ requireApiSession: h.session }));
 vi.mock("@/lib/meetings/access", () => ({
     requireMeetingAccess: h.access,

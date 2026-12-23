@@ -18,7 +18,6 @@ import {
     users,
 } from "@/db/schema";
 import { RECORDER_REFUSAL_REPORT_WINDOW_MS } from "@/lib/org/config";
-import { captureServerException } from "@/lib/posthog-server";
 import { gateRecordingSessionRequest } from "@/lib/recording-sessions/route-gate";
 import {
     createRecordingSession,
@@ -57,7 +56,7 @@ const { ref, dbProxy, mint, reserve } = vi.hoisted(() => {
 });
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, SELF_HOST_MODE: "shared" },
+    env: { SELF_HOST_MODE: "shared" },
 }));
 vi.mock("@/lib/sso/config", () => ({ isSsoEnabled: () => false }));
 vi.mock("@/lib/auth-server", () => ({
@@ -74,16 +73,11 @@ vi.mock("@/lib/auth-request", () => ({
     getApiKeyPrefix: vi.fn(),
     hashApiKey: vi.fn(),
 }));
-vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: async () => false }));
 vi.mock("@/lib/v1/rate-limit", () => ({
     enforceV1IpRateLimit: async () => null,
     enforceV1AuthenticatedRateLimit: async () => null,
 }));
 vi.mock("@/lib/rate-limit", () => ({ consumeRateLimitBucket: reserve }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/encryption", () => ({
     encrypt: (value: string) => value,
     decrypt: (value: string) => value,
@@ -120,15 +114,6 @@ describe.skipIf(!url)(
             expect(console.warn).toHaveBeenCalledExactlyOnceWith(
                 "[recorder] Organization account refused",
                 context,
-            );
-            expect(captureServerException).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({ code: "FORBIDDEN", statusCode: 403 }),
-                {
-                    source: "recorder",
-                    distinctId: "org",
-                    reason: "organization_account_refused",
-                    ...context,
-                },
             );
         }
         beforeAll(async () => {
@@ -286,7 +271,6 @@ describe.skipIf(!url)(
             expect(result.session.userId).toBe("member");
             expect(result.session.status).toBe("open");
             expect(console.warn).not.toHaveBeenCalled();
-            expect(captureServerException).not.toHaveBeenCalled();
         });
     },
 );

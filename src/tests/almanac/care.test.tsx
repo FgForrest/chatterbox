@@ -10,6 +10,7 @@ import {
     within,
 } from "@testing-library/react";
 import type * as NextIntl from "next-intl";
+import { toast } from "sonner";
 import type { TranslationValues } from "use-intl/core";
 import { IntlProvider, useTranslations } from "use-intl/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,9 +21,14 @@ import { CareQueue } from "@/components/almanac/care-queue";
 import { EntityActions } from "@/components/almanac/entity-actions";
 import { mergeLikelihoods } from "@/components/almanac/merge-likelihoods";
 import { MergeTargetPicker } from "@/components/almanac/merge-target-picker";
+import { ConfirmDialogProvider } from "@/components/confirm-dialog";
 import { PersonActions } from "@/components/people/person-actions";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { messagesForLocale } from "@/lib/i18n/messages";
+import type {
+    ChangeView,
+    ProposalView,
+} from "@/lib/knowledge/change-proposals";
 import type { DuplicateComparison } from "@/lib/knowledge/duplicate-comparison";
 import {
     type DuplicateCandidate,
@@ -81,10 +87,18 @@ vi.mock("@/lib/knowledge/duplicates", () => ({
         limited: false,
     })),
 }));
+vi.mock("@/lib/knowledge/change-proposals", () => ({
+    listChangeProposals: vi.fn(async () => []),
+}));
+vi.mock("@/lib/knowledge/rejected-things", () => ({
+    listRejectedThings: vi.fn(async () => []),
+}));
 vi.mock("@/components/learn/review-events", () => ({
     usePendingReviews: () => 0,
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({
+    toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
 
 globalThis.ResizeObserver ??= class {
     observe() {}
@@ -208,7 +222,9 @@ describe("Almanac curator care", () => {
     });
     it("refuses a member opening the page directly", async () => {
         vi.mocked(userCuratesOrganizationNow).mockResolvedValueOnce(false);
-        await expect(CarePage()).rejects.toThrow("Not found");
+        await expect(
+            CarePage({ searchParams: Promise.resolve({}) }),
+        ).rejects.toThrow("Not found");
     });
     it("shows paired records, evidence and amber contrary signals, then remembers Not the same", async () => {
         const fetch = respond();
@@ -328,7 +344,7 @@ describe("Almanac curator care", () => {
         expect(screen.getByRole("dialog")).toBeTruthy();
     });
     it("loads only people on the server and provides a route loading state", async () => {
-        const page = await CarePage();
+        const page = await CarePage({ searchParams: Promise.resolve({}) });
         expect(listDuplicateCandidates).toHaveBeenCalledWith("curator", {
             kind: "person",
         });
@@ -719,5 +735,475 @@ describe("Almanac curator care", () => {
         );
         expect(screen.getAllByText("Initiative")).toHaveLength(2);
         expect(screen.queryByText("o_internal")).toBeNull();
+    });
+
+    describe("rejected things", () => {
+        const thing = {
+            id: "r1",
+            name: "Veltrix",
+            typeKey: "o_tool",
+            typeLabel: "Tool",
+            rejectedAt: "2026-12-21T09:00:00.000Z",
+            rejectedBy: "Dana Nováková",
+        };
+        const show = () => {
+            render(
+                <CareQueue
+                    initial={initial}
+                    sessionKey="curator"
+                    rejected={[thing]}
+                />,
+            );
+            fireEvent.click(
+                screen.getByRole("button", { name: /Rejected things/ }),
+            );
+        };
+
+        it("lists what is rejected and allows one again", async () => {
+            const fetch = vi.fn(async () => Response.json({ allowed: true }));
+            vi.stubGlobal("fetch", fetch);
+            show();
+            expect(screen.getByText("Veltrix (Tool)")).toBeTruthy();
+            expect(screen.getByText(/Rejected by Dana Nováková/)).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Allow Veltrix again" }),
+            );
+            expect(
+                await screen.findByText("Nothing is rejected."),
+            ).toBeTruthy();
+            expect(fetch).toHaveBeenCalledWith(
+                "/api/knowledge/rejected-things/r1",
+                { method: "DELETE" },
+            );
+        });
+
+        it("keeps one that could not be allowed", async () => {
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async () => new Response(null, { status: 500 })),
+            );
+            show();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Allow Veltrix again" }),
+            );
+            await waitFor(() => expect(toast.error).toHaveBeenCalled());
+            expect(screen.getByText("Veltrix (Tool)")).toBeTruthy();
+        });
+    });
+
+    describe("agent proposals", () => {
+        const merge: ChangeView = {
+            index: 0,
+            op: "merge_relations",
+            subjects: [
+                {
+                    key: "o_works_on",
+                    label: "works on",
+                    layer: "org",
+                    orgFacts: 3,
+                },
+                {
+                    key: "o_busy_with",
+                    label: "busy with",
+                    layer: "org",
+                    orgFacts: 2,
+                },
+            ],
+            into: {
+                key: null,
+                label: "contributes to",
+                layer: "new",
+                subjectTypes: [{ key: "person", label: "person" }],
+                objectTypes: [{ key: "project", label: "project" }],
+                objectKind: "entity",
+            },
+            reason: "Same meaning",
+            state: "open",
+            staleReason: null,
+            decidedAt: null,
+            decidedBy: null,
+        };
+        const reject: ChangeView = {
+            index: 1,
+            op: "reject_relation",
+            subjects: [
+                {
+                    key: "o_likes",
+                    label: "likes",
+                    layer: "org",
+                    orgFacts: 4,
+                },
+            ],
+            reason: "Not useful",
+            state: "open",
+            staleReason: null,
+            decidedAt: null,
+            decidedBy: null,
+        };
+        const proposal: ProposalView = {
+            id: "proposal-1",
+            title: "Tidy the relations",
+            authorUserId: "curator",
+            authorName: "Dana Nováková",
+            clientId: "claude",
+            createdAt: "2026-12-20T10:00:00.000Z",
+            openChanges: 2,
+            changes: [merge, reject],
+        };
+        function decide(outcome: "applied" | "declined") {
+            const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+                const body = JSON.parse(String(init?.body)) as {
+                    changes: number[];
+                };
+                return Response.json({
+                    decided: body.changes.map((index) => ({
+                        index,
+                        outcome: {
+                            state: outcome,
+                            at: "2026-12-21T09:00:00.000Z",
+                            by: "curator",
+                        },
+                    })),
+                });
+            });
+            vi.stubGlobal("fetch", fetch);
+            return fetch;
+        }
+        function renderQueue(proposals: ProposalView[]) {
+            render(
+                <ConfirmDialogProvider>
+                    <CareQueue
+                        initial={initial}
+                        sessionKey="curator"
+                        proposals={proposals}
+                    />
+                </ConfirmDialogProvider>,
+            );
+        }
+
+        it("opens on open proposals with every change selected and the impact of each", () => {
+            renderQueue([proposal]);
+            expect(
+                screen.getByRole("button", { name: /Agent proposals \(2\)/ }),
+            ).toBeTruthy();
+            expect(screen.getByText("Tidy the relations")).toBeTruthy();
+            expect(
+                (screen.getAllByRole("checkbox") as HTMLInputElement[]).map(
+                    (box) => box.checked,
+                ),
+            ).toEqual([true, true]);
+            expect(
+                screen.getByText(/Moves 5 facts of the Organization/),
+            ).toBeTruthy();
+            expect(
+                screen.getByText(/Deletes the relation and 4 facts/),
+            ).toBeTruthy();
+            expect(
+                screen.getByText("Agent's reason: Same meaning"),
+            ).toBeTruthy();
+        });
+
+        it("applies only the selected changes without a confirmation when nothing is deleted", async () => {
+            const fetch = decide("applied");
+            renderQueue([proposal]);
+            fireEvent.click(screen.getAllByRole("checkbox")[1]);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (1)" }),
+            );
+            await waitFor(() =>
+                expect(fetch).toHaveBeenCalledWith(
+                    "/api/knowledge/change-proposals/proposal-1",
+                    expect.objectContaining({
+                        method: "POST",
+                        body: JSON.stringify({
+                            decision: "apply",
+                            changes: [0],
+                        }),
+                    }),
+                ),
+            );
+            await waitFor(() =>
+                expect(screen.getAllByRole("checkbox")).toHaveLength(1),
+            );
+        });
+
+        it("asks before applying a rejection, which deletes facts", async () => {
+            const fetch = decide("applied");
+            renderQueue([proposal]);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (2)" }),
+            );
+            const dialog = await screen.findByRole("alertdialog");
+            expect(dialog.textContent).toContain("deletes its facts");
+            expect(fetch).not.toHaveBeenCalled();
+            fireEvent.click(
+                within(dialog).getByRole("button", { name: "Apply" }),
+            );
+            await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+        });
+
+        it("declines without asking", async () => {
+            const fetch = decide("declined");
+            renderQueue([proposal]);
+            fireEvent.click(
+                screen.getByRole("button", { name: "Decline selected (2)" }),
+            );
+            await waitFor(() =>
+                expect(fetch).toHaveBeenCalledWith(
+                    "/api/knowledge/change-proposals/proposal-1",
+                    expect.objectContaining({
+                        body: JSON.stringify({
+                            decision: "decline",
+                            changes: [0, 1],
+                        }),
+                    }),
+                ),
+            );
+            expect(await screen.findAllByText(/^Declined/)).toHaveLength(2);
+        });
+
+        it("shows decided proposals only as history and starts on duplicates", () => {
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 0,
+                    changes: [
+                        {
+                            ...merge,
+                            state: "stale",
+                            staleReason: "changed",
+                            decidedAt: "2026-12-21T09:00:00.000Z",
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText("Ondřej Kalous")).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: /Agent proposals/ }),
+            );
+            expect(screen.queryByRole("checkbox")).toBeNull();
+            expect(
+                screen.getByText(/what it is about changed since/),
+            ).toBeTruthy();
+        });
+
+        it("says what merging people moves and marks the fact that stays", async () => {
+            const person = (key: string, label: string) => ({
+                key,
+                label,
+                layer: "org" as const,
+                orgFacts: 1,
+            });
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async () =>
+                    Response.json({
+                        facts: [
+                            {
+                                id: "fact-1",
+                                relation: { key: "o_leads", label: "leads" },
+                                subject: { kind: "literal", text: "Jan" },
+                                object: { kind: "literal", text: "Atlas" },
+                                origin: "manual",
+                                evidence: [],
+                            },
+                        ],
+                        total: 1,
+                    }),
+                ),
+            );
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 1,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "merge_records",
+                            recordKind: "person",
+                            subjects: [person("p2", "Honza Dvořák")],
+                            into: {
+                                key: "p1",
+                                label: "Jan Dvořák",
+                                layer: "org",
+                                subjectTypes: [],
+                                objectTypes: [],
+                                objectKind: "entity",
+                            },
+                            label: "Honza Dvořák",
+                            kept: [
+                                {
+                                    factId: "fact-1",
+                                    value: "Atlas",
+                                    replaced: ["Orion", null],
+                                    relation: {
+                                        key: "o_leads",
+                                        label: "leads",
+                                    },
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ]);
+            expect(
+                screen.getByText(/access to tasks assigned directly/),
+            ).toBeTruthy();
+            expect(
+                screen.getByText("It will be called Honza Dvořák."),
+            ).toBeTruthy();
+            expect(
+                screen.getByText(
+                    "leads: Atlas stays; kept as earlier: Orion, a value you cannot open.",
+                ),
+            ).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", {
+                    name: "Show the facts of Honza Dvořák",
+                }),
+            );
+            expect(await screen.findByText("stays")).toBeTruthy();
+            expect(fetch).toHaveBeenCalledWith(
+                "/api/knowledge/change-proposals/proposal-1/facts?record=p2",
+                expect.anything(),
+            );
+        });
+
+        it("shows what an update would write and what it replaces", () => {
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 1,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "update_record",
+                            recordKind: "entity",
+                            subjects: [
+                                {
+                                    key: "e1",
+                                    label: "Atlsa",
+                                    layer: "org",
+                                    orgFacts: 0,
+                                    type: { key: "o_tool", label: "Tool" },
+                                },
+                            ],
+                            update: {
+                                name: { from: "Atlsa", to: "Atlas" },
+                                description: { from: "A map", to: null },
+                            },
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText("Atlsa (Tool)")).toBeTruthy();
+            expect(screen.getByText("New name: Atlas")).toBeTruthy();
+            expect(
+                screen.getByText("The description is removed."),
+            ).toBeTruthy();
+            expect(screen.getByText("Description now: A map")).toBeTruthy();
+        });
+
+        it("says what rejecting a thing deletes, and asks before it does", async () => {
+            const fetch = decide("applied");
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 1,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "reject_record",
+                            recordKind: "entity",
+                            subjects: [
+                                {
+                                    key: "e1",
+                                    label: "Veltrix",
+                                    layer: "org",
+                                    orgFacts: 2,
+                                    type: { key: "o_tool", label: "Tool" },
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText("Reject things for good")).toBeTruthy();
+            expect(screen.getByText("Veltrix (Tool)")).toBeTruthy();
+            expect(
+                screen.getByText(/Deletes the thing and 2 facts/),
+            ).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (1)" }),
+            );
+            const dialog = await screen.findByRole("alertdialog");
+            expect(dialog.textContent).toContain("Rejecting a thing deletes");
+            expect(dialog.textContent).not.toContain("Rejecting a relation");
+            expect(fetch).not.toHaveBeenCalled();
+            fireEvent.click(
+                within(dialog).getByRole("button", { name: "Apply" }),
+            );
+            await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+        });
+
+        it("renders a merge of types and a pair kept apart", () => {
+            const type = (key: string, label: string) => ({
+                key,
+                label,
+                layer: "org" as const,
+                orgFacts: 3,
+            });
+            const thing = (key: string, label: string) => ({
+                ...type(key, label),
+                type: { key: "o_tool", label: "Tool" },
+            });
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 2,
+                    changes: [
+                        {
+                            ...reject,
+                            index: 0,
+                            op: "merge_types",
+                            subjects: [type("o_tool", "Tool")],
+                            into: {
+                                key: "o_product",
+                                label: "Product",
+                                layer: "org",
+                                subjectTypes: [],
+                                objectTypes: [],
+                                objectKind: "entity",
+                            },
+                            joined: 2,
+                        },
+                        {
+                            ...reject,
+                            index: 1,
+                            op: "not_duplicates",
+                            recordKind: "entity",
+                            subjects: [
+                                thing("e1", "Atlas"),
+                                thing("e2", "Atlas Pro"),
+                            ],
+                        },
+                    ],
+                },
+            ]);
+            expect(screen.getByText(/Moves 3 things/)).toBeTruthy();
+            expect(screen.getByText(/Joins 2 things/)).toBeTruthy();
+            expect(screen.getByText("Not duplicates")).toBeTruthy();
+            expect(screen.getByText(/Atlas Pro \(Tool\)/)).toBeTruthy();
+        });
+
+        it("hides the section when no proposal exists", () => {
+            renderQueue([]);
+            expect(
+                screen.queryByRole("button", { name: /Agent proposals/ }),
+            ).toBeNull();
+        });
     });
 });

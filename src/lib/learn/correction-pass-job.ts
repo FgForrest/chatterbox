@@ -20,6 +20,7 @@ import { db } from "@/db";
 import { lockClaimedPipelineJobInTx } from "@/db/queries/async-jobs";
 import {
     asyncJobs,
+    learnDismissals,
     learnRuns,
     transcriptCorrectionPasses,
     transcriptCorrections,
@@ -45,9 +46,11 @@ import {
 } from "@/lib/jobs/types";
 import { resolveTargetInTx } from "@/lib/knowledge/aliases";
 import { anchorMatches } from "@/lib/knowledge/correction-anchors";
-import { listCorrections } from "@/lib/knowledge/corrections";
+import {
+    correctionHeardHmac,
+    listCorrections,
+} from "@/lib/knowledge/corrections";
 import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
-import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { lockTranscriptForChange } from "@/lib/knowledge/transcript-lock";
@@ -65,6 +68,7 @@ import {
     LEARN_CORRECT_MAX_ATTEMPTS,
 } from "@/lib/learn/correction-pass-queue";
 import { isFinalLearnError } from "@/lib/learn/errors";
+import { fixDismissalHmacs } from "@/lib/learn/fingerprint-hmac";
 import { mayStillRun } from "@/lib/learn/learn-job-handler";
 import { chooseLearnPath } from "@/lib/learn/provider";
 import { resolveLearnReviewLocale } from "@/lib/learn/review-language";
@@ -80,11 +84,10 @@ import {
     resolveItemProfile,
 } from "@/lib/profiles/resolve";
 import { readConfirmedLanguage } from "@/lib/recordings/read-language";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
 import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
-
-const HEARD_DOMAIN = "correction-heard";
 
 type PassRow = typeof transcriptCorrectionPasses.$inferSelect;
 type PassStatus = PassRow["status"];
@@ -546,6 +549,19 @@ async function runPass(
                 taken: standing,
                 knownIds,
             });
+            const dismissed = new Set(
+                (
+                    await tx
+                        .select({ hmac: learnDismissals.fingerprintHmac })
+                        .from(learnDismissals)
+                        .where(
+                            and(
+                                eq(learnDismissals.userId, locked.scopeUserId),
+                                eq(learnDismissals.itemId, pass.recordingId),
+                            ),
+                        )
+                ).map((row) => row.hmac),
+            );
             const rows = [];
             for (const fix of planned) {
                 let target = fix.target;
@@ -560,6 +576,13 @@ async function runPass(
                         target = null;
                     }
                 }
+                // Turned down on this recording, in a review or by undoing it.
+                if (
+                    fixDismissalHmacs(target, fix.heard, fix.replacement).some(
+                        (hmac) => dismissed.has(hmac),
+                    )
+                )
+                    continue;
                 rows.push({
                     userId: locked.scopeUserId,
                     transcriptionId: pass.transcriptionId,
@@ -568,7 +591,7 @@ async function runPass(
                     charStart: fix.charStart,
                     charEnd: fix.charEnd,
                     heard: encryptText(fix.heard),
-                    heardHmac: domainLookupHash(HEARD_DOMAIN, fix.heard),
+                    heardHmac: correctionHeardHmac(fix.heard),
                     kind: "fix" as const,
                     targetPersonId:
                         target && "personId" in target ? target.personId : null,
@@ -722,6 +745,7 @@ export const correctionPassJobHandler: JobHandler<CorrectionPassPayload> = {
  * summary its fixes made stale.
  */
 async function afterPass(pass: PassRow, written: number): Promise<void> {
+    if (written > 0) await notifyItemChanged(pass.recordingId);
     try {
         const released = await releaseAutoLearnHold(pass.recordingId, {
             reviewed: {
@@ -729,7 +753,9 @@ async function afterPass(pass: PassRow, written: number): Promise<void> {
                 revision: pass.transcriptRevision,
             },
         });
-        if (!released && written > 0) {
+        // Learn may have corrected the transcript before the pass did; the
+        // refresh makes nothing again when no reading changed.
+        if (!released) {
             await refreshSummaryAfterCorrections({
                 ownerUserId: pass.userId,
                 recordingId: pass.recordingId,

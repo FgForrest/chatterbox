@@ -75,7 +75,6 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ENCRYPTION_KEY:
@@ -103,8 +102,11 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
     refreshExistingRecordingSidecars: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
-vi.mock("@/lib/events/personal", () => ({ notifyPersonShareChanged: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
+vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn(),
+    notifyPersonShareChanged: vi.fn(),
+}));
 vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: vi.fn().mockResolvedValue(undefined),
 }));
@@ -560,6 +562,7 @@ describe.skipIf(!url)("#253 task desk with accepted person shares", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "receiver" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive",
         });

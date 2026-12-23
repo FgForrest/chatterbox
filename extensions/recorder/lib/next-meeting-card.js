@@ -14,9 +14,11 @@ export function createNextMeetingCard(container, tab, { state = () => ({}), agen
         if (disposed) return;
         const meeting = (await cachedNextMeeting())?.data;
         if (disposed) return;
+        const current = state();
+        const released = current.state === "completed" && current.tabId === null && current.screenshots?.outcome;
         container.hidden =
             !meeting ||
-            (state().state && state().state !== "idle") ||
+            (current.state && current.state !== "idle" && !released) ||
             (agendaId && meeting.agendaId !== agendaId()) ||
             Date.parse(meeting.end) <= Date.now() ||
             roomIsOpen(meeting, [tab() ?? {}]);

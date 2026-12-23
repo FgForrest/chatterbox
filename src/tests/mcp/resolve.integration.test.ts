@@ -8,8 +8,9 @@
  * create scratch databases on.
  */
 
+import { inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { users } from "@/db/schema";
+import { chatterItems, users } from "@/db/schema";
 import {
     createMigratedTestDatabase,
     getTestDatabaseUrl,
@@ -40,7 +41,6 @@ const { dbProxy, dbRef, mockEnv, allowScan } = vi.hoisted(() => {
         dbRef: ref,
         allowScan: vi.fn(async () => true),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -55,10 +55,6 @@ const { dbProxy, dbRef, mockEnv, allowScan } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: allowScan }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
@@ -535,6 +531,52 @@ describeWithDatabase("MCP name resolution (PostgreSQL)", () => {
             expect(
                 await failure(resolveRecording(reader(), "  ")),
             ).toMatchObject({ outcome: "invalid" });
+        });
+
+        describe("whose item is deleted", () => {
+            beforeAll(async () => {
+                for (const [id, title, day] of [
+                    ["r8", "Retrospective", 10],
+                    ["r9", "Retrospective", 11],
+                    ["r10", "Roadmap review", 12],
+                    ["r11", "Roadmap review", 13],
+                    ["r12", "Roadmap review", 14],
+                ] as const) {
+                    await insertRecording(db(), {
+                        id,
+                        userId: ALICE,
+                        title,
+                        startTime: new Date(Date.UTC(2026, 6, day, 10)),
+                    });
+                }
+                // Only the item carries the tombstone.
+                await db()
+                    .update(chatterItems)
+                    .set({ deletedAt: new Date("2026-09-07T10:00:00Z") })
+                    .where(inArray(chatterItems.id, ["r8", "r12"]));
+            });
+
+            it("is never found by its id", async () => {
+                expect(
+                    await failure(resolveRecording(reader(), "r8")),
+                ).toMatchObject({ outcome: "not_found" });
+            });
+
+            it("leaves the live one of two equal titles", async () => {
+                await expect(
+                    resolveRecording(reader(), "Retrospective"),
+                ).resolves.toMatchObject({ id: "r9", matchedBy: "exact" });
+            });
+
+            it("is never a candidate for an ambiguous title", async () => {
+                const result = await failure(
+                    resolveRecording(reader(), "Roadmap review"),
+                );
+                expect(result.candidates).toEqual([
+                    { id: "r11", name: "Roadmap review", type: "recording" },
+                    { id: "r10", name: "Roadmap review", type: "recording" },
+                ]);
+            });
         });
     });
 });

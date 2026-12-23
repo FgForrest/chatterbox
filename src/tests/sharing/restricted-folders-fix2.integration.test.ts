@@ -89,7 +89,7 @@ import {
 } from "@/lib/meetings/service";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import * as intendedPlacements from "@/lib/pipeline/share-intent";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import { resolveChannelDefaultProfile } from "@/lib/profiles/resolve-for-placement";
 import { ensureProfiles } from "@/lib/profiles/seed";
 import type { ProfileRecord } from "@/lib/profiles/store";
@@ -132,7 +132,6 @@ const { ref, mockEnv, authority } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
@@ -186,10 +185,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
@@ -335,6 +330,7 @@ suite("restricted folders review 2 (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive.zip",
         });
@@ -767,7 +763,7 @@ suite("restricted folders review 2 (PostgreSQL)", () => {
         await changeFolderRestriction("owner", restrictedId, "lift");
         await makeShareable();
         const result = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             async () => {
                 const response = await cancelPlacementDelete(
                     new Request("http://localhost/api/test", {
@@ -837,8 +833,6 @@ suite("restricted folders review 2 (PostgreSQL)", () => {
                     extension: ".wav",
                     buffer: Buffer.from("audio"),
                     storage,
-                    sourceExtension: ".wav",
-                    convertedFromVideo: false,
                     folderId: restrictedId,
                 })
             ).recordingId;
@@ -1258,8 +1252,6 @@ suite("restricted folders review 2 (PostgreSQL)", () => {
             extension: ".wav",
             buffer: Buffer.from("audio"),
             storage: new RestrictedArchiveStorage(),
-            sourceExtension: ".wav",
-            convertedFromVideo: false,
             agendaId: agenda.id,
         });
         await read.promise;

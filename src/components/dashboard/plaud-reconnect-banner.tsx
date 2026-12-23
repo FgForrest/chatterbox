@@ -13,6 +13,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import type { PlaudPreviousSignIn } from "@/lib/plaud/connect-method";
 import {
     PLAUD_SESSION_WARNING_WINDOW_MS,
     plaudConnectionBannerState,
@@ -39,6 +40,7 @@ interface PlaudReconnectBannerProps {
     show: boolean;
     sessionExpiresAt: string | null;
     connectionUpdatedAt?: string | null;
+    previousSignIn?: PlaudPreviousSignIn | null;
     onReconnected: () => void;
 }
 
@@ -47,6 +49,7 @@ export function PlaudReconnectBanner({
     show,
     sessionExpiresAt,
     connectionUpdatedAt = null,
+    previousSignIn = null,
     onReconnected,
 }: PlaudReconnectBannerProps) {
     const i18n = useExtracted();
@@ -187,6 +190,7 @@ export function PlaudReconnectBanner({
                     </DialogHeader>
                     {open && (
                         <PlaudConnectTabs
+                            previousSignIn={previousSignIn}
                             onConnected={() => {
                                 setOpen(false);
                                 setReconnectedFrom({

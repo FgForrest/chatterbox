@@ -3,9 +3,7 @@ import {
     rankSimilarTaskCandidates,
     rankTaskCandidates,
     rankTaskSearchCandidates,
-    TASK_CANDIDATE_LIMIT,
     type TaskSearchTier,
-    topTaskCandidates,
 } from "@/lib/tasks/ranking";
 
 function candidate(
@@ -168,10 +166,9 @@ describe("task candidate ranking", () => {
         ]);
     });
 
-    it("keeps stable ties and caps the prompt list at the exported limit", () => {
-        const candidates = Array.from(
-            { length: TASK_CANDIDATE_LIMIT + 2 },
-            (_, index) => candidate(`task-${index}`, "same words"),
+    it("keeps the order of ties", () => {
+        const candidates = Array.from({ length: 3 }, (_, index) =>
+            candidate(`task-${index}`, "same words"),
         );
         const input = {
             itemText: "different words",
@@ -182,11 +179,5 @@ describe("task candidate ranking", () => {
         expect(
             rankTaskCandidates(input).map((entry) => entry.candidate.id),
         ).toEqual(candidates.map((entry) => entry.id));
-        expect(topTaskCandidates(input)).toHaveLength(TASK_CANDIDATE_LIMIT);
-        expect(
-            topTaskCandidates(input).map((entry) => entry.candidate.id),
-        ).toEqual(
-            candidates.slice(0, TASK_CANDIDATE_LIMIT).map((entry) => entry.id),
-        );
     });
 });

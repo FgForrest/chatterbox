@@ -4,6 +4,7 @@ import vectors from "../fixtures/recorder-sealed-vectors.json";
 import {
     extension,
     h,
+    lastBadge,
     message,
     offscreen,
     settle,
@@ -1164,19 +1165,13 @@ it("preserves the next REC badge when Discard's tab reevaluation awaits micropho
     try {
         await entered.promise;
         expect((await startFromPopup()).ok).toBe(true);
-        expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({
-            tabId: 7,
-            text: "REC",
-        });
+        expect(lastBadge()).toBe("REC");
     } finally {
         mic.resolve({ state: "granted" });
         await discard;
         await settle();
     }
-    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({
-        tabId: 7,
-        text: "REC",
-    });
+    expect(lastBadge()).toBe("REC");
 });
 
 it("preserves the next capture's badge and title when an older Discard finishes its reset", async () => {
@@ -1196,10 +1191,7 @@ it("preserves the next capture's badge and title when an older Discard finishes 
     try {
         await entered.promise;
         expect((await startFromPopup()).ok).toBe(true);
-        expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({
-            tabId: 7,
-            text: "REC",
-        });
+        expect(lastBadge()).toBe("REC");
         expect(chrome.action.setTitle).toHaveBeenLastCalledWith({
             tabId: 7,
             title: "recordingTitle",
@@ -1208,10 +1200,7 @@ it("preserves the next capture's badge and title when an older Discard finishes 
         banner.resolve();
         await discard;
     }
-    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({
-        tabId: 7,
-        text: "REC",
-    });
+    expect(lastBadge()).toBe("REC");
     expect(chrome.action.setTitle).toHaveBeenLastCalledWith({
         tabId: 7,
         title: "recordingTitle",

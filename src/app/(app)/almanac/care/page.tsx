@@ -3,17 +3,27 @@ import { getExtracted } from "next-intl/server";
 import { CareQueue } from "@/components/almanac/care-queue";
 import { requireAuth } from "@/lib/auth-server";
 import { canOpenCare } from "@/lib/knowledge/care-access";
+import { listChangeProposals } from "@/lib/knowledge/change-proposals";
 import { listDuplicateCandidates } from "@/lib/knowledge/duplicates";
+import { listRejectedThings } from "@/lib/knowledge/rejected-things";
 
 export const dynamic = "force-dynamic";
 
-export default async function CarePage() {
+export default async function CarePage({
+    searchParams,
+}: {
+    searchParams: Promise<{ proposal?: string | string[] }>;
+}) {
     const session = await requireAuth();
     if (!(await canOpenCare(session.user.id))) notFound();
-    const [initial, i18n] = await Promise.all([
-        listDuplicateCandidates(session.user.id, { kind: "person" }),
-        getExtracted(),
-    ]);
+    const [initial, proposals, rejected, i18n, { proposal }] =
+        await Promise.all([
+            listDuplicateCandidates(session.user.id, { kind: "person" }),
+            listChangeProposals(session.user.id),
+            listRejectedThings(session.user.id),
+            getExtracted(),
+            searchParams,
+        ]);
     return (
         <section className="space-y-4">
             <div>
@@ -24,7 +34,13 @@ export default async function CarePage() {
                     )}
                 </p>
             </div>
-            <CareQueue initial={initial} sessionKey={session.user.id} />
+            <CareQueue
+                initial={initial}
+                sessionKey={session.user.id}
+                proposals={proposals}
+                rejected={rejected}
+                focusProposal={typeof proposal === "string" ? proposal : null}
+            />
         </section>
     );
 }

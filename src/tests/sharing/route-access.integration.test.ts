@@ -59,7 +59,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -74,16 +73,12 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-bytes")),
         openRead: vi.fn(() => ({
             body: new Response("audio-bytes").body,
@@ -91,8 +86,12 @@ vi.mock("@/lib/storage/factory", () => ({
             range: null,
         })),
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 // Sessions come from a test header; the gate being tested sits behind it.
 vi.mock("@/lib/auth-server", async () => {
     const { AppError, ErrorCode } =

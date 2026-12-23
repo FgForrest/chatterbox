@@ -36,6 +36,7 @@ import type {
     ProcessingResolution,
 } from "@/lib/pipeline/categorization-presentation";
 import { accountDefaultUnavailableApplies } from "@/lib/profiles/default-availability";
+import { useWorkInProgress } from "@/lib/work-in-progress";
 
 export type CategorizePanelData = CategorizationPanelPresentation;
 
@@ -75,7 +76,6 @@ interface CategorizePanelProps {
 }
 
 const MANUAL_ONLY = "__manual_only__";
-const NEW_FOLDER = "__new_folder__";
 const ORGANIZATION_DEFAULT = "__organization_default__";
 const UNAVAILABLE_DEFAULT = "__unavailable_default__";
 
@@ -228,17 +228,18 @@ export function CategorizePanel({
     const [creating, setCreating] = useState(false);
     const [newFolderOpen, setNewFolderOpen] = useState(false);
     const [newFolderName, setNewFolderName] = useState("");
+    useWorkInProgress(
+        folderId !== (data.selectedFolderIds[0] ?? "") ||
+            profileChoice !== initialProfileChoice(data) ||
+            (newFolderOpen && audience.length > 0),
+    );
     const defaultProfileUnavailable = unresolvedAccountDefault(data);
     const roots = folders.filter(
         (folder) =>
             folder.parentId === null &&
             (folder.scope === "personal" || data.canCreateOrganizationFolders),
     );
-    const [newFolderRootId, setNewFolderRootId] = useState(
-        roots.find((root) => root.scope === "personal")?.id ??
-            roots[0]?.id ??
-            "",
-    );
+    const [newFolderRootId, setNewFolderRootId] = useState("");
 
     useEffect(() => {
         if (mode === "profile") profileTrigger.current?.focus();
@@ -315,11 +316,19 @@ export function CategorizePanel({
             : details[selectedProfileId];
     const prefilledChoice = initialProfileChoice(data);
 
+    const openNewFolder = (name: string) => {
+        setNewFolderName(name);
+        setNewFolderRootId(
+            roots.find((root) => root.scope === "personal")?.id ??
+                roots[0]?.id ??
+                "",
+        );
+        setRestricted(false);
+        setAudience([]);
+        setNewFolderOpen(true);
+    };
+
     const selectFolder = async (nextFolderId: string) => {
-        if (nextFolderId === NEW_FOLDER) {
-            setNewFolderOpen(true);
-            return;
-        }
         setFolderId(nextFolderId);
         if (!nextFolderId || mode === "profile") return;
         setPreviewing(true);
@@ -399,7 +408,6 @@ export function CategorizePanel({
             setFolders((current) => [...current, presented]);
             await selectFolder(folder.id);
             setNewFolderOpen(false);
-            setNewFolderName("");
             onFolderCreated?.(folder);
             toast.success(i18n("Folder created."));
         } catch {
@@ -658,10 +666,7 @@ export function CategorizePanel({
                                 onValueChange={(value) =>
                                     void selectFolder(value)
                                 }
-                                onCreate={(query) => {
-                                    setNewFolderName(query);
-                                    void selectFolder(NEW_FOLDER);
-                                }}
+                                onCreate={openNewFolder}
                                 disabled={mode === "profile"}
                                 aria-label={i18n("Folder")}
                             />

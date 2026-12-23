@@ -1,10 +1,11 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
     type AudioItemRow,
     audioItemColumns,
     recordingItemJoin,
 } from "@/db/items";
+import { listScreenshotFiles } from "@/db/queries/recording-screenshot-reads";
 import {
     aiEnhancements,
     chatterItems,
@@ -16,6 +17,7 @@ import {
 import { resolveAiOutputLanguage } from "@/lib/ai/summary-presets";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
+import type { ExportFormat } from "@/lib/folder-exports/types";
 import {
     type AppLocale,
     defaultLocale,
@@ -32,12 +34,16 @@ import {
 import { correctionOverlay } from "@/lib/learn/llm-input";
 import { sanitizeDownloadBasename } from "@/lib/recordings/filename";
 import {
-    reconcileRecordingStorage,
-    recordingStorageNeedsReconciliation,
-} from "@/lib/recordings/reconcile-storage";
+    type ScreenshotFile,
+    screenshotFilePath,
+} from "@/lib/recordings/screenshot-metadata";
+import {
+    projectScreenshotReferences,
+    summaryScreenshotOrdinals,
+} from "@/lib/recordings/screenshot-references";
 import { sidecarKey } from "@/lib/recordings/storage-files";
-import { createUserStorageProvider } from "@/lib/storage/factory";
 import { tasksForArchive } from "@/lib/tasks/archive";
+import { formatClock } from "@/lib/topics/timeline";
 import {
     formatSpeakerLabel,
     parseSpeakerTurns,
@@ -46,15 +52,7 @@ import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import type { SpeakerNameResolver } from "@/lib/transcription/turns";
 import { resolvePrimaryTranscript } from "@/lib/v1/serialize";
 
-const MARKDOWN_CONTENT_TYPE = "text/markdown; charset=utf-8";
-
 export type SidecarKind = "transcript" | "summary";
-
-/** Which sidecars a call should write. Both false is a no-op. */
-export interface SidecarSelection {
-    transcript: boolean;
-    summary: boolean;
-}
 
 export interface TranscriptSidecarInput {
     title: string;
@@ -97,6 +95,8 @@ export interface SummarySidecarTask {
 export interface RecordingMarkdownDocument {
     content: string;
     filename: string;
+    /** The attached screenshots the content mentions, each once. */
+    screenshots: ScreenshotFile[];
 }
 
 interface SidecarProjectionContext {
@@ -214,92 +214,15 @@ function tableCell(value: string): string {
         .trim();
 }
 
-/**
- * Write the requested sidecars for one recording and return the kinds that
- * were actually written. Kinds with no content yet (no transcript, no
- * summary) are skipped rather than written empty.
- *
- * Throws on storage failure; callers treat export as best-effort and must
- * not let a failure here roll back the transcript or summary itself.
- */
-export async function exportRecordingSidecars(
-    userId: string,
-    recordingId: string,
-    selection: SidecarSelection,
-    source?: string,
-): Promise<SidecarKind[]> {
-    if (!selection.transcript && !selection.summary) return [];
-
-    const [recording] = await db
-        .select(audioItemColumns)
-        .from(recordings)
-        .innerJoin(chatterItems, recordingItemJoin)
-        .where(
-            and(
-                eq(recordings.id, recordingId),
-                eq(recordings.userId, userId),
-                isNull(recordings.deletedAt),
-            ),
-        )
-        .limit(1);
-
-    if (!recording) return [];
-
-    const title = decryptText(recording.title);
-    const written: SidecarKind[] = [];
-    let storagePath = recording.storagePath;
-    let storage: Awaited<ReturnType<typeof createUserStorageProvider>> | null =
-        null;
-
-    const storageState = {
-        id: recording.id,
-        userId,
-        title,
-        storagePath: recording.storagePath,
-        storageFilename: recording.storageFilename,
-    };
-    if (recordingStorageNeedsReconciliation(storageState)) {
-        const reconciled = await reconcileRecordingStorage({
-            ...storageState,
-        });
-        storagePath = reconciled.storagePath;
-    }
-
-    const selectedKinds: SidecarKind[] = [
-        ...(selection.transcript ? (["transcript"] as const) : []),
-        ...(selection.summary ? (["summary"] as const) : []),
-    ];
-    for (const kind of selectedKinds) {
-        const sources = source
-            ? [source]
-            : await contentSources(userId, recordingId, kind);
-        for (const contentSource of sources) {
-            const document = await renderRecordingMarkdownDocument(
-                userId,
-                recording,
-                title,
-                kind,
-                storagePath,
-                { source: contentSource },
-            );
-            if (!document) continue;
-
-            storage ??= await createUserStorageProvider(userId);
-            await storage.uploadFile(
-                sidecarKey(storagePath, kind, contentSource),
-                Buffer.from(document.content, "utf8"),
-                MARKDOWN_CONTENT_TYPE,
-            );
-            written.push(kind);
-        }
-    }
-
-    return written;
-}
-
 /** How a Markdown document is rendered for its reader. */
 export interface RecordingMarkdownOptions {
     source?: string;
+    screenshotScope?: SQL;
+    /**
+     * Where the document links a screenshot's image. Without it a mention
+     * is the screenshot's number and time alone.
+     */
+    screenshotLink?: (shot: ScreenshotFile) => string;
     /** Rendering for the Organization view: name Organization people only. */
     orgPeopleOnly?: boolean;
     /**
@@ -316,15 +239,21 @@ export interface RecordingMarkdownOptions {
 
 /**
  * How a folder export renders a document: the Organization's view for the
- * organization account, the owner's own content for everyone else.
+ * organization account, the owner's own content for everyone else. A Google
+ * Doc cannot show a file next to it, so only the Markdown links the images.
  */
 export function folderExportDocumentOptions(
     source: string,
     organization: boolean,
+    format: ExportFormat = "file",
 ): RecordingMarkdownOptions {
-    return organization
-        ? { source, orgPeopleOnly: true }
-        : { source, ownerAuthoredOnly: true };
+    return {
+        source,
+        ...(organization
+            ? { orgPeopleOnly: true }
+            : { ownerAuthoredOnly: true }),
+        ...(format === "file" && { screenshotLink: screenshotFilePath }),
+    };
 }
 
 /**
@@ -385,7 +314,6 @@ export async function getRecordingMarkdownDocument(
         recording,
         title,
         kind,
-        recording.storagePath,
         options,
     );
 }
@@ -480,6 +408,7 @@ async function renderMailSummaryMarkdownDocument(
 
     return {
         filename,
+        screenshots: [],
         content: buildSummaryMarkdown({
             title,
             recordedAt: item.occurredAt,
@@ -505,13 +434,14 @@ async function renderRecordingMarkdownDocument(
     recording: AudioItemRow,
     title: string,
     kind: SidecarKind,
-    storagePath: string,
     {
         source,
         orgPeopleOnly = false,
         sharedAs,
         ownerAuthoredOnly = false,
-    }: RecordingMarkdownOptions = {},
+        screenshotScope,
+        screenshotLink,
+    }: RecordingMarkdownOptions,
 ): Promise<RecordingMarkdownDocument | null> {
     if (kind === "transcript") {
         const projection = await loadSidecarProjectionContext(
@@ -523,7 +453,7 @@ async function renderRecordingMarkdownDocument(
         );
         const { primary } = projection;
         if (!primary) return null;
-        const filename = sidecarKey(storagePath, kind, primary.source)
+        const filename = sidecarKey(recording.storagePath, kind, primary.source)
             .split("/")
             .at(-1);
         if (!filename) return null;
@@ -552,6 +482,7 @@ async function renderRecordingMarkdownDocument(
 
         return {
             filename,
+            screenshots: [],
             content: buildTranscriptMarkdown({
                 title,
                 recordedAt: recording.occurredAt,
@@ -588,7 +519,7 @@ async function renderRecordingMarkdownDocument(
         enhancement.transcriptionId,
         orgPeopleOnly,
     );
-    const filename = sidecarKey(storagePath, kind, enhancement.source)
+    const filename = sidecarKey(recording.storagePath, kind, enhancement.source)
         .split("/")
         .at(-1);
     if (!filename) return null;
@@ -600,6 +531,46 @@ async function renderRecordingMarkdownDocument(
     const actionItemValues = stringArray(
         decryptJsonField<unknown>(enhancement.actionItems),
     );
+    const language =
+        enhancement.outputLanguage ??
+        recording.confirmedLanguage ??
+        projection.summaryLanguage;
+    const locale = normalizeLocale(language) ?? defaultLocale;
+    const references = summaryScreenshotOrdinals(summaryValue, keyPointValues);
+    const attached =
+        references.size > 0
+            ? await listScreenshotFiles(
+                  db,
+                  and(
+                      eq(recordings.id, recording.id),
+                      eq(recordings.userId, userId),
+                      isNull(chatterItems.summaryReapedAt),
+                      screenshotScope,
+                  ),
+              )
+            : [];
+    const screenshots = attached.filter(({ ordinal }) =>
+        references.has(ordinal),
+    );
+    const screenshotByOrdinal = new Map(
+        screenshots.map((shot) => [shot.ordinal, shot]),
+    );
+    const projectScreenshots = (text: string) =>
+        projectScreenshotReferences(text, (ordinal) => {
+            const shot = screenshotByOrdinal.get(ordinal);
+            if (!shot) return undefined;
+            const label = translatedSourceMessage(
+                locale,
+                "(screenshot {number}, {time})",
+                {
+                    number: String(shot.ordinal),
+                    time: formatClock(shot.offsetMs),
+                },
+            );
+            return screenshotLink
+                ? `![${label}](${screenshotLink(shot)})`
+                : label;
+        });
     const speakerNumberOffset =
         storedSummarySpeakerNumberOffset(enhancement.inputs) ??
         inferSummarySpeakerNumberOffset(
@@ -610,14 +581,14 @@ async function renderRecordingMarkdownDocument(
         );
     const summary = summaryValue
         ? projectSummarySpeakerReferencesForExport(
-              summaryValue,
+              projectScreenshots(summaryValue),
               projection.resolve,
               speakerNumberOffset,
           )
         : null;
     const keyPoints = keyPointValues.map((item) =>
         projectSummarySpeakerReferencesForExport(
-            item,
+            projectScreenshots(item),
             projection.resolve,
             speakerNumberOffset,
         ),
@@ -658,6 +629,7 @@ async function renderRecordingMarkdownDocument(
 
     return {
         filename,
+        screenshots,
         content: buildSummaryMarkdown({
             title,
             recordedAt: recording.occurredAt,
@@ -665,10 +637,7 @@ async function renderRecordingMarkdownDocument(
             model: enhancement.model,
             source: enhancement.source,
             transcriptSource: projection.primary?.source ?? enhancement.source,
-            language:
-                enhancement.outputLanguage ??
-                recording.confirmedLanguage ??
-                projection.summaryLanguage,
+            language,
             confirmedLanguage: recording.confirmedLanguage,
             summary,
             keyPoints,
@@ -785,34 +754,6 @@ export async function exportRecordingSidecarsIfEnabled(
     } catch (error) {
         console.error("Failed to schedule folder export projection:", error);
     }
-}
-
-async function contentSources(
-    userId: string,
-    recordingId: string,
-    kind: SidecarKind,
-): Promise<string[]> {
-    const rows =
-        kind === "transcript"
-            ? await db
-                  .select({ source: transcriptions.source })
-                  .from(transcriptions)
-                  .where(
-                      and(
-                          eq(transcriptions.recordingId, recordingId),
-                          eq(transcriptions.userId, userId),
-                      ),
-                  )
-            : await db
-                  .select({ source: aiEnhancements.source })
-                  .from(aiEnhancements)
-                  .where(
-                      and(
-                          eq(aiEnhancements.itemId, recordingId),
-                          eq(aiEnhancements.userId, userId),
-                      ),
-                  );
-    return [...new Set(rows.map((row) => row.source))];
 }
 
 async function preferredEnhancement(

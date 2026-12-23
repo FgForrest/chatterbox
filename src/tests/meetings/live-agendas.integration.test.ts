@@ -67,7 +67,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "agenda-live-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
     },
 }));
 vi.mock("@/lib/org/config", () => ({
@@ -89,7 +88,6 @@ vi.mock("@/lib/integrations/google/calendar-events", () => ({
 vi.mock("@/lib/integrations/google/connection", () => ({
     getGoogleConnectionStatus: async () => null,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 const principal = vi.hoisted(() => ({ id: "owner" }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: principal.id } }),

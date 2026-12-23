@@ -15,7 +15,7 @@ import {
     type JobHandler,
     type JobResult,
 } from "@/lib/jobs/types";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import { saveUploadedAudio } from "./save-uploaded-audio";
 import {
@@ -249,7 +249,7 @@ export const videoExtractionJobHandler: JobHandler<VideoExtractionJobPayload> =
             }
 
             const fileId = `uploaded-${payload.uploadId}`;
-            const storage = await createUserStorageProvider(userId);
+            const storage = createMediaStorage();
             const [existing] = await db
                 .select({ id: recordings.id })
                 .from(recordings)
@@ -273,7 +273,6 @@ export const videoExtractionJobHandler: JobHandler<VideoExtractionJobPayload> =
                     path.join(tmpdir(), "riffado-video-"),
                 );
                 const filename = decryptText(payload.encryptedFilename);
-                const sourceExtension = path.extname(filename).toLowerCase();
                 const inputPath = path.join(temporaryDirectory, "input");
                 const outputPath = path.join(temporaryDirectory, "audio.m4a");
                 // Streamed: the source video can be several gigabytes.
@@ -318,8 +317,6 @@ export const videoExtractionJobHandler: JobHandler<VideoExtractionJobPayload> =
                     extension: ".m4a",
                     buffer: audio,
                     storage,
-                    sourceExtension,
-                    convertedFromVideo: true,
                     folderId: payload.folderId,
                     ...(payload.agendaId ? { agendaId: payload.agendaId } : {}),
                     deferredFolderFallback: {

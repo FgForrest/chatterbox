@@ -40,9 +40,10 @@ A failed build releases nothing; re-running the workflow takes the same
 number. A re-run on a commit that is already released does nothing.
 
 The version is baked into the image (`APP_VERSION` build argument): the
-footer, `/api/health` and bug reports show it, and the footer's update
+footer and bug reports show it to signed-in users, and the footer's update
 badge compares it with the repository's latest release. Images built from
-`dev` show `dev-<commit>`.
+`dev` show `dev-<commit>`. `/api/health` answers without a sign-in, so it
+does not say which version runs.
 
 ### Release notes
 

@@ -3,9 +3,9 @@
 import { Video } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { MeetingRecorderSetup } from "@/components/meeting-recorder-setup";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
 import { SettingsCard } from "@/components/settings/settings-card";
+import { useProductName } from "@/hooks/use-product-name";
 import { RECORDER_EXTENSION_STORE_URL } from "@/lib/recorder-extension/extension-id";
 
 /** Meeting Recorder settings section. */

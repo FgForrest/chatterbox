@@ -51,7 +51,6 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "org@example.com",
@@ -72,13 +71,13 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: vi.fn(),
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => {},
 }));
 vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: async () => {},
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/meetings/calendar-snapshot", () => ({
     readMeetingCalendarSnapshot: async () => null,
 }));

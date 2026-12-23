@@ -1,13 +1,10 @@
 import { NextResponse } from "next/server";
 import {
     createExportJob,
-    EXPORT_COOLDOWN_MS,
     type ExportJobRow,
     getActiveExportJobForUser,
-    getRecentCompletedExportJobForUser,
     listExportJobsForUser,
 } from "@/db/queries/export-jobs";
-import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { resolveBackupAccess } from "@/lib/export/backup-access";
 import {
@@ -15,25 +12,20 @@ import {
     resolveArchiveScope,
 } from "@/lib/export/resolve-archive-scope";
 import { serializeExportJob as serializeJob } from "@/lib/export/serialize-job";
-import { captureServerEvent } from "@/lib/posthog-server";
 
-function responseForJob(
-    job: ExportJobRow,
-    publishedOnly: boolean,
-    status: number,
-) {
+function responseForJob(job: ExportJobRow, publishedOnly: boolean) {
     const existingPublishedOnly = job.requestedByUserId != null;
     if (publishedOnly !== existingPublishedOnly) {
         throw new AppError(
             ErrorCode.CONFLICT,
             existingPublishedOnly
-                ? "A curator-requested Organization backup is already active or was completed recently"
-                : "A full Organization backup is already active or was completed recently",
+                ? "A curator-requested Organization backup is already active"
+                : "A full Organization backup is already active",
             409,
             { backupScopeConflict: true },
         );
     }
-    return NextResponse.json({ job: serializeJob(job) }, { status });
+    return NextResponse.json({ job: serializeJob(job) }, { status: 202 });
 }
 
 /**
@@ -43,12 +35,10 @@ function responseForJob(
  * immediately, so the request never blocks on streaming audio out of
  * storage.
  *
- * Guardrails: at most one active (pending/processing) job per user, and
- * on hosted a cooldown against re-requesting right after a completed job
- * -- both enforced here rather than in the worker, since the worker's job
- * is to process the queue, not police who's allowed to add to it. A
- * self-hosted instance pays for its own disk, so there a new backup is
- * always built: the last one may be exactly the archive to replace.
+ * Guardrail: at most one active (pending/processing) job per user, enforced
+ * here rather than in the worker, since the worker's job is to process the
+ * queue, not police who's allowed to add to it. A completed backup never
+ * stops a new one: the last one may be exactly the archive to replace.
  *
  * A curator acting in the Organization view uses the Organization account's
  * queue and receives an archive of published content.
@@ -60,30 +50,13 @@ export const POST = apiHandler(async (request: Request) => {
 
     const active = await getActiveExportJobForUser(ownerId);
     if (active) {
-        return responseForJob(active, publishedOnly, 202);
-    }
-
-    const recent = env.IS_HOSTED
-        ? await getRecentCompletedExportJobForUser(ownerId)
-        : null;
-    if (recent) {
-        const sinceCompletion = recent.completedAt
-            ? Date.now() - recent.completedAt.getTime()
-            : Number.POSITIVE_INFINITY;
-        if (sinceCompletion < EXPORT_COOLDOWN_MS) {
-            return responseForJob(recent, publishedOnly, 200);
-        }
+        return responseForJob(active, publishedOnly);
     }
 
     const job = requestedByUserId
         ? await createExportJob(ownerId, { requestedByUserId })
         : await createExportJob(ownerId);
-    const response = responseForJob(job, publishedOnly, 202);
-    await captureServerEvent({
-        distinctId: requestedByUserId ?? ownerId,
-        event: "backup_created",
-    });
-    return response;
+    return responseForJob(job, publishedOnly);
 });
 
 /**

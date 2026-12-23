@@ -60,7 +60,6 @@ const { dbProxy, dbRef, mockEnv, createCompletion } = vi.hoisted(() => {
         dbRef: ref,
         createCompletion: vi.fn(),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as const,
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: undefined,
@@ -90,10 +89,7 @@ const { dbProxy, dbRef, mockEnv, createCompletion } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
@@ -125,6 +121,7 @@ import { authenticateMessage } from "@/lib/mail/dkim";
 import { ingestMail, precheckMail } from "@/lib/mail/ingest";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { reapMail } from "@/lib/retention/reap-mail";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { generateSummaryForRecording } from "@/lib/summary/generate-summary";
 import {
     rawMessage,
@@ -370,6 +367,7 @@ describeWithDatabase("mail retention (PostgreSQL)", () => {
         const outcome = await reapMail(every, candidate, now, orgUserId);
         expect(outcome.failed).toEqual({});
         expect(outcome.reaped.sort()).toEqual(["content", "raw", "summary"]);
+        expect(notifyItemChanged).toHaveBeenLastCalledWith(itemId);
 
         expect(existsSync(file)).toBe(false);
         const [message] = await db()

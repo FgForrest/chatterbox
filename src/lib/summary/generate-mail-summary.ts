@@ -27,7 +27,6 @@ import { maskedContentForModel, secretAddressMasker } from "@/lib/mail/redact";
 import { pipelineDriver } from "@/lib/pipeline/driver";
 import { itemScopeFingerprint } from "@/lib/pipeline/scope-fingerprint";
 import { readProcessing } from "@/lib/pipeline/state";
-import { captureServerEvent } from "@/lib/posthog-server";
 import {
     BUILTIN_PROMPTS_VERSION,
     resolveSummaryPrompt,
@@ -42,7 +41,7 @@ import {
     type MailProfileSettings,
 } from "@/lib/profiles/settings";
 import type { TitleInputFence } from "@/lib/recordings/title-input";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { ContentRunContext } from "@/lib/sharing/run-context";
 import {
     contentWriterRefusalNow,
@@ -457,20 +456,7 @@ export async function generateMailSummary(
         "summary",
         "riffado",
     );
-    await notifyIfShared(itemId);
-    await captureServerEvent({
-        distinctId: ctx.actorUserId,
-        event: "summary_generated",
-        properties: {
-            trigger: opts.trigger ?? "manual",
-            provider: credentials.provider,
-            kind: "mail",
-            multi_pass: multiPass !== undefined,
-            multi_pass_rounds: multiPass?.roundsRequested,
-            multi_pass_passes_used: multiPass?.passesUsed,
-            multi_pass_merged: multiPass?.merged,
-        },
-    });
+    await notifyItemChanged(itemId);
 
     return {
         ownerUserId: ctx.ownerUserId,

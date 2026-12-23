@@ -173,43 +173,6 @@ export function Section({
     );
 }
 
-/** A full-width table row; its children are `Column`s. */
-export function Row({
-    children,
-    style,
-    ...props
-}: ComponentPropsWithoutRef<"table">) {
-    return (
-        <table
-            align="center"
-            width="100%"
-            border={0}
-            cellPadding="0"
-            cellSpacing="0"
-            role="presentation"
-            {...props}
-            style={style}
-        >
-            <tbody style={{ width: "100%" }}>
-                <tr style={{ width: "100%" }}>{children}</tr>
-            </tbody>
-        </table>
-    );
-}
-
-/** A cell of a `Row`. */
-export function Column({
-    children,
-    style,
-    ...props
-}: ComponentPropsWithoutRef<"td">) {
-    return (
-        <td {...props} data-id="__react-email-column" style={style}>
-            {children}
-        </td>
-    );
-}
-
 /**
  * An `<h1>`. React-email's `as` (another heading level) and margin
  * shorthands (`m`, `mx`, ...) are not ported, so their props do not type.
@@ -223,21 +186,6 @@ export function Heading({
         <h1 {...props} style={{ ...style }}>
             {children}
         </h1>
-    );
-}
-
-/** A full-width rule, a light gray line unless styled otherwise. */
-export function Hr({ style, ...props }: ComponentPropsWithoutRef<"hr">) {
-    return (
-        <hr
-            {...props}
-            style={{
-                width: "100%",
-                border: "none",
-                borderTop: "1px solid #eaeaea",
-                ...style,
-            }}
-        />
     );
 }
 

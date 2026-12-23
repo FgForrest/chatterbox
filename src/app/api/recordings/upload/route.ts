@@ -4,15 +4,13 @@ import { NextResponse } from "next/server";
 import { listJobsForUser } from "@/db/queries/async-jobs";
 import { requireApiSession } from "@/lib/auth-server";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { isHostedLockedOut } from "@/lib/entitlements";
 import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { assertCategorizableFolderInput } from "@/lib/folders/folders";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
-import { deniedOnAdminHost } from "@/lib/hosted/hostname-gate";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { assertNotOrgAccount } from "@/lib/org/config";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
     AUDIO_UPLOAD_MAX_BYTES,
@@ -33,16 +31,6 @@ import {
     parseVideoExtractionJobPayload,
     VIDEO_EXTRACTION_JOB_KIND,
 } from "@/lib/uploads/video-extraction-job";
-
-/**
- * `src/proxy.ts` skips this route so it cannot buffer the request body in
- * memory, and with it the admin-host gate. Apply that gate here instead.
- */
-function assertNotOnAdminHost(request: Request): void {
-    if (deniedOnAdminHost(request, env.ADMIN_HOSTNAME)) {
-        throw new AppError(ErrorCode.NOT_FOUND, "Not found", 404);
-    }
-}
 
 function anotherVideoConverting(): AppError {
     return new AppError(
@@ -66,7 +54,6 @@ async function deleteSource(
 }
 
 export const GET = apiHandler(async (request: Request) => {
-    assertNotOnAdminHost(request);
     const session = await requireApiSession(request);
     const jobs = await listJobsForUser(session.user.id, {
         kind: VIDEO_EXTRACTION_JOB_KIND,
@@ -101,17 +88,8 @@ export const GET = apiHandler(async (request: Request) => {
 });
 
 export const POST = apiHandler(async (request: Request) => {
-    assertNotOnAdminHost(request);
     const session = await requireApiSession(request);
     await assertNotOrgAccount(session.user.id);
-
-    if (await isHostedLockedOut(session.user.id)) {
-        throw new AppError(
-            ErrorCode.ACCOUNT_LOCKED,
-            "Your hosted plan has lapsed. Subscribe to resume uploads, or export your data.",
-            403,
-        );
-    }
 
     const folderId = request.headers.get("x-upload-folder-id")?.trim() || null;
     if (folderId) {
@@ -148,23 +126,9 @@ export const POST = apiHandler(async (request: Request) => {
         throw fileTooLarge(maxBytes);
     }
 
-    // Storage cap: block the upload before reading the body when it would
-    // push the user over their plan's storage limit. No-op on self-host.
-    const cap = await enforceStorageCap({
-        userId: session.user.id,
-        additionalBytes: upload.size,
-    });
-    if (!cap.allowed) {
-        throw new AppError(
-            ErrorCode.STORAGE_QUOTA_EXCEEDED,
-            "This upload would exceed your plan's storage limit. Upgrade or free up space to continue.",
-            413,
-        );
-    }
-
     // readUploadMetadata rejected a request without a body.
     const body = request.body as ReadableStream<Uint8Array>;
-    const storage = await createUserStorageProvider(session.user.id);
+    const storage = createMediaStorage();
     const basename = path.basename(upload.filename, ext);
 
     if (isVideo) {
@@ -229,10 +193,9 @@ export const POST = apiHandler(async (request: Request) => {
         extension: ext,
         buffer,
         storage,
-        sourceExtension: ext,
-        convertedFromVideo: false,
         folderId,
         ...(agendaId ? { agendaId } : {}),
+        origin: readEventOrigin(request.headers),
     });
 
     return NextResponse.json({

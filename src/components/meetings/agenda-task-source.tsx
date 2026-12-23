@@ -1,9 +1,9 @@
 "use client";
 
 import { History, Pencil } from "lucide-react";
-import Link from "next/link";
 import { useExtracted, useFormatter } from "next-intl";
 import { useRef, useState } from "react";
+import { IntentLink } from "@/components/intent-link";
 import { Button } from "@/components/ui/button";
 import { SearchCombobox } from "@/components/ui/search-combobox";
 import { ActionTooltip } from "@/components/ui/tooltip";
@@ -99,12 +99,12 @@ export function AgendaTaskSource({
                 ) : detail.taskSource ? (
                     <>
                         {i18n("Tasks from the meeting")}{" "}
-                        <Link
+                        <IntentLink
                             className="underline"
                             href={`/dashboard?recording=${encodeURIComponent(detail.taskSource.id)}`}
                         >
                             {detail.taskSource.title}
-                        </Link>
+                        </IntentLink>
                         {detail.taskSource.automatic && (
                             <> {i18n("(automatic)")}</>
                         )}

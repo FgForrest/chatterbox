@@ -304,11 +304,15 @@ describe.each([
                 screen.getByRole("checkbox", { name: "Discussed: Open point" }),
             ).toHaveProperty("checked", false);
         }
-        for (const box of [taskBox, ...(pointBox ? [pointBox] : [])]) {
+        const boxes: [HTMLElement, string][] = [
+            [taskBox, variant === "live" ? "mt-2" : "mt-1"],
+            ...(pointBox ? [[pointBox, "mt-1"] as [HTMLElement, string]] : []),
+        ];
+        for (const [box, offset] of boxes) {
             expect(box).toHaveProperty("checked", true);
             expect(box).toHaveProperty("disabled", disabled);
             expect(box.className).toContain("size-4");
-            expect(box.className).toContain("mt-1");
+            expect(box.className).toContain(offset);
             expect(box.className).toContain("accent-primary");
         }
         const pointText =

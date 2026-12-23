@@ -56,7 +56,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -70,10 +69,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -86,12 +81,16 @@ vi.mock("@/lib/export/document-sidecars", () => ({
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         exists: vi.fn().mockResolvedValue(false),
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/auth-server", async () => {
     const { AppError, ErrorCode } =
         await vi.importActual<typeof import("@/lib/errors")>("@/lib/errors");
@@ -117,13 +116,10 @@ import { addAlias } from "@/lib/knowledge/aliases";
 import {
     createEntity,
     deleteEntity,
-    describeEntity,
     mergeEntities,
+    updateEntity,
 } from "@/lib/knowledge/entities";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
     addPersonNotes,
     deletePerson,
@@ -140,6 +136,7 @@ import { ensureOrgAccount } from "@/lib/org/account";
 import { eraseLocalArtifact } from "@/lib/recordings/erase";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { confirmFactFromRecording } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -338,7 +335,7 @@ describeWithDatabase("scope generations (PostgreSQL)", () => {
             typeKey: "project",
             name: "Orion (mine)",
         });
-        await describeEntity(BOB, shared.id, "Late again");
+        await updateEntity(BOB, shared.id, { description: "Late again" });
         expect(
             await moved(() => mergeEntities(ALICE, shared.id, mine.id)),
         ).toEqual(sorted(orgUserId, ALICE, BOB));

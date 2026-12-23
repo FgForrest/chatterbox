@@ -182,6 +182,27 @@ Výběr zvuku v Chromu se otevře ve velkém okně uprostřed okna prohlížeče
 Po výběru se zmenší na okno nahrávání s ukazateli mikrofonu a zvuku zdroje.
 Můžete ho minimalizovat; zavřením zastavíte záznam a odešlete uložený zvuk.
 
+**Zastavení během probíhající schůzky (0.11.0).** Pokud ostatní účastníci mluvili
+v posledních 15 sekundách, zastavení se nejdřív zeptá **Schůzka pořád běží**.
+Předvybraná je volba **Nahrávat dál**; nahrávání pokračuje i po stisku **Escape**
+nebo kliknutí mimo dialog. Klávesová zkratka a zastavení jedním kliknutím
+v režimu **Auto** se zeptají v malém okně uprostřed okna prohlížeče. Další stisk
+zkratky toto okno jen přenese do popředí a jeho zavřením nahrávání pokračuje.
+Hned po posledním rozloučení se zastavení může ještě jednou zeptat. Zavření
+nahrávané karty, odchod ze stránky schůzky a automatické zastavení po tichu
+nahrávání ukončí bez dotazu.
+
+**Omylem zastavené sdílení (0.11.0).** Když nahrávání běží v okně nahrávání
+a v Chromu stisknete **Zastavit sdílení**, zatímco ostatní ještě mluví,
+nahrávání si ponechá váš mikrofon. Do popředí se vrátí okno nahrávání
+s hlášením **Sdílení skončilo, mikrofon nahrává dál**. Tlačítko **Sdílet
+znovu** otevře dialog Chromu a zdroj, který vyberete, se přidá do stejné
+nahrávky. Pokud do 5 minut nic nenasdílíte, nahrávání se zastaví a uloží.
+Zavření sdíleného okna nebo jiné sdílené karty než karty schůzky se počítá
+stejně jako **Zastavit sdílení**. Po
+delším tichu, bez mikrofonu nebo když rozšíření nahrává kartu schůzky přímo,
+**Zastavit sdílení** nahrávání ukončí hned.
+
 Pole **Cílová složka v Klepně** můžete nastavit před spuštěním i během
 nahrávání ve vyskakovacím okně, v okně nahrávání nebo ve štítku nahrávání na
 stránce schůzky. Pro hledání napište alespoň
@@ -246,14 +267,15 @@ u staršího serveru rozšíření oznámí, že se agendy objeví po jeho aktua
   nápovědou, vlastním upozorněním účastníkům, cílovou složkou a tlačítky
   **Souhlas potvrzen · Nahrávat tuto kartu** a **Nahrávat jinou obrazovku nebo aplikaci**.
   Obě tlačítka zůstávají dostupná i mimo schůzku. Nabídka **Připojit se v Meet** k nejbližší
-  schůzce z Kalendáře je uvnitř tohoto bloku. Sekce **Agenda** pod ním ukazuje název a plánovaný
+  schůzce z Kalendáře je uvnitř tohoto bloku. Část s agendou pod ním ukazuje název a plánovaný
   čas, nebo **Bez agendy** a **Vybrat agendu**. Agendu lze připojit později v Klepně. Body
   připravíte, jejich názvy upravíte a úkoly zahodíte na webu; mimo schůzku jsou body a úkoly
   v panelu jen ke čtení.
 - **Během schůzky.** Body označujete jako **Probráno**, podbody nezávisle na rodičích. Úkoly
   dokončíte zaškrtnutím; odškrtnutím je znovu otevřete, pokud to server podporuje. Odmítnutou
   změnu panel vysvětlí a ponechá uložený stav. Zahozené úkoly zůstávají viditelné. Počítadlo
-  probraných bodů zahrnuje jen hlavní body. **Poznámka** otevře jednořádkové pole; neprázdné
+  probraných bodů zahrnuje jen hlavní body a spolu s názvem agendy zůstává vidět i po
+  odrolování. **Poznámka** otevře jednořádkové pole; neprázdné
   poznámky zůstávají viditelné. Změny se ukládají ke skutečné agendě a úkolům podle vašich
   oprávnění. Změny kolegů přicházejí průběžně, na starších serverech pravidelným načítáním.
 - **Nahrávání a ukládání.** Lišta ukazuje uplynulý čas, ukazatele **Vy** a **Ostatní**, složku
@@ -262,18 +284,19 @@ u staršího serveru rozšíření oznámí, že se agendy objeví po jeho aktua
   kolega, upozornění nad tlačítky ukáže jeho jméno a celý blok nahrávání zůstane dostupný.
 - **Ukončení nahrávání s agendou bez probraných bodů (0.10.1).** Pokud je k nahrávce přiřazená
   agenda, kterou můžete upravovat, a nikdo neoznačil žádný bod jako probraný, tlačítko pro
-  zastavení nabídne **Ukončit a připojit agendu** a **Ukončit bez agendy**. Druhá volba ponechá
-  zobrazenou cílovou složku a nechá agendu k úpravám i pro další nahrávku v téže místnosti.
-  Klávesou **Escape**, kliknutím mimo nabídku nebo přesunem fokusu jinam volbu zrušíte
-  a nahrávání pokračuje. Jakmile je alespoň jeden bod označený jako probraný, stačí
-  nahrávání zastavit jedním kliknutím. Při ukončení
-  zkratkou, automaticky nebo když stav bodů nelze ověřit, se agenda připojí jako obvykle.
+  zastavení nabídne **Ukončit a připojit agendu** a **Ukončit bez agendy**; od verze 0.11.0
+  v dialogu s volbou **Nahrávat dál**. Druhá volba ponechá zobrazenou cílovou složku a nechá
+  agendu k úpravám i pro další nahrávku v téže místnosti. Klávesou **Escape**, kliknutím mimo
+  dialog nebo volbou **Nahrávat dál** volbu zrušíte a nahrávání pokračuje. Jakmile je alespoň
+  jeden bod označený jako probraný, stačí nahrávání zastavit jedním kliknutím. Zkratka tyto
+  volby nabídne jen tehdy, když se ptá kvůli probíhající schůzce. Jinak se při ukončení
+  zkratkou, automaticky nebo když stav bodů nelze ověřit, agenda připojí jako obvykle.
 - **Schůzka přes čas (0.10.1).** Dokud kartu se schůzkou nahráváte, panel ponechá zobrazenou
   agendu až do uložení nahrávky, i po plánovaném konci a i když se ve stejné místnosti začne
   párovat další schůzka. Platí to pro nahrávání spuštěné přímo i přes výběr zdroje v Chromu.
   Agendu dál změníte přes **Změnit agendu** a opuštěním místnosti se uvolní. Bez nahrávání
   agenda s časem z panelu zmizí v plánovaném konci.
-- **Vybrat nebo změnit agendu.** Odkaz v sekci **Agenda** rozbalí orámovaný seznam přímo v ní,
+- **Vybrat nebo změnit agendu.** Odkaz v části s agendou rozbalí orámovaný seznam přímo v ní,
   pod blokem nahrávání. Řádky ukazují přepínač, název a čas, dole je **Bez agendy**. Aktuální
   volba má značku **Vybraná**, včetně **Bez agendy**. Kliknutí na řádek ihned vybere agendu
   a seznam sbalí; **Zrušit** vrátí předchozí zobrazení beze změny. Výběr jiné agendy změní
@@ -389,3 +412,8 @@ země i podle platformy schůzky. Upozornění, které před nahráváním potvr
 je připomínka a záznam pro odpovědnost, nikoli souhlas sám o sobě. Za
 informování účastníků a dodržení zákonů a podmínek platforem, které se na vás
 vztahují, odpovídáte vy.
+
+Pokud používáte verzi rozšíření s podporou snímků obrazovky a server jejich
+pořizování umožňuje, informujte účastníky před pořízením snímku. Snímky, které
+už jsou k nahrávce připojené, najdete v jejím
+[přepisu a galerii](../user-guide/transcripts#meeting-screenshots).

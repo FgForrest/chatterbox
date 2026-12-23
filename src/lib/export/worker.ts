@@ -19,17 +19,17 @@ import { mayUseDelegatedBackup } from "@/lib/export/delegated-access";
 import { resolveArchiveScope } from "@/lib/export/resolve-archive-scope";
 import { normalizeLocale } from "@/lib/i18n/config";
 import { sendExportReadyEmail } from "@/lib/notifications/email";
-import { captureServerException } from "@/lib/posthog-server";
 import {
     createBackupStorageProvider,
-    createStorageProvider,
+    createMediaStorage,
+    createPlainStorage,
 } from "@/lib/storage/factory";
 import { buildAndUploadExportArchive } from "./build-archive";
 
 const TICK_MS = 30 * 1000;
 // Archive builds are CPU/memory/IO heavier than a sync tick -- cap how
 // many run per process per tick so one user's large export doesn't
-// starve sync/transcription work on the same instance (hosted fairness).
+// starve sync/transcription work on the same instance.
 const MAX_JOBS_PER_TICK = 2;
 const MAX_CLEANUP_PER_TICK = 20;
 // How often to look for users whose scheduled backup is due, and how
@@ -120,7 +120,8 @@ async function processJob(job: {
     // Recordings are read from the instance's normal storage; the
     // archive is written wherever backups go. The same object unless
     // BACKUP_STORAGE_PATH is set.
-    const sourceStorage = createStorageProvider();
+    const sourceStorage = createMediaStorage();
+    const mailStorage = createPlainStorage();
     const storage = createBackupStorageProvider();
     // Keyed per claim attempt (not just per job) -- a job that's
     // reclaimed as stale and re-claimed gets a fresh claimToken and
@@ -155,6 +156,7 @@ async function processJob(job: {
                 buildAndUploadExportArchive({
                     scope,
                     sourceStorage,
+                    mailStorage,
                     destinationStorage: storage,
                     storageKey,
                     signal,
@@ -219,11 +221,6 @@ async function processJob(job: {
                 `[export-worker] job ${job.id} failed permanently after ${outcome.attempts} attempt(s):`,
                 requester ? message : error,
             );
-            captureServerException(requester ? new Error(message) : error, {
-                source: "worker:export",
-                distinctId: job.userId,
-                attempts: outcome.attempts,
-            });
         } else {
             console.warn(
                 `[export-worker] job ${job.id} failed (attempt ${outcome.attempts}/${EXPORT_MAX_ATTEMPTS}), requeued:`,
@@ -386,17 +383,13 @@ export async function tick(): Promise<void> {
         }
     } catch (error) {
         console.error("[export-worker] tick failed:", error);
-        captureServerException(error, { source: "worker:export" });
     } finally {
         running = false;
     }
 }
 
 /**
- * Start the full-data export archive worker. Runs on both hosted and
- * self-host (unlike the Plaud sync worker, this isn't hosted-only --
- * self-host users benefit from the same async, non-blocking archive
- * build). Safe to call more than once.
+ * Start the full-data export archive worker. Safe to call more than once.
  */
 export function startExportWorker(): void {
     if (started) return;

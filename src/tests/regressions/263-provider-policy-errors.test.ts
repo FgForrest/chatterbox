@@ -13,21 +13,23 @@ const { lookup, resolveStepProvider, reserveCall, transport } = vi.hoisted(
 vi.mock("node:dns/promises", () => ({ lookup }));
 vi.mock("node:http", () => ({ request: transport }));
 vi.mock("node:https", () => ({ request: transport }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: true } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/profiles/providers", () => ({ resolveStepProvider }));
 vi.mock("@/lib/ai/usage-cost", () => ({ recordChatCompletionUsage: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
-import { HOSTED_LOCAL_BASE_URL_MESSAGE } from "@/lib/ai/validate-base-url";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";
 import { isRetryableError } from "@/lib/jobs/retryable";
 import { learnChatClients } from "@/lib/learn/chat-clients";
+import { parseAllowedHosts } from "@/lib/net/allowed-hosts";
 import { runSummary, summaryModelFor } from "@/lib/summary/summary-model";
+
+const REFUSAL_MESSAGE = expect.stringContaining(
+    "does not allow AI requests to api.example.com.",
+);
 
 function mockProvider(baseUrl: string) {
     resolveStepProvider.mockResolvedValue({
-        kind: "credential",
         credential: {
             id: "test-credential",
             provider: "Custom",
@@ -44,7 +46,7 @@ function mockProvider(baseUrl: string) {
 beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
-    env.IS_HOSTED = true;
+    env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
     lookup.mockResolvedValue([{ address: "10.0.0.1", family: 4 }]);
     reserveCall.mockResolvedValue(undefined);
     mockProvider("https://api.example.com/v1");
@@ -70,7 +72,7 @@ it.each([
             }),
     ],
 ] as const)("%s rejects non-http(s) base URLs before fetch", async (_name, resolve) => {
-    env.IS_HOSTED = false;
+    env.AI_PROVIDER_ALLOWED_HOSTS = undefined;
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     mockProvider("file:");
@@ -85,7 +87,7 @@ it.each([
     expect(reserveCall).not.toHaveBeenCalled();
 });
 
-describe("hosted provider refusals through the real OpenAI SDK", () => {
+describe("provider refusals through the real OpenAI SDK", () => {
     it("preserves an AppError through multiple cause wrappers", () => {
         const error = new AppError(
             ErrorCode.INVALID_INPUT,
@@ -127,7 +129,7 @@ describe("hosted provider refusals through the real OpenAI SDK", () => {
         expect(mapErrorToAppError(error)).toMatchObject({
             code: ErrorCode.INVALID_INPUT,
             statusCode: 400,
-            message: HOSTED_LOCAL_BASE_URL_MESSAGE,
+            message: REFUSAL_MESSAGE,
         });
         expect(isRetryableError(error)).toBe(false);
         expect(reserveCall).toHaveBeenCalledTimes(1);
@@ -167,7 +169,7 @@ describe("hosted provider refusals through the real OpenAI SDK", () => {
         expect(mapErrorToAppError(error)).toMatchObject({
             code: ErrorCode.INVALID_INPUT,
             statusCode: 400,
-            message: HOSTED_LOCAL_BASE_URL_MESSAGE,
+            message: REFUSAL_MESSAGE,
         });
         expect(isRetryableError(error)).toBe(false);
         expect(reserveCall).toHaveBeenCalledTimes(1);

@@ -60,7 +60,6 @@ const {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         DATABASE_URL: "postgres://unused",
     },
@@ -98,10 +97,6 @@ vi.mock("@/lib/recordings/apply-generated-title", () => ({
 }));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 
 import {

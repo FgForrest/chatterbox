@@ -185,7 +185,7 @@ import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { loadPrivateCategorizationPanel } from "@/lib/pipeline/categorization-presentation";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import {
-    executeIntendedSharesWithOutcome,
+    executeIntendedShares,
     recordIntendedPlacementInTx,
 } from "@/lib/pipeline/share-intent";
 import { resolveChannelDefaultProfile } from "@/lib/profiles/resolve-for-placement";
@@ -222,7 +222,6 @@ const { ref, mockEnv, authority } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
@@ -289,10 +288,6 @@ vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
         user: {
@@ -345,7 +340,6 @@ suite("restricted Organization folders (PostgreSQL)", () => {
     beforeEach(async () => {
         authority.curator = true;
         mockEnv.SELF_HOST_MODE = "shared";
-        mockEnv.IS_HOSTED = false;
         mockEnv.AUTHZ_MODE = "local";
         vi.mocked(sendPersonShareInvitation).mockClear();
         await db.delete(mailAddresses);
@@ -480,6 +474,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive.zip",
         });
@@ -560,7 +555,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         });
         await makeShareable();
         const result = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             () =>
                 operation === "remove"
                     ? removeRecordingFromFolder({
@@ -612,7 +607,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         );
         await makeShareable();
         const result = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             () =>
                 removeRecordingFromFolder({
                     userId: "owner",
@@ -738,7 +733,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             .from(mailPendingShares)
             .where(eq(mailPendingShares.itemId, "recording"));
         const outcome = await interleave(
-            () => executeIntendedSharesWithOutcome("owner", "recording"),
+            () => executeIntendedShares("owner", "recording"),
             async () => {
                 const response = await call(
                     categorizePost,
@@ -757,10 +752,9 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             },
         );
         expect(outcome).toMatchObject({ value: { shared: true } });
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .shared,
-        ).toBe(false);
+        expect((await executeIntendedShares("owner", "recording")).shared).toBe(
+            false,
+        );
     });
     it.each([
         "lift",
@@ -1621,12 +1615,8 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         ).toEqual([]);
         expect(await listMyRestrictedAccessInvitations("member")).toEqual([]);
     });
-    it.each([
-        "local",
-        "hosted",
-    ])("refuses access requests in %s deployment mode", async (mode) => {
-        if (mode === "local") mockEnv.SELF_HOST_MODE = "local";
-        else mockEnv.IS_HOSTED = true;
+    it("refuses access requests in local deployment mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         expect(
             (await call(accessRequestPost, restrictedId, "other", {}, "POST"))
                 .status,
@@ -2054,8 +2044,8 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             await requireRecordingView("owner", "recording", "private"),
         ).toMatchObject({ role: "owner", shared: false });
         const storageSpy = vi
-            .spyOn(storageProviders, "createUserStorageProvider")
-            .mockResolvedValue(new RestrictedArchiveStorage());
+            .spyOn(storageProviders, "createPlainStorage")
+            .mockReturnValue(new RestrictedArchiveStorage());
         try {
             const renamed = await call(
                 itemRename,
@@ -2394,8 +2384,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             ]);
             await makeShareable();
             expect(
-                (await executeIntendedSharesWithOutcome("owner", "recording"))
-                    .shared,
+                (await executeIntendedShares("owner", "recording")).shared,
             ).toBe(true);
         }
         expect(
@@ -2427,10 +2416,9 @@ suite("restricted Organization folders (PostgreSQL)", () => {
                 .where(eq(mailPendingShares.itemId, "recording")),
         ).toMatchObject([{ confirmedAt: expect.any(Date) }]);
         await makeShareable();
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .shared,
-        ).toBe(true);
+        expect((await executeIntendedShares("owner", "recording")).shared).toBe(
+            true,
+        );
     }, 30000);
     it("keeps tasks and agenda sources with the audience after removing their owner", async () => {
         await insertTask(database.db, {
@@ -2702,10 +2690,9 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             }),
         ).toEqual([]);
         await makeShareable();
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .shared,
-        ).toBe(true);
+        expect((await executeIntendedShares("owner", "recording")).shared).toBe(
+            true,
+        );
         expect(await isRecordingShared("recording", "org")).toBe(true);
     });
     it("re-restricts with the chosen audience while retaining contributors", async () => {
@@ -3322,6 +3309,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope,
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "archive.zip",
             });
@@ -3702,8 +3690,8 @@ suite("restricted Organization folders (PostgreSQL)", () => {
             return Readable.from(Buffer.from("audio"));
         });
         const storageSpy = vi
-            .spyOn(storageProviders, "createUserStorageProvider")
-            .mockResolvedValue(storage);
+            .spyOn(storageProviders, "createMediaStorage")
+            .mockReturnValue(storage);
         const createProvider = exportProviders.createExportProvider;
         const providerSpy = vi
             .spyOn(exportProviders, "createExportProvider")

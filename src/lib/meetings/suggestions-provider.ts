@@ -60,12 +60,6 @@ export async function agendaSuggestionsProvider(userId: string, id: string) {
         pin,
         readOnly: true,
     });
-    if (selection.kind !== "credential")
-        throw new AppError(
-            ErrorCode.AI_PROVIDER_NOT_CONFIGURED,
-            "No AI provider configured",
-            400,
-        );
     enhancementChatModel(selection.credential);
     return {
         access,

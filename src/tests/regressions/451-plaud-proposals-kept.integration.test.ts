@@ -59,7 +59,6 @@ import { planAdvance } from "@/lib/pipeline/plan";
 import {
     PIPELINE_ADVANCE_JOB_KIND,
     type RequestAdvanceInput,
-    requestAdvance,
 } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput, PhaseRecord } from "@/lib/pipeline/types";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
@@ -70,6 +69,7 @@ import { taskFingerprint } from "@/lib/tasks/proposals";
 import { restoreTaskArchive } from "@/lib/tasks/restore";
 import type { RecordingTasks } from "@/lib/tasks/tasks";
 import { upsertTranscription } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { localActor } from "@/tests/helpers/session-actor";
 import { insertRecordings } from "@/tests/integration/items";
 import {
@@ -103,7 +103,6 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ORG_ACCOUNT_PASSWORD: "test-password",
@@ -126,10 +125,6 @@ vi.mock("@/lib/auth-server", () => ({
             authTime: null,
         };
     },
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({

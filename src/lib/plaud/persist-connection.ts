@@ -4,13 +4,10 @@ import { acquirePlaudConnectLock } from "@/db/queries/plaud-locks";
 import { plaudConnections, plaudDevices } from "@/db/schema";
 import { encrypt } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
-import {
-    captureServerEvent,
-    captureServerException,
-} from "@/lib/posthog-server";
 import type { PlaudDeviceListResponse } from "@/types/plaud";
 import type { PlaudTokenSet } from "./auth";
 import { PlaudClient } from "./client";
+import type { PlaudConnectMethod } from "./connect-method";
 import { listPlaudWorkspaces, pickPersonalWorkspaceId } from "./workspace";
 
 const MAX_SESSION_MS = 31 * 24 * 60 * 60 * 1000;
@@ -20,8 +17,7 @@ export interface PersistPlaudConnectionInput {
     tokens: PlaudTokenSet;
     apiBase: string;
     plaudEmail: string | null;
-    /** How this connection was established. Drives the `plaud_connected` event's `method` property. */
-    method: "otp" | "paste" | "connector" | "unknown";
+    connectMethod: PlaudConnectMethod | null;
 }
 
 export interface PersistPlaudConnectionResult {
@@ -35,7 +31,7 @@ export async function persistPlaudConnection({
     tokens,
     apiBase,
     plaudEmail,
-    method,
+    connectMethod,
 }: PersistPlaudConnectionInput): Promise<PersistPlaudConnectionResult> {
     const { accessToken } = tokens;
     const sessionCap = Date.now() + MAX_SESSION_MS;
@@ -56,11 +52,6 @@ export async function persistPlaudConnection({
             "[plaud/persist] workspace discovery failed:",
             err instanceof Error ? err.message : err,
         );
-        captureServerException(err, {
-            source: "plaud",
-            distinctId: userId,
-            reason: "workspace_discovery_failed",
-        });
     }
 
     const client = new PlaudClient(accessToken, apiBase, resolvedWorkspaceId);
@@ -72,11 +63,6 @@ export async function persistPlaudConnection({
             "[plaud/persist] device list validation failed:",
             err instanceof Error ? err.message : err,
         );
-        captureServerException(err, {
-            source: "plaud",
-            distinctId: userId,
-            reason: "device_list_failed",
-        });
         throw err;
     }
 
@@ -104,6 +90,7 @@ export async function persistPlaudConnection({
                         ...tokenColumns,
                         apiBase,
                         plaudEmail,
+                        connectMethod,
                         workspaceId: resolvedWorkspaceId,
                         // Reconnecting with a fresh token clears any prior
                         // "needs reconnect" state so the banner disappears.
@@ -122,6 +109,7 @@ export async function persistPlaudConnection({
                     ...tokenColumns,
                     apiBase,
                     plaudEmail,
+                    connectMethod,
                     workspaceId: resolvedWorkspaceId,
                 });
             }
@@ -166,12 +154,6 @@ export async function persistPlaudConnection({
                 500,
             );
         });
-
-    await captureServerEvent({
-        distinctId: userId,
-        event: "plaud_connected",
-        properties: { method, device_count: deviceList.data_devices.length },
-    });
 
     return {
         devices: deviceList.data_devices,

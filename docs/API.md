@@ -131,9 +131,11 @@ An invalid refresh token is dropped. The access token can still connect, and the
 {
   "accessToken": "eyJhbGc...",
   "apiBase": "https://api-euc1.plaud.ai",
-  "source": "paste"
+  "method": "token"
 }
 ```
+
+`method` is optional: `connector`, `email` or `token`. Reconnecting opens the method used last.
 
 #### GET `/plaud/connection`
 
@@ -145,6 +147,7 @@ Get current Plaud connection status. Expiries may be null. `autoRenews` indicate
   "connected": true,
   "server": "eu",
   "plaudEmail": "user@example.com",
+  "connectMethod": "email",
   "needsReconnect": false,
   "accessExpiresAt": "2025-01-23T12:00:00.000Z",
   "sessionExpiresAt": "2025-02-21T12:00:00.000Z",
@@ -472,8 +475,21 @@ not been transcribed.
 
 #### GET `/v1/recordings/[id]/audio`
 
-Return a `302` redirect to a presigned S3 URL for S3 storage, or stream local
-audio with byte-range support for local storage.
+Stream the audio on every storage backend: `200` with the whole file, or `206`
+with `Content-Range` for a single `Range` request. A range starting at or past
+the end, or the empty suffix `bytes=-0`, returns `416` with
+`Content-Range: bytes */<size>`, `Cache-Control: private, no-store` and an
+`INVALID_INPUT` error body. A reversed range (`bytes=500-100`), a malformed
+header, several ranges or `If-Range` get `200` with the whole file. `HEAD`
+returns the headers with the full `Content-Length` and ignores `Range`. Audio
+missing from storage returns `404 RECORDING_NOT_FOUND`.
+`Cache-Control: private, max-age=300`.
+
+Earlier releases redirected (`302`) to a presigned S3 URL for S3 storage; the
+endpoint no longer redirects. This shipped without the deprecation cycle the
+public API promises. A client that followed the redirect still gets the audio,
+but without S3's `ETag`, `Last-Modified` and `304` answers to conditional
+requests.
 
 ---
 
@@ -554,7 +570,7 @@ requests per minute.
 ## Webhooks
 
 Webhooks are configured from Settings -> Webhooks. Target validation is
-controlled by `WEBHOOKS_REQUIRE_PUBLIC_TARGETS ?? IS_HOSTED`.
+controlled by `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`, which is off by default.
 
 When strict public targets are required, endpoint URLs must use HTTPS, must not
 include credentials, must use public hostnames/IPs, and are delivered with DNS

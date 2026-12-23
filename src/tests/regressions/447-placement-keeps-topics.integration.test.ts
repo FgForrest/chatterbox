@@ -58,7 +58,6 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ORG_ACCOUNT_PASSWORD: "test-password",
@@ -71,10 +70,6 @@ vi.mock("@/lib/env", () => ({
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: "topics-owner" } }),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
@@ -91,12 +86,10 @@ import { llmRendering } from "@/lib/learn/llm-input";
 import { finishReview } from "@/lib/learn/review";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
-import {
-    PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
-} from "@/lib/pipeline/trigger";
+import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const OWNER = "topics-owner";
 const ORG = "topics-org";

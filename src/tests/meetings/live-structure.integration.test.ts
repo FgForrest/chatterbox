@@ -79,7 +79,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "agenda-structure-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
     },
 }));
 vi.mock("@/lib/org/config", () => ({
@@ -100,7 +99,6 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
         authn: { user: { id: "owner" }, apiKeyId: "recorder" },
     }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/integrations/google/calendar-events", () => ({
     getCalendarEvent: async () => {
         throw new Error("Calendar unavailable");

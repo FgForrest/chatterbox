@@ -6,7 +6,7 @@ export interface UpsertRateLimitBucketInput {
     /**
      * Already-derived bucket key. The query layer never sees raw user
      * identifiers or IPs -- callers HMAC them first via
-     * `rate-limit.ts::bucketKey` so a hosted DB exfil doesn't reveal which
+     * `rate-limit.ts::bucketKey` so a leaked database doesn't reveal which
      * users/IPs were rate-limited.
      */
     key: string;

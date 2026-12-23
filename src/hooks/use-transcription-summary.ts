@@ -191,7 +191,6 @@ export function useTranscriptionSummary({
     const [summaryProgress, setSummaryProgress] =
         useState<SummaryStatusProgress | null>(null);
     const [summaryElapsedMs, setSummaryElapsedMs] = useState(0);
-    const [summaryExpanded, setSummaryExpanded] = useState(true);
     const [summaryProfileId, setSummaryProfileIdState] = useState("");
     const [summaryProfileOptions, setSummaryProfileOptions] = useState<
         SettingsProfileSummary[]
@@ -892,8 +891,6 @@ export function useTranscriptionSummary({
         isSummarizing: summarySource === "riffado" && isSummarizing,
         summaryProgress,
         summaryElapsedMs,
-        summaryExpanded,
-        setSummaryExpanded,
         summaryProfileId,
         setSummaryProfileId,
         summaryProfileOptions,

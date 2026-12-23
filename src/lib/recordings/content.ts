@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
@@ -6,6 +7,7 @@ import {
     transcriptCorrectionVersion,
     transcriptTopicsVersion,
 } from "@/db/queries/item-content-versions";
+import { listRecordingScreenshots } from "@/db/queries/recording-screenshot-reads";
 import {
     chatterItems,
     recordings,
@@ -19,6 +21,7 @@ import {
     loadSearchOverlayRows,
 } from "@/lib/learn/llm-input";
 import { recordingCorrectionScope } from "@/lib/recordings/read-identity";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import { buildTranscriptVariants } from "@/lib/recordings/transcript-variants";
 import {
     recordingReadCondition,
@@ -26,6 +29,15 @@ import {
     sharedRecordingCondition,
 } from "@/lib/sharing/access";
 import type { RecordingView } from "@/lib/sharing/view";
+
+function screenshotsVersion(
+    cutAt: Date | null,
+    screenshots: RecordingScreenshot[],
+) {
+    return createHash("sha256")
+        .update(JSON.stringify([cutAt, screenshots]))
+        .digest("hex");
+}
 
 /** Read every authorized transcript variant and its corrections in one database snapshot. */
 export async function loadRecordingContent(
@@ -42,6 +54,7 @@ export async function loadRecordingContent(
         rows,
         overlayRows,
         correctionMarkers,
+        screenshots,
     } = await db.transaction(
         async (tx) => {
             const found = await tx
@@ -99,6 +112,10 @@ export async function loadRecordingContent(
             );
             const shared = first.shared === true;
             const transcriptIds = rows.map(({ id }) => id);
+            const screenshots = await listRecordingScreenshots(
+                tx,
+                recordingReadCondition(viewerId, access),
+            );
             const [overlayRows, correctionMarkers] =
                 view !== "received" && rows.length > 0
                     ? await Promise.all([
@@ -125,6 +142,7 @@ export async function loadRecordingContent(
                 rows,
                 overlayRows,
                 correctionMarkers,
+                screenshots,
             };
         },
         { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -161,6 +179,9 @@ export async function loadRecordingContent(
         }),
         preferredSource: preferred,
         correctionVersions,
+        screenshots,
+        screenshotsVersion: screenshotsVersion(cutAt, screenshots),
+        canDeleteScreenshots: viewerId === access.ownerUserId,
     };
 }
 
@@ -187,5 +208,12 @@ export function demoRecordingContent(id: string) {
               "riffado",
           ).get(id) ?? [])
         : [];
-    return { variants, cutAt: null, transcriptReapedAt: null };
+    return {
+        variants,
+        cutAt: null,
+        transcriptReapedAt: null,
+        screenshots: [],
+        screenshotsVersion: screenshotsVersion(null, []),
+        canDeleteScreenshots: false,
+    };
 }

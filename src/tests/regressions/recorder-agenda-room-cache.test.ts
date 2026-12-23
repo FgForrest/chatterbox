@@ -19,7 +19,7 @@ vi.mock("@/lib/meetings/calendar-snapshot", () => ({
 vi.mock("@/lib/folders/folders", () => ({}));
 vi.mock("@/lib/sharing/access", () => ({}));
 vi.mock("@/lib/integrations/google/connection", () => ({}));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 import { matchRecorderAgendas } from "@/lib/meetings/calendar";
 

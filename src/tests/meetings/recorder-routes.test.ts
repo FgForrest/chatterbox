@@ -14,7 +14,6 @@ vi.mock("@/lib/auth-server", () => ({ requireApiSession: vi.fn() }));
 vi.mock("@/db/queries/recorder-rooms", () => ({
     removeRecorderPresence: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/recording-sessions/offline-key", () => ({
     getOrCreateRecorderOfflineKey: async () => ({
         kid: "test-kid",

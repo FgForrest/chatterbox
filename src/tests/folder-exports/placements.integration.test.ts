@@ -84,7 +84,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, downloads } = vi.hoisted(
             sqlRef,
             downloads: { count: 0 },
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "local",
                 FILESYSTEM_EXPORT_ROOT: "",
                 ENCRYPTION_KEY:
@@ -98,13 +97,9 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, downloads } = vi.hoisted(
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: sqlProxy }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
         downloadStream: vi.fn(async (storagePath: string) => {
             downloads.count += 1;
             return Readable.from(
@@ -115,8 +110,12 @@ vi.mock("@/lib/storage/factory", () => ({
                 ),
             );
         }),
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 import { encryptText } from "@/lib/encryption/fields";
 import { createFolderExport } from "@/lib/folder-exports/configurations";

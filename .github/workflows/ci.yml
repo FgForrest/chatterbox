@@ -53,6 +53,20 @@ jobs:
       - name: Check message catalog drift
         run: pnpm i18n:check
 
+  review-skill-scripts:
+    name: Review skill scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Test the untrusted-PR review scripts
+        run: python3 -I -B -m unittest discover -s .claude/skills/reviewing-untrusted-prs/scripts -p 'test_*.py' -v
+
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
@@ -133,7 +147,8 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        # Docker Hub limits pulls from shared runners; this is Google's mirror of it.
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -172,16 +187,74 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: pnpm exec vitest run --shard="$SHARD/4"
 
+  # The tests that call ffmpeg skip where it is missing, and the runner image
+  # has none. Ubuntu's own version cuts WAV, FLAC and Vorbis differently, so
+  # this job takes the one of the production image: Debian 13, the base of
+  # `oven/bun` in the Dockerfile. Move both together.
+  test_audio:
+    name: Audio tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: mirror.gcr.io/library/node:22.20.0-trixie
+
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install ffmpeg
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Install dependencies
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.7.0 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run the tests that mention ffmpeg
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/postgres
+          ALLOW_REMOTE_TEST_DATABASE_URL: 'true'
+        run: |
+          grep -rl --include='*.test.ts' --include='*.test.tsx' ffmpeg src/tests > audio-tests.txt
+          mapfile -t files < audio-tests.txt
+          pnpm exec vitest run "${files[@]}"
+
   test:
     name: Test
-    needs: test_shards
+    needs: [test_shards, test_audio]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every test shard to succeed
+      - name: Require every test shard and the audio tests to succeed
         env:
           SHARD_RESULT: ${{ needs.test_shards.result }}
-        run: test "$SHARD_RESULT" = "success"
+          AUDIO_RESULT: ${{ needs.test_audio.result }}
+        run: test "$SHARD_RESULT" = "success" && test "$AUDIO_RESULT" = "success"
 
   build:
     name: Build

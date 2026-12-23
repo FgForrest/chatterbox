@@ -17,7 +17,6 @@ import {
 } from "@/db/schema";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
 import { isLearnAvailableFor } from "@/lib/knowledge/availability";
-import { RIFFADO_INCLUDED_PROVIDER_ID } from "@/lib/transcription/included-provider";
 import {
     createMigratedTestDatabase,
     getTestDatabaseUrl,
@@ -47,8 +46,6 @@ const { dbProxy, dbRef, state, consumeRateLimitBucket } = vi.hoisted(() => {
             orgEnabled: true,
             idp: false,
             holderMayUse: true,
-            mynahConfigured: false,
-            mynahSeconds: 3600,
         },
         consumeRateLimitBucket: vi.fn(),
     };
@@ -79,12 +76,6 @@ vi.mock("@/lib/authz/access-state", () => ({
                   verifiedAt: new Date(),
               }
             : { ok: false, reason: "not-granted" },
-}));
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: () => state.mynahConfigured,
-}));
-vi.mock("@/lib/entitlements", () => ({
-    getEntitlements: async () => ({ monthlyMynahSeconds: state.mynahSeconds }),
 }));
 vi.mock("@/lib/rate-limit", () => ({ consumeRateLimitBucket }));
 
@@ -149,8 +140,6 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
         state.orgEnabled = true;
         state.idp = false;
         state.holderMayUse = true;
-        state.mynahConfigured = false;
-        state.mynahSeconds = 3600;
         consumeRateLimitBucket.mockReset().mockResolvedValue({
             allowed: true,
             limit: 60,
@@ -210,8 +199,7 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
                 actorUserId: "actor",
             });
 
-            expect(resolved.kind).toBe("credential");
-            expect(resolved.credential?.id).toBe(expected);
+            expect(resolved.credential.id).toBe(expected);
             expect(resolved.payerUserId).toBe("actor");
         });
     }
@@ -256,7 +244,6 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
                 actorUserId: "actor",
             }),
         ).resolves.toMatchObject({
-            kind: "credential",
             payerUserId: "actor",
             credential: { id: "summary", apiKey: "key-summary" },
         });
@@ -276,7 +263,6 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
             actorUserId: "actor",
         });
         expect(resolved).toMatchObject({
-            kind: "credential",
             payerUserId: "org-user",
             credential: { id: "org-card" },
         });
@@ -309,7 +295,6 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
                 actorUserId: "actor",
             });
             expect(resolved).toMatchObject({
-                kind: "credential",
                 payerUserId: "org-user",
                 organizationCredential: true,
                 credential: { id: "org-card" },
@@ -345,9 +330,6 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
                 pin: null,
                 actorUserId: "actor",
             });
-            if (resolved.kind !== "credential") {
-                throw new Error("expected a credential provider");
-            }
             await recordAiUsage(
                 {
                     recordingId: "org-default-usage-item",
@@ -544,43 +526,24 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
         });
     });
 
-    it("resolves a Mynah transcription pin only while Mynah is configured", async () => {
-        state.mynahConfigured = true;
+    // An instance that once offered the included transcription may still hold
+    // its id, which was never a credential.
+    it("fails loudly for a pin or a default on the former included provider", async () => {
         await expect(
             resolveStepProvider({
                 step: "transcription",
-                pin: {
-                    credentialId: RIFFADO_INCLUDED_PROVIDER_ID,
-                    scope: "personal",
-                },
-                actorUserId: "actor",
-            }),
-        ).resolves.toMatchObject({ kind: "managed", payerUserId: "actor" });
-
-        state.mynahConfigured = false;
-        await expect(
-            resolveStepProvider({
-                step: "transcription",
-                pin: {
-                    credentialId: RIFFADO_INCLUDED_PROVIDER_ID,
-                    scope: "personal",
-                },
+                pin: { credentialId: "riffado-included", scope: "personal" },
                 actorUserId: "actor",
             }),
         ).rejects.toMatchObject({
             code: "NOT_FOUND",
-            message: expect.stringContaining("no longer available"),
+            message: expect.stringContaining("no longer exists"),
         });
-    });
 
-    it("fails loudly when the selected Mynah default is no longer configured", async () => {
         await databaseClient()
             .update(userSettings)
-            .set({
-                defaultTranscriptionProviderId: RIFFADO_INCLUDED_PROVIDER_ID,
-            })
+            .set({ defaultTranscriptionProviderId: "riffado-included" })
             .where(eq(userSettings.userId, "actor"));
-
         await expect(
             resolveStepProvider({
                 step: "transcription",
@@ -589,17 +552,8 @@ describeWithDatabase("profile step provider resolution (PostgreSQL)", () => {
             }),
         ).rejects.toMatchObject({
             code: "NO_TRANSCRIPTION_PROVIDER",
-            message: expect.stringContaining("no longer available"),
+            message: expect.stringContaining("no longer exists"),
         });
-
-        state.mynahConfigured = true;
-        await expect(
-            resolveStepProvider({
-                step: "transcription",
-                pin: null,
-                actorUserId: "actor",
-            }),
-        ).resolves.toMatchObject({ kind: "managed", payerUserId: "actor" });
     });
 
     it("keeps summaries working for an existing user with one unflagged chat credential", async () => {

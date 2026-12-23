@@ -66,6 +66,7 @@ const outcomes = [
     "already_exists",
     "changed",
     "no_longer_fits",
+    "rejected_by_curator",
     "record_not_added",
 ] as const satisfies readonly ItemOutcome[];
 

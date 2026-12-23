@@ -63,7 +63,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as "local" | "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: undefined,
@@ -92,10 +91,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -753,6 +748,7 @@ describeWithDatabase("inbound mail (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "u-jan" },
             sourceStorage: source,
+            mailStorage: source,
             destinationStorage: destination,
             storageKey: "exports/u-jan.zip",
         });
@@ -1152,6 +1148,7 @@ describeWithDatabase("inbound mail (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope: { kind: "personal", userId: "u-jan" },
                 sourceStorage: new LocalStorage(storageDir),
+                mailStorage: new LocalStorage(storageDir),
                 destinationStorage: archive,
                 storageKey: "signature-test.zip",
             });

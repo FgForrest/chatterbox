@@ -73,14 +73,8 @@ vi.mock("@/lib/org/config", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60,
     },
-}));
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 
 // Capture the chat-completion request without a real provider call.

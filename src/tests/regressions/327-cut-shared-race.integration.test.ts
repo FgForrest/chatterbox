@@ -56,7 +56,6 @@ vi.mock("@/db", () => ({ db: mocks.proxy }));
 vi.mock("@/lib/env", () => ({
     env: {
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         BETTER_AUTH_SECRET: "cut-shared-regression",
@@ -71,16 +70,16 @@ vi.mock("@/lib/org/config", () => ({
     assertOrgScopeWritable: () => {},
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: mocks.exports,
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({ deleteFile: mocks.deleteFile }),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({ deleteFile: mocks.deleteFile });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/org/events", () => ({ notifyOrgChange: mocks.notify }));
 vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: async () => false,
@@ -108,7 +107,7 @@ import {
 } from "@/lib/pipeline/action-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import type { PipelineFacts } from "@/lib/pipeline/types";
 import { requestRecordingCut } from "@/lib/recordings/cut";
 import {
@@ -652,10 +651,7 @@ describe.skipIf(!url)(
                 ).toBe(false);
                 const log = vi.spyOn(console, "info");
                 expect(
-                    await executeIntendedSharesWithOutcome(
-                        "owner",
-                        "recording",
-                    ),
+                    await executeIntendedShares("owner", "recording"),
                 ).toMatchObject({
                     shared: false,
                     remaining: true,
@@ -798,7 +794,7 @@ describe.skipIf(!url)(
             });
             const log = vi.spyOn(console, "info");
             expect(
-                await executeIntendedSharesWithOutcome("owner", "recording"),
+                await executeIntendedShares("owner", "recording"),
             ).toMatchObject({ shared: true, remaining: false });
             expect(log).toHaveBeenCalledWith(
                 "[share] filed item=recording folder=org-folder",
@@ -843,13 +839,12 @@ describe.skipIf(!url)(
             });
             await locked.promise;
             let finished = false;
-            const sharing = executeIntendedSharesWithOutcome(
-                "owner",
-                "recording",
-            ).then((result) => {
-                finished = true;
-                return result;
-            });
+            const sharing = executeIntendedShares("owner", "recording").then(
+                (result) => {
+                    finished = true;
+                    return result;
+                },
+            );
             try {
                 await new Promise((resolve) => setTimeout(resolve, 30));
                 expect(finished).toBe(false);

@@ -60,7 +60,6 @@ const { dbProxy, dbRef, mockEnv, hooks } = vi.hoisted(() => {
             beforeChange: null as null | (() => Promise<void>),
         },
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -74,10 +73,6 @@ const { dbProxy, dbRef, mockEnv, hooks } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -571,8 +566,9 @@ describeWithDatabase(
             });
 
             // Withdrawn after the organization account opened the view.
-            hooks.beforeChange = () =>
-                unshareRecording(OWNER, REC, { withdraw: true });
+            hooks.beforeChange = async () => {
+                await unshareRecording(OWNER, REC, { withdraw: true });
+            };
             const late = await put(orgUserId, seen, {
                 label: "speaker_0",
                 unknown: true,

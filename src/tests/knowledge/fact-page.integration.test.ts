@@ -54,7 +54,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -68,10 +67,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -81,13 +76,15 @@ import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addRecordingToFolder } from "@/lib/folders/folders";
 import { createEntity } from "@/lib/knowledge/entities";
 import { factsForPage } from "@/lib/knowledge/fact-page";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
-    confirmFactFromRecording,
-    confirmManualFact,
-} from "@/lib/knowledge/facts";
-import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+    createPrivateType,
+    mergeOwnTypes,
+    seedCoreVocabulary,
+} from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { confirmFactFromRecording } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -242,6 +239,28 @@ describeWithDatabase("facts on the pages (PostgreSQL)", () => {
             direction: "object",
             other: { kind: "person", id: jan, text: "Jan Novotný" },
         });
+    });
+
+    it("says how relations merged into a fact's own had worded it", async () => {
+        const steers = await createPrivateType(ALICE, {
+            kind: "relation",
+            label: "steers",
+            subjectTypes: ["person"],
+            objectTypes: ["project"],
+            objectKind: "entity",
+            cardinality: "many",
+        });
+        await confirmManualFact(ALICE, {
+            subject: { personId: jan },
+            relationKey: steers,
+            object: { entityId: orion },
+        });
+        await mergeOwnTypes(ALICE, "relation", steers, "leads", 0);
+
+        const [leads] = await factsForPage(ALICE, orgUserId, {
+            personId: jan,
+        });
+        expect(leads?.facts).toMatchObject([{ earlierWordings: ["steers"] }]);
     });
 
     it("shows no one else the owner's facts, and everyone the shared ones with their evidence", async () => {

@@ -47,13 +47,9 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         BACKGROUND_SYNC_ENABLED: true,
         BACKGROUND_SYNC_INTERVAL_MS: 300_000,
     },
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/sync/sync-recordings", () => ({
     syncRecordingsForUser: vi.fn(),

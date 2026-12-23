@@ -11,6 +11,7 @@ import {
     isPlaudWorkspaceToken,
 } from "@/lib/plaud/auth";
 import { DEFAULT_PLAUD_API_BASE } from "@/lib/plaud/client";
+import { parsePlaudConnectMethod } from "@/lib/plaud/connect-method";
 import { persistPlaudConnection } from "@/lib/plaud/persist-connection";
 import { isValidPlaudApiUrl } from "@/lib/plaud/servers";
 
@@ -70,7 +71,7 @@ export const POST = apiHandler(async (request: Request) => {
         accessToken?: unknown;
         refreshToken?: unknown;
         apiBase?: unknown;
-        source?: unknown;
+        method?: unknown;
     } | null;
 
     if (!body || typeof body.accessToken !== "string") {
@@ -152,10 +153,6 @@ export const POST = apiHandler(async (request: Request) => {
     // plaud_connections.plaud_email is nullable.
     const plaudEmail = await fetchPlaudUserMeEmail(accessToken, apiBaseRaw);
 
-    const method =
-        body.source === "connector" || body.source === "paste"
-            ? body.source
-            : "unknown";
     const suppliedRefreshToken =
         typeof body.refreshToken === "string"
             ? body.refreshToken.trim() || null
@@ -199,7 +196,7 @@ export const POST = apiHandler(async (request: Request) => {
         tokens,
         apiBase: apiBaseRaw,
         plaudEmail,
-        method,
+        connectMethod: parsePlaudConnectMethod(body.method),
     });
 
     return NextResponse.json({

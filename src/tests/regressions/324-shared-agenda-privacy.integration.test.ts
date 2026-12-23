@@ -55,7 +55,6 @@ vi.mock("@/lib/env", () => ({
         BETTER_AUTH_SECRET: "agenda-viewer-privacy-test",
         APP_URL: "http://localhost:3000",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
     },
 }));
@@ -129,10 +128,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: async () => undefined,
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 import { GET as getRoute } from "@/app/api/meetings/[id]/route";
 import { GET as listRoute } from "@/app/api/meetings/route";

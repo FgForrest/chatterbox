@@ -76,6 +76,27 @@ export const RECORDER_WINDOW_WIDTH = 430;
  */
 export const PICKER_WINDOW_SIZE = { width: 800, height: 680 };
 
+/** Starting size of the window that confirms a stop from the shortcut or toolbar; it then fits its content. */
+export const STOP_CONFIRM_WINDOW_SIZE = { width: 400, height: 260 };
+
+/** chrome.storage.session key of the open stop confirmation window. */
+export const STOP_CONFIRM_KEY = "recorderStopConfirm";
+
+/** Selected audio source level above which someone else counts as speaking. */
+export const SOURCE_SPEECH_DB = -50;
+
+/**
+ * How recently the selected audio source must have been above
+ * SOURCE_SPEECH_DB for a stop to ask first because the meeting still runs.
+ */
+export const MEETING_ACTIVE_WINDOW_MS = 15_000;
+
+/**
+ * How long a picker recording keeps only the microphone after Chrome's Stop sharing ended
+ * the selected source, before it stops. The picker and notification copy name this limit.
+ */
+export const SOURCE_ENDED_STOP_MS = 5 * 60_000;
+
 /** Per-platform recording modes. */
 export const PLATFORM_MODES = ["off", "prompt", "auto"];
 export const DEFAULT_PLATFORM_MODE = "off";
@@ -87,12 +108,17 @@ export const DEFAULT_AUTO_STOP_QUIET_SECONDS = 180;
 export const DEFAULT_NOTICE_TEXT =
     "Inform participants and obtain any required consent before recording.";
 
+export const DEFAULT_SCREENSHOT_NOTICE_TEXT =
+    "Inform participants that the recording may include screenshots and obtain any required consent before recording.";
+
 /** chrome.alarms names. */
 export const ALARMS = {
     configRefresh: "config-refresh",
     uploadRetry: "upload-retry",
     /** `quiet:<tabId>` -- fires when an auto recording's tab has been silent long enough. */
     quietPrefix: "quiet:",
+    /** Fires when a picker recording's shared source stayed ended for SOURCE_ENDED_STOP_MS. */
+    sourceEnded: "source-ended",
 };
 
 /** Message types shared with the Chatterbox web app (page <-> extension). */

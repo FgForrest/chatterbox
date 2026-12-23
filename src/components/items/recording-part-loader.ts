@@ -6,6 +6,7 @@ import {
     readWithDeadline,
 } from "@/hooks/use-item-part-fetch";
 import { recordingCorrectionScope } from "@/lib/recordings/read-identity";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import type { TranscriptVariant } from "@/lib/recordings/transcript-variants";
 import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
 import type { Recording } from "@/types/recording";
@@ -18,6 +19,9 @@ export interface RecordingContent {
     receivedCorrectionScope?: RecordingView;
     preferredSource?: string;
     correctionVersions?: Record<string, string>;
+    screenshots?: RecordingScreenshot[];
+    screenshotsVersion?: string;
+    canDeleteScreenshots?: boolean;
 }
 
 export interface RecordingPeaks {

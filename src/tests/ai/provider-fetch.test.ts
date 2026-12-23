@@ -13,15 +13,15 @@ vi.mock("node:dns/promises", () => ({ lookup }));
 vi.mock("node:http", () => ({ request: transport }));
 vi.mock("node:https", () => ({ request: transport }));
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: true, WHISPER_REQUEST_TIMEOUT_MS: 60_000 },
+    env: { WHISPER_REQUEST_TIMEOUT_MS: 60_000 },
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
-import { providerFetch } from "@/lib/ai/provider-fetch";
+import { providerFetch, vendorFetch } from "@/lib/ai/provider-fetch";
 import { providerBaseUrl, validateAiBaseUrl } from "@/lib/ai/validate-base-url";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";
 import { isRetryableError } from "@/lib/jobs/retryable";
+import { parseAllowedHosts } from "@/lib/net/allowed-hosts";
 import {
     elevenLabsTranscribe,
     resolveElevenLabsUrl,
@@ -31,13 +31,17 @@ import {
     speechmaticsTranscribe,
 } from "@/lib/transcription/speechmatics-transcribe";
 
+function allow(list?: string) {
+    env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts(list);
+}
+
 let status: number;
 let responseBody: Buffer;
 let responseHeaders: string[];
 let sent: Buffer[];
 
 beforeEach(() => {
-    env.IS_HOSTED = true;
+    allow("public");
     lookup.mockReset().mockResolvedValue([
         { address: "8.8.8.8", family: 4 },
         { address: "2606:4700:4700::1111", family: 6 },
@@ -86,7 +90,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-describe("hosted provider fetch", () => {
+describe("provider fetch with public", () => {
     const requestPaths = {
         providerFetch: () => providerFetch("https://api.example.com/v1/models"),
         elevenLabs: () =>
@@ -141,7 +145,7 @@ describe("hosted provider fetch", () => {
 
     it("rechecks DNS at request time after a successful save", async () => {
         await expect(
-            validateAiBaseUrl("https://api.example.com/v1", { isHosted: true }),
+            validateAiBaseUrl("https://api.example.com/v1", "Custom"),
         ).resolves.toEqual({ ok: true });
         lookup.mockResolvedValue([{ address: "169.254.169.254", family: 4 }]);
         await expect(
@@ -162,7 +166,7 @@ describe("hosted provider fetch", () => {
         expect(transport).not.toHaveBeenCalled();
     });
 
-    it("rejects credentials on the hosted transport before DNS or HTTP", async () => {
+    it("rejects credentials on the pinned transport before DNS or HTTP", async () => {
         const fetch = vi.fn();
         vi.stubGlobal("fetch", fetch);
         await expect(
@@ -259,7 +263,7 @@ describe("hosted provider fetch", () => {
         " HTTPS://api.example.com/v1/models ",
         "https://api.example.com/v1/models\n",
         "https:api.example.com/v1/models",
-    ])("accepts URL parser forms through the hosted transport", async (url) => {
+    ])("accepts URL parser forms through the pinned transport", async (url) => {
         await expect(providerFetch(url)).resolves.toMatchObject({
             url: "https://api.example.com/v1/models",
         });
@@ -370,7 +374,84 @@ describe("hosted provider fetch", () => {
     });
 });
 
-describe("self-host provider fetch", () => {
+describe("provider fetch with named hosts", () => {
+    const fetch = vi.fn();
+    beforeEach(() => {
+        allow("ollama:11434, api.openai.com");
+        fetch.mockReset().mockResolvedValue(new Response("reply"));
+        vi.stubGlobal("fetch", fetch);
+    });
+
+    it.each([
+        "http://ollama:11434/v1/models",
+        "https://user:secret@api.openai.com/v1/models",
+    ])("reaches %s as it is, without DNS or the idle timeout", async (url) => {
+        const response = await providerFetch(url, { redirect: "follow" });
+        await expect(response.text()).resolves.toBe("reply");
+        expect(fetch).toHaveBeenCalledWith(url, {
+            redirect: "manual",
+            timeout: false,
+        });
+        expect(lookup).not.toHaveBeenCalled();
+        expect(transport).not.toHaveBeenCalled();
+    });
+
+    it("prefers the name over public, so a named host may be private", async () => {
+        allow("public, ollama:11434");
+        await providerFetch("http://ollama:11434/v1/models");
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        "https://api.example.com/v1/models",
+        "http://ollama:11435/v1/models",
+        "http://localhost:11434/v1/models",
+    ])("refuses %s before DNS or HTTP, for good", async (url) => {
+        const error = await providerFetch(url).catch((error: unknown) => error);
+        expect(error).toMatchObject({
+            code: ErrorCode.INVALID_INPUT,
+            statusCode: 400,
+            message: expect.stringContaining(
+                `AI requests to ${new URL(url).host}. Its administrator can allow the host in AI_PROVIDER_ALLOWED_HOSTS`,
+            ),
+        });
+        expect(isRetryableError(error)).toBe(false);
+        expect(fetch).not.toHaveBeenCalled();
+        expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it("refuses a redirect from a named host", async () => {
+        fetch.mockResolvedValue(
+            new Response(null, {
+                status: 302,
+                headers: { Location: "http://169.254.169.254/latest" },
+            }),
+        );
+        await expect(
+            providerFetch("http://ollama:11434/v1/models"),
+        ).rejects.toThrow("redirects are not allowed");
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds a vendor address from our code to the same list", async () => {
+        const gemini = "https://generativelanguage.googleapis.com/v1beta/x";
+        await expect(vendorFetch(gemini)).rejects.toMatchObject({
+            code: ErrorCode.INVALID_INPUT,
+        });
+        expect(fetch).not.toHaveBeenCalled();
+        for (const list of ["public", "*.googleapis.com", undefined]) {
+            allow(list);
+            await vendorFetch(gemini);
+        }
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(lookup).not.toHaveBeenCalled();
+    });
+});
+
+describe("provider fetch without a list", () => {
+    beforeEach(() => allow());
+
     it.each([
         "file:",
         "  file:///x",
@@ -383,7 +464,6 @@ describe("self-host provider fetch", () => {
         "javascript:void(0)",
         " /v1/models",
     ])("rejects invalid request URLs before fetch", async (target) => {
-        env.IS_HOSTED = false;
         const fetch = vi.fn();
         vi.stubGlobal("fetch", fetch);
 
@@ -405,7 +485,6 @@ describe("self-host provider fetch", () => {
         ["ElevenLabs", elevenLabsTranscribe, "scribe_v2"],
         ["Speechmatics", speechmaticsTranscribe, "enhanced"],
     ] as const)("%s rejects non-http(s) base URLs before fetch", async (_name, transcribe, model) => {
-        env.IS_HOSTED = false;
         const fetch = vi.fn();
         vi.stubGlobal("fetch", fetch);
         const error = await transcribe({
@@ -433,7 +512,6 @@ describe("self-host provider fetch", () => {
         "HTTP://OLLAMA:11434/v1/models",
         "http:ollama:11434/v1/models",
     ])("passes %s to native fetch without DNS or pinning", async (url) => {
-        env.IS_HOSTED = false;
         const response = new Response("local response");
         const fetch = vi.fn().mockResolvedValue(response);
         vi.stubGlobal("fetch", fetch);
@@ -460,7 +538,6 @@ describe("self-host provider fetch", () => {
         baseUrl,
         requestUrl,
     }) => {
-        env.IS_HOSTED = false;
         const fetch = vi.fn().mockResolvedValue(Response.json({ choices: [] }));
         vi.stubGlobal("fetch", fetch);
         const client = new OpenAI({

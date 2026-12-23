@@ -26,6 +26,8 @@ vi.mock("@/db", () => ({
     },
 }));
 
+vi.mock("@/lib/events/personal", () => ({ notifyLibraryChanged: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: vi.fn(),
 }));
@@ -39,12 +41,16 @@ vi.mock("@/lib/audio/ingest-waveform", () => ({
     generateIngestWaveform: vi.fn().mockResolvedValue([0.25, 1]),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
     enqueueStorageReconciliationJob: vi.fn().mockResolvedValue(undefined),
@@ -69,10 +75,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/pipeline/arrival", () => ({
     requestArrivalInTx: vi
         .fn()
@@ -93,7 +95,6 @@ import { decryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
-import { captureServerException } from "@/lib/posthog-server";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 import { enqueueTranscriptionJob } from "@/lib/transcription/transcription-job";
 
@@ -442,7 +443,6 @@ describe("Sync", () => {
                 expect(enqueueTranscriptionJob).not.toHaveBeenCalled();
                 expect(resolveDefaultProfile).not.toHaveBeenCalled();
                 expect(consoleError).not.toHaveBeenCalled();
-                expect(captureServerException).not.toHaveBeenCalled();
                 expect(requestArrivalInTx).toHaveBeenCalledWith(
                     expect.anything(),
                     expect.objectContaining({
@@ -776,14 +776,6 @@ describe("Sync", () => {
             } finally {
                 consoleError.mockRestore();
             }
-
-            expect(captureServerException).toHaveBeenCalledTimes(1);
-            const [capturedError] = (captureServerException as Mock).mock
-                .calls[0] as [Error, Record<string, unknown>];
-            expect(capturedError.message).not.toContain(sensitiveFilename);
-            expect(capturedError.message).toBe(
-                "Sync completed with 1 error(s)",
-            );
         });
     });
 });

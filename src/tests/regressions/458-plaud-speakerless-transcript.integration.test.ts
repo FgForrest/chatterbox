@@ -12,6 +12,7 @@ import {
     vi,
 } from "vitest";
 import { POST as categorize } from "@/app/api/recordings/[id]/categorize/route";
+import { db as appDb } from "@/db";
 import {
     claimDueJobs,
     completeJob,
@@ -44,7 +45,7 @@ import {
     encryptText,
 } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
-import { unshareRecordingWithOutcome } from "@/lib/folders/folders";
+import { unshareRecording } from "@/lib/folders/folders";
 import type { JobHandler } from "@/lib/jobs/types";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { correctionPassJobHandler } from "@/lib/learn/correction-pass-job";
@@ -56,14 +57,12 @@ import { gatherFacts } from "@/lib/pipeline/facts";
 import { pipelineMayQueue } from "@/lib/pipeline/pending";
 import { planAdvance } from "@/lib/pipeline/plan";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
-import { requestProviderRecovery } from "@/lib/pipeline/provider-recovery";
+import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
 import { sweepAutomaticTranscriptionRetries } from "@/lib/pipeline/sweep";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import type { PhaseRecord, PipelinePhases } from "@/lib/pipeline/types";
 import { deriveWorkflowWidgets } from "@/lib/pipeline/workflow-widgets";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
 import { mapPlaudV4Item, plaudV4DetailToLegacy } from "@/lib/plaud/v4";
-import { captureServerException } from "@/lib/posthog-server";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requestRecordingCut } from "@/lib/recordings/cut";
 import {
@@ -80,6 +79,7 @@ import {
     TRANSCRIPTION_JOB_KIND,
 } from "@/lib/transcription/transcription-job";
 import { transcriptionJobHandler } from "@/lib/transcription/transcription-job-handler";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -147,7 +147,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "local",
         DEFAULT_STORAGE_TYPE: "local",
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 50,
@@ -157,17 +156,17 @@ vi.mock("@/lib/env", () => ({
     },
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/plaud/client-factory", () => ({ createPlaudClient: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("ID3test")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
@@ -456,7 +455,9 @@ describe.skipIf(!databaseUrl)(
                     itemId,
                 }),
             ).toBe(0);
-            await requestProviderRecovery(owner);
+            await appDb.transaction((tx) =>
+                requestProviderRecoveryInTx(tx, owner),
+            );
             await advance();
             await expectSettled();
             expect(await jobs()).toMatchObject([
@@ -785,7 +786,7 @@ describe.skipIf(!databaseUrl)(
             ]);
 
             expect(
-                await unshareRecordingWithOutcome(owner, itemId, {
+                await unshareRecording(owner, itemId, {
                     withdraw: true,
                 }),
             ).toBe(true);
@@ -1538,7 +1539,6 @@ describe.skipIf(!databaseUrl)(
             const errors = vi
                 .spyOn(console, "error")
                 .mockImplementation(() => undefined);
-            vi.mocked(captureServerException).mockClear();
             await mockTranscriptImport(language, null, async () => {
                 throw unsafeError;
             });
@@ -1547,12 +1547,7 @@ describe.skipIf(!databaseUrl)(
                 "Plaud content import failed for f_test (DrizzleQueryError)",
             ]);
             const diagnostics = inspect(
-                [
-                    result.errors,
-                    warnings.mock.calls,
-                    errors.mock.calls,
-                    vi.mocked(captureServerException).mock.calls,
-                ],
+                [result.errors, warnings.mock.calls, errors.mock.calls],
                 { depth: null },
             );
             expect(diagnostics).not.toContain(language);

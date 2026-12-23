@@ -1,12 +1,8 @@
 import { redirect } from "next/navigation";
-import {
-    HostedAuthChrome,
-    SelfHostAuthChrome,
-} from "@/components/auth/auth-chrome";
+import { AuthChrome } from "@/components/auth/auth-chrome";
 import { ResetPasswordForm } from "@/components/auth/reset-password-form";
 import { resetPasswordMode } from "@/lib/auth/reset-password-mode";
 import { redirectIfAuthenticated } from "@/lib/auth-server";
-import { env } from "@/lib/env";
 import { isSsoEnabled } from "@/lib/sso/config";
 
 interface ResetPasswordPageProps {
@@ -43,17 +39,9 @@ export default async function ResetPasswordPage({
             ? "This link is missing or has expired."
             : "Choose a password you don't use anywhere else.";
 
-    if (env.IS_HOSTED) {
-        return (
-            <HostedAuthChrome title={title} subtitle={subtitle}>
-                <ResetPasswordForm token={token} error={error} />
-            </HostedAuthChrome>
-        );
-    }
-
     return (
-        <SelfHostAuthChrome title={title} subtitle={subtitle}>
+        <AuthChrome title={title} subtitle={subtitle}>
             <ResetPasswordForm token={token} error={error} />
-        </SelfHostAuthChrome>
+        </AuthChrome>
     );
 }

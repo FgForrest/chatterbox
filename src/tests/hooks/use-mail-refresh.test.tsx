@@ -165,6 +165,24 @@ describe("shared push stream", () => {
         expect(source().close).toHaveBeenCalledTimes(1);
     });
 
+    it("turns lost events into one tree change and one mail check", async () => {
+        const org = vi.fn();
+        vi.spyOn(Math, "random").mockReturnValue(0);
+        renderHook(() => {
+            useMailRefresh(true);
+            useOrgEvents(true, org);
+        });
+        await act(flush);
+        act(() => source().send({ type: "hello" }));
+        await advance(5_000);
+        expect(org).not.toHaveBeenCalled();
+        const checks = vi.mocked(fetch).mock.calls.length;
+        act(() => source().send({ type: "resync" }));
+        await advance(1);
+        expect(org).toHaveBeenCalledExactlyOnceWith({ type: "tree" });
+        expect(fetch).toHaveBeenCalledTimes(checks + 1);
+    });
+
     it("debounces a burst of mail events without sending them to org handlers", async () => {
         const org = vi.fn();
         renderHook(() => {

@@ -6,11 +6,9 @@ import type {
 
 export function organizationForDeployment(
     organization: FolderOrganization,
-    options: { isHosted: boolean; selfHostMode: "local" | "shared" },
+    selfHostMode: "local" | "shared",
 ): FolderOrganization {
-    if (options.isHosted || options.selfHostMode === "shared") {
-        return organization;
-    }
+    if (selfHostMode === "shared") return organization;
     const publicRoot = organization.folders.find(
         (folder) => folder.kind === "public",
     );
@@ -181,18 +179,6 @@ export function exportPlacementFolderIds(
     return direct.some((folderId) => privateSubtree.has(folderId))
         ? []
         : [privateRoot.id];
-}
-
-export function relativeFolderPath(
-    folders: RecordingFolder[],
-    rootFolderId: string,
-    placementFolderId: string,
-): string[] | null {
-    return (
-        relativeFolderChain(folders, rootFolderId, placementFolderId)?.map(
-            (folder) => folder.name,
-        ) ?? null
-    );
 }
 
 export function relativeFolderChain(

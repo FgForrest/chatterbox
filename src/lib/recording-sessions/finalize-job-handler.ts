@@ -5,15 +5,18 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { isRetryableError } from "@/lib/jobs/retryable";
+import { isRetryableError, JobAbortedError } from "@/lib/jobs/retryable";
 import {
     InvalidJobPayloadError,
     type JobHandler,
     type JobResult,
 } from "@/lib/jobs/types";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
-import { saveUploadedAudioFile } from "@/lib/uploads/save-uploaded-audio-file";
+import {
+    RecorderPublicationUncertainError,
+    saveUploadedAudioFile,
+} from "@/lib/uploads/save-uploaded-audio-file";
 import {
     parseRecordingSessionFinalizePayload,
     RECORDING_SESSION_FINALIZE_JOB_KIND,
@@ -21,13 +24,18 @@ import {
     RECORDING_SESSION_FINALIZE_TIMEOUT_MS,
     type RecordingSessionFinalizePayload,
 } from "./finalize-job";
+import {
+    markRecordingSessionCompleted,
+    markRecordingSessionFailed,
+    publishRecordingSessionInTx,
+    type RecordingFinalizeAttempt,
+    reconcileRecordingSession,
+} from "./finalize-publication";
 import { buildMeetingTitle, readRecordingSessionMetadata } from "./metadata";
 import {
     getRecordingForCapture,
     getRecordingSessionForUser,
     listRecordingSessionChunks,
-    markRecordingSessionCompleted,
-    markRecordingSessionFailed,
     purgeRecordingSessionChunks,
     type RecordingSessionChunkRow,
 } from "./store";
@@ -171,10 +179,20 @@ export const recordingSessionFinalizeJobHandler: JobHandler<RecordingSessionFina
         maxAttempts: RECORDING_SESSION_FINALIZE_MAX_ATTEMPTS,
         timeoutMs: RECORDING_SESSION_FINALIZE_TIMEOUT_MS,
         parsePayload: parseRecordingSessionFinalizePayload,
+        async onTerminalFailure({ userId, jobId, payload }) {
+            await reconcileRecordingSession(
+                userId,
+                payload.sessionId,
+                new Date(),
+                jobId,
+            );
+        },
 
         async run({
             payload,
             userId,
+            jobId,
+            claimToken,
             attempt,
             maxAttempts,
             signal,
@@ -190,10 +208,30 @@ export const recordingSessionFinalizeJobHandler: JobHandler<RecordingSessionFina
                 );
             }
 
-            // Already assembled on a previous attempt that succeeded past the
-            // point of marking completion? Nothing to redo.
+            const publication: RecordingFinalizeAttempt = {
+                session,
+                jobId,
+                claimToken,
+                signal,
+            };
             if (session.status === "completed" && session.recordingId) {
+                await markRecordingSessionCompleted(
+                    publication,
+                    session.recordingId,
+                );
+                const storage = createMediaStorage();
+                await purgeRecordingSessionChunks(storage, session.id, userId);
                 return { recordingId: session.recordingId, alreadyDone: true };
+            }
+            if (
+                session.status === "completed" &&
+                session.screenshotManifestDigest !== null
+            ) {
+                throw new AppError(
+                    ErrorCode.CONFLICT,
+                    "Recording publication does not match the session receipt",
+                    409,
+                );
             }
             if (session.status !== "completing") {
                 throw new InvalidJobPayloadError(
@@ -202,46 +240,28 @@ export const recordingSessionFinalizeJobHandler: JobHandler<RecordingSessionFina
                 );
             }
 
-            const storage = await createUserStorageProvider(userId);
+            const storage = createMediaStorage();
             const existing = await getRecordingForCapture(
                 userId,
                 session.clientRecordingId,
             );
             if (existing) {
-                if (
-                    await markRecordingSessionCompleted(
-                        session.id,
-                        userId,
-                        existing.recordingId,
-                    )
-                ) {
-                    await purgeRecordingSessionChunks(storage, session.id);
-                } else {
-                    const latest = await getRecordingSessionForUser(
-                        session.id,
-                        userId,
-                    );
-                    if (
-                        latest?.status !== "completed" ||
-                        latest.recordingId !== existing.recordingId
-                    ) {
-                        throw new AppError(
-                            ErrorCode.CONFLICT,
-                            "Recording session changed during finalization",
-                            409,
-                        );
-                    }
-                }
+                await markRecordingSessionCompleted(
+                    publication,
+                    existing.recordingId,
+                );
+                await purgeRecordingSessionChunks(storage, session.id, userId);
                 return { ...existing, alreadyDone: true };
             }
             const chunks = (
-                await listRecordingSessionChunks(session.id)
+                await listRecordingSessionChunks(session.id, userId)
             ).filter(
                 (chunk) => chunk.index < (session.expectedChunkCount ?? 0),
             );
             assertContiguous(chunks, session.expectedChunkCount);
 
             let temporaryDirectory: string | null = null;
+            let recordingFound = false;
             try {
                 temporaryDirectory = await mkdtemp(
                     path.join(tmpdir(), "riffado-recsession-"),
@@ -284,6 +304,12 @@ export const recordingSessionFinalizeJobHandler: JobHandler<RecordingSessionFina
                         recordedAt: session.startedAt,
                         signal,
                         folderId: session.folderId,
+                        publishRecorderInTx: (tx, recording) =>
+                            publishRecordingSessionInTx(
+                                tx,
+                                publication,
+                                recording,
+                            ),
                         deferredFolderFallback: {
                             kind: "recording session",
                             id: session.id,
@@ -298,29 +324,12 @@ export const recordingSessionFinalizeJobHandler: JobHandler<RecordingSessionFina
                     saved = alreadySaved;
                 }
 
-                const completed = await markRecordingSessionCompleted(
-                    session.id,
-                    userId,
+                recordingFound = true;
+                await markRecordingSessionCompleted(
+                    publication,
                     saved.recordingId,
                 );
-                if (completed) {
-                    await purgeRecordingSessionChunks(storage, session.id);
-                } else {
-                    const latest = await getRecordingSessionForUser(
-                        session.id,
-                        userId,
-                    );
-                    if (
-                        latest?.status !== "completed" ||
-                        latest.recordingId !== saved.recordingId
-                    ) {
-                        throw new AppError(
-                            ErrorCode.CONFLICT,
-                            "Recording session changed during finalization",
-                            409,
-                        );
-                    }
-                }
+                await purgeRecordingSessionChunks(storage, session.id, userId);
 
                 return {
                     recordingId: saved.recordingId,
@@ -331,18 +340,20 @@ export const recordingSessionFinalizeJobHandler: JobHandler<RecordingSessionFina
             } catch (error) {
                 const willRetry =
                     attempt < maxAttempts && isRetryableError(error);
-                if (!willRetry && !signal.aborted) {
+                if (
+                    !willRetry &&
+                    !signal.aborted &&
+                    !recordingFound &&
+                    !(error instanceof JobAbortedError) &&
+                    !(error instanceof RecorderPublicationUncertainError)
+                ) {
                     // Terminal: record why and keep the chunks for recovery.
                     // The sweeper deletes them after the retention window.
                     const message =
                         error instanceof AppError
                             ? error.message
                             : "The recording could not be finalized.";
-                    await markRecordingSessionFailed(
-                        session.id,
-                        userId,
-                        message,
-                    );
+                    await markRecordingSessionFailed(publication, message);
                 }
                 throw error;
             } finally {

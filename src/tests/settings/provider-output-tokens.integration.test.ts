@@ -45,21 +45,14 @@ const { dbRef, dbProxy, actor } = vi.hoisted(() => {
     };
 });
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/encryption", () => ({
     encrypt: (value: string) => `encrypted:${value}`,
     decrypt: (value: string) => value.replace(/^encrypted:/, ""),
     decryptBuffer: (value: Buffer) => value,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/pipeline/provider-recovery", () => ({
     requestProviderRecoveryInTx: vi.fn(),
-}));
-vi.mock("@/lib/knowledge/availability", () => ({
-    isLearnDeploymentAvailable: () => false,
 }));
 vi.mock("@/lib/org/config", () => ({
     getOrgUserId: async () => "org-user",
@@ -111,6 +104,7 @@ async function archiveProviders(
     await buildAndUploadExportArchive({
         scope,
         sourceStorage: storage,
+        mailStorage: storage,
         destinationStorage: storage,
         storageKey: "backup.zip",
     });

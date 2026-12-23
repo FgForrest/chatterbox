@@ -66,7 +66,16 @@ U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu ne
 
 ## Slovník
 
-**Slovník** zobrazuje druhy věcí a vztahů, které jste vytvořili nad rámec základních. Zde je můžete spravovat—ponechat, přejmenovat, sloučit nebo smazat. V Organizaci zde účet organizace rozhoduje o vztazích, které navrhli členové.
+Na kartě **Slovník** si vytváříte vlastní druhy věcí a vztahy nad rámec vestavěných a také je přejmenováváte, slučujete nebo mažete.
+
+- **Přidat druh věci** vytvoří druh, například *Dodavatel*. Pak ho můžete vybrat ve formuláři **Přidat věc**.
+- **Přidat vztah** vytvoří vztah, například *mentoruje*. Pojmenujte ho tak, jak se čte mezi oběma stranami, a vyberte, o kom nebo o čem je, k čemu se vztahuje (k osobě, druhu věci nebo textu) a jestli může mít více hodnot, nebo vždy jen jednu. Formulář ukáže, jak se vztah bude číst. Později půjde změnit jen název. Vztah se pak nabízí přes **Přidat fakt** na stránce osoby nebo věci, o které je. Fakt, který kurátor přidá k osobě nebo věci Organizace, patří Organizaci, proto se tam nabízejí jen vestavěné vztahy a vztahy Organizace.
+
+Co tu vytvoříte, je jen Vaše. Když sdílíte nahrávku, která to používá, dostane Organizace vlastní kopii. Učení může navrhovat nové věci Vašich druhů, ale fakta navrhuje jen s některými vestavěnými vztahy a se vztahy Organizace. Fakta s Vašimi vlastními vztahy přidáváte sami.
+
+Kurátoři Organizace přepínají mezi **slovníkem Organizace**, který může používat celá Organizace, a **svým slovníkem**. Druhy a vztahy označené **Ze sdílení** přišly s nahrávkou nebo e-mailem některého člena: ponechte je, přejmenujte, slučte nebo smažte.
+
+Když sloučíte jeden vztah do druhého, přesunutý fakt si ponechá název dřívějšího vztahu jako **Původní znění**; fakta, která druhý vztah nepřipouští, se smažou, na což upozorní potvrzení.
 
 <span id="review" />
 
@@ -74,7 +83,41 @@ U každé nové osoby s upozorněním můžete upravit seznam, potvrdit osobu ne
 
 ![Co čeká na kontrolu](images/cs-CZ/almanac-review.png)
 
-**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak u položky **Almanach** tyto kontroly položek počítá. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
+**Kontrola** shromažďuje běhy [Učení](learn.md) a návrhy úkolů pouze z Vašich vlastních nahrávek a e-mailů, v soukromém pohledu i v pohledu Organizace. Kurátorům se tu dál zobrazují vztahy navržené členy. Odznak u položky **Almanach** počítá tyto kontroly položek i fakta k ověření popsaná níže. Změny úkolů předané Vám proto, že je můžete použít pouze Vy, čekají pod **Úkoly → Návrhy pro vás** a mají vlastní odznak v navigaci. Viz [Směrované návrhy](summaries-and-tasks.md#routed-proposals).
+
+**Fakta k ověření** jsou fakta, jejichž zdroj se změnil až poté, co je někdo potvrdil: nahrávka se přepsala znovu a na daném místě jsou teď jiná slova, nebo byl jako mluvčí pojmenován někdo jiný. Dokud nerozhodnete, takový fakt se nikde nezobrazuje ani nepoužívá. Fakt, který dál potvrzuje jiná nahrávka nebo který někdo zadal ručně, zůstává beze změny a tady se neobjeví.
+
+U každého faktu vidíte slova, podle kterých byl potvrzen, slova, která jsou na tom místě teď, a odkaz, který nahrávku v tom čase otevře.
+
+- **Ponechat** přijme současná slova jako zdroj faktu a fakt se začne znovu zobrazovat. Nabízí se jen tehdy, když na tom místě někdo mluví a u faktů, které lidé říkají sami o sobě, když je mluvčím osoba z daného faktu.
+- **Zahodit** tento zdroj odebere, a když fakt žádný jiný nemá, smaže i fakt.
+
+Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte na stránce této osoby. Seznam ukazuje 50 nejnovějších, další se objeví, jak budete rozhodovat. Kurátoři vidí fakta Organizace z cizích nahrávek v samostatném seznamu, který se do odznaku nepočítá.
+
+### Vaše vlastní záznamy, které má i Organizace
+
+Jakmile má Organizace stejnou osobu nebo věc jako Vy, Váš vlastní záznam se s jejím během několika minut sám sloučí. Stejná je osoba se stejným hlavním e-mailem nebo věc se stejným názvem a typem. Vaše přezdívky, fakta a odkazy z přepisů se přesunou k záznamu Organizace. Vaše fakta zůstanou soukromá a z Vašich poznámek nebo popisu se tam stanou Vaše soukromé poznámky. Sloučení nejde vrátit.
+
+**Možná totéž v Organizaci** v **Kontrole** ukazuje Vaše vlastní záznamy, jejichž název se tomu v Organizaci jen podobá: jiný pád, zdrobnělina nebo překlep. Tento seznam vidíte jen Vy a odznak ho nepočítá.
+
+- **Sloučit** udělá totéž co výše a Váš název zůstane u záznamu jako Vaše přezdívka.
+- **Nejsou stejní** ponechá oba záznamy a dvojici už nenabídne. Osobní záloha toto rozhodnutí obsahuje v `knowledge/duplicate-dismissals.json`, žádný import ho ale zatím neobnovuje.
+
+Osoby pojmenované jediným slovem, Vaše vlastní osoby s e-mailem a věci různých typů se tu neukazují. Záznam můžete sloučit i sami na jeho stránce volbou **Sloučit do…**; dvě věci musí mít stejný typ.
+
+## Péče: návrhy od agenta
+
+Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil Almanach Organizace. Může navrhnout sloučení, smazání, ponechání nebo přejmenování vztahů, sloučení, ponechání nebo přejmenování typů věcí, sloučení dvakrát zapsaných lidí nebo věcí, označení dvojice, že nejde o duplicity, opravu jména osoby nebo názvu, popisu či typu věci a odmítnutí věcí, které do Almanachu nepatří. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají.
+
+Každý návrh vypisuje změny podle druhu, s důvodem agenta a s tím, co změna udělá s fakty Organizace. **Zobrazit fakta** je ukáže i s nahrávkami a e-maily, ze kterých pocházejí, pokud je smíte otevřít. Na začátku jsou vybrané všechny změny; zrušte výběr těch, které nechcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Smazání vztahu smaže i jeho fakta, včetně faktů členů, proto se Klepna před provedením zeptá.
+
+Při provedení se každá změna znovu ověří. Pokud se od návrhu změnilo to, čeho se týká, nebo fakta Organizace, která by smazání vzalo, nebo změna už do Almanachu nezapadá (název mezitím někdo použil), neprovede se a uvede proč. Sloučení vztahů nic neztratí: fakta všech účtů se přesunou do cílového vztahu a staré jméno si ponechají jako původní znění. Soukromá fakta členů se nikdy nepočítají ani nezobrazují. Rozhodnuté změny zůstávají jako historie, kterou čte i agent.
+
+Sloučení lidí nebo věcí dělá totéž co **Sloučit…** níže, a to až pro deset záznamů najednou, a nejde vrátit. Když se záznamy neshodují v něčem, co má jednu hodnotu, změna to uvede a **Zobrazit fakta** označí fakt, který zůstane. Přesunou se i úkoly přiřazené slučovaným lidem a s nimi přístup k přímo zadaným úkolům, proto sloučení proveďte jen u záznamů téhož člověka.
+
+Odmítnutí je pro věci, které v Almanachu nemají být vůbec, například přeslechnuté slovo. Smaže věc se všemi fakty, poznámkami, přezdívkami a opravami, které se jí týkají, včetně těch od členů, proto se Klepna před provedením zeptá. Její název si pak zapamatuje: Učení ji pro Organizaci znovu nenavrhne a sdílení nahrávky nebo e-mailu ji nepřidá. Věci, které si členové vedou jen pro sebe, zůstanou, a co o odmítnuté věci říká sdílená položka, zůstane soukromé.
+
+**Almanach → Péče → Odmítnuté věci** je vypisuje. **Znovu povolit** dovolí Učení a sdílení věc vrátit; co se smazalo, tím neobnovíte. Věc povolíte i tím, že ručně přejmenujete na tento název jinou věc Organizace; agent takový název navrhnout nemůže.
 
 <span id="care-possible-duplicates" />
 
@@ -95,15 +138,15 @@ Hledání kontroluje 2 000 nejnovějších živých záznamů každého druhu a 
 
 ## Péče: další problémy
 
-Odznak **Péče** počítá otevřené dvojice duplicit, rozporná fakta, opravy dvěma směry a slabé záznamy. Hledání se ukládá až na pět minut a ověřuje podle změn Almanachu Organizace. Ostatní problémy hledá nejvýše mezi 2 000 nejnovějšími záznamy každého druhu, 32 000 aktuálními fakty a 16 000 přeslechnutými podobami. Problémy mimo tyto limity se nemusí zobrazit. Hledání slabých záznamů ověřuje omezený vzorek a vynechá záznamy s více než 64 použitími.
+Odznak **Péče** počítá otevřené dvojice duplicit, rozporná fakta, opravy dvěma směry, slabé záznamy a změny navržené agenty. Hledání se ukládá až na pět minut a ověřuje podle změn Almanachu Organizace. Ostatní problémy hledá nejvýše mezi 2 000 nejnovějšími záznamy každého druhu, 32 000 aktuálními fakty a 16 000 přeslechnutými podobami. Problémy mimo tyto limity se nemusí zobrazit. Hledání slabých záznamů ověřuje omezený vzorek a vynechá záznamy s více než 64 použitími.
 
 - **Rozporná fakta** najdou dvě aktuální hodnoty vztahu, který připouští jednu. U správné hodnoty zvolte **Ponechat**. Ostatní přejdou do historie i s doklady. **Zamítnout** uloží rozhodnutí pro tento konkrétní problém v Organizaci.
 - **Opravy dvěma směry** najdou přeslechnutou podobu odkazující na různé záznamy Organizace. Ponechte správný cíl, čímž odstraníte opravy vedoucí k ostatním, nebo problém zamítněte.
 - **Slabé záznamy** mají přesně jednu zmínku v položce, žádná fakta v obou směrech a nebyly 120 dní použity ani upraveny. **Smazat** ponechá záznam, pokud by smazání zasáhlo soukromé znalosti nebo jiný zdroj. Záznamy se soukromými návaznostmi, přiřazenými úkoly nebo historií sloučení se nenabízejí; **Ponechat** problém zamítne. Chybějící e-mail nikdy není druhem problému.
 
-Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení.
+Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů, odmítnuté věci a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená.
 
-Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates` a `problems`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
+Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates`, `problems`, `rejectedThings` a `proposals`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
 
 <span id="folder-knowledge" />
 

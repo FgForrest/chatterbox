@@ -5,6 +5,7 @@ import { useExtracted } from "next-intl";
 import {
     Fragment,
     type MouseEvent,
+    type ReactNode,
     type RefObject,
     useMemo,
     useRef,
@@ -40,6 +41,8 @@ import {
 } from "@/lib/knowledge/speaker-label-rules";
 import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
 import { type OverlayCorrection, piecesByParagraph } from "@/lib/learn/render";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
+import { placeScreenshots } from "@/lib/recordings/screenshot-placement";
 import {
     formatClock,
     paragraphsOf,
@@ -94,6 +97,8 @@ export interface TranscriptViewProps {
         canUndo: boolean;
         onUndo?: (correctionId: string) => void;
     } | null;
+    screenshots?: readonly RecordingScreenshot[];
+    renderScreenshots?: (shots: readonly RecordingScreenshot[]) => ReactNode;
 }
 
 interface RenderableTurn {
@@ -107,6 +112,7 @@ interface RenderableTurn {
 interface TextChunk {
     /** Index into the sentence starts; null when sentences do not play. */
     sentence: number | null;
+    sourceSentence: number;
     pieces: TurnPiece[];
     startMs: number | null;
 }
@@ -223,6 +229,8 @@ export function TranscriptView({
     jump = null,
     learnMarks = null,
     corrections = null,
+    screenshots,
+    renderScreenshots,
 }: TranscriptViewProps) {
     const playback = usePlayback();
     const cut = useRecordingCut();
@@ -275,6 +283,26 @@ export function TranscriptView({
     // times, and audio to play.
     const timed = Boolean(storedTurns?.length) && !isUntimed(storedTurns ?? []);
     const bySentence = playback !== null && timed;
+    const inlineScreenshots =
+        timed && Boolean(screenshots?.length && renderScreenshots);
+    const needsSentences = Boolean(
+        bySentence || cut?.open || cut?.proposalPreview || inlineScreenshots,
+    );
+    const sentencesByTurn = useMemo(
+        () => (needsSentences ? storedTurns?.map(sentenceStarts) : undefined),
+        [needsSentences, storedTurns],
+    );
+    const placement = useMemo(() => {
+        if (!inlineScreenshots || !storedTurns || !screenshots) return null;
+        const times = sentencesByTurn?.map((sentences) =>
+            sentences.map(({ ms }) => ms),
+        );
+        return placeScreenshots(
+            storedTurns,
+            screenshots,
+            (index) => times?.[index] ?? [],
+        );
+    }, [inlineScreenshots, screenshots, sentencesByTurn, storedTurns]);
     // Each paragraph's text: corrections applied and review marks in place,
     // both anchored to the stored turn it is cut from, and cut into the
     // sentences that play.
@@ -292,12 +320,14 @@ export function TranscriptView({
         }
         turns.forEach((turn, turnIndex) => {
             const paragraphCuts = cutsByTurn.get(turnIndex) ?? [];
-            const stored =
-                bySentence || cut?.open || cut?.proposalPreview
-                    ? storedTurns?.[turnIndex]
-                    : undefined;
-            const sentences = stored ? sentenceStarts(stored) : [];
+            const stored = needsSentences
+                ? storedTurns?.[turnIndex]
+                : undefined;
+            const sentences = sentencesByTurn?.[turnIndex] ?? [];
             const msAt = new Map(sentences.map(({ at, ms }) => [at, ms]));
+            const sentenceAt = new Map(
+                sentences.map(({ at }, index) => [at, index]),
+            );
             const cuts = stored
                 ? [
                       ...new Set([
@@ -321,7 +351,10 @@ export function TranscriptView({
                     chunks.push([]);
                 }
                 let sentence: number | null = null;
-                if (stored) {
+                if (
+                    stored &&
+                    (bySentence || cut?.open || cut?.proposalPreview)
+                ) {
                     const estimated = msAt.get(at) ?? stored.startMs;
                     startsMs.push(
                         partIndex === 0
@@ -335,6 +368,7 @@ export function TranscriptView({
                 }
                 chunks[chunks.length - 1].push({
                     sentence,
+                    sourceSentence: sentenceAt.get(at) ?? -1,
                     pieces,
                     startMs: msAt.get(at) ?? sentences[0]?.ms ?? null,
                 });
@@ -348,6 +382,8 @@ export function TranscriptView({
         marksByTurn,
         paragraphs,
         bySentence,
+        needsSentences,
+        sentencesByTurn,
         cut?.open,
         cut?.proposalPreview,
     ]);
@@ -368,6 +404,15 @@ export function TranscriptView({
             topicIndex,
         ]);
     });
+    // Where a topic heading splits a turn, images from before the topic stay above it.
+    const topicCutMs = (index: number) => {
+        const topicIndex = topicsByParagraph.get(index)?.[0];
+        return topics &&
+            topicIndex !== undefined &&
+            paragraphs[index - 1]?.turnIndex === paragraphs[index].turnIndex
+            ? topics[topicIndex].fromMs
+            : Number.NEGATIVE_INFINITY;
+    };
     const highlightedParagraph =
         highlightedTopic !== null && topics?.[highlightedTopic]
             ? (topicParagraphs[highlightedTopic] ?? null)
@@ -503,6 +548,47 @@ export function TranscriptView({
                 const canSeek =
                     playback !== null && Number.isFinite(paragraph.startMs);
                 const chunksHere = chunks[index] ?? [];
+                const shotBoundaries = placement?.turns.get(turnIndex);
+                const groups = [
+                    {
+                        shots: undefined as
+                            | readonly RecordingScreenshot[]
+                            | undefined,
+                        start: 0,
+                        end: 0,
+                    },
+                ];
+                chunksHere.forEach(({ sourceSentence }, chunkIndex) => {
+                    const shots =
+                        sourceSentence < 0
+                            ? undefined
+                            : shotBoundaries
+                                  ?.get(sourceSentence)
+                                  ?.filter(
+                                      ({ offsetMs }) =>
+                                          chunkIndex > 0 ||
+                                          offsetMs >= topicCutMs(index),
+                                  );
+                    if (shots?.length)
+                        groups.push({
+                            shots,
+                            start: chunkIndex,
+                            end: chunkIndex,
+                        });
+                    groups[groups.length - 1].end++;
+                });
+                let closingShots = shotBoundaries?.get(-1);
+                if (nextParagraph?.turnIndex === turnIndex) {
+                    const sentence =
+                        chunks[index + 1]?.[0]?.sourceSentence ?? -1;
+                    const cutMs = topicCutMs(index + 1);
+                    closingShots =
+                        sentence < 0
+                            ? undefined
+                            : shotBoundaries
+                                  ?.get(sentence)
+                                  ?.filter(({ offsetMs }) => offsetMs < cutMs);
+                }
                 const firstSentence = chunksHere[0]?.sentence ?? null;
                 const gutter = named || bySentence;
                 const time = formatTimestamp(paragraph.startMs);
@@ -530,6 +616,56 @@ export function TranscriptView({
                             }
                         />
                     ) : null;
+                const renderChunk = (chunk: TextChunk, chunkIndex: number) => {
+                    if (chunk.sentence === null) {
+                        return (
+                            <Fragment key={chunkIndex}>
+                                {renderPieces(chunk.pieces)}
+                            </Fragment>
+                        );
+                    }
+                    const { body, trailing } = withoutTrailingSpace(
+                        chunk.pieces,
+                    );
+                    if (body.length === 0) {
+                        return (
+                            <Fragment key={chunk.sentence}>{trailing}</Fragment>
+                        );
+                    }
+                    const wash = sentenceWash(
+                        style,
+                        follow.active === chunk.sentence,
+                        follow.playing,
+                    );
+                    const proposed =
+                        !cut?.open &&
+                        cut?.proposalPreview &&
+                        chunk.startMs !== null &&
+                        (chunk.startMs < cut.proposalPreview.startMs ||
+                            chunk.startMs >= cut.proposalPreview.endMs);
+                    return (
+                        <Fragment key={chunk.sentence}>
+                            <span
+                                data-trim-proposed={proposed || undefined}
+                                title={
+                                    proposed
+                                        ? i18n("Proposed for removal")
+                                        : undefined
+                                }
+                                data-sentence={chunk.sentence}
+                                className={`${bySentence ? "cursor-pointer" : ""} rounded-[3px] box-decoration-clone transition-colors ${proposed ? "bg-amber-500/15 underline decoration-dotted decoration-amber-500 underline-offset-4" : wash} ${cut?.open && !removed && chunk.startMs !== null && (chunk.startMs < cut.range.startMs || chunk.startMs >= cut.range.endMs) ? "opacity-40 line-through" : ""}`}
+                            >
+                                {proposed && (
+                                    <span className="sr-only">
+                                        {i18n("Proposed for removal")}:{" "}
+                                    </span>
+                                )}
+                                {renderPieces(body)}
+                            </span>
+                            {trailing}
+                        </Fragment>
+                    );
+                };
                 const speakerMark = playButton ?? (
                     <span
                         className={`absolute top-[7px] left-[7px] size-1.5 rounded-full ${style.dot}`}
@@ -591,6 +727,9 @@ export function TranscriptView({
                                     </div>
                                 );
                             })}
+                            {index === 0 &&
+                                placement &&
+                                renderScreenshots?.(placement.leading)}
                             <div
                                 data-cut-removed={removed || undefined}
                                 data-turn-index={
@@ -704,74 +843,21 @@ export function TranscriptView({
                                             )}
                                     </div>
                                 )}
-                                <p className="text-sm whitespace-pre-wrap leading-relaxed">
-                                    {chunksHere.map((chunk, chunkIndex) => {
-                                        if (chunk.sentence === null) {
-                                            return (
-                                                <Fragment
-                                                    // Chunks are fixed by the text and its sentences.
-                                                    // biome-ignore lint/suspicious/noArrayIndexKey: stable order
-                                                    key={chunkIndex}
-                                                >
-                                                    {renderPieces(chunk.pieces)}
-                                                </Fragment>
-                                            );
-                                        }
-                                        const { body, trailing } =
-                                            withoutTrailingSpace(chunk.pieces);
-                                        if (body.length === 0) {
-                                            return (
-                                                <Fragment key={chunk.sentence}>
-                                                    {trailing}
-                                                </Fragment>
-                                            );
-                                        }
-                                        const wash = sentenceWash(
-                                            style,
-                                            follow.active === chunk.sentence,
-                                            follow.playing,
-                                        );
-                                        const proposed =
-                                            !cut?.open &&
-                                            cut?.proposalPreview &&
-                                            chunk.startMs !== null &&
-                                            (chunk.startMs <
-                                                cut.proposalPreview.startMs ||
-                                                chunk.startMs >=
-                                                    cut.proposalPreview.endMs);
-                                        return (
-                                            <Fragment key={chunk.sentence}>
-                                                <span
-                                                    data-trim-proposed={
-                                                        proposed || undefined
-                                                    }
-                                                    title={
-                                                        proposed
-                                                            ? i18n(
-                                                                  "Proposed for removal",
-                                                              )
-                                                            : undefined
-                                                    }
-                                                    data-sentence={
-                                                        chunk.sentence
-                                                    }
-                                                    className={`${bySentence ? "cursor-pointer" : ""} rounded-[3px] box-decoration-clone transition-colors ${!cut?.open && cut?.proposalPreview && chunk.startMs !== null && (chunk.startMs < cut.proposalPreview.startMs || chunk.startMs >= cut.proposalPreview.endMs) ? "bg-amber-500/15 underline decoration-dotted decoration-amber-500 underline-offset-4" : wash} ${cut?.open && !removed && chunk.startMs !== null && (chunk.startMs < cut.range.startMs || chunk.startMs >= cut.range.endMs) ? "opacity-40 line-through" : ""}`}
-                                                >
-                                                    {proposed && (
-                                                        <span className="sr-only">
-                                                            {i18n(
-                                                                "Proposed for removal",
-                                                            )}
-                                                            :{" "}
-                                                        </span>
-                                                    )}
-                                                    {renderPieces(body)}
-                                                </span>
-                                                {trailing}
-                                            </Fragment>
-                                        );
-                                    })}
-                                </p>
+                                {groups.map(({ shots, start, end }) => (
+                                    <Fragment key={shots?.[0].id ?? "text"}>
+                                        {shots && renderScreenshots?.(shots)}
+                                        {start < end && (
+                                            <p className="text-sm whitespace-pre-wrap leading-relaxed">
+                                                {chunksHere
+                                                    .slice(start, end)
+                                                    .map(renderChunk)}
+                                            </p>
+                                        )}
+                                    </Fragment>
+                                ))}
+                                {closingShots?.length
+                                    ? renderScreenshots?.(closingShots)
+                                    : null}
                             </div>
                         </div>
                     </div>

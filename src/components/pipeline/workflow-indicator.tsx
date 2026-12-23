@@ -299,8 +299,6 @@ export function WorkflowStrip({
             case "profile_off":
             case "disabled":
                 return i18n("This step is not automatic for this profile.");
-            case "hosted":
-                return i18n("Learn is available only when self-hosted.");
             case "no_provider":
                 return i18n("No provider is available for this step.");
             case "no_timings":
@@ -440,6 +438,10 @@ export function WorkflowStrip({
                 );
             case "manualSummary":
                 return i18n("Generate a summary when you are ready.");
+            case "outdatedSummary":
+                return i18n(
+                    "This summary comes from an earlier transcript. Summarize again when you are ready.",
+                );
             case "summaryQueued":
                 return i18n("Queued. Writing starts shortly.");
             case "summaryRunning":
@@ -471,10 +473,6 @@ export function WorkflowStrip({
             case "failureTimeout":
                 return i18n(
                     "The provider took too long to respond. Try again; if it keeps happening, check the provider.",
-                );
-            case "failureBudget":
-                return i18n(
-                    "Your included Mynah transcription allowance is used up. Wait for it to reset or add your own provider, then try again.",
                 );
             case "failureRateLimited":
                 return i18n(

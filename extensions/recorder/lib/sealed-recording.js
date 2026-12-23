@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { screenshotCapability } from "./screenshot-capability.js";
 
 const algorithm = "ECDH-P256-HKDF-SHA256-A256GCM";
 const ecdh = { name: "ECDH", namedCurve: "P-256" };
@@ -62,11 +63,14 @@ export function sealedRecipient(settings) {
 
 /** Snapshot the negotiated start path and the pairing that supplied it. */
 export function recordingStartPath(settings) {
+    const recipient = sealedRecipient(settings);
+    const screenshots = recipient && screenshotCapability(settings.serverDefaults?.screenshots, settings.serverDefaults?.screenshotLimits);
     return {
         serverUrl: settings.serverUrl,
         connectionId: settings.connectionId,
-        recipient: sealedRecipient(settings),
+        recipient,
         legacySupported: settings.serverDefaults?.encryptedRecordingProtocol === 1,
+        ...(screenshots ? { screenshots } : {}),
     };
 }
 

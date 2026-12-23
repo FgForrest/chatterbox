@@ -48,14 +48,14 @@ The review has the same contents inline or in a window. **Review** on the widget
   A person named by one word can qualify through a correction. If that name identifies one existing person, Learn uses their existing entry.
 
   New records start unticked. Correct the name or type before ticking, or choose **It is something known…** to link to a record under another name. A record you leave unticked can return on a later item. Choose **Never propose it** to dismiss it across the scope.
-- **Corrections**: misheard names, how often, and where. Only corrections confirmed before start ticked.
-- **New facts**. Known facts mentioned again are applied automatically and do not appear in the review or its counts. A run containing only known facts finishes without opening a review. The summary can still wait for corrections to its transcript or for another open review.
+- **Corrections**: misheard names of people, names of new records, and nicknames, with how often and where they were heard. A misheard name of a thing the Almanac already knows is not asked about: Learn corrects it in the transcript right away. See [After the review](#after-the-review).
+- **New facts**. Known facts mentioned again are applied automatically and do not appear in the review or its counts. That includes facts about a speaker: once the review names someone the Almanac already knows the fact about, it leaves the review, and finishing links it to the recording; choose another person and it is offered again. A run containing only known facts finishes without opening a review. The summary can still wait for corrections to its transcript or for another open review.
 
   Learn proposes facts with eight built-in relations: **has the role**, **works for**, **is a member of**, **works on**, **leads**, **is the contact for**, **reports to** and **means**. It can also use relations defined by an Organization curator and available in the current view. When a relation links two records, at least one must be a person, except for definitions using **means**. You can still read and edit facts of every type in the Almanac. They remain available to MCP clients with access.
 
 Tick what is right, then click **Finish review**. **Save and continue later** keeps your ticks without applying anything. Finishing applies your selections and dismisses the other proposals for this item. If you leave a speaker without a name, Learn offers that label again next time. Such rows do not count in selection totals or **Tick all** until you choose a person or **Unknown**. Rows added for speakers Learn did not mention never hold up the review, summary or other automatic processing; a run containing only those rows and known facts finishes automatically. This also applies in the Organization view.
 
-For a quick exit, use **Speakers and summary only** in the band above the sections. It applies your speaker choices and confirms the preselected recorder if you leave it checked and the person is still unassigned to another speaker label. It also uses previously confirmed corrections and the selected transcript language. A guess marked **?** needs your confirmation. Other suggestions are skipped without rejection and may return on **Re-learn**.
+For a quick exit, use **Speakers and summary only** in the band above the sections. It applies your speaker choices and confirms the preselected recorder if you leave it checked and the person is still unassigned to another speaker label. It also uses the selected transcript language. A guess marked **?** needs your confirmation. Other suggestions are skipped without rejection and may return on **Re-learn**.
 
 When **Correction pass** is enabled, quick finish runs the correction pass and the automatic summary can wait up to 20 minutes for it. If the review hold already timed out, the automatic summary can proceed while the pass runs. When the owner uses quick finish and the profile will generate an automatic summary with task detection enabled, quick finish skips that summary’s task review. Mail has **Summary only**, without speakers. When summaries are manual, the band offers **Speakers only** or **Skip Learn** and does not start a summary.
 
@@ -71,7 +71,9 @@ Finished Learn states leave the detail page. Open the book icon **Knowledge** in
 
 Accepted corrections are kept beside the original text, never in place of it, so they can always be undone. See [Corrected words](transcripts.md#corrected-words).
 
-After a regular or quick finish, if the processing profile has **Correction pass** on, Learn reads the whole transcript once more with the Almanac at hand and fixes other misheard words. Each fix is underlined in amber and can be undone.
+After a regular or quick finish, if the processing profile has **Correction pass** on, Learn reads the whole transcript once more with the Almanac at hand and fixes other misheard words.
+
+What Learn corrects without asking is underlined in amber. Click the word to undo it. Chatterbox remembers that and does not make the same correction on that recording again, unless you choose **Propose rejected items again**.
 
 When you share a recording or mail whose Learn review you finished for its current content, what you confirmed becomes Organization knowledge without another confirmation. The completed state and available counts appear in the item's **Knowledge** panel. The workflow continues without another Learn review. Curators can use **Re-learn** to review it again, and can merge or delete Organization people and things. If a private Learn run is still open when publication takes place, sharing closes it and its findings stay private.
 

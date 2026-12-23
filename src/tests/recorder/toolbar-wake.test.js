@@ -103,6 +103,7 @@ it("persists panel port and native open/close events, preserving a disconnect th
             id: "test",
             url: "chrome-extension://test/agenda/agenda.html?tab=7",
         },
+        onMessage: { addListener: () => {} },
         onDisconnect: {
             addListener: (fn) => {
                 disconnect = fn;
@@ -238,7 +239,7 @@ it.each(
         getState: async () => ({ state, tabId: 7, captureId: "capture-one" }),
         captureIdOf: (value) => value.captureId,
         isLiveCapture: (value) => value.state === "recording",
-        stopRecording: stop,
+        stopFromInvocation: stop,
         startRecording: start,
         noteCaptureInvocation: async () => {},
         recordingStartPath: () => ({}),
@@ -264,5 +265,7 @@ it.each(
         });
     expect(state === "idle" ? stop : start).not.toHaveBeenCalled();
     if (state === "recording")
-        expect(stop).toHaveBeenCalledWith("user", { captureId: "capture-one" });
+        expect(stop).toHaveBeenCalledWith(
+            expect.objectContaining({ captureId: "capture-one" }),
+        );
 });

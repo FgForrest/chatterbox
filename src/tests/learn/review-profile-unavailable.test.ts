@@ -23,10 +23,6 @@ vi.mock("@/lib/learn/review", () => ({
     loadReview: mocks.loadReview,
     requestedReviewSource: () => "riffado",
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile: mocks.resolveItemProfile,
 }));

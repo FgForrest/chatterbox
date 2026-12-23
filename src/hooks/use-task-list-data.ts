@@ -20,6 +20,7 @@ import {
 } from "@/components/tasks/task-api";
 import { useTaskMergeFailure } from "@/components/tasks/task-merge-feedback";
 import { useViewerTimeZone } from "@/hooks/use-date-time-formatter";
+import { useEventRefresh } from "@/hooks/use-event-refresh";
 import { useLiveNow } from "@/hooks/use-live-now";
 import { useOrgEvents } from "@/hooks/use-org-events";
 import { useTaskFolderTree } from "@/hooks/use-task-folder-tree";
@@ -384,10 +385,11 @@ export function useTaskListData({
     const latestReload = useRef(reload);
     latestReload.current = reload;
 
+    const { scheduleRefresh } = useEventRefresh(() => void reload());
     useOrgEvents(true, (event) => {
         if (event.type === "recording" && event.origin === tabEventOrigin())
             return;
-        void reload();
+        scheduleRefresh();
     });
 
     const update = (

@@ -137,8 +137,8 @@ function state(): RecordingTasksState {
         update: vi.fn(),
         add: vi.fn(),
         merge: vi.fn(),
-        tickUpdate: vi.fn(),
-        tickMatch: vi.fn(),
+        cards: [],
+        answer: vi.fn(),
         mergeInto: vi.fn(),
         undoMatch: vi.fn(),
         accept: vi.fn(),
@@ -280,7 +280,7 @@ describe("block-heading counts", () => {
                 frame="inline"
             />,
         );
-        countAfter("^Tasks", "1");
+        countAfter("^New tasks", "1");
     });
     it("uses the shared count in Learn section headings and keeps jump pills inline", async () => {
         mocks.fetch.mockResolvedValue(
@@ -524,7 +524,7 @@ describe("inline editors", () => {
         "Save",
     ])("keeps the meeting note trigger inactive and returns focus after %s", async (action) => {
         const agenda = detail({
-            state: "live",
+            state: "held",
             tasks: [task("Follow up", null, { agendaNote: "Existing" })],
         });
         mocks.fetch.mockResolvedValue(Response.json(agenda));

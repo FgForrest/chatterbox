@@ -18,18 +18,19 @@ Server čte obsah a spravuje úkoly i programy schůzek podle stejných oprávn�
 
 ## Co server poskytuje
 
-Šest oprávnění zpřístupňuje šest oblastí. Volající vidí pouze povolené
+Sedm oprávnění zpřístupňuje sedm oblastí. Volající vidí pouze povolené
 nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 403 `insufficient_scope`; neznámý název vrátí "Unknown tool".
 
 | Oprávnění          | Nástroje                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------- |
-| `knowledge:read`   | `list_types`, `list_knowledge`, `find_knowledge`, `get_entity`, `get_facts`, `list_mishearings`    |
-| `transcripts:read` | `get_transcript`, `search_transcripts`                                                             |
-| `summaries:read`   | `get_summary`, `search_summaries`, `list_meetings`, `get_meeting`                                                                  |
+| `knowledge:read`   | `list_types`, `list_knowledge`, `find_knowledge`, `get_entity`, `get_facts`, `get_relation_facts`, `list_mishearings` |
+| `transcripts:read` | `get_transcript`, `search_transcripts`, `get_screenshot`                                           |
+| `summaries:read`   | `get_summary`, `search_summaries`, `get_screenshot`, `list_meetings`, `get_meeting`                                           |
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
+| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (jen osobě, která je kurátorem Organizace) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -66,7 +67,11 @@ Oprávnění se kombinují a některá pole vyžadují dvě:
 - Akční položky shrnutí v `get_summary` a v tom, co
   `search_summaries` vyhledává, vyžadují `tasks:read`.
 - Filtr `entity` u nástrojů nad nahrávkami a `search_mail` vyžaduje `knowledge:read`.
-- `tasks:write` zahrnuje `tasks:read`.
+- `list_knowledge` počítá nahrávky jen klientovi, který je smí vypsat
+  (`transcripts:read`, `summaries:read` nebo `tasks:read`), a e-maily jen s
+  `mail:read`.
+- `tasks:write` zahrnuje `tasks:read` a `knowledge:curate` zahrnuje
+  `knowledge:read`.
 
 Oprávnění nikdy nerozšiřuje rozsah již viděných dat: běžná pravidla aplikace Klepna
 vybírají řádky (viz [Co volající vidí](#what-callers-see)). Výjimkou je
@@ -74,6 +79,103 @@ vybírají řádky (viz [Co volající vidí](#what-callers-see)). Výjimkou je
 nahrávek s účastí volajícího, včetně těch, které nemůže číst.
 
 Pole `language` nástroje `get_transcript` zůstává jazykem rozpoznaným poskytovatelem. `confirmed_language` je uživatelem potvrzený jazyk nahrávky jako kód ISO 639-1, nebo `null` při volbě Automaticky; `detected_language` opakuje původní odhad poskytovatele. Také `list_recordings` obsahuje `confirmed_language`. Tato pole nemění text přepisu.
+
+`get_transcript` vrací metadata připojených snímků obrazovky v poli
+`screenshots`. Při stejných filtrech a nezměněné nahrávce je každý snímek na
+jedné stránce u odpovídajícího odstavce. Časový výřez zahrnuje snímky na obou
+hranicích. Pokud přepis chybí, nemá časové údaje nebo výřez neobsahuje text,
+odpovídající snímky se vrátí na první stránce.
+
+Nástroji `get_screenshot` předejte ID nebo název nahrávky a ID snímku nebo
+přesný zápis, například `#screenshot-3`. Odpověď obsahuje metadata a jeden
+původní obrázek JPEG nebo WebP. Volající musí mít k nahrávce přístup.
+S oprávněním `transcripts:read` může nástroj načíst libovolný připojený snímek.
+Se samotným `summaries:read` zpřístupní jen snímky odkazované zápisem jako
+`![Schéma](#screenshot-3)` v textu nebo klíčových bodech aktuálního shrnutí.
+`get_summary` vypisuje tyto snímky v poli `screenshots`.
+
+<span id="looking-after-the-almanac" />
+
+## Péče o Almanach
+
+AI klient dokáže ukázat, kde se Almanach opakuje a co v něm nikdo
+nepoužívá. Tyto nástroje pouze čtou. Klient kurátora může navíc navrhnout
+změny vztahů Organizace, které pak kurátor provede v Klepně (viz
+[Návrhy změn](#proposing-changes)).
+
+| Nástroj | Co řekne |
+| --- | --- |
+| `list_types` | U každého typu a vztahu jeho původ `origin` (`built_in` – vestavěný; `curated` – vytvořil, ponechal nebo přejmenoval ho kurátor; `from_share` – přišel se sdílenou nahrávkou nebo e-mailem a kurátor o něm ještě nerozhodl; `own` – soukromý typ volajícího), počet věcí (`items`) nebo faktů (`facts`), které ho používají, zvlášť osobních a zvlášť Organizace, a u vztahů také `cardinality` a zda je navrhuje Učení (`learn_proposes`). |
+| `get_relation_facts` | Fakta vyjádřená jedním vztahem (`relation`) se stejnými důkazy jako `get_facts`. S parametrem `target`, tedy s jiným vztahem, také to, co by se stalo, kdyby fakta vyjadřoval ten: zda připouští stejné typy (`target.takes_relation`), kolik faktů by nepřijal (`target.misfits`, u každého důvod v `misfit`: `subject`, `object` nebo `object_kind`) a kolik osob či věcí by mělo několik hodnot tam, kde vztah drží jedinou (`target.crowded_subjects`). Fakt, jehož původní vztah byl sloučen do jiného, uvádí názvy dřívějších vztahů v `earlier_wordings` (také v `get_facts`). |
+| `list_knowledge` | U každé osoby a věci počet faktů (`facts`), dalších názvů (`other_names`), nahrávek (`recordings`) a e-mailů (`mails`), které ji zmiňují, a čas nejnovějšího z nich (`last_used`). `sort: least_used` vypíše nejdřív to, co je zmíněno nejméně, `most_used` naopak. |
+
+Počty zahrnují jen to, co volající smí číst, a každou nahrávku nebo e-mail
+jednou. Soukromé typy, fakta a opravy jiného člena se nikdy nepočítají ani
+nezmiňují, takže nízké číslo neznamená, že záznam nikdo nepoužívá.
+
+<span id="proposing-changes" />
+
+### Návrhy změn
+
+Kurátor Organizace může nechat svého AI klienta navrhnout změny Almanachu
+Organizace:
+
+- **Vztahy**: sloučit vztahy, které říkají totéž, smazat vztah, který by nic
+  neměl vyjadřovat, ponechat vztah, který přinesl sdílený obsah, nebo vztah
+  lépe pojmenovat.
+- **Typy věcí**: sloučit, ponechat nebo přejmenovat. Smazání typu se nenabízí.
+- **Lidé a věci**: sloučit duplicity, označit dvojici, že nejde o duplicity,
+  opravit jméno osoby nebo název, popis či typ věci.
+- **Věci, které do Almanachu nepatří**: odmítnout věc natrvalo, například
+  přeslechnuté slovo. Osoby odmítnout nejde.
+
+Klient potřebuje `knowledge:curate`. Nástroje se zobrazí jen
+osobě, která právě má `org.curate` (kontroluje se při každém volání), a nikdy
+servisnímu účtu. V režimu `AUTHZ_MODE=local` je nemá nikdo: jediný kurátor,
+účet Organizace, se přes MCP nepřipojuje.
+
+| Nástroj | Co dělá |
+| --- | --- |
+| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v Péči a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
+| `list_almanac_proposals` | Návrhy a co se stalo s jednotlivými změnami: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
+
+Kurátor rozhoduje v **Almanach → Péče → Návrhy od agenta**, změnu po změně;
+na začátku jsou vybrané všechny. Každá změna se při provedení znovu ověří:
+pokud se od návrhu změnilo to, co změna jmenuje, nebo fakta Organizace, která by
+smazání vzalo, změna se neprovede a označí se jako zastaralá.
+
+- Sloučení vztahů nic neztratí. Vztah, do kterého se slučuje, musí připouštět
+  všechny typy podmětů a předmětů slučovaných vztahů, vztahovat se ke stejnému
+  druhu předmětu a držet více hodnot. Fakta všech účtů se do něj přesunou,
+  spojí se tam, kde pak říkají totéž, a staré jméno si ponechají jako původní
+  znění.
+- Smazání vztahu smaže i jeho fakta, včetně faktů členů, stejně jako smazání
+  v Klepně. Členům, jejichž vlastní vztah Organizace převzala, se jejich vztah
+  vrátí i s fakty.
+- Sloučení typů věcí přesune věci všech účtů do cílového typu a spojí stejně
+  pojmenované věci téhož účtu.
+- Sloučení lidí nebo věcí funguje jako **Sloučit…** v Péči, a to až pro deset
+  záznamů do jednoho: další jména, fakta, nahrávky a poznámky přejdou na
+  ponechaný záznam. Kde vztah drží jednu hodnotu a záznamy jich uvádějí víc,
+  musí návrh určit, který fakt zůstane. Přejdou i úkoly přiřazené slučovaným
+  lidem a s nimi přístup k přímo zadaným úkolům; Péče to řekne dřív, než
+  kurátor sloučení provede.
+- Odmítnutí věci ji smaže stejně jako **Smazat** na její stránce, s fakty,
+  poznámkami, přezdívkami a opravami všech, které se jí týkají. Klepna si
+  zapamatuje její název i názvy záznamů do ní sloučených, bez ohledu na typ:
+  Učení ji pro Organizaci znovu nenavrhne a sdílení ji nepřidá. Věci, které si
+  členové vedou jen pro sebe, zůstanou. Neprovede se, pokud věci od návrhu
+  přibyl fakt; věc s více než 500 fakty nelze takto odmítnout. Kurátor ji může
+  v Péči znovu povolit.
+- Vestavěné vztahy a typy se nemění.
+- Soukromá fakta a věci členů se nikdy nepočítají. Záznam, který nepatří
+  Organizaci, je odmítnut stejně, ať existuje, nebo ne.
+
+Návrh počítá a ukazuje jen to, co patří Organizaci: soukromá fakta členů se
+nikdy nepočítají ani nejmenují. Najednou čeká nejvýše 20 návrhů. Úplná záloha
+Organizace nese návrhy spolu s ostatními rozhodnutími Péče; obnova je vrátí
+jako historii a změna, o které se před zálohou nerozhodlo, se vrátí jako
+zastaralá.
 
 <span id="meeting-agendas" />
 
@@ -147,7 +249,6 @@ MCP_AUDIENCE=chatterbox-mcp          # client id of the resource client below
   nastavení vydavatele není: druhý realm by mohl vydat token, jehož `sub`
   se bude shodovat se skutečným uživatelem.
 - Při nezadané hodnotě `MCP_AUDIENCE` odpovídá `/api/mcp` a jeho metadata 404.
-- Hostovaná Klepna jednotné přihlášení ignoruje, takže server zde zůstává vypnutý.
 - `docker-compose.yml` předává všechny tyto proměnné dál.
 - Při prázdném `MCP_ALLOWED_CLIENTS` server při startu zapíše do logu
   varování: volat smí kterýkoliv klient realmu, jehož token nese potřebná oprávnění.
@@ -193,9 +294,9 @@ Lokální režim zachovává ruční postup s rolemi níže.
    `chatterbox-mcp` (hodnota `MCP_AUDIENCE`).
 2. **Client authentication:** vypnuto. Vypněte veškeré autentizační toky:
    do tohoto klienta se nikdo nepřihlašuje; nese pouze role.
-3. **Roles → Create role**, šestkrát: `knowledge:read`,
+3. **Roles → Create role**, sedmkrát: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`.
+   `mail:read`, `knowledge:curate`.
 4. Přiřaďte role uživatelům či skupinám, kteří mohou danou oblast využívat
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -224,7 +325,7 @@ přístupovém logu.
 
 Token pak obsahuje role, které má uživatel **a zároveň** které povoluje účel klienta.
 Například poznámková aplikace, která má vyhledávat pouze v
-shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech šest rolí.
+shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech sedm rolí.
 
 </details>
 
@@ -350,7 +451,7 @@ konektorem i kontrolami.
 
 Účty nejsou nikdy vytvořeny z tokenu: člověk se musí nejdřív alespoň
 jednou přihlásit do aplikace Klepna, než jeho AI klient může server volat.
-Token bez kteréhokoliv ze šesti oprávnění dostane 403 "This token carries no
+Token bez kteréhokoliv ze sedmi oprávnění dostane 403 "This token carries no
 Klepna MCP permission". Pozastavený účet, klient mimo `MCP_ALLOWED_CLIENTS`,
 servisní účet bez zapnuté Organizace, klient, kterého veřejný vstup
 neobsluhuje, a klient bez svého klíče konektoru dostanou 403
@@ -459,10 +560,11 @@ V obou režimech:
 
 - Přístupové tokeny musí uvádět `typ: Bearer` (přístupové tokeny Keycloaku to
   dělají); ID token, obnovovací token nebo token bez typu je odmítnut (401).
-- `tasks:write` s sebou přináší `tasks:read`.
+- `tasks:write` s sebou přináší `tasks:read` a `knowledge:curate` přináší
+  `knowledge:read`.
 - Volání nástroje, který oprávnění tokenu nepokrývají, odpoví 403 s
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  Metadata zdroje uvádějí `openid` a šest oprávnění v
+  Metadata zdroje uvádějí `openid` a sedm oprávnění v
   `scopes_supported`; vytvořte rozsah oprávnění klienta s názvem každého
   oprávnění, takže klient, který o ně požádá, dostane ta, která mít smí,
   a zbytek realm odmítne (`invalid_scope`).

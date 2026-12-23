@@ -60,47 +60,39 @@ export const users = pgTable(
             .$type<"user" | "org">()
             .notNull()
             .default("user"),
-        // Hosted-mode operator action: when set, the user is suspended.
+        // When set, the user is suspended.
         // - `/api/v1/*` and the web app return a suspension state on next request
         //   (cooperative; existing in-flight requests are not interrupted).
         // - The sync worker skips suspended users on its next claim.
-        // Set/cleared exclusively via the admin dashboard suspend action; the
-        // self-host code path never writes this column because the admin gate
-        // is locked behind IS_HOSTED.
+        // Nothing in the app writes it: the operator sets and clears it in the
+        // database.
         suspendedAt: timestamp("suspended_at"),
         suspendedReason: text("suspended_reason"),
-        marketingEmailConsent: boolean("marketing_email_consent")
+        // The billing, included transcription and marketing mail of the former
+        // hosted mode; see `src/db/deprecated-columns.ts`.
+        deprecatedMarketingEmailConsent: boolean("marketing_email_consent")
             .notNull()
             .default(false),
-        // Hosted billing plan. NULL on self-host and for hosted users created
-        // before the billing rollout (backfilled by scripts/billing-backfill.ts).
-        plan: userPlanEnum("plan"),
-        // Set by the billing rollout backfill to (launch_date + 30 days) for
-        // every pre-launch hosted user. While > now(), enforcement skips caps.
-        planTransitionUntil: timestamp("plan_transition_until"),
-        // Per-cycle Mynah transcription budget in seconds. Reset by cycle-close.
-        monthlyMynahSecondsRemaining: integer("monthly_mynah_seconds_remaining")
+        deprecatedPlan: userPlanEnum("plan"),
+        deprecatedPlanTransitionUntil: timestamp("plan_transition_until"),
+        deprecatedMonthlyMynahSecondsRemaining: integer(
+            "monthly_mynah_seconds_remaining",
+        )
             .notNull()
             .default(0),
-        // Next time cycle-close should refresh the Mynah counter. NULL = never.
-        monthlyMynahGrantResetAt: timestamp("monthly_mynah_grant_reset_at"),
-        // True while the user currently retains founding monthly pricing. Cleared
-        // when they cancel/lapse; the separate claimed timestamp is never cleared
-        // so the first-100 capacity does not reopen.
-        foundingMember: boolean("founding_member").notNull().default(false),
-        foundingMemberClaimedAt: timestamp("founding_member_claimed_at"),
-        // First time the user was successfully charged. NULL = never paid.
-        // Used to branch the grace-period policy on lapse:
-        //  - NULL (trial non-convert) -> BILLING_TRIAL_GRACE_DAYS (7)
-        //  - set (former paying user)  -> BILLING_PAID_GRACE_DAYS (30)
-        // Grandfather: pre-launch users are treated as Path B (paid) by checking
-        // `createdAt < BILLING_LAUNCH_DATE` at deletion-scheduling time, so this
-        // column staying NULL for grandfathered users is intentional.
-        everPaidAt: timestamp("ever_paid_at"),
-        // When the user enters a lapsed state (trial ended w/o payment, sub
-        // canceled/failed-out, etc.) this is set to now() + grace_days. The
-        // billing worker deletes the account at that time. Cleared on reactivate.
-        accountDeletionScheduledAt: timestamp("account_deletion_scheduled_at"),
+        deprecatedMonthlyMynahGrantResetAt: timestamp(
+            "monthly_mynah_grant_reset_at",
+        ),
+        deprecatedFoundingMember: boolean("founding_member")
+            .notNull()
+            .default(false),
+        deprecatedFoundingMemberClaimedAt: timestamp(
+            "founding_member_claimed_at",
+        ),
+        deprecatedEverPaidAt: timestamp("ever_paid_at"),
+        deprecatedAccountDeletionScheduledAt: timestamp(
+            "account_deletion_scheduled_at",
+        ),
         // The last single sign-on, which keeps the user's mail addresses
         // receiving (MAIL_INACTIVE_DAYS). Null: never, or not since this
         // column came (backfilled from sessions); reads as inactive.
@@ -117,10 +109,8 @@ export const users = pgTable(
     }),
 );
 
-// Admin read-access audit log (hosted-only).
-// Append-only. One row per admin page view or admin API hit. Self-host never
-// writes here because the admin gate trips at IS_HOSTED.
-export const adminAuditLog = pgTable(
+// Read-access audit log of the former hosted administration.
+export const deprecatedAdminAuditLog = pgTable(
     "admin_audit_log",
     {
         id: text("id")
@@ -150,11 +140,10 @@ export const adminAuditLog = pgTable(
     }),
 );
 
-// Admin mutation log. Separate from read audit so mutations
-// are easy to query/review in isolation. before/after JSON captures the
-// minimum diff needed to understand the change without storing PII
-// content (e.g., for softDeleteRecording we store filename hashes/sizes,
-// not transcripts).
+// Log of administrative changes: who changed the Organization's AI providers,
+// and how (`src/lib/profiles/organization-providers.ts`). before/after JSON
+// captures the minimum diff needed to understand the change without storing
+// PII content. Rows with an `ip` come from the former hosted administration.
 export const adminActionLog = pgTable(
     "admin_action_log",
     {
@@ -426,6 +415,10 @@ export const plaudConnections = pgTable(
         // Email of the linked Plaud account (captured during OTP flow). Null for
         // legacy connections created via the bearer-token paste flow.
         plaudEmail: text("plaud_email"),
+        // How the user signed in last ("connector", "email" or "token"), so that
+        // reconnecting opens the same way. Null when not known (older
+        // connections, callers that do not send it).
+        connectMethod: text("connect_method"),
         // Plaud workspace ID (e.g. ws_xxxxxxxxxxxx) used to mint short-lived
         // workspace tokens (WT) from the user token (UT). The WT is
         // required by recording endpoints (/file/simple/web, /device/list, ...)
@@ -1484,7 +1477,12 @@ export const folderExportMaterializations = pgTable(
         // a Markdown document of it rendered when written (`mail_document`).
         artifactType: varchar("artifact_type", { length: 16 })
             .$type<
-                "audio" | "transcript" | "summary" | "mail" | "mail_document"
+                | "audio"
+                | "transcript"
+                | "summary"
+                | "screenshot"
+                | "mail"
+                | "mail_document"
             >()
             .notNull(),
         artifactId: text("artifact_id").notNull(),
@@ -1659,8 +1657,8 @@ export const people = pgTable(
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
         // Encrypted: these are personal data about third parties who never
-        // had an account here, held in a database that is multi-tenant when
-        // hosted. See `src/lib/knowledge/lookup-hash.ts` for why the email
+        // had an account here, held in a database many people share. See
+        // `src/lib/knowledge/lookup-hash.ts` for why the email
         // is additionally hashed instead of simply left in the clear.
         displayName: text("display_name").notNull(),
         primaryEmail: text("primary_email"),
@@ -2459,6 +2457,10 @@ export const knowledgeFacts = pgTable(
         // `domainLookupHash("fact-literal", literal)`.
         subjectKey: varchar("subject_key", { length: 80 }).notNull(),
         objectKey: varchar("object_key", { length: 80 }).notNull(),
+        // The names of the relations since merged into this one that had
+        // stated it (encrypted JSON `string[]`). Sharing an item does not
+        // copy them: they may name a private relation.
+        earlierWordings: jsonb("earlier_wordings"),
         // Where it was learned: a recording, a mail, or by hand.
         origin: varchar("origin", { length: 16 })
             .$type<"recording" | "mail" | "manual">()
@@ -3899,9 +3901,8 @@ export const userSettings = pgTable("user_settings", {
     })
         .notNull()
         .default("plaud"), // 'plaud' | 'riffado'
-    // Authoritative default transcription provider: an api_credentials id,
-    // the managed "riffado-included" sentinel, or null (no explicit choice
-    // -> hosted managed fallback). Supersedes the per-row
+    // Authoritative default transcription provider: an api_credentials id, or
+    // null (no explicit choice). Supersedes the per-row
     // api_credentials.is_default_transcription boolean for selection.
     defaultTranscriptionProviderId: text("default_transcription_provider_id"),
     defaultAudioProfileId: text("default_audio_profile_id").references(
@@ -4171,8 +4172,7 @@ export const exportJobs = pgTable(
         status: exportJobStatusEnum("status").notNull().default("pending"),
         storageKey: text("storage_key"),
         // bigint, not integer: a full-library archive (audio for every
-        // recording, uncompressed) can exceed 2^31-1 bytes (~2GB) well
-        // within the hosted_pro 50GB storage cap.
+        // recording, uncompressed) can exceed 2^31-1 bytes (~2GB).
         fileSize: bigint("file_size", { mode: "number" }),
         recordingCount: integer("recording_count"),
         errorMessage: text("error_message"),
@@ -4297,20 +4297,10 @@ export const mcpAccessLog = pgTable(
 );
 
 /**
- * Aggregate hit counter of the former install.sh routes (removed; the
- * table stays so no migration has to drop it). It counted every fetch of
- * `/install.sh` and `/{version}/install.sh` on the hosted instance.
- *
- * Privacy: no IP, no User-Agent, no identifier of any kind. Just (day,
- * version) -> count. This is first-party traffic on our own webserver,
- * not user-device storage. Self-host instances do NOT write to this
- * table -- writes are gated on env.IS_HOSTED.
- *
- * Not an instance count. One operator re-running `install.sh` five times
- * is five hits. CI pipelines count every run. Read as a directional
- * trend, not absolute deployments.
+ * Aggregate hit counter of the former install.sh routes: (day, version) ->
+ * count, with no identifier of any kind.
  */
-export const installScriptHits = pgTable(
+export const deprecatedInstallScriptHits = pgTable(
     "install_script_hits",
     {
         day: date("day").notNull(),
@@ -4323,7 +4313,9 @@ export const installScriptHits = pgTable(
     }),
 );
 
-export const emailSuppressions = pgTable(
+// The tables from here to `stripe_webhook_events` held the campaigns, the
+// newsletter and the billing of the former hosted mode.
+export const deprecatedEmailSuppressions = pgTable(
     "email_suppressions",
     {
         email: text("email").primaryKey(),
@@ -4338,7 +4330,7 @@ export const emailSuppressions = pgTable(
     }),
 );
 
-export const emailCampaigns = pgTable("email_campaigns", {
+export const deprecatedEmailCampaigns = pgTable("email_campaigns", {
     id: text("id")
         .primaryKey()
         .$defaultFn(() => nanoid()),
@@ -4348,7 +4340,7 @@ export const emailCampaigns = pgTable("email_campaigns", {
     createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-export const emailDeliveries = pgTable(
+export const deprecatedEmailDeliveries = pgTable(
     "email_deliveries",
     {
         id: text("id")
@@ -4356,12 +4348,14 @@ export const emailDeliveries = pgTable(
             .$defaultFn(() => nanoid()),
         campaignId: text("campaign_id")
             .notNull()
-            .references(() => emailCampaigns.id, { onDelete: "cascade" }),
+            .references(() => deprecatedEmailCampaigns.id, {
+                onDelete: "cascade",
+            }),
         userId: text("user_id").references(() => users.id, {
             onDelete: "set null",
         }),
         subscriberId: text("subscriber_id").references(
-            () => newsletterSubscriptions.id,
+            () => deprecatedNewsletterSubscriptions.id,
             { onDelete: "set null" },
         ),
         email: text("email").notNull(),
@@ -4387,7 +4381,7 @@ export const emailDeliveries = pgTable(
     }),
 );
 
-export const emailValidations = pgTable(
+export const deprecatedEmailValidations = pgTable(
     "email_validations",
     {
         email: text("email").primaryKey(),
@@ -4410,7 +4404,7 @@ export const emailValidations = pgTable(
     }),
 );
 
-export const newsletterSubscriptions = pgTable(
+export const deprecatedNewsletterSubscriptions = pgTable(
     "newsletter_subscriptions",
     {
         id: text("id")
@@ -4432,7 +4426,7 @@ export const newsletterSubscriptions = pgTable(
     }),
 );
 
-export const billingCustomers = pgTable("billing_customers", {
+export const deprecatedBillingCustomers = pgTable("billing_customers", {
     userId: text("user_id")
         .primaryKey()
         .references(() => users.id, { onDelete: "cascade" }),
@@ -4441,7 +4435,7 @@ export const billingCustomers = pgTable("billing_customers", {
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-export const foundingMemberReservations = pgTable(
+export const deprecatedFoundingMemberReservations = pgTable(
     "founding_member_reservations",
     {
         id: text("id")
@@ -4478,7 +4472,7 @@ export const foundingMemberReservations = pgTable(
     }),
 );
 
-export const subscriptions = pgTable(
+export const deprecatedSubscriptions = pgTable(
     "subscriptions",
     {
         id: text("id").primaryKey(),
@@ -4513,7 +4507,7 @@ export const subscriptions = pgTable(
     }),
 );
 
-export const stripeWebhookEvents = pgTable(
+export const deprecatedStripeWebhookEvents = pgTable(
     "stripe_webhook_events",
     {
         eventId: text("event_id").primaryKey(),
@@ -4808,6 +4802,10 @@ export const recordingSessions = pgTable(
         recordingId: text("recording_id").references(() => recordings.id, {
             onDelete: "set null",
         }),
+        screenshotManifestDigest: text("screenshot_manifest_digest"),
+        screenshotsAccepted: integer("screenshots_accepted"),
+        screenshotsAttached: integer("screenshots_attached"),
+        screenshotsDropped: integer("screenshots_dropped"),
         jobId: text("job_id"),
         // Mapped, user-safe message (same rule as `async_jobs.last_error`).
         lastError: text("last_error"),
@@ -4820,6 +4818,29 @@ export const recordingSessions = pgTable(
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
     },
     (table) => ({
+        screenshotReceipt: check(
+            "recording_sessions_screenshot_receipt_check",
+            sql`(
+                ${table.screenshotManifestDigest} is null
+                and ${table.screenshotsAccepted} is null
+                and ${table.screenshotsAttached} is null
+                and ${table.screenshotsDropped} is null
+            ) or (
+                ${table.screenshotManifestDigest} is not null
+                and ${table.screenshotsAccepted} is not null
+                and ${table.screenshotsAccepted} >= 0
+                and (
+                    (${table.screenshotsAttached} is null and ${table.screenshotsDropped} is null)
+                    or (
+                        ${table.screenshotsAttached} is not null
+                        and ${table.screenshotsDropped} is not null
+                        and ${table.screenshotsAttached} >= 0
+                        and ${table.screenshotsDropped} >= 0
+                        and ${table.screenshotsAttached} + ${table.screenshotsDropped} = ${table.screenshotsAccepted}
+                    )
+                )
+            )`,
+        ),
         userIdIdx: index("recording_sessions_user_id_idx").on(table.userId),
         captureKeyIdx: index("recording_sessions_capture_key_id_idx").on(
             table.captureKeyId,
@@ -4861,6 +4882,126 @@ export const recordingSessionChunks = pgTable(
     },
     (table) => ({
         pk: primaryKey({ columns: [table.sessionId, table.index] }),
+    }),
+);
+
+export const recordingScreenshotStateEnum = pgEnum(
+    "recording_screenshot_state",
+    ["uploading", "staged", "accepted", "attached"],
+);
+
+export const recordingScreenshots = pgTable(
+    "recording_screenshots",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        recordingId: text("recording_id").references(() => recordings.id, {
+            onDelete: "cascade",
+        }),
+        sessionId: text("session_id").references(() => recordingSessions.id, {
+            onDelete: "cascade",
+        }),
+        clientShotId: text("client_shot_id").notNull(),
+        state: recordingScreenshotStateEnum("state").notNull(),
+        ordinal: integer("ordinal"),
+        offsetMs: integer("offset_ms").notNull(),
+        capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+        width: integer("width").notNull(),
+        height: integer("height").notNull(),
+        mimeType: text("mime_type")
+            .$type<"image/jpeg" | "image/webp">()
+            .notNull(),
+        byteSize: integer("byte_size").notNull(),
+        contentDigest: text("content_digest").notNull(),
+        storageKey: text("storage_key").notNull().unique(),
+        createdAt: timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .defaultNow(),
+    },
+    (table) => ({
+        parent: check(
+            "recording_screenshots_parent_check",
+            sql`(
+                ${table.state} in ('uploading', 'staged', 'accepted')
+                and ${table.sessionId} is not null
+                and ${table.recordingId} is null
+                and ${table.ordinal} is null
+            ) or (
+                ${table.state} = 'attached'
+                and ${table.recordingId} is not null
+                and ${table.sessionId} is null
+                and ${table.ordinal} is not null
+                and ${table.ordinal} > 0
+            )`,
+        ),
+        dimensions: check(
+            "recording_screenshots_dimensions_check",
+            sql`${table.offsetMs} >= 0 and ${table.width} > 0 and ${table.height} > 0 and ${table.byteSize} > 0`,
+        ),
+        mime: check(
+            "recording_screenshots_mime_type_check",
+            sql`${table.mimeType} in ('image/jpeg', 'image/webp')`,
+        ),
+        sessionShot: unique("recording_screenshots_session_shot_unique").on(
+            table.sessionId,
+            table.clientShotId,
+        ),
+        recordingOrdinal: unique(
+            "recording_screenshots_recording_ordinal_unique",
+        ).on(table.recordingId, table.ordinal),
+        timeline: index("recording_screenshots_timeline_idx").on(
+            table.recordingId,
+            table.offsetMs,
+        ),
+        ownerReservation: index("recording_screenshots_owner_reservation_idx")
+            .on(table.userId, table.state)
+            .where(sql`${table.state} <> 'attached'`),
+        staleUpload: index("recording_screenshots_stale_upload_idx")
+            .on(table.createdAt)
+            .where(sql`${table.state} = 'uploading'`),
+    }),
+);
+
+export const storageDeletionStateEnum = pgEnum("storage_deletion_state", [
+    "reserved",
+    "writing",
+    "delete",
+    "uncertain",
+]);
+
+export const storageDeletions = pgTable(
+    "storage_deletions",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        ownerId: text("owner_id").notNull(),
+        storageKey: text("storage_key").notNull().unique(),
+        state: storageDeletionStateEnum("state").notNull(),
+        reason: text("reason").notNull(),
+        attempts: integer("attempts").notNull().default(0),
+        nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+            .notNull()
+            .defaultNow(),
+        dispatchDeadline: timestamp("dispatch_deadline", {
+            withTimezone: true,
+        }),
+        claimToken: text("claim_token"),
+        leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+        createdAt: timestamp("created_at", { withTimezone: true })
+            .notNull()
+            .defaultNow(),
+    },
+    (table) => ({
+        due: index("storage_deletions_due_idx").on(table.nextAttemptAt),
+        guard: check(
+            "storage_deletions_guard_check",
+            sql`${table.state} not in ('writing', 'uncertain') or ${table.dispatchDeadline} is not null`,
+        ),
     }),
 );
 
@@ -5252,9 +5393,13 @@ export const almanacDuplicateDismissals = pgTable(
                 | "fact_conflict"
                 | "correction_conflict"
                 | "thin"
+                | "rejected_entity"
             >()
             .notNull(),
+        // Of a rejected thing, the keyed hash of its name (`entityNameHmac`):
+        // the thing itself is deleted, so nothing references it.
         problemKey: varchar("problem_key", { length: 64 }),
+        // Encrypted.
         problemData: jsonb("problem_data"),
         leftPersonId: text("left_person_id").references(() => people.id, {
             onDelete: "cascade",
@@ -5315,7 +5460,7 @@ export const almanacDuplicateDismissals = pgTable(
                 and ${table.leftPersonId} collate "C" < ${table.rightPersonId} collate "C" and ${table.leftEntityId} is null and ${table.rightEntityId} is null)
             or (${table.kind} = 'entity' and ${table.leftEntityId} is not null and ${table.rightEntityId} is not null
                 and ${table.leftEntityId} collate "C" < ${table.rightEntityId} collate "C" and ${table.leftPersonId} is null and ${table.rightPersonId} is null)
-            or (${table.kind} in ('fact_conflict', 'correction_conflict', 'thin') and ${table.problemKey} is not null
+            or (${table.kind} in ('fact_conflict', 'correction_conflict', 'thin', 'rejected_entity') and ${table.problemKey} is not null
                 and num_nonnulls(${table.leftPersonId}, ${table.rightPersonId}, ${table.leftEntityId}, ${table.rightEntityId}) = 0)
         `,
         ),
@@ -5410,6 +5555,55 @@ export const almanacShareChanges = pgTable(
     }),
 );
 
+// Changes to the Organization's vocabulary a curator's agent proposed over
+// MCP. Nothing changes until a curator applies a change in Care; the row
+// stays as the history of what was proposed and decided.
+export const almanacChangeProposals = pgTable(
+    "almanac_change_proposals",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        // The organization account.
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        // The curator whose agent proposed it; set null so the history
+        // outlives the account.
+        authorUserId: text("author_user_id").references(() => users.id, {
+            onDelete: "set null",
+        }),
+        // The MCP client it came through: the token's `azp`, else
+        // `client_id`.
+        clientId: text("client_id"),
+        // Encrypted.
+        title: text("title").notNull(),
+        // Encrypted: a format version and the changes, each with its reason,
+        // its effect counted when proposed and the state it was proposed on.
+        changes: jsonb("changes").$type<EncryptedJsonEnvelope>().notNull(),
+        // Encrypted: what became of each decided change, and who decided.
+        outcomes: jsonb("outcomes").$type<EncryptedJsonEnvelope>(),
+        // Changes nobody decided yet; the Care badge counts them.
+        openChanges: integer("open_changes").notNull(),
+        createdAt: timestamp("created_at").notNull().defaultNow(),
+        updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    },
+    (table) => ({
+        scopeOpenIdx: index("almanac_change_proposals_scope_open_idx").on(
+            table.userId,
+            table.openChanges,
+            table.createdAt,
+        ),
+        authorIdx: index("almanac_change_proposals_author_user_id_idx")
+            .on(table.authorUserId)
+            .where(sql`${table.authorUserId} is not null`),
+        openCheck: check(
+            "almanac_change_proposals_open_check",
+            sql`${table.openChanges} >= 0`,
+        ),
+    }),
+);
+
 export const storageDailySnapshots = pgTable(
     "storage_daily_snapshots",
     {
@@ -5418,6 +5612,14 @@ export const storageDailySnapshots = pgTable(
             .references(() => users.id, { onDelete: "cascade" }),
         day: date("day", { mode: "string" }).notNull(),
         audioBytes: bigint("audio_bytes", { mode: "number" }).notNull(),
+        screenshotBytes: bigint("screenshot_bytes", { mode: "number" })
+            .notNull()
+            .default(0),
+        sharedScreenshotBytes: bigint("shared_screenshot_bytes", {
+            mode: "number",
+        })
+            .notNull()
+            .default(0),
         mailBytes: bigint("mail_bytes", { mode: "number" }).notNull(),
         sharedAudioBytes: bigint("shared_audio_bytes", {
             mode: "number",

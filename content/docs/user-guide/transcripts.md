@@ -73,6 +73,25 @@ Speaker suggestions show their source and, for a guess, the model's reason in th
 
 A lecture or a long monologue is split into paragraphs of about half a minute, at the end of a sentence, and wherever a new topic starts. Each paragraph shows when it begins.
 
+### Meeting screenshots
+
+When a recording contains screenshots, they appear at the matching points in
+the timed transcript. Recordings with untimed or missing text show a separate
+screenshot strip. Select a thumbnail or the screenshot count to open the
+gallery. Use the arrow keys to browse, **Download** to save an original, and
+**Play from here** to start playback at that time when audio is available.
+
+Readers can view and download screenshots in a recording they can access.
+Only the recording owner can delete a screenshot. After choosing **Delete
+screenshot**, you have five seconds to undo the deletion.
+
+In a recording’s summary, `![Diagram](#screenshot-3)` shows screenshot 3
+when it is still attached. A Markdown download links to the image in
+Chatterbox, so opening it needs access to the recording. A
+[folder export](exports-backups-retention.md#folder-exports) keeps the image
+itself next to the summary. The description stays readable if the screenshot
+is removed.
+
 ## Playing from the transcript
 
 ![A highlighted sentence with its play button](images/sentence-playback.png)
@@ -87,7 +106,7 @@ Only the owner can cut a recording. Open the scissors beside Re-transcribe in th
 
 Faded, struck-through turns and shaded ends of the scrubber show what will be deleted. Reset an edge with **×**, or choose **Cancel** to leave everything unchanged. **Cut…** opens the deletion confirmation. A shared recording stays in its Organization folders. Colleagues see the cut version, and its summary in the Organization is generated again. An intended share waits until the cut finishes and the regenerated summary is ready. If cutting is refused or fails, the bar keeps your chosen range and shows the reason.
 
-The cut is permanent: it deletes audio and transcript turns, and the remaining recording starts at 0:00. If retention already removed the audio, only transcripts are cut. Summaries, generated titles, topics, task proposals and Learn results are refreshed through the processing profile, without another transcription. Accepted tasks, confirmed Almanac knowledge, summary remarks, manually set titles and corrections on retained turns stay. Cutting is unavailable during transcription, while another cut is running, or when any transcript lacks turn times.
+The cut is permanent: it deletes audio and transcript turns, and the remaining recording starts at 0:00. Screenshots outside the kept interval are deleted. The remaining screenshots move with the audio timeline and keep their original numbers. If retention already removed the audio, the cut still applies to transcripts and screenshots. Summaries, generated titles, topics, task proposals and Learn results are refreshed through the processing profile, without another transcription. Accepted tasks, confirmed Almanac knowledge, summary remarks, manually set titles and corrections on retained turns stay. Cutting is unavailable during transcription, while another cut is running, or when any transcript lacks turn times.
 
 The original remains in Plaud and in exports and backups made earlier. Chatterbox never imports the original audio, transcript or summary from Plaud again after a cut, including through Restore audio.
 
@@ -104,7 +123,7 @@ When Learn has corrected a misheard name, the transcript reads corrected. Correc
 | ![Corrected transcript](images/transcript-corrected.png) | ![Original transcript](images/transcript-original.png) |
 
 - Turn on **Original text** at the end of the chapter bar to read what the provider heard; turn it off to return to the corrected text. The switch appears only when Learn has corrections, even if there are no topics. On a narrow card its label is **Original**, and the header keeps download and copy as direct icon buttons.
-- Click a corrected word to undo that one correction.
+- Click a corrected word to undo that one correction. An automatic correction (underlined in amber) you undo is not made again on that recording.
 - Summaries, topics, search, exports and the API all use the corrected text.
 
 See [Learn](learn.md) for where corrections come from.

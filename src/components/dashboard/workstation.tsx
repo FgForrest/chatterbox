@@ -2,7 +2,6 @@
 
 import { useSearchParams } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
-import posthog from "posthog-js";
 import {
     useCallback,
     useEffect,
@@ -34,7 +33,6 @@ import {
     RecordingList,
     type RecordingListHandle,
 } from "@/components/dashboard/recording-list";
-import { TrialBanner } from "@/components/dashboard/trial-banner";
 import {
     UploadDialog,
     uploadFolderOptions,
@@ -69,6 +67,7 @@ import {
     noteDashboardUrlChange,
     useDashboardRefresh,
 } from "@/hooks/use-dashboard-refresh";
+import { useEventRefresh } from "@/hooks/use-event-refresh";
 import { useExportRefusal } from "@/hooks/use-export-refusal";
 import { useFolderLabel } from "@/hooks/use-folder-label";
 import { useFolderRefusal } from "@/hooks/use-folder-refusal";
@@ -101,9 +100,11 @@ import {
 import { compareFolderPositions } from "@/lib/folders/order";
 import { canCreateSubfolder } from "@/lib/folders/permissions";
 import {
+    type ItemInvalidation,
     invalidateItemProcessing,
     onAnyItemProcessingInvalidated,
 } from "@/lib/pipeline/item-processing-events";
+import type { PlaudPreviousSignIn } from "@/lib/plaud/connect-method";
 import {
     applyFilenameOverrides,
     reconcileFilenameOverrides,
@@ -167,7 +168,7 @@ interface WorkstationProps {
     plaudNeedsReconnect: boolean;
     plaudSessionExpiresAt?: string | null;
     plaudConnectionUpdatedAt?: string | null;
-    isHosted: boolean;
+    plaudPreviousSignIn?: PlaudPreviousSignIn | null;
     /** The instance receives mail and the viewer may have addresses. */
     mailEnabled?: boolean;
     exportProviders: ExportProvidersAvailability;
@@ -190,7 +191,7 @@ export function Workstation({
     plaudNeedsReconnect,
     plaudSessionExpiresAt = null,
     plaudConnectionUpdatedAt = null,
-    isHosted,
+    plaudPreviousSignIn = null,
     mailEnabled = false,
     exportProviders,
     initialFolderOrganization,
@@ -205,7 +206,7 @@ export function Workstation({
     const folderRefusal = useFolderRefusal();
     const exportRefusal = useExportRefusal();
     const shareRefusal = useShareRefusal();
-    const refresh = useDashboardRefresh();
+    const { refresh, scheduleRefresh } = useEventRefresh(useDashboardRefresh());
     // Keep the fallback stable so renders alone do not reconcile optimistic renames.
     const orgRecordings = organizationLibrary?.recordings ?? EMPTY_RECORDINGS;
     const libraryRecordings = useMemo(
@@ -968,7 +969,12 @@ export function Workstation({
     useLayoutEffect(() => {
         const unsubscribe = onAnyItemProcessingInvalidated((id, content) => {
             if (content === "clear") partLoader.invalidate(id);
-            else partLoader.invalidate(id, "content", content === undefined);
+            else
+                partLoader.invalidate(
+                    id,
+                    "content",
+                    content === undefined || content === "check",
+                );
         });
         return () => {
             unsubscribe();
@@ -1344,18 +1350,16 @@ export function Workstation({
     const { inFlightActions, observeTranscriptionById, transcribeById } =
         useTranscribeQueue({ onTranscribeComplete: refresh });
 
+    const observedId =
+        currentRecording &&
+        currentRecording.kind !== "mail" &&
+        currentRecording.view !== "received"
+            ? currentRecording.id
+            : null;
+    const observedView = currentRecording?.view;
     useEffect(() => {
-        if (
-            currentRecording &&
-            currentRecording.kind !== "mail" &&
-            currentRecording.view !== "received"
-        ) {
-            void observeTranscriptionById(
-                currentRecording.id,
-                currentRecording.view,
-            );
-        }
-    }, [currentRecording, observeTranscriptionById]);
+        if (observedId) void observeTranscriptionById(observedId, observedView);
+    }, [observedId, observedView, observeTranscriptionById]);
 
     const anyTranscribing = Array.from(inFlightActions.values()).some(
         (kind) => kind === "transcribing",
@@ -1402,7 +1406,6 @@ export function Workstation({
         [currentRecording, transcribeById],
     );
 
-    const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const currentRecordingRef = useRef(currentRecording);
     currentRecordingRef.current = currentRecording;
     useEffect(
@@ -1420,7 +1423,7 @@ export function Workstation({
     libraryIdsRef.current = new Set(
         [...recordings, ...orgRecordings].map((recording) => recording.id),
     );
-    useOrgEvents(organizationLibrary !== null, (event) => {
+    useOrgEvents(true, (event) => {
         const openItem = currentRecordingRef.current;
         const treeChanged = event.type === "tree";
         if (treeChanged) {
@@ -1429,10 +1432,10 @@ export function Workstation({
             partLoader.invalidate(event.recordingId, "content", true);
         }
         if (openItem && (treeChanged || openItem.id === event.recordingId)) {
-            invalidateItemProcessing(
-                openItem.id,
-                openItem.view === "received" ? "reload" : undefined,
-            );
+            let change: ItemInvalidation | undefined;
+            if (openItem.view === "received") change = "reload";
+            else if (treeChanged || openItem.isOwn !== false) change = "check";
+            invalidateItemProcessing(openItem.id, change);
         }
         const effect = orgEventEffect(
             event,
@@ -1443,15 +1446,8 @@ export function Workstation({
         if (!effect.refresh) return;
         if (effect.refetchContent)
             setOrganizationEventRevision((revision) => revision + 1);
-        if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = setTimeout(() => refresh(), 300);
+        scheduleRefresh();
     });
-    useEffect(
-        () => () => {
-            if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-        },
-        [],
-    );
 
     const handleDelete = useCallback(
         async (recording: Recording) => {
@@ -1479,9 +1475,6 @@ export function Workstation({
                     },
                 );
                 if (!res.ok) throw new Error(i18n("Delete failed"));
-                if (posthog.__loaded) {
-                    posthog.capture("recording_deleted");
-                }
                 if (recording.kind !== "mail") {
                     toast.success(i18n("Recording deleted"));
                 }
@@ -2460,6 +2453,7 @@ export function Workstation({
                     }
                     onBackToList={backToRecordingList}
                     hiddenOnMobile={mobileView === "list"}
+                    detailVisible={showingItem}
                     onChanged={refresh}
                     onFolderCreated={handleFolderCreated}
                     folders={folderOrganization.folders}
@@ -2522,7 +2516,6 @@ export function Workstation({
         <LibraryPreferencesContext.Provider value={libraryPreferences}>
             <div className="bg-background">
                 <AppPage>
-                    <TrialBanner isHosted={isHosted} />
                     <AppHeader
                         upload={{
                             isUploading,
@@ -2536,6 +2529,7 @@ export function Workstation({
                         show={showReconnect}
                         sessionExpiresAt={plaudSessionExpiresAt}
                         connectionUpdatedAt={plaudConnectionUpdatedAt}
+                        previousSignIn={plaudPreviousSignIn}
                         onReconnected={handleReconnected}
                     />
                     <div

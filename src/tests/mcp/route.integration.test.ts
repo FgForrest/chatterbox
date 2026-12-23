@@ -7,6 +7,7 @@
  * create scratch databases on.
  */
 
+import type { ImageContent } from "@modelcontextprotocol/sdk/types.js";
 import { asc } from "drizzle-orm";
 import {
     afterAll,
@@ -54,7 +55,6 @@ const { dbProxy, dbRef, mockEnv, baseEnv, verify, fakeTools } = vi.hoisted(
             },
         );
         const base = {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -88,10 +88,6 @@ const { dbProxy, dbRef, mockEnv, baseEnv, verify, fakeTools } = vi.hoisted(
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/mcp/token", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     verifyMcpToken: verify,
@@ -103,6 +99,7 @@ import { MCP_MAX_BODY_BYTES } from "@/lib/mcp/config";
 import { MCP_CALLER_LIMIT } from "@/lib/mcp/rate-limit";
 import { defineTool } from "@/lib/mcp/registry";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { MAX_SCREENSHOT_BYTES } from "@/lib/recording-sessions/screenshot-config";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -114,6 +111,13 @@ const PUBLIC = { "x-mcp-ingress": "public" };
 const CHALLENGE =
     'resource_metadata="https://riffado.example.com/.well-known/oauth-protected-resource/api/mcp", scope="openid"';
 const SECRET = "decrypted transcript text";
+const PICTURE: ImageContent = {
+    type: "image",
+    data: Buffer.from("picture bytes").toString("base64"),
+    mimeType: "image/webp",
+};
+/** What `note_picture` attaches. */
+let attached: ImageContent | undefined = PICTURE;
 
 fakeTools.push(
     defineTool({
@@ -127,6 +131,20 @@ fakeTools.push(
         run: async (context, args) => {
             context.touched.push("ent-1");
             return { id: "ent-1", name: args.name };
+        },
+    }),
+    defineTool({
+        name: "note_picture",
+        anyOf: ["knowledge:read"],
+        title: "Get a note's picture",
+        description: "Returns one picture.",
+        annotations: { readOnlyHint: true },
+        image: true,
+        input: {},
+        output: { mime_type: z.string() },
+        run: async (context) => {
+            context.image = attached;
+            return { mime_type: "image/webp" };
         },
     }),
     defineTool({
@@ -213,13 +231,6 @@ function post(
     });
 }
 
-function bare(method: string, host = "localhost"): Request {
-    return new Request(`http://${host}/api/mcp`, {
-        method,
-        headers: { host },
-    });
-}
-
 const call = (
     id: number,
     name: string,
@@ -265,6 +276,7 @@ describeWithDatabase("POST /api/mcp (PostgreSQL)", () => {
         });
         verify.mockReset().mockImplementation(checkToken);
         vi.spyOn(console, "warn").mockImplementation(() => {});
+        attached = PICTURE;
         await db().delete(mcpAccessLog);
         await db().delete(apiRateLimitBuckets);
         await db().delete(users);
@@ -286,34 +298,9 @@ describeWithDatabase("POST /api/mcp (PostgreSQL)", () => {
     it("is not there while MCP is off", async () => {
         mockEnv.MCP_AUDIENCE = undefined;
         expect((await POST(post({}))).status).toBe(404);
-        expect((await GET(bare("GET"))).status).toBe(404);
-        expect((await DELETE(bare("DELETE"))).status).toBe(404);
+        expect((await GET()).status).toBe(404);
+        expect((await DELETE()).status).toBe(404);
         expect(verify).not.toHaveBeenCalled();
-    });
-
-    it("is not there on the admin hostname", async () => {
-        mockEnv.ADMIN_HOSTNAME = "admin.example.test";
-        const response = await POST(
-            post(
-                { jsonrpc: "2.0", id: 1, method: "tools/list" },
-                { headers: { host: "admin.example.test" } },
-            ),
-        );
-        expect(response.status).toBe(404);
-        expect(verify).not.toHaveBeenCalled();
-        for (const method of ["GET", "DELETE"] as const) {
-            const handler = method === "GET" ? GET : DELETE;
-            expect(
-                (await handler(bare(method, "admin.example.test"))).status,
-            ).toBe(404);
-        }
-        const elsewhere = await POST(
-            post(
-                { jsonrpc: "2.0", id: 1, method: "tools/list" },
-                { headers: { host: "riffado.example.com" } },
-            ),
-        );
-        expect(elsewhere.status).toBe(200);
     });
 
     it("answers 401 with the metadata pointer and scope without a token", async () => {
@@ -618,7 +605,7 @@ describeWithDatabase("POST /api/mcp (PostgreSQL)", () => {
         const body = await response.json();
         expect(
             body.result.tools.map((tool: { name: string }) => tool.name),
-        ).toEqual(["note_lookup", "crash"]);
+        ).toEqual(["note_lookup", "note_picture", "crash"]);
     });
 
     it("lists a service caller's tools by its own roles", async () => {
@@ -656,6 +643,47 @@ describeWithDatabase("POST /api/mcp (PostgreSQL)", () => {
                 targetIds: ["ent-1"],
                 ip: IP,
             }),
+        ]);
+    });
+
+    it("sends an image whole in one JSON answer", async () => {
+        const response = await POST(post(call(3, "note_picture")));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toContain(
+            "application/json",
+        );
+        const { result } = await response.json();
+        expect(result.isError).toBeUndefined();
+        expect(result.structuredContent).toEqual({ mime_type: "image/webp" });
+        expect(result.content).toEqual([
+            { type: "text", text: expect.any(String) },
+            PICTURE,
+        ]);
+    });
+
+    it.each<[string, ImageContent | undefined]>([
+        ["is missing", undefined],
+        ["is empty", { ...PICTURE, data: "" }],
+        ["is not base64", { ...PICTURE, data: "***" }],
+        ["has another type", { ...PICTURE, mimeType: "image/svg+xml" }],
+        [
+            "is over the size limit",
+            {
+                ...PICTURE,
+                data: Buffer.alloc(MAX_SCREENSHOT_BYTES + 1).toString("base64"),
+            },
+        ],
+    ])("answers with an error, and no image, when the picture %s", async (_, image) => {
+        attached = image;
+        const { result } = await (
+            await POST(post(call(3, "note_picture")))
+        ).json();
+        expect(result).toEqual({
+            content: [{ type: "text", text: '{"error":"Internal error"}' }],
+            isError: true,
+        });
+        expect(await auditRows()).toEqual([
+            expect.objectContaining({ tool: "note_picture", outcome: "error" }),
         ]);
     });
 
@@ -759,10 +787,7 @@ describeWithDatabase("POST /api/mcp (PostgreSQL)", () => {
     });
 
     it("rejects GET and DELETE", async () => {
-        for (const response of [
-            await GET(bare("GET")),
-            await DELETE(bare("DELETE")),
-        ]) {
+        for (const response of [await GET(), await DELETE()]) {
             expect(response.status).toBe(405);
             expect(response.headers.get("Allow")).toBe("POST");
         }

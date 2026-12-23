@@ -43,12 +43,16 @@ vi.mock("@/lib/profiles/resolve", () => ({
     }),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),
@@ -67,6 +71,7 @@ vi.mock("@/lib/transcription/persist", () => ({
     upsertEnhancement: vi.fn().mockResolvedValue({ committed: true }),
 }));
 
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
@@ -81,6 +86,7 @@ import {
     users,
 } from "@/db/schema";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 import {
     upsertEnhancement,
@@ -395,6 +401,11 @@ describe("Issue #274 — pagination content backfill", () => {
             expect.objectContaining({
                 recordingId: `local-${alreadyImported.rec.id}`,
             }),
+        );
+        // Nothing but the filled content changed, and open pages learn of it.
+        expect(notifyItemChanged).toHaveBeenCalledWith(`local-${older.rec.id}`);
+        expect(notifyItemChanged).not.toHaveBeenCalledWith(
+            `local-${alreadyImported.rec.id}`,
         );
     });
 

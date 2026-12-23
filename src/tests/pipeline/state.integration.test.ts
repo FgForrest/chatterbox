@@ -40,7 +40,6 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 
 vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvanceInTx: vi.fn().mockResolvedValue(null),
-    requestAdvance: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));

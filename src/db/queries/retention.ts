@@ -17,10 +17,15 @@ import {
     organizationGovernsRetention,
     organizationRetentionCondition,
 } from "@/db/queries/organization-retention";
+import {
+    lockScreenshotOwner,
+    releaseRecordingScreenshotsInTx,
+} from "@/db/queries/recording-screenshots";
 import { resolveTrimInTx } from "@/db/queries/trim-state";
 import {
     aiEnhancements,
     chatterItems,
+    recordingScreenshots,
     recordings,
     summaryRemarks,
     taskMentions,
@@ -41,6 +46,7 @@ export type RetentionKind =
     | "remoteOriginal"
     | "audio"
     | "transcript"
+    | "screenshots"
     | "summary";
 
 export interface RetentionPolicy {
@@ -286,6 +292,21 @@ export async function dueOnWithdrawal(
         if (row)
             found.push({ kind: "transcript", days: policy.transcriptDays });
     }
+    if (due(policy.transcriptDays)) {
+        const [shot] = await db
+            .select({ id: recordingScreenshots.id })
+            .from(recordingScreenshots)
+            .where(
+                and(
+                    eq(recordingScreenshots.userId, ownerUserId),
+                    eq(recordingScreenshots.recordingId, recordingId),
+                    eq(recordingScreenshots.state, "attached"),
+                ),
+            )
+            .limit(1);
+        if (shot)
+            found.push({ kind: "screenshots", days: policy.transcriptDays });
+    }
     if (due(policy.summaryDays) && recording.summaryReapedAt === null) {
         const [row] = await db
             .select({ id: aiEnhancements.id })
@@ -374,6 +395,35 @@ function reapCandidateWhere(
                             and(
                                 eq(transcriptions.recordingId, recordings.id),
                                 eq(transcriptions.userId, recordings.userId),
+                            ),
+                        ),
+                ),
+            ),
+        );
+    }
+    if (policy.transcriptDays !== null) {
+        governedKinds.push(
+            and(
+                lt(
+                    chatterItems.occurredAt,
+                    retentionCutoff(policy.transcriptDays, now),
+                ),
+                isNull(chatterItems.deletedAt),
+                exists(
+                    db
+                        .select({ id: recordingScreenshots.id })
+                        .from(recordingScreenshots)
+                        .where(
+                            and(
+                                eq(
+                                    recordingScreenshots.recordingId,
+                                    recordings.id,
+                                ),
+                                eq(
+                                    recordingScreenshots.userId,
+                                    recordings.userId,
+                                ),
+                                eq(recordingScreenshots.state, "attached"),
                             ),
                         ),
                 ),
@@ -517,6 +567,15 @@ async function lockGovernedInTx(
         .from(recordings)
         .where(eq(recordings.id, recordingId))
         .for("update");
+    return stillGovernedInTx(tx, recordingId, governor, at);
+}
+
+async function stillGovernedInTx(
+    tx: Tx,
+    recordingId: string,
+    governor: RetentionGovernor,
+    at: Date,
+): Promise<boolean> {
     if (!governor.orgUserId) return !governor.isOrg;
     const shared = await organizationGovernsRetention(
         tx,
@@ -525,6 +584,59 @@ async function lockGovernedInTx(
         at,
     );
     return shared === governor.isOrg;
+}
+
+/** Reap independently of transcript or audio presence, under the current governor. */
+export async function reapScreenshotsForRecording(
+    recordingId: string,
+    ownerUserId: string,
+    governor: RetentionGovernor,
+    at: Date,
+): Promise<number> {
+    return db.transaction(async (tx) => {
+        if (!(await lockScreenshotOwner(tx, ownerUserId, true))) return 0;
+        const [recording] = await tx
+            .select({ startTime: chatterItems.occurredAt })
+            .from(recordings)
+            .innerJoin(chatterItems, recordingItemJoin)
+            .where(
+                and(
+                    eq(recordings.id, recordingId),
+                    eq(recordings.userId, ownerUserId),
+                    isNull(recordings.deletedAt),
+                    isNull(chatterItems.deletedAt),
+                ),
+            )
+            .for("update", { of: recordings, skipLocked: true });
+        if (
+            !recording ||
+            !(await stillGovernedInTx(tx, recordingId, governor, at))
+        )
+            return 0;
+        const governorId = governor.isOrg ? governor.orgUserId : ownerUserId;
+        if (!governorId) return 0;
+        const [settings] = await tx
+            .select()
+            .from(userSettings)
+            .where(eq(userSettings.userId, governorId))
+            .for("share");
+        const days = settings
+            ? retentionPolicyOf(settings)?.transcriptDays
+            : null;
+        if (
+            days == null ||
+            recording.startTime >= retentionCutoff(days, at.getTime())
+        )
+            return 0;
+        const count = await releaseRecordingScreenshotsInTx(
+            tx,
+            ownerUserId,
+            recordingId,
+            "screenshot-retention",
+        );
+        if (count) await touchRecording(tx, recordingId, ownerUserId, at);
+        return count;
+    });
 }
 
 /**
@@ -577,6 +689,16 @@ export async function deleteTranscriptsForRecording(
 ): Promise<number> {
     return db.transaction(async (tx) => {
         if (!(await lockGovernedInTx(tx, recordingId, governor, at))) return 0;
+        const ownedTranscripts = and(
+            eq(transcriptions.recordingId, recordingId),
+            eq(transcriptions.userId, ownerUserId),
+        );
+        const [transcript] = await tx
+            .select({ id: transcriptions.id })
+            .from(transcriptions)
+            .where(ownedTranscripts)
+            .limit(1);
+        if (!transcript) return 0;
         await resolveTrimInTx(tx, {
             userId: ownerUserId,
             recordingId,
@@ -587,29 +709,18 @@ export async function deleteTranscriptsForRecording(
         const knowledge = await knowledgeOnRecordingInTx(tx, recordingId);
         const rows = await tx
             .delete(transcriptions)
-            .where(
-                and(
-                    eq(transcriptions.recordingId, recordingId),
-                    eq(transcriptions.userId, ownerUserId),
-                ),
-            )
+            .where(ownedTranscripts)
             .returning({ id: transcriptions.id });
-        if (rows.length > 0) {
-            await deleteItemTaskVectorsInTx(tx, {
-                itemId: recordingId,
-                ownerUserId,
-            });
-            await purgeItemLearnSeenSourcesInTx(tx, ownerUserId, recordingId);
-        }
+        await deleteItemTaskVectorsInTx(tx, {
+            itemId: recordingId,
+            ownerUserId,
+        });
+        await purgeItemLearnSeenSourcesInTx(tx, ownerUserId, recordingId);
         await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
-        // Stamping a recording that had no transcript would be a lie, and
-        // would suppress auto-transcription of it for good.
-        if (rows.length > 0) {
-            await markItemReapedInTx(tx, recordingId, ownerUserId, {
-                contentReapedAt: at,
-            });
-            await touchRecording(tx, recordingId, ownerUserId, at);
-        }
+        await markItemReapedInTx(tx, recordingId, ownerUserId, {
+            contentReapedAt: at,
+        });
+        await touchRecording(tx, recordingId, ownerUserId, at);
         await bumpScopeInTx(tx, knowledge.scopes);
         return rows.length;
     });
@@ -654,49 +765,6 @@ export async function deleteSummaryForRecording(
         }
         return rows.length + removedRemarks.length;
     });
-}
-
-/**
- * Clear markers for data that has legitimately come back -- a re-run
- * transcription, a regenerated summary, a Plaud version bump that
- * re-downloads the audio. Leaving a stale marker set would make the UI
- * claim the data is gone while it is sitting right there, and would keep
- * auto-transcribe skipping a recording that now wants transcribing.
- */
-export async function clearReapedMarkers(
-    recordingId: string,
-    userId: string,
-    kinds: readonly RetentionKind[],
-): Promise<void> {
-    if (kinds.length === 0) return;
-
-    if (kinds.includes("audio")) {
-        await db
-            .update(recordings)
-            .set({ audioReapedAt: null })
-            .where(
-                and(
-                    eq(recordings.id, recordingId),
-                    eq(recordings.userId, userId),
-                ),
-            );
-    }
-    if (kinds.includes("transcript") || kinds.includes("summary")) {
-        await db
-            .update(chatterItems)
-            .set({
-                ...(kinds.includes("transcript")
-                    ? { contentReapedAt: null }
-                    : {}),
-                ...(kinds.includes("summary") ? { summaryReapedAt: null } : {}),
-            })
-            .where(
-                and(
-                    eq(chatterItems.id, recordingId),
-                    eq(chatterItems.userId, userId),
-                ),
-            );
-    }
 }
 
 async function markItemReapedInTx(

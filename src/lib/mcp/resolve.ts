@@ -1,7 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { recordingItemJoin } from "@/db/items";
 import {
     chatterItems,
     people,
@@ -22,6 +21,7 @@ import { McpToolError } from "@/lib/mcp/errors";
 import { allowMcpScan } from "@/lib/mcp/rate-limit";
 import {
     knowledgeContextFor,
+    liveRecordingItemJoin,
     mcpRecordingCondition,
     recordingViewFor,
     taskViewerFor,
@@ -353,7 +353,7 @@ export async function resolveRecording(
     const [byId] = await db
         .select(columns)
         .from(recordings)
-        .innerJoin(chatterItems, recordingItemJoin)
+        .innerJoin(chatterItems, liveRecordingItemJoin)
         .where(and(eq(recordings.id, text), visible))
         .limit(1);
     if (byId) return resolved(byId, decryptText(byId.filename), "id");
@@ -367,7 +367,7 @@ export async function resolveRecording(
     const rows = await db
         .select(columns)
         .from(recordings)
-        .innerJoin(chatterItems, recordingItemJoin)
+        .innerJoin(chatterItems, liveRecordingItemJoin)
         .where(visible)
         .orderBy(desc(chatterItems.occurredAt), desc(recordings.id))
         .limit(TITLE_SCAN);

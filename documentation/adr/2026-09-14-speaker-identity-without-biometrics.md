@@ -1,7 +1,7 @@
 ---
 title: Speakers are identified from names and calendar rosters, never from voiceprints
 date: 2026-09-14
-updated: 2026-12-08 09:39
+updated: 2026-12-19 16:46
 status: superseded
 kind: feature
 issues: []
@@ -139,12 +139,6 @@ Drive export's choice, see its record).
   Google connection became the Drive export's general connection. Two parts were declined: a
   periodic Calendar sync storing events and attendee e-mails, and adopting Meet transcript entries as
   named turns; the reasons are in the Calendar/Meet record (Options A and B).
-- **Hosted users on Mynah get no turns.** The included hosted transcription returns only text and
-  language (`transcribeViaMynah` in `src/lib/hosted/transcription/mynah.ts`), so speaker naming, like
-  topics, needs a diarizing provider of the user's own. The 2026-09-13 plan considered adding
-  diarization to the Mynah service or hiding the People section when no turns exist. Neither was
-  built: Mynah exists only on hosted, which this fork does not operate, so it is a known upstream
-  gap.
 
 ## Related work
 

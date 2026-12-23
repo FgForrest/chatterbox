@@ -12,7 +12,6 @@ vi.mock("@/lib/onboarding/readiness", () => ({
     loadOnboardingCapabilities: capabilities,
     loadOnboardingReadiness: readiness,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 describe("GET /api/onboarding/readiness", () => {
     beforeEach(() => {

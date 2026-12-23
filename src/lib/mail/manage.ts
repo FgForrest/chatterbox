@@ -1,5 +1,6 @@
 import { and, count, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
+import { notifyItemReceiversInTx } from "@/db/queries/item-shares";
 import { purgeItemLearnSeenSourcesInTx } from "@/db/queries/learn-seen-sources";
 import {
     asyncJobs,
@@ -10,6 +11,7 @@ import {
 } from "@/db/schema";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
 import { lockOrgTree, orgTreeChanged } from "@/lib/folders/folders";
 import {
@@ -58,11 +60,13 @@ async function lockMailInTx(
  * the owner can retry, and no message is left behind without its row. Then
  * the item and everything on it (participants, segments, folder
  * assignments, pending shares, evidence) in one transaction, with the
- * facts it was the only evidence of, and the jobs queued for it.
+ * facts it was the only evidence of, and the jobs queued for it. `origin` is
+ * the tab that asked for it.
  */
 export async function deleteMail(
     ownerUserId: string,
     itemId: string,
+    origin?: string,
 ): Promise<void> {
     const [message] = await db
         .select({ path: mailMessages.rawStoragePath })
@@ -107,6 +111,8 @@ export async function deleteMail(
                 ownerUserId,
             });
             await lockMailInTx(tx, ownerUserId, itemId);
+            // While the rows that say who receives it still exist.
+            await notifyItemReceiversInTx(tx, ownerUserId, itemId);
             if (orgUserId) {
                 const [shared] = await tx
                     .select({ n: count() })
@@ -170,6 +176,7 @@ export async function deleteMail(
         }),
     );
     if (wasShared) await orgTreeChanged();
+    else await notifyLibraryChanged(ownerUserId, origin);
     // What the owner's exports wrote of it goes too.
     await enqueueExportPlansForUser(ownerUserId).catch((error: unknown) => {
         console.error(

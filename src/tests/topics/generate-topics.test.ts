@@ -25,15 +25,11 @@ vi.mock("@/lib/learn/llm-input", () => ({
         fingerprint: "input-fingerprint",
     })),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile,
 }));
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60 },
+    env: { ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60 },
 }));
 
 const {
@@ -128,6 +124,7 @@ vi.mock("@/lib/sharing/run-context", () => ({
     }),
 }));
 // Sharing is tested against a real database (`src/tests/sharing/`).
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/sharing/writer", () => ({
     contentWriterRefusal: async (
         _tx: unknown,
@@ -138,6 +135,7 @@ vi.mock("@/lib/sharing/writer", () => ({
     writerRefusalError: () => new Error("refused"),
 }));
 
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { generateTopicsForTranscript } from "@/lib/topics/generate-topics";
 
 const TURNS = [
@@ -311,6 +309,7 @@ describe("generateTopicsForTranscript", () => {
         expect(writes[0].set).not.toHaveProperty("builtinPromptsVersion");
         expect(writes[0].set).not.toHaveProperty("payerUserId");
         expect(writes[0].set).not.toHaveProperty("inputs");
+        expect(notifyItemChanged).toHaveBeenCalledWith("rec-1");
         expect(markSummaryStepDoneInTx).not.toHaveBeenCalled();
         expect(createMock.mock.calls[0]?.[0].messages[0].content).toContain(
             "the language the transcription is predominantly spoken in",
@@ -333,10 +332,12 @@ describe("generateTopicsForTranscript", () => {
             topics: stored.encrypted,
             topicsInputFingerprint: "input-fingerprint",
         });
+        vi.mocked(notifyItemChanged).mockClear();
         const automatic = await runAutomatic();
 
         expect(automatic.topics).toEqual(manual.topics);
         expect(createMock).toHaveBeenCalledOnce();
+        expect(notifyItemChanged).not.toHaveBeenCalled();
         expect(markSummaryStepDoneInTx).toHaveBeenCalledWith(
             expect.anything(),
             expect.objectContaining({

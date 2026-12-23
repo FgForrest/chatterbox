@@ -54,7 +54,6 @@ const { dbProxy, dbRef, mockEnv, audit, allowScan } = vi.hoisted(() => {
         audit: vi.fn(),
         allowScan: vi.fn(async () => true),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             APP_URL: "https://riffado.example.test",
             ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -72,10 +71,6 @@ vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: audit }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: allowScan }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));

@@ -16,7 +16,6 @@ vi.mock("@/lib/auth-server", () => ({
     }),
 }));
 vi.mock("@/lib/notifications/email", () => ({ sendTestEmail: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/db/queries/rate-limit", () => ({
     upsertRateLimitBucket: async ({
         key,

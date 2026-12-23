@@ -20,6 +20,7 @@ import { decryptText } from "@/lib/encryption/fields";
 import {
     folderExportDocumentOptions,
     getRecordingMarkdownDocument,
+    type RecordingMarkdownDocument,
 } from "@/lib/export/document-sidecars";
 import { listExportFolderOrganization } from "@/lib/folders/folders";
 import {
@@ -28,6 +29,7 @@ import {
     relativeFolderChain,
 } from "@/lib/folders/hierarchy";
 import { mailMarkdownDocument } from "@/lib/mail/export-document";
+import { screenshotFilePath } from "@/lib/recordings/screenshot-metadata";
 import {
     sharedItemCondition,
     sharedRecordingCondition,
@@ -49,6 +51,7 @@ import {
 import { createExportProvider } from "./provider-factory";
 import { exportRevocationPending } from "./revocations";
 import { resolveFolderExportScope } from "./scope";
+import { screenshotVersion } from "./screenshots";
 import { clearExportFailure, recordExportFailure } from "./status";
 import { type ExportTarget, loadExportTarget } from "./target";
 import type {
@@ -63,6 +66,7 @@ interface PlannedArtifact {
     artifactId: string;
     format: ExportFormat;
     version: string;
+    /** Below the placement's directory. */
     filename: string;
     size: number;
     /**
@@ -663,21 +667,31 @@ async function planLocked(
             }
         }
         if (configuration.exportSummary) {
+            // Summaries of several sources share the images they mention.
+            const screenshots = new Map<string, PlannedArtifact>();
             for (const summary of summaryRows.filter(
                 (row) => row.recordingId === recording.id,
             )) {
-                const document = await getRecordingMarkdownDocument(
-                    summary.userId,
-                    recording.id,
-                    "summary",
-                    folderExportDocumentOptions(summary.source, isOrg),
-                );
-                if (!document) continue;
-                const content = Buffer.from(document.content);
+                let document: RecordingMarkdownDocument | null = null;
                 for (const file of documentFiles(
                     configuration.googleDrive?.summaryFormat ?? "markdown",
                     sourceFilename(summary.source, "summary"),
                 )) {
+                    // The formats differ only in how they show a screenshot.
+                    if (!document || document.screenshots.length > 0) {
+                        document = await getRecordingMarkdownDocument(
+                            summary.userId,
+                            recording.id,
+                            "summary",
+                            folderExportDocumentOptions(
+                                summary.source,
+                                isOrg,
+                                file.format,
+                            ),
+                        );
+                    }
+                    if (!document) break;
+                    const content = Buffer.from(document.content);
                     artifacts.push({
                         artifactType: "summary",
                         artifactId: summary.id,
@@ -687,8 +701,20 @@ async function planLocked(
                         size: content.byteLength,
                         reaped: false,
                     });
+                    for (const shot of document.screenshots) {
+                        screenshots.set(shot.id, {
+                            artifactType: "screenshot",
+                            artifactId: shot.id,
+                            format: "file",
+                            version: screenshotVersion(shot),
+                            filename: screenshotFilePath(shot),
+                            size: shot.byteSize,
+                            reaped: false,
+                        });
+                    }
                 }
             }
+            artifacts.push(...screenshots.values());
         }
         for (const placementFolderId of placements) {
             if (
@@ -1157,6 +1183,7 @@ async function planLocked(
         ...pathPrefixes(configuration.targetPath),
         ...folderPathById.values(),
         ...plannedPlacementPaths,
+        ...[...plannedFilePaths].map((file) => path.posix.dirname(file)),
     ]);
     await removeUnplannedEntries(
         provider,

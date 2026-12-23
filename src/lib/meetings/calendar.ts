@@ -11,7 +11,6 @@ import {
     recordingFolderAssignments,
     recordings,
 } from "@/db/schema";
-import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertCategorizableFolders } from "@/lib/folders/folders";
 import { listUpcomingCalendarEvents } from "@/lib/integrations/google/calendar-events";
@@ -35,7 +34,6 @@ import { requireRecordingAccess } from "@/lib/sharing/access";
 
 /** Availability reasons keep manual meetings fully usable without Google. */
 export async function calendarUnavailableReason(userId: string) {
-    if (env.IS_HOSTED) return "hosted";
     if (!getGoogleOAuthConfig()) return "not_configured";
     const connection = await getGoogleConnectionStatus(userId);
     if (connection?.status !== "active") return "not_connected";

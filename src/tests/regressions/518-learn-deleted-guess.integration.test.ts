@@ -59,7 +59,6 @@ const { dbProxy, dbRef, complete, mockEnv } = vi.hoisted(() => {
         ),
         complete: vi.fn<LearnChat["complete"]>(),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "test-password",
@@ -73,10 +72,6 @@ const { dbProxy, dbRef, complete, mockEnv } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/learn/chat-clients", () => ({
     learnChatClients: async () => ({
         chat: { complete },

@@ -35,8 +35,8 @@ import {
     type TestPostgresDatabase,
 } from "@/tests/integration/postgres";
 
-const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef } = vi.hoisted(
-    () => {
+const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef, plain } =
+    vi.hoisted(() => {
         function lazy(ref: { current: Record<PropertyKey, unknown> | null }) {
             return new Proxy(
                 {},
@@ -68,8 +68,8 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef } = vi.hoisted(
             dbRef,
             sqlRef,
             driveRef: { current: null as unknown },
+            plain: { openRead: vi.fn() },
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 FILESYSTEM_EXPORT_ROOT: "",
                 APP_URL: "https://riffado.example",
@@ -84,22 +84,18 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef } = vi.hoisted(
                 DATABASE_URL: "postgres://unused",
             },
         };
-    },
-);
+    });
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: sqlProxy }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+    createMediaStorage: vi.fn(() => ({
         downloadStream: vi.fn(async () =>
             Readable.from(Buffer.from("audio bytes!")),
         ),
     })),
+    createPlainStorage: vi.fn(() => plain),
 }));
 vi.mock("@/lib/integrations/google/drive-client", async (importOriginal) => ({
     ...(await importOriginal<
@@ -108,7 +104,9 @@ vi.mock("@/lib/integrations/google/drive-client", async (importOriginal) => ({
     createDriveClient: () => driveRef.current,
 }));
 
+import { deleteRecordingScreenshot } from "@/db/queries/recording-screenshots";
 import { encryptText } from "@/lib/encryption/fields";
+import { encryptSegmentedBuffer } from "@/lib/encryption/segmented";
 import {
     createFolderExport,
     updateFolderExport,
@@ -133,8 +131,13 @@ import {
     saveGoogleConnection,
 } from "@/lib/integrations/google/connection";
 import { GoogleConnectionUnavailableError } from "@/lib/integrations/google/errors";
+import { createMediaStorage } from "@/lib/storage/factory";
+import { MediaStorage } from "@/lib/storage/media-storage";
+import type { StorageProvider } from "@/lib/storage/types";
+import { insertAttachedScreenshot } from "@/tests/helpers/attached-screenshots";
 import { insertRecordings } from "@/tests/integration/items";
 import { FakeDrive } from "@/tests/integrations/google/fake-drive";
+import { readsFrom } from "@/tests/storage/memory-reads";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -326,6 +329,72 @@ describeWithDatabase("Google Drive folder export (PostgreSQL)", () => {
         expect(
             (await states()).every((state) => state.status === "exported"),
         ).toBe(true);
+    });
+
+    it("exports decrypted audio when the stored object is encrypted", async () => {
+        const masterKey = Buffer.alloc(32, 6);
+        const factory = vi.mocked(createMediaStorage);
+        const original = factory.getMockImplementation();
+        const sealed = encryptSegmentedBuffer(
+            Buffer.from("audio bytes!"),
+            masterKey,
+        );
+        const backend = {
+            openRead: readsFrom(() => sealed),
+        } as unknown as StorageProvider;
+        factory.mockImplementation(
+            () =>
+                new MediaStorage(backend, {
+                    encryptWrites: false,
+                    masterKey: () => masterKey,
+                }),
+        );
+        try {
+            const configuration = await createExport();
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+            expect(drive.contentAt(ROOT, "Weekly sync/audio.mp3")).toBe(
+                "audio bytes!",
+            );
+        } finally {
+            if (original) factory.mockImplementation(original);
+        }
+    });
+
+    it("releases the audio stream when Drive fails before reading it", async () => {
+        const factory = vi.mocked(createMediaStorage);
+        const original = factory.getMockImplementation();
+        const streams: Readable[] = [];
+        factory.mockImplementation(
+            () =>
+                ({
+                    downloadStream: async () => {
+                        const stream = Readable.from([
+                            Buffer.from("audio bytes!"),
+                        ]);
+                        streams.push(stream);
+                        return stream;
+                    },
+                }) as unknown as MediaStorage,
+        );
+        try {
+            const configuration = await createExport();
+            await planFolderExport(OWNER, configuration.id);
+            const audio = (await states()).find((state) =>
+                state.logicalPath.endsWith("/audio.mp3"),
+            );
+            drive.failNext = {
+                call: "upload",
+                error: new Error("Drive is unavailable"),
+            };
+            await expect(
+                materializeFolderExport(OWNER, audio?.id ?? ""),
+            ).rejects.toThrow("Drive is unavailable");
+            expect(streams).toHaveLength(1);
+            expect(streams[0].destroyed).toBe(true);
+        } finally {
+            if (original) factory.mockImplementation(original);
+        }
     });
 
     it("renames the recording's folder in place on a rename", async () => {
@@ -600,6 +669,105 @@ describeWithDatabase("Google Drive folder export (PostgreSQL)", () => {
                 }),
             ).rejects.toThrow(message);
         }
+    });
+
+    describe("with a screenshot in the summary", () => {
+        const image = "Weekly sync/screenshots/03-00m04s.jpg";
+        let screenshotId = "";
+
+        beforeEach(async () => {
+            const shot = await insertAttachedScreenshot(db(), RECORDING, OWNER);
+            screenshotId = shot.id;
+            plain.openRead.mockImplementation(readsFrom(() => shot.ciphertext));
+            await db()
+                .update(aiEnhancements)
+                .set({
+                    summary: encryptText("![Diagram](#screenshot-3)"),
+                    outputLanguage: "en",
+                })
+                .where(eq(aiEnhancements.itemId, RECORDING));
+        });
+
+        it("links the image from the Markdown and names it in the Doc", async () => {
+            const configuration = await createExport("both");
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+
+            expect(drive.tree(ROOT)).toEqual([
+                "Weekly sync/",
+                "Weekly sync/audio.mp3",
+                "Weekly sync/riffado.summary [doc]",
+                "Weekly sync/riffado.summary.md",
+                "Weekly sync/riffado.transcript [doc]",
+                "Weekly sync/screenshots/",
+                image,
+            ]);
+            expect(
+                drive.items.get(drive.idAt(ROOT, image) ?? "")?.mimeType,
+            ).toBe("image/jpeg");
+            expect(
+                drive.contentAt(ROOT, "Weekly sync/riffado.summary.md"),
+            ).toContain("![(screenshot 3, 00:04)](screenshots/03-00m04s.jpg)");
+            const doc = drive.contentAt(ROOT, "Weekly sync/riffado.summary");
+            expect(doc).toContain("(screenshot 3, 00:04)");
+            expect(doc).not.toContain("](");
+            expect(await planFolderExport(OWNER, configuration.id)).toBe(0);
+        });
+
+        it("keeps the file of a deleted screenshot, like other orphans", async () => {
+            const configuration = await createExport("markdown");
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+            await deleteRecordingScreenshot(OWNER, RECORDING, screenshotId);
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+            expect(drive.tree(ROOT)).toContain(image);
+            expect(
+                drive.contentAt(ROOT, "Weekly sync/riffado.summary.md"),
+            ).not.toContain("screenshots/");
+        });
+
+        it("treats a deleted transcript, summary and screenshot alike: every file stays", async () => {
+            const configuration = await createExport("both");
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+            const exported = drive.tree(ROOT);
+            expect(exported).toEqual(
+                expect.arrayContaining([
+                    "Weekly sync/riffado.summary [doc]",
+                    "Weekly sync/riffado.summary.md",
+                    "Weekly sync/riffado.transcript [doc]",
+                    image,
+                ]),
+            );
+
+            await db().delete(transcriptions);
+            await db().delete(aiEnhancements);
+            await deleteRecordingScreenshot(OWNER, RECORDING, screenshotId);
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+
+            expect(drive.tree(ROOT)).toEqual(exported);
+            expect(
+                (await states())
+                    .filter(({ expected }) => expected)
+                    .map(({ logicalPath }) => logicalPath),
+            ).toEqual([`${ROOT}/Weekly sync/audio.mp3`]);
+        });
+
+        it("trashes the image when the placement is revoked", async () => {
+            const configuration = await createExport("markdown");
+            await planFolderExport(OWNER, configuration.id);
+            await materializeAll();
+            await db()
+                .update(folderExportMaterializations)
+                .set({ revocationPending: true });
+            await planFolderExport(OWNER, configuration.id);
+            expect(drive.tree(ROOT)).toEqual([
+                "Weekly sync/",
+                "Weekly sync/screenshots/",
+            ]);
+        });
     });
 
     it("keeps its node map in step with Drive", async () => {

@@ -1,14 +1,14 @@
 ---
 title: The product names itself per deployment through one deployment-aware name, and self-host stops showing upstream names
 date: 2026-10-18
-updated: 2026-10-22 17:05
-status: accepted
+updated: 2026-12-18 16:09
+status: superseded
 kind: feature
 issues: []
 prs: [50, 101, 103, 149]
 areas: [src/lib/brand.ts, src/lib/deployment-brand.ts, src/components/product-name-provider.tsx, messages, docker-compose.yml, .env.example, src/tests/i18n/self-host-branding.test.ts]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-18-no-hosted-mode-hosts-allow-list]
 relates: []
 ---
 
@@ -21,6 +21,10 @@ the server, `useProductName()` on the client, and every brand mention in the mes
 `{name}` placeholder (PR #149). A guard test fails on upstream names in self-host copy. The release
 compose file pulls this repository's image, pinned by `CHATTERBOX_VERSION`, with the old
 `RIFFADO_VERSION` still accepted for one release.
+
+**Superseded in part:** [No hosted mode](2026-12-18-no-hosted-mode-hosts-allow-list.md) removes the hosted mode, so no deployment shows the
+upstream name or Mynah any more. The Chatterbox/Klepna names, their declension and the guard on
+upstream names still hold.
 
 ## Why
 

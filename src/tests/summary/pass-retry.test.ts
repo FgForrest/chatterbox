@@ -70,12 +70,8 @@ vi.mock("@/lib/ai/usage-cost", () => ({
     recordChatCompletionUsage: vi.fn(async () => undefined),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60 },
+    env: { ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60 },
 }));
 
 const { createMock, profileLegacy } = vi.hoisted(() => ({

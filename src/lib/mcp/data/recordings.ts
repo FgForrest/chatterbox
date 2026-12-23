@@ -16,7 +16,6 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { recordingItemJoin } from "@/db/items";
 import {
     restrictedItemCondition,
     withheldItemCondition,
@@ -58,6 +57,7 @@ import {
 } from "@/lib/mcp/resolve";
 import {
     knowledgeContextFor,
+    liveRecordingItemJoin,
     mcpRecordingCondition,
     recordingViewFor,
 } from "@/lib/mcp/scope";
@@ -240,10 +240,7 @@ export async function callerFolderOrganization(
         caller.kind === "service"
             ? await listExportFolderOrganization(caller.orgUserId)
             : await listFolderOrganization(caller.userId);
-    return organizationForDeployment(organization, {
-        isHosted: env.IS_HOSTED,
-        selfHostMode: env.SELF_HOST_MODE,
-    });
+    return organizationForDeployment(organization, env.SELF_HOST_MODE);
 }
 
 function treeUserId(caller: McpCaller): string {
@@ -359,6 +356,11 @@ export function attendedRecordingCondition(
 
 function mentions(caller: McpCaller, entityId: string): SQL {
     const shared = sharedCondition(caller);
+    // The view of a received recording does not say what its owner's corrections point at.
+    const own =
+        caller.kind === "user"
+            ? eq(recordings.userId, caller.userId)
+            : sql`false`;
     const corrected = exists(
         db
             .select({ one: sql`1` })
@@ -378,6 +380,7 @@ function mentions(caller: McpCaller, entityId: string): SQL {
                         ),
                         and(
                             not(shared),
+                            own,
                             eq(transcriptCorrections.userId, recordings.userId),
                         ),
                     ),
@@ -475,7 +478,7 @@ export function loadFilteredRecordings(
             confirmedLanguage: recordings.confirmedLanguage,
         })
         .from(recordings)
-        .innerJoin(chatterItems, recordingItemJoin)
+        .innerJoin(chatterItems, liveRecordingItemJoin)
         .where(
             and(
                 where,

@@ -7,6 +7,7 @@ import { POST as create } from "@/app/api/v1/recording-sessions/sealed/route";
 import {
     recorderOfflineKeys,
     recordingCaptureKeys,
+    recordingScreenshots,
     recordingSessionChunks,
     recordingSessions,
 } from "@/db/schema";
@@ -17,6 +18,7 @@ import vector from "@/tests/fixtures/recorder-sealed-vectors.json";
 
 const mocks = vi.hoisted(() => ({
     gate: vi.fn(),
+    lockCredential: vi.fn(),
     db: { transaction: vi.fn(), select: vi.fn(), delete: vi.fn() },
     select: vi.fn(),
     insert: vi.fn(),
@@ -36,6 +38,12 @@ vi.mock("@/lib/meetings/access", () => ({
     meetingViewer: vi.fn(),
     requireMeetingAccess: mocks.requireMeetingAccess,
 }));
+vi.mock("@/db/queries/recorder-credentials", () => ({
+    lockRecorderCredential: mocks.lockCredential,
+}));
+vi.mock("@/db/queries/recording-session-sweep", () => ({
+    releaseSessionChunksInTx: vi.fn(),
+}));
 vi.mock("@/db/queries/agenda-events", () => ({
     publishAgendaEventInTx: vi.fn(),
 }));
@@ -43,9 +51,13 @@ vi.mock("@/lib/folders/folders", () => ({
     assertCategorizableFolderInput: mocks.assertFolder,
 }));
 vi.mock("@/lib/pipeline/state", () => ({ readProcessing: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn();
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: mocks.gate,
 }));
@@ -94,7 +106,8 @@ const savedRecipient = { privateKey: encrypt(vector.recipient.privateKey) };
 type SelectedTable =
     | typeof recorderOfflineKeys
     | typeof recordingSessions
-    | typeof recordingCaptureKeys;
+    | typeof recordingCaptureKeys
+    | typeof recordingScreenshots;
 
 function selected(
     table: SelectedTable,
@@ -114,6 +127,16 @@ function selected(
                         for: () => ({ limit: async () => rows }),
                         limit: async () => rows,
                     };
+                    if (selectedTable === recordingScreenshots) {
+                        return {
+                            orderBy: () => ({
+                                for: async (lock: string) => {
+                                    expect(lock).toBe("update");
+                                    return rows;
+                                },
+                            }),
+                        };
+                    }
                     return { ...result, orderBy: () => result };
                 },
             };
@@ -384,6 +407,7 @@ it("re-derives the original key during recovery after rollback clears an expired
         [capture.id, owner.userId, owner.apiKeyId],
     );
     selected(recorderOfflineKeys, [savedRecipient], [owner.userId, vector.kid]);
+    selected(recordingScreenshots, [], [owner.userId, session.id]);
     inserted([{ ...session, id: "replacement" }]);
     const response = await recover(request({}, "session/recover"), {
         params: Promise.resolve({ id: session.id }),
@@ -423,16 +447,34 @@ it("returns 404 from recovery with a different recorder key", async () => {
     expect(mocks.update).not.toHaveBeenCalled();
 });
 
+it("keeps a credential-lock revocation at 401 for a session that belongs to the recorder key", async () => {
+    mocks.lockCredential.mockRejectedValueOnce(
+        new AppError(ErrorCode.UNAUTHORIZED, "Unauthorized", 401),
+    );
+    selected(
+        recordingSessions,
+        [session],
+        [session.id, owner.userId, owner.apiKeyId],
+    );
+    const response = await recover(request({}, "session/recover"), {
+        params: Promise.resolve({ id: session.id }),
+    });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+});
+
 it("runs the regular recorder gate before accepting a sealed request", async () => {
     const error = new AppError(
-        ErrorCode.ACCOUNT_LOCKED,
-        "Plan has lapsed",
+        ErrorCode.FORBIDDEN,
+        "This key may not record",
         403,
     );
     mocks.gate.mockRejectedValueOnce(error);
     const response = await create(request(input));
     expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ code: "ACCOUNT_LOCKED" });
+    expect(await response.json()).toMatchObject({ code: "FORBIDDEN" });
     expect(mocks.db.transaction).not.toHaveBeenCalled();
 });
 
@@ -501,6 +543,7 @@ it("rechecks the current session under lock when a replacement wins the race wit
         selected(recordingCaptureKeys, [newBinding], scope);
         selected(recordingSessions, [replacement], [...scope, replacement.id]);
     }
+    selected(recordingScreenshots, [], [owner.userId, replacement.id]);
     mocks.db.delete.mockReturnValue({ where: async () => [] });
     const writeSession = vi.fn().mockReturnValue({
         where: async (condition: Parameters<PgDialect["sqlToQuery"]>[0]) => {

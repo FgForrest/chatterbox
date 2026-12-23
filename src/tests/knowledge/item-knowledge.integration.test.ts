@@ -63,7 +63,6 @@ const mocks = vi.hoisted(() => ({
     current: null as Record<PropertyKey, unknown> | null,
     viewer: "owner",
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -99,7 +98,6 @@ vi.mock("@/lib/authz/curator", () => ({
     actsForOrganization: async () => mocks.viewer === "org",
     userCuratesOrganizationNow: async () => mocks.viewer === "org",
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),

@@ -36,7 +36,6 @@ vi.mock("@/lib/sso/config", () => ({ isSsoEnabled: ssoEnabled }));
 vi.mock("@/lib/smtp", () => ({ isSmtpConfigured: () => false }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         DISABLE_REGISTRATION: false,
         OIDC_PROVIDER_NAME: "Acme",
     },
@@ -50,10 +49,8 @@ vi.mock("next-intl/server", () => ({
     getLocale: async () => "en",
 }));
 vi.mock("@/components/auth/auth-chrome", () => ({
-    SelfHostAuthChrome: ({ children }: PropsWithChildren) => children,
-    HostedAuthChrome: ({ children }: PropsWithChildren) => children,
+    AuthChrome: ({ children }: PropsWithChildren) => children,
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 afterEach(() => {

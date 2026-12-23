@@ -18,9 +18,9 @@ import { useCallback, useState } from "react";
 import { ConnectedLine } from "@/components/connected-line";
 import { MeetingRecorderSetup } from "@/components/meeting-recorder-setup";
 import { PlaudConnectTabs } from "@/components/plaud-connect-tabs";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useProductName } from "@/hooks/use-product-name";
 import type {
     OnboardingCapabilities,
     OnboardingReadiness,
@@ -185,14 +185,9 @@ export function OnboardingStepAiProvider({
                         ? i18n(
                               "Review shared transcription, summaries, and default processing profiles for members.",
                           )
-                        : ai?.transcription.source === "managed" &&
-                            ai.transcription.status === "ready"
-                          ? i18n(
-                                "Mynah transcription is included with your plan. Add your own provider only if you want another transcription or summary service.",
-                            )
-                          : i18n(
-                                "Review what can transcribe and summarize recordings. You can add a personal provider in Settings → Providers.",
-                            )
+                        : i18n(
+                              "Review what can transcribe and summarize recordings. You can add a personal provider in Settings → Providers.",
+                          )
                 }
             />
             {checking ? (
@@ -230,15 +225,8 @@ export function OnboardingStepAiProvider({
                     )}
                 </>
             )}
-            {ai?.transcription.source === "managed" &&
-                ai.transcription.status === "ready" && (
-                    <ConnectedLine>{i18n("Mynah is ready")}</ConnectedLine>
-                )}
             <Button variant="outline" onClick={onGoToSettings}>
-                {ai?.transcription.source === "managed" &&
-                ai.transcription.status === "ready"
-                    ? i18n("Add your own provider")
-                    : i18n("Open provider settings")}
+                {i18n("Open provider settings")}
             </Button>
             {audience === "organization-account" && (
                 <div className="space-y-2">

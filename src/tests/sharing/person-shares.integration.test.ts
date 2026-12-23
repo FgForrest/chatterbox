@@ -101,7 +101,6 @@ const { ref, mockEnv, sendMail } = vi.hoisted(() => ({
     sendMail: vi.fn().mockResolvedValue(true),
     ref: { current: null as Record<PropertyKey, unknown> | null },
     mockEnv: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "organization@example.com",
@@ -137,9 +136,9 @@ vi.mock("@/lib/authz/curator", () => ({
         ["demo-curator", "demo-organization"].includes(actor.actorId),
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn(async (request: Request) => {
@@ -171,8 +170,8 @@ vi.mock("@/lib/auth-server", () => ({
         };
     }),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio")),
         openRead: vi.fn(() => ({
             body: new Response("audio").body,
@@ -181,8 +180,12 @@ vi.mock("@/lib/storage/factory", () => ({
         })),
         exists: vi.fn().mockResolvedValue(false),
         deleteFile: vi.fn(),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/jobs/watch", () => ({
     watchJob: vi.fn(async () => ({ row: null, reason: "timeout" })),
@@ -234,7 +237,6 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
     beforeEach(async () => {
         sendMail.mockClear();
         mockEnv.AUTHZ_MODE = "local";
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "shared";
         await database.db.delete(mailAddresses);
         await database.db.delete(users);
@@ -575,12 +577,8 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
         ]);
     });
 
-    it.each([
-        "hosted",
-        "local",
-    ])("disables sharing in %s mode", async (mode) => {
-        mockEnv.IS_HOSTED = mode === "hosted";
-        mockEnv.SELF_HOST_MODE = mode === "local" ? "local" : "shared";
+    it("disables sharing in local mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         await expect(
             inviteToItem(owner, "audio-item", [receiver]),
         ).rejects.toMatchObject({ statusCode: 404 });
@@ -701,6 +699,7 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
                             taskId: "missing-task",
                             updateId: "missing-update",
                             correctionId: "missing-correction",
+                            screenshotId: "missing-screenshot",
                         }),
                     },
                 );
@@ -1683,6 +1682,7 @@ describe.skipIf(!url)("person shares (PostgreSQL)", () => {
                         params: Promise.resolve({
                             id: itemId,
                             correctionId: "missing",
+                            screenshotId: "missing-screenshot",
                             folderId: "org-folder",
                             itemId: "missing",
                             taskId: "missing",

@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { listScreenshotFiles } from "@/db/queries/recording-screenshot-reads";
 import {
     aiEnhancements,
     chatterItems,
     folderExportConfigurations,
     folderExportMaterializations,
     mailMessages,
+    recordingScreenshots,
     recordings,
     transcriptions,
 } from "@/db/schema";
+import { AppError, ErrorCode } from "@/lib/errors";
 import {
     folderExportDocumentOptions,
     getRecordingMarkdownDocument,
@@ -22,13 +25,15 @@ import {
 } from "@/lib/folders/hierarchy";
 import { mailMarkdownDocument } from "@/lib/mail/export-document";
 import { readRawMail } from "@/lib/mail/raw-storage";
+import { readStoredScreenshot } from "@/lib/recording-sessions/screenshot-storage";
 import { sharedItemCondition } from "@/lib/sharing/shared";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { enqueueExportMaterialization, enqueueExportPlan } from "./jobs";
 import { withExportLock } from "./lock";
 import { planFolderExport } from "./planner";
 import { createExportProvider } from "./provider-factory";
 import { resolveFolderExportScope } from "./scope";
+import { screenshotVersion } from "./screenshots";
 import { recordExportFailure } from "./status";
 import {
     type ExportTarget,
@@ -43,6 +48,7 @@ function digest(value: string | Buffer): string {
 export async function materializeFolderExport(
     userId: string,
     materializationId: string,
+    signal?: AbortSignal,
 ): Promise<boolean> {
     const [owner] = await db
         .select({
@@ -61,7 +67,12 @@ export async function materializeFolderExport(
     // the read and the write.
     try {
         return await withExportLock(owner.exportId, "shared", () =>
-            materializeLocked(userId, materializationId, owner.exportId),
+            materializeLocked(
+                userId,
+                materializationId,
+                owner.exportId,
+                signal,
+            ),
         );
     } catch (error) {
         await recordExportFailure(userId, owner.exportId, error).catch(
@@ -75,6 +86,7 @@ async function materializeLocked(
     userId: string,
     materializationId: string,
     exportId: string,
+    signal: AbortSignal | undefined,
 ): Promise<boolean> {
     const target = await loadExportTarget(userId, exportId);
     if (!target) return false;
@@ -223,13 +235,14 @@ async function materializeLocked(
                 await enqueueExportPlan(userId, state.exportId);
                 return false;
             }
-            const storage = await createUserStorageProvider(state.ownerUserId);
+            const storage = createMediaStorage();
             const content = await storage.downloadStream(state.storagePath);
-            if (!(await exportable())) {
+            try {
+                if (!(await exportable())) return false;
+                await provider.materialize(state.logicalPath, content, options);
+            } finally {
                 content.destroy();
-                return false;
             }
-            await provider.materialize(state.logicalPath, content, options);
         } else if (state.artifactType === "mail") {
             // The owner's alone; gone once retention removed it.
             if (isOrg || !state.rawStoragePath) {
@@ -260,6 +273,51 @@ async function materializeLocked(
             }
             if (!(await exportable())) return false;
             await provider.materialize(state.logicalPath, content, options);
+        } else if (state.artifactType === "screenshot") {
+            const loadPlanned = async () => {
+                const [shot] = await listScreenshotFiles(
+                    db,
+                    and(
+                        eq(recordings.id, state.recordingId),
+                        eq(recordings.userId, state.ownerUserId),
+                        eq(recordingScreenshots.id, state.artifactId),
+                    ),
+                );
+                return shot && screenshotVersion(shot) === state.artifactVersion
+                    ? shot
+                    : null;
+            };
+            const shot = await loadPlanned();
+            let image: Buffer | null = null;
+            try {
+                image =
+                    shot &&
+                    (await readStoredScreenshot(
+                        { ...shot, userId: state.ownerUserId },
+                        signal,
+                    ));
+            } catch (error) {
+                if (
+                    !(error instanceof AppError) ||
+                    error.code !== ErrorCode.RECORDING_NOT_FOUND
+                )
+                    throw error;
+                // Not thrown: one lost original is no failure of the export.
+                await markMaterializationFailed(
+                    userId,
+                    state.id,
+                    "The screenshot's original is missing from storage",
+                );
+                return false;
+            }
+            // Checked again: it may be deleted or cut while it is read.
+            if (!image || !(await loadPlanned())) {
+                await markProjectionStale(userId, state.id);
+                await enqueueExportPlan(userId, state.exportId);
+                return false;
+            }
+            if (!(await exportable())) return false;
+            await provider.materialize(state.logicalPath, image, options);
         } else {
             // The owner's rows, for the Organization's export too: a shared
             // recording is one recording.
@@ -301,7 +359,11 @@ async function materializeLocked(
                       source[0].userId,
                       state.recordingId,
                       state.artifactType,
-                      folderExportDocumentOptions(source[0].source, isOrg),
+                      folderExportDocumentOptions(
+                          source[0].source,
+                          isOrg,
+                          state.format,
+                      ),
                   )
                 : null;
             if (!document) {
@@ -339,22 +401,11 @@ async function materializeLocked(
             );
         return true;
     } catch (error) {
-        await db
-            .update(folderExportMaterializations)
-            .set({
-                status: "failed",
-                lastError: (error instanceof Error
-                    ? error.message
-                    : String(error)
-                ).slice(0, 2000),
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(folderExportMaterializations.id, state.id),
-                    eq(folderExportMaterializations.userId, userId),
-                ),
-            );
+        await markMaterializationFailed(
+            userId,
+            state.id,
+            error instanceof Error ? error.message : String(error),
+        );
         await recordExportFailure(userId, state.exportId, error).catch(
             () => {},
         );
@@ -473,6 +524,26 @@ async function checkMaterializations(
 
 function sqlIncrement(column: typeof folderExportMaterializations.attempts) {
     return sql`${column} + 1`;
+}
+
+async function markMaterializationFailed(
+    userId: string,
+    id: string,
+    message: string,
+): Promise<void> {
+    await db
+        .update(folderExportMaterializations)
+        .set({
+            status: "failed",
+            lastError: message.slice(0, 2000),
+            updatedAt: new Date(),
+        })
+        .where(
+            and(
+                eq(folderExportMaterializations.id, id),
+                eq(folderExportMaterializations.userId, userId),
+            ),
+        );
 }
 
 async function markProjectionStale(userId: string, id: string): Promise<void> {

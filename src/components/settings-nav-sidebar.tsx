@@ -22,7 +22,6 @@ interface Props {
     activeSection: SettingsSection;
     keyboardSelectedIndex: number;
     onSectionChange: (section: SettingsSection) => void;
-    isHosted: boolean;
     isOrgAccount?: boolean;
     mailEnabled?: boolean;
     accessManagement?: boolean;
@@ -38,7 +37,6 @@ export function SettingsNavSidebar({
     activeSection,
     keyboardSelectedIndex,
     onSectionChange,
-    isHosted,
     isOrgAccount = false,
     mailEnabled = false,
     accessManagement = false,
@@ -47,22 +45,20 @@ export function SettingsNavSidebar({
     const settingsNavGroups = useMemo(
         () =>
             buildSettingsNavGroups({
-                isHosted,
                 isOrgAccount,
                 mailEnabled,
                 accessManagement,
             }),
-        [isHosted, isOrgAccount, mailEnabled, accessManagement],
+        [isOrgAccount, mailEnabled, accessManagement],
     );
     const settingsNav = useMemo(
         () =>
             buildSettingsNav({
-                isHosted,
                 isOrgAccount,
                 mailEnabled,
                 accessManagement,
             }),
-        [isHosted, isOrgAccount, mailEnabled, accessManagement],
+        [isOrgAccount, mailEnabled, accessManagement],
     );
     const sectionName = (section: SettingsSection) => {
         switch (section) {
@@ -100,8 +96,6 @@ export function SettingsNavSidebar({
                 return i18n("Meeting Recorder");
             case "webhooks":
                 return i18n("Webhooks");
-            case "billing":
-                return i18n("Billing");
             case "google-account":
                 return i18n("Google Account");
             case "mail":
@@ -126,8 +120,6 @@ export function SettingsNavSidebar({
                 return i18n("Integrations");
             case "Advanced":
                 return i18n("Advanced");
-            case "Account":
-                return i18n("Account");
             case "Administration":
                 return i18n("Administration");
             default:

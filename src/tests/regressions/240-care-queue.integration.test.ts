@@ -67,6 +67,7 @@ import {
 } from "@/lib/knowledge/care-archive";
 import { careCount } from "@/lib/knowledge/care-summary";
 import { createEntity } from "@/lib/knowledge/entities";
+import { storedWordings } from "@/lib/knowledge/fact-wordings";
 import { folderCareFor } from "@/lib/knowledge/folder-care";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import {
@@ -76,7 +77,11 @@ import {
 } from "@/lib/knowledge/people";
 import { restoreCareArchive } from "@/lib/knowledge/restore-care";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
-import { shareEventInTx } from "@/lib/knowledge/share-provenance";
+import {
+    shareEventInTx,
+    shareFingerprint,
+    shareRowsInTx,
+} from "@/lib/knowledge/share-provenance";
 import { undoShareAdditions } from "@/lib/knowledge/share-review";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -111,7 +116,6 @@ const { dbRef, dbProxy, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: undefined,
@@ -133,10 +137,6 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
         user: { id: request.headers.get("x-test-user") ?? "curator" },
     }),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
@@ -175,7 +175,6 @@ withDatabase("Care queue with Organization provenance", () => {
         await database?.dispose();
     }, 30000);
     beforeEach(async () => {
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "shared";
         mockEnv.AUTHZ_MODE = "idp";
         await db().delete(users);
@@ -901,6 +900,35 @@ withDatabase("Care queue with Organization provenance", () => {
             fixCareProblem("curator", problem.key, "keep", "missing"),
         ).rejects.toMatchObject({ statusCode: 409 });
     });
+    it("still knows facts it fingerprinted before they could carry earlier wordings", async () => {
+        const { a, problem } = await conflict();
+        // As read by a version whose table had no such column.
+        const before = (
+            await db().select().from(knowledgeFacts).orderBy(knowledgeFacts.id)
+        ).map(({ earlierWordings, ...row }) => {
+            expect(earlierWordings).toBeNull();
+            return row;
+        });
+        expect(problem.key).toBe(
+            shareFingerprint({ kind: "fact_conflict", facts: before }),
+        );
+        const shared = async () =>
+            (await shareRowsInTx(db(), "org", { factId: a.id }))[0]
+                ?.fingerprint;
+        expect(await shared()).toBe(
+            shareFingerprint({
+                fact: before.find((row) => row.id === a.id),
+                evidence: [],
+            }),
+        );
+
+        const plain = await shared();
+        await db()
+            .update(knowledgeFacts)
+            .set({ earlierWordings: storedWordings(["stands for"]) })
+            .where(eq(knowledgeFacts.id, a.id));
+        expect(await shared()).not.toBe(plain);
+    });
     it("detects two-way corrections, excludes private aliases, and keeps only the selected target", async () => {
         const transcript = await audio();
         await shareRecording(db(), "audio", "org");
@@ -1416,7 +1444,11 @@ withDatabase("Care queue with Organization provenance", () => {
         await db().delete(almanacDuplicateDismissals);
         const response = await call(restore, "curator", { archive });
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ restored: 496, skipped: 0 });
+        expect(await response.json()).toEqual({
+            restored: 496,
+            skipped: 0,
+            proposals: 0,
+        });
         expect(
             await collectCareArchive({
                 kind: "organization",
@@ -1450,7 +1482,11 @@ withDatabase("Care queue with Organization provenance", () => {
         expect(bytes).toBeLessThan(CARE_RESTORE_MAX_BYTES);
         const accepted = await call(restore, "curator", { archive });
         expect(accepted.status).toBe(200);
-        expect(await accepted.json()).toEqual({ restored: 0, skipped: 1 });
+        expect(await accepted.json()).toEqual({
+            restored: 0,
+            skipped: 1,
+            proposals: 0,
+        });
         const rejected = await restore(
             new Request("http://localhost/api/knowledge/care/restore", {
                 method: "POST",
@@ -1710,6 +1746,7 @@ withDatabase("Care queue with Organization provenance", () => {
         expect(await restoreCareArchive("curator", archive)).toEqual({
             restored: 1,
             skipped: 0,
+            proposals: 0,
         });
         expect(await openCareProblems("curator")).toEqual([]);
     });
@@ -1779,7 +1816,11 @@ withDatabase("Care queue with Organization provenance", () => {
         };
         const response = await call(restore, "curator", { archive, idMap });
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ restored: 2, skipped: 2 });
+        expect(await response.json()).toEqual({
+            restored: 2,
+            skipped: 2,
+            proposals: 0,
+        });
         const [pair] = await db()
             .select()
             .from(almanacDuplicateDismissals)
@@ -1821,9 +1862,6 @@ withDatabase("Care queue with Organization provenance", () => {
         expect((await call(handler, "org", body, query)).status).toBe(
             admittedStatus,
         );
-        mockEnv.IS_HOSTED = true;
-        expect((await call(handler, "curator", body, query)).status).toBe(404);
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "local";
         expect((await call(handler, "curator", body, query)).status).toBe(404);
     });
@@ -2014,7 +2052,11 @@ withDatabase("Care queue with Organization provenance", () => {
                 problems: [],
             },
         });
-        expect(await response.json()).toEqual({ restored: 0, skipped: 1 });
+        expect(await response.json()).toEqual({
+            restored: 0,
+            skipped: 1,
+            proposals: 0,
+        });
     });
     it("flags recent share additions for every displayed record", async () => {
         const records = await db()
@@ -2075,6 +2117,7 @@ withDatabase("Care queue with Organization provenance", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "organization", orgUserId: "org" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive.zip",
         });
@@ -2090,11 +2133,16 @@ withDatabase("Care queue with Organization provenance", () => {
         await db().delete(almanacDuplicateDismissals);
         const response = await call(restore, "org", { archive });
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ restored: 1, skipped: 0 });
+        expect(await response.json()).toEqual({
+            restored: 1,
+            skipped: 0,
+            proposals: 0,
+        });
         expect(await openCareProblems("curator")).toEqual([]);
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "curator" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "personal.zip",
         });

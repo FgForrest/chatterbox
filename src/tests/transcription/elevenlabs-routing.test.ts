@@ -30,11 +30,15 @@ vi.mock("@/lib/encryption/fields", async () => {
     };
 });
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("fake-mp3-bytes")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 const audioCreate = vi.fn();
 const chatCreate = vi.fn();
@@ -51,21 +55,12 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@/lib/env", () => ({
     env: {
         WHISPER_MAX_BYTES: 24 * 1024 * 1024,
         WHISPER_COMPRESS_BITRATE_KBPS: 12,
         WHISPER_REQUEST_TIMEOUT_MS: 60 * 60 * 1000,
     },
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/transcription/ffmpeg", () => ({

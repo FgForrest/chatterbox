@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { envMock } = vi.hoisted(() => ({
     envMock: {
-        IS_HOSTED: false,
         OIDC_ISSUER_URL: undefined as string | undefined,
         OIDC_CLIENT_ID: undefined as string | undefined,
         OIDC_CLIENT_SECRET: undefined as string | undefined,
@@ -16,7 +15,6 @@ vi.mock("@/db", () => ({ db: {} }));
 
 import { isOrgScopeEnabled } from "@/lib/org/config";
 import {
-    isSsoConfiguredButIgnored,
     isSsoEnabled,
     PASSWORD_AUTH_PATHS,
     ssoDiscoveryUrl,
@@ -29,7 +27,6 @@ function configure() {
 }
 
 beforeEach(() => {
-    envMock.IS_HOSTED = false;
     envMock.OIDC_ISSUER_URL = undefined;
     envMock.OIDC_CLIENT_ID = undefined;
     envMock.OIDC_CLIENT_SECRET = undefined;
@@ -42,17 +39,9 @@ describe("isSsoEnabled", () => {
         expect(isSsoEnabled()).toBe(false);
     });
 
-    it("is on for a configured self-host instance", () => {
+    it("is on when configured", () => {
         configure();
         expect(isSsoEnabled()).toBe(true);
-        expect(isSsoConfiguredButIgnored()).toBe(false);
-    });
-
-    it("is off on hosted, which reports the ignored configuration", () => {
-        configure();
-        envMock.IS_HOSTED = true;
-        expect(isSsoEnabled()).toBe(false);
-        expect(isSsoConfiguredButIgnored()).toBe(true);
     });
 });
 

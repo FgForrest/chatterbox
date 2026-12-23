@@ -91,7 +91,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "agenda-blocks-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         APP_URL: "https://example.com",
     },
@@ -109,8 +108,8 @@ vi.mock("@/lib/authz/curator", () => ({
     actsForOrganization: async () => false,
 }));
 vi.mock("@/lib/auth-server", () => ({ requireApiSession: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => undefined,
 }));
 vi.mock("@/lib/meetings/suggestions-provider", () => ({

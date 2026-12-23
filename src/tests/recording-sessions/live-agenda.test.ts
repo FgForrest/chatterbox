@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
     chunks: vi.fn(),
     serialize: vi.fn((value: unknown, _chunks: unknown) => value),
 }));
+vi.mock("@/db/queries/recording-screenshots", () => ({
+    getSessionScreenshotStatus: vi.fn(),
+}));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: mocks.gate,
 }));
@@ -18,7 +21,6 @@ vi.mock("@/lib/recording-sessions/serialize", () => ({
 }));
 vi.mock("@/lib/pipeline/state", () => ({}));
 vi.mock("@/lib/storage/factory", () => ({}));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { PATCH } from "@/app/api/v1/recording-sessions/[id]/route";
 import {

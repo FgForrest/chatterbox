@@ -62,7 +62,6 @@ vi.mock("next-intl", () => ({
             );
         },
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("sonner", () => ({
     toast: {
         error: vi.fn(),
@@ -104,7 +103,6 @@ vi.mock("@/hooks/use-transcription-summary", () => ({
     useTranscriptionSummary: () => ({
         summaryData: null,
         isSummarizing: false,
-        summaryExpanded: false,
         summaryProfileOptions: [],
         summaryProfilesLoading: false,
     }),
@@ -139,9 +137,6 @@ vi.mock("@/components/mail/mail-detail-pane", () => ({
 }));
 vi.mock("@/components/dashboard/library-location-header", () => ({
     LibraryLocationHeader: () => null,
-}));
-vi.mock("@/components/dashboard/trial-banner", () => ({
-    TrialBanner: () => null,
 }));
 vi.mock("@/components/dashboard/plaud-reconnect-banner", () => ({
     PlaudReconnectBanner: () => null,
@@ -288,7 +283,6 @@ const props: ComponentProps<typeof Workstation> = {
         onboardingCompleted: true,
     },
     plaudNeedsReconnect: false,
-    isHosted: false,
     exportProviders: { filesystem: false, googleDrive: false, mail: false },
     initialFolderOrganization: { folders: [], assignments: [] },
 };

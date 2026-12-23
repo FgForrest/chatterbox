@@ -54,12 +54,8 @@ const { dbRef, dbProxy } = vi.hoisted(() => {
 });
 vi.mock("@/db", () => ({ db: dbProxy }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/env", () => ({
-    env: { DATABASE_URL: "postgres://unused", IS_HOSTED: false },
+    env: { DATABASE_URL: "postgres://unused" },
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: "owner-veln" } }),

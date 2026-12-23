@@ -5,8 +5,7 @@ const { consume, clientIp } = vi.hoisted(() => ({
     clientIp: vi.fn(),
 }));
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/rate-limit", () => ({
     consumeRateLimitBucket: consume,
     getClientIp: clientIp,

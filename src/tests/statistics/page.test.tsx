@@ -53,7 +53,7 @@ vi.mock("next-intl", () => ({
             })("message", values);
         },
 }));
-vi.mock("@/components/product-name-provider", () => ({
+vi.mock("@/hooks/use-product-name", () => ({
     useProductName: () => "Chatterbox",
 }));
 
@@ -306,10 +306,7 @@ describe("statistics page", () => {
         if (!shiftKey) fireEvent.keyDown(wave, { key: "Enter" });
         expect(onRange).toHaveBeenLastCalledWith(expected);
     });
-    it.each([
-        "hosted",
-        "local",
-    ])("hides scope selection in %s mode and uses SSR without a fetch", () => {
+    it("hides scope selection with a single scope and uses SSR without a fetch", () => {
         render(
             <StatisticsPage
                 initialData={statisticsFixture()}

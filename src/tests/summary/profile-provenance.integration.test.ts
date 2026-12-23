@@ -54,7 +54,6 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         AUTHZ_MODE: "local",
         SELF_HOST_MODE: "shared",
         ENCRYPTION_KEY:
@@ -72,10 +71,6 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
         user: { id: request.headers.get("x-test-user") ?? "summary-owner" },
     }),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/learn/llm-input", () => ({ llmRendering: async () => null }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));

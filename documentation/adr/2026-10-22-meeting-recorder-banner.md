@@ -1,14 +1,14 @@
 ---
 title: Meeting Recorder 0.7.0 asks inside the meeting page and points at its own icon, because only an extension invocation records a tab without Chrome's dialog
 date: 2026-10-22
-updated: 2026-11-20 09:52
+updated: 2026-12-20 11:05
 status: superseded
 kind: feature
 issues: []
 prs: [249]
 areas: [extensions/recorder/service-worker.js, extensions/recorder/lib/platforms.js, extensions/recorder/manifest.json, extensions/recorder/popup/folder-combobox.js, extensions/recorder/PRIVACY.md]
 supersedes: []
-superseded-by: [2026-11-08-recorder-live-agendas, 2026-11-20-recorder-meeting-card-is-a-notice]
+superseded-by: [2026-11-08-recorder-live-agendas, 2026-11-20-recorder-meeting-card-is-a-notice, 2026-12-20-meeting-screenshots-on-click]
 relates: [2026-10-21-meeting-recorder-extension, 2026-10-27-meeting-agendas, 2026-11-19-recorder-prompt-points-at-icon]
 ---
 
@@ -29,6 +29,10 @@ The new decision replaces the manual toolbar one-click rule and moves the start 
 one-click recording rule on agenda tabs: the toolbar icon toggles their agenda panel, whose controls
 start recording. PR #356 includes this behavior in extension 0.9.0. The keyboard shortcut and other
 tabs retain their recording behavior; all remaining rules of this record hold.
+
+**Superseded in part** by [Meeting screenshots on a click](2026-12-20-meeting-screenshots-on-click.md), which changes what
+the recording pill contains and how it looks: icons instead of text, and a camera. The opt-in for site access, the
+notification fallback and the rule that the pill reads nothing from the page still hold.
 
 ## Why
 

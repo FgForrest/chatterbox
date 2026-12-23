@@ -64,7 +64,6 @@ const { dbProxy, dbRef, mockEnv, audioOwners, sessionState } = vi.hoisted(
             audioOwners: [] as string[],
             sessionState: { userId: "" },
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 ORG_ACCOUNT_EMAIL: "org@example.test",
                 ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -80,22 +79,23 @@ const { dbProxy, dbRef, mockEnv, audioOwners, sessionState } = vi.hoisted(
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: sessionState.userId } }),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async (ownerId: string) => ({
-        downloadStream: vi.fn(async () => {
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
+        downloadStream: vi.fn(async (storagePath: string) => {
+            const ownerId = storagePath.split("/")[0];
             audioOwners.push(ownerId);
             return Readable.from(Buffer.from(`audio of ${ownerId}`));
         }),
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 import { POST as synchronize } from "@/app/api/folders/[id]/synchronize/route";
 import { encryptText } from "@/lib/encryption/fields";

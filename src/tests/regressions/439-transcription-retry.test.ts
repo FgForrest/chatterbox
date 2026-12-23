@@ -7,15 +7,13 @@ import {
 import { PassThrough, Writable } from "node:stream";
 import { OpenAI } from "openai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchWithoutIdleTimeout } from "@/lib/ai/provider-fetch";
 import {
     createUsageAttemptFetch,
-    createUsageFetch,
     withUsageFailure,
 } from "@/lib/ai/usage-attempt";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
 import { env } from "@/lib/env";
-import { transcribeViaMynah } from "@/lib/hosted/transcription/mynah";
+import { parseAllowedHosts } from "@/lib/net/allowed-hosts";
 import { chatTranscribe } from "@/lib/transcription/chat-transcribe";
 import { elevenLabsTranscribe } from "@/lib/transcription/elevenlabs-transcribe";
 import { fetchTranscription } from "@/lib/transcription/fetch";
@@ -30,31 +28,12 @@ vi.mock("node:dns/promises", () => ({ lookup }));
 vi.mock("node:https", () => ({ request: httpsRequest }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         WHISPER_REQUEST_TIMEOUT_MS: 120_000,
-        MYNAH_BASE_URL: "https://mynah.example.com",
-        MYNAH_SERVICE_TOKEN: "test",
     },
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordAiUsage: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
-vi.mock("@/lib/hosted/billing/enforcement", () => ({
-    reserveMynah: vi.fn(async () => ({
-        reserved: true,
-        userId: "actor",
-        seconds: 60,
-    })),
-    commitMynahReservation: vi.fn(),
-    releaseMynahReservation: vi.fn(),
-}));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
-        getSignedUrl: async () => "https://example.com/audio",
-    })),
-}));
-
 const url = "https://provider.example.com/transcribe";
 const post = { method: "POST", body: "audio" };
 const file = new File(["audio"], "sample.wav", { type: "audio/wav" });
@@ -103,7 +82,7 @@ function stubFetch(...outcomes: (Response | Error)[]) {
     return fetch;
 }
 
-function hostedResponse(statusCode: number, rawHeaders: string[]) {
+function pinnedResponse(statusCode: number, rawHeaders: string[]) {
     return (
         _options: RequestOptions,
         receive: (response: IncomingMessage) => void,
@@ -150,7 +129,7 @@ function close(server: Server): Promise<void> {
 }
 
 beforeEach(() => {
-    env.IS_HOSTED = false;
+    env.AI_PROVIDER_ALLOWED_HOSTS = undefined;
     env.WHISPER_REQUEST_TIMEOUT_MS = 120_000;
     lookup.mockReset();
     httpsRequest.mockReset();
@@ -423,13 +402,13 @@ describe("transcription retries through the provider guard", () => {
         expect(fetch).toHaveBeenCalledOnce();
     });
 
-    it("re-resolves hosted destinations and checks each DNS answer", async () => {
-        env.IS_HOSTED = true;
+    it("re-resolves public destinations and checks each DNS answer", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         lookup
             .mockResolvedValueOnce([{ address: "8.8.8.8", family: 4 }])
             .mockResolvedValueOnce([{ address: "10.0.0.1", family: 4 }]);
         httpsRequest.mockImplementationOnce(
-            hostedResponse(429, ["Retry-After", "0"]),
+            pinnedResponse(429, ["Retry-After", "0"]),
         );
         await expect(fetchTranscription(url, post)).rejects.toMatchObject({
             code: "INVALID_INPUT",
@@ -439,19 +418,45 @@ describe("transcription retries through the provider guard", () => {
         expect(httpsRequest).toHaveBeenCalledOnce();
     });
 
-    it("refuses a redirect returned by a hosted retry", async () => {
-        env.IS_HOSTED = true;
+    it("refuses a redirect returned by a pinned retry", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }]);
         httpsRequest
-            .mockImplementationOnce(hostedResponse(429, ["Retry-After", "0"]))
+            .mockImplementationOnce(pinnedResponse(429, ["Retry-After", "0"]))
             .mockImplementationOnce(
-                hostedResponse(307, ["Location", "http://10.0.0.1"]),
+                pinnedResponse(307, ["Location", "http://10.0.0.1"]),
             );
         await expect(fetchTranscription(url, post)).rejects.toThrow(
             "redirects are not allowed",
         );
         expect(lookup).toHaveBeenCalledTimes(2);
         expect(httpsRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("refuses a redirect from a named host without contacting its target", async () => {
+        const reached = vi.fn();
+        const target = createServer((_request, response) => {
+            reached();
+            response.end("internal page");
+        });
+        const location = await listen(target);
+        const origin = createServer((request, response) => {
+            request.resume();
+            response.writeHead(307, { Location: location }).end("moved");
+        });
+        const endpoint = await listen(origin);
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts(
+            new URL(endpoint).host,
+        );
+        try {
+            await expect(fetchTranscription(endpoint, post)).rejects.toThrow(
+                "redirects are not allowed",
+            );
+            expect(reached).not.toHaveBeenCalled();
+        } finally {
+            await close(origin);
+            await close(target);
+        }
     });
 
     it("replays the original self-host upload when a redirect target refuses the connection", async () => {
@@ -486,8 +491,8 @@ describe("transcription retries through the provider guard", () => {
         }
     });
 
-    it("enforces the deadline while hosted DNS resolution is pending", async () => {
-        env.IS_HOSTED = true;
+    it("enforces the deadline while DNS resolution is pending", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         env.WHISPER_REQUEST_TIMEOUT_MS = 50;
         const pendingLookup = Promise.withResolvers<unknown>();
         lookup.mockReturnValueOnce(pendingLookup.promise);
@@ -594,8 +599,8 @@ describe("transcription adapters and usage tracking", () => {
         expect(fetch.mock.calls[1][1]?.body).toBe(fetch.mock.calls[0][1]?.body);
     });
 
-    it("retries a hosted Gemini rate limit through its native fetch transport", async () => {
-        env.IS_HOSTED = true;
+    it("retries a Gemini rate limit through its native fetch transport", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         const fetch = stubFetch(
             rateLimited("0"),
             Response.json({
@@ -615,8 +620,8 @@ describe("transcription adapters and usage tracking", () => {
         expect(httpsRequest).not.toHaveBeenCalled();
     });
 
-    it("preserves TimeoutError when a hosted Gemini response body stalls", async () => {
-        env.IS_HOSTED = true;
+    it("preserves TimeoutError when a Gemini response body stalls", async () => {
+        env.AI_PROVIDER_ALLOWED_HOSTS = parseAllowedHosts("public");
         env.WHISPER_REQUEST_TIMEOUT_MS = 1_000;
         const server = createServer((request, response) => {
             request.resume();
@@ -685,33 +690,5 @@ describe("transcription adapters and usage tracking", () => {
         expect(
             fetch.mock.calls.map(([, init]) => init?.method ?? "GET"),
         ).toEqual(["POST", "POST", "GET", "GET", "DELETE"]);
-    });
-
-    it("keeps Mynah on its existing gateway retry and ledger path", async () => {
-        env.IS_HOSTED = true;
-        vi.useFakeTimers();
-        vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        vi.spyOn(console, "error").mockImplementation(() => undefined);
-        const fetch = stubFetch(
-            new Response("gateway error", { status: 502 }),
-            rateLimited("0"),
-        );
-        const result = expect(
-            transcribeViaMynah({
-                userId: "actor",
-                storagePath: "audio.wav",
-                durationMs: 60_000,
-                fetch: createUsageFetch(usage, fetchWithoutIdleTimeout),
-            }),
-        ).rejects.toThrow("Mynah transcription failed (429)");
-        await vi.runAllTimersAsync();
-        await result;
-        expect(fetch).toHaveBeenCalledTimes(2);
-        const idempotencyKeys = fetch.mock.calls.map(([, init]) =>
-            new Headers(init?.headers).get("idempotency-key"),
-        );
-        expect(idempotencyKeys[0]).toBeTruthy();
-        expect(idempotencyKeys[1]).toBe(idempotencyKeys[0]);
-        expect(recordAiUsage).toHaveBeenCalledTimes(2);
     });
 });

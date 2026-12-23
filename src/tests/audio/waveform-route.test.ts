@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
-
 vi.mock("@/db", () => ({
     db: {
         select: vi.fn(),
@@ -28,9 +24,13 @@ vi.mock("@/lib/auth-server", () => ({
     }),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn();
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/audio/server-waveform", () => ({
     generateServerWaveform: vi.fn(),
@@ -40,7 +40,7 @@ import { PUT as generateWaveform } from "@/app/api/recordings/[id]/peaks/route";
 import { db } from "@/db";
 import { generateServerWaveform } from "@/lib/audio/server-waveform";
 import { ErrorCode } from "@/lib/errors";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 
 const audio = Buffer.from("ogg-audio");
 const peaks = Array.from({ length: 500 }, (_, index) => index / 500);
@@ -70,7 +70,7 @@ describe("PUT /api/recordings/[id]/peaks", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         storage.downloadFile.mockResolvedValue(audio);
-        (createUserStorageProvider as Mock).mockResolvedValue(storage);
+        (createMediaStorage as Mock).mockReturnValue(storage);
         (generateServerWaveform as Mock).mockResolvedValue(peaks);
         (db.update as Mock).mockReturnValue({
             set: vi.fn().mockReturnValue({
@@ -113,7 +113,7 @@ describe("PUT /api/recordings/[id]/peaks", () => {
         const response = await generateWaveform(request(), routeParams());
 
         await expect(response.json()).resolves.toEqual({ peaks });
-        expect(createUserStorageProvider).not.toHaveBeenCalled();
+        expect(createMediaStorage).not.toHaveBeenCalled();
         expect(generateServerWaveform).not.toHaveBeenCalled();
     });
 
@@ -126,7 +126,7 @@ describe("PUT /api/recordings/[id]/peaks", () => {
         await expect(response.json()).resolves.toMatchObject({
             code: ErrorCode.RECORDING_NOT_FOUND,
         });
-        expect(createUserStorageProvider).not.toHaveBeenCalled();
+        expect(createMediaStorage).not.toHaveBeenCalled();
     });
 
     it("reports audio removed by retention as gone", async () => {
@@ -145,6 +145,6 @@ describe("PUT /api/recordings/[id]/peaks", () => {
         await expect(response.json()).resolves.toMatchObject({
             code: ErrorCode.RECORDING_DATA_REAPED,
         });
-        expect(createUserStorageProvider).not.toHaveBeenCalled();
+        expect(createMediaStorage).not.toHaveBeenCalled();
     });
 });

@@ -22,6 +22,7 @@ import {
     vi,
 } from "vitest";
 import {
+    almanacDuplicateDismissals,
     knowledgeAliases,
     knowledgeEntities,
     knowledgeEntityTypes,
@@ -64,7 +65,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -78,10 +78,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -95,21 +91,24 @@ import {
 import type { ArchiveScope } from "@/lib/export/archive-scope";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
-import { createEntity } from "@/lib/knowledge/entities";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-} from "@/lib/knowledge/facts";
+import { createEntity, entityNameHmac } from "@/lib/knowledge/entities";
+import { readWordings } from "@/lib/knowledge/fact-wordings";
+import { confirmManualFact } from "@/lib/knowledge/facts";
+import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import {
     createOrgType,
     createPrivateType,
     deleteOwnType,
+    mergeOwnTypes,
     seedCoreVocabulary,
 } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { StorageProvider } from "@/lib/storage/types";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import {
+    acceptCorrection,
+    confirmFactFromRecording,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -527,6 +526,54 @@ describeWithDatabase("knowledge through sharing (PostgreSQL)", () => {
         expect(supplier).toEqual({ adoptedAsKey: null, refused: null });
     });
 
+    it("publishes a fact without the name of a private relation merged into its own", async () => {
+        const steers = await createPrivateType(OWNER, {
+            kind: "relation",
+            label: "steers",
+            subjectTypes: ["person"],
+            objectTypes: ["project"],
+            objectKind: "entity",
+            cardinality: "many",
+        });
+        await confirmFactFromRecording({
+            subject: { personId: jan },
+            relationKey: steers,
+            object: { entityId: orion },
+            ownerUserId: OWNER,
+            transcriptionId: transcriptId,
+            revision: 0,
+            actorUserId: OWNER,
+            orgUserId,
+            startMs: 0,
+            endMs: 12_000,
+            speakerLabel: "speaker_0",
+        });
+        await mergeOwnTypes(OWNER, "relation", steers, "leads", 0);
+
+        await share();
+
+        const leads = await db()
+            .select({
+                userId: knowledgeFacts.userId,
+                earlierWordings: knowledgeFacts.earlierWordings,
+            })
+            .from(knowledgeFacts)
+            .where(eq(knowledgeFacts.relationKey, "leads"));
+        expect(
+            new Map(
+                leads.map((fact) => [
+                    fact.userId,
+                    readWordings(fact.earlierWordings),
+                ]),
+            ),
+        ).toEqual(
+            new Map([
+                [OWNER, ["steers"]],
+                [orgUserId, []],
+            ]),
+        );
+    });
+
     it("does not overwrite what the Organization knows of a single-valued relation", async () => {
         const [orgJan] = await db()
             .insert(people)
@@ -807,6 +854,42 @@ describeWithDatabase("knowledge through sharing (PostgreSQL)", () => {
         expect(await orgTypes()).toEqual([]);
     });
 
+    it("keeps a thing a curator rejected private, and what relates it, and still shares", async () => {
+        await db()
+            .insert(almanacDuplicateDismissals)
+            .values(
+                rejectionRow(orgUserId, orgUserId, entityNameHmac("Orion"), {
+                    name: "Orion",
+                    typeKey: "product",
+                }),
+            );
+        const toOrion = await correct(
+            "Orion",
+            { entityId: orion },
+            OWNER,
+            "Orionu",
+        );
+        await confirmFactFromRecording({
+            subject: { personId: jan },
+            relationKey: "leads",
+            object: { entityId: orion },
+            ownerUserId: OWNER,
+            transcriptionId: transcriptId,
+            revision: 0,
+            actorUserId: OWNER,
+            orgUserId,
+            startMs: 0,
+            endMs: 12_000,
+        });
+
+        await share();
+
+        expect(await owners(knowledgeEntities, orion)).toBe(OWNER);
+        expect(await owners(people, jan)).toBe(orgUserId);
+        expect(await scopeOf(toOrion)).toBe(OWNER);
+        expect(await orgFacts()).toEqual([]);
+    });
+
     it("uses the Organization's type of the same name and shape, and names a copy of another shape apart", async () => {
         const orgSupplier = await createOrgType(orgUserId, {
             kind: "entity",
@@ -993,6 +1076,7 @@ describeWithDatabase("knowledge through sharing (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope,
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "exports/archive.zip",
             });

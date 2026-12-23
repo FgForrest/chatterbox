@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import {
+    act,
     render as baseRender,
     cleanup,
     fireEvent,
@@ -12,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useItemDetail } from "@/components/items/item-detail-store";
 import { MailDetailPane } from "@/components/mail/mail-detail-pane";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type { WorkflowSection } from "@/hooks/use-workflow-section";
+import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
 import type { Recording } from "@/types/recording";
@@ -34,8 +37,14 @@ vi.mock("@/components/dashboard/folder-knowledge-panel", () => ({
 }));
 
 vi.mock("@/components/mail/mail-summary-card", () => ({
-    MailSummaryCard: ({ canChange }: { canChange: boolean }) => (
-        <div data-testid="mail-summary">
+    MailSummaryCard: ({
+        canChange,
+        section,
+    }: {
+        canChange: boolean;
+        section: WorkflowSection;
+    }) => (
+        <div data-testid="mail-summary" data-open={section.open}>
             {canChange && <button type="button">Summarize</button>}
             {canChange && <button type="button">Re-match tasks</button>}
         </div>
@@ -172,6 +181,86 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+});
+
+describe("the summary section of a mail", () => {
+    const done = {
+        state: "done",
+        generation: 1,
+        at: mail.startTime,
+    } as const;
+    const processing = (summarized: boolean) =>
+        processingFixture({
+            itemId: mail.id,
+            kind: "mail",
+            legacy: false,
+            manualOnly: false,
+            phases: {
+                categorize: done,
+                learn: summarized
+                    ? done
+                    : { ...done, state: "waiting", reason: "review_pending" },
+                ...(summarized && {
+                    summary: done,
+                    taskReview: { ...done, state: "waiting" },
+                }),
+            },
+            profile: null,
+            placements: [],
+            intents: [],
+            outputs: {
+                transcript: false,
+                learn: summarized,
+                summary: summarized,
+            },
+            processAgain: false,
+            processAgainReason: null,
+            learnFindingsWaiting: summarized ? 0 : 1,
+            taskReviewWaiting: summarized ? 1 : 0,
+            jobs: { transcription: null, summary: null },
+            failures: [],
+        });
+    const pane = (visible: boolean) => (
+        <TooltipProvider>
+            <MailDetailPane
+                mail={mail}
+                dateTimeFormat="absolute"
+                onBackToList={vi.fn()}
+                hiddenOnMobile={!visible}
+                onChanged={vi.fn()}
+                folders={[]}
+                folderAssignments={[]}
+                onSelectFolder={vi.fn()}
+                onAddToFolder={vi.fn()}
+                onRemoveFromFolder={vi.fn()}
+                onMoveBetweenFolders={vi.fn()}
+            />
+        </TooltipProvider>
+    );
+
+    it.each([
+        [true, "true"],
+        [false, "false"],
+    ])("made while the mail is shown (%s) opens: %s", async (shown, open) => {
+        stubMailFetch({
+            segments: [bodySegment],
+            processing: processing(false),
+        });
+        const view = baseRender(pane(shown));
+        await screen.findByTestId("mail-learn");
+        expect(screen.queryByTestId("mail-summary")).toBeNull();
+        stubMailFetch({
+            segments: [bodySegment],
+            processing: processing(true),
+        });
+        await act(async () => invalidateItemProcessing(mail.id));
+        view.rerender(pane(true));
+        expect(
+            (await screen.findByTestId("mail-summary")).getAttribute(
+                "data-open",
+            ),
+        ).toBe(open);
+    });
 });
 
 describe("mail detail layout", () => {

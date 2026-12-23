@@ -1,16 +1,8 @@
 import type { sanitizeDatabaseLogArgument } from "./lib/database-error";
 import { usesDefaultPostgresPassword } from "./lib/postgres-password";
-import type {
-    captureServerException,
-    captureServerExceptionImmediate,
-} from "./lib/posthog-server";
 
 type WebhookWorkerModule = {
     startWebhookWorker: () => void;
-};
-
-type BillingWorkerModule = {
-    startBillingWorker: () => void;
 };
 
 type BackgroundSyncWorkerModule = {
@@ -71,7 +63,6 @@ type RecordingSessionSweeperModule = {
 
 type EnvModule = {
     env: {
-        IS_HOSTED: boolean;
         RATE_LIMIT_TRUST_PROXY_HEADERS?: boolean;
         DATABASE_URL?: string;
     };
@@ -80,11 +71,8 @@ type EnvModule = {
 type McpConfigModule = { mcpConfigWarnings: () => string[] };
 
 type AutoLearnModule = { startAutoLearnSweeper: () => void };
+type OrganizationTwinModule = { startOrganizationTwinSweeper: () => void };
 type PipelineModule = { startPipelineSweeper: () => void };
-type PosthogServerModule = {
-    captureServerException: typeof captureServerException;
-    captureServerExceptionImmediate: typeof captureServerExceptionImmediate;
-};
 
 let databaseLogRedactionInstalled = false;
 
@@ -105,7 +93,7 @@ export async function register() {
     const databaseErrors = require("./lib/database-error") as {
         sanitizeDatabaseLogArgument: typeof sanitizeDatabaseLogArgument;
     };
-    // Next logs request errors before calling onRequestError.
+    // Next logs request errors itself.
     installDatabaseLogRedaction(databaseErrors.sanitizeDatabaseLogArgument);
 
     // Deferred require (matches the worker import below): a top-level
@@ -120,9 +108,9 @@ export async function register() {
         );
     }
 
-    if (!env.IS_HOSTED && env.RATE_LIMIT_TRUST_PROXY_HEADERS !== true) {
+    if (env.RATE_LIMIT_TRUST_PROXY_HEADERS !== true) {
         console.warn(
-            "[rate-limit] Per-IP auth limits are inactive. Email sign-in, password reset requests, and verification email resends still have per-email limits. To enable per-IP limits, use a trusted reverse proxy that sets the client IP header and set RATE_LIMIT_TRUST_PROXY_HEADERS=true.",
+            "[rate-limit] Per-IP auth limits are inactive. Email sign-in and password reset requests still have per-email limits. To enable per-IP limits, use a trusted reverse proxy that sets the client IP header and set RATE_LIMIT_TRUST_PROXY_HEADERS=true.",
         );
     }
 
@@ -133,10 +121,6 @@ export async function register() {
     const { startWebhookWorker } =
         require("./lib/webhooks/worker") as WebhookWorkerModule;
     startWebhookWorker();
-
-    const { startBillingWorker } =
-        require("./lib/hosted/billing/worker") as BillingWorkerModule;
-    startBillingWorker();
 
     const { startBackgroundSyncWorker } =
         require("./lib/sync/worker") as BackgroundSyncWorkerModule;
@@ -209,6 +193,11 @@ export async function register() {
         require("./lib/learn/auto-learn") as AutoLearnModule;
     startAutoLearnSweeper();
 
+    // Folds members' own records into the Organization's of the same thing.
+    const { startOrganizationTwinSweeper } =
+        require("./lib/knowledge/organization-twin-sweep") as OrganizationTwinModule;
+    startOrganizationTwinSweeper();
+
     const { startPipelineSweeper } =
         require("./lib/pipeline/sweep") as PipelineModule;
     startPipelineSweeper();
@@ -219,60 +208,14 @@ export async function register() {
         require("./lib/recording-sessions/sweeper") as RecordingSessionSweeperModule;
     startRecordingSessionSweeper();
 
-    // Catch anything that escapes a background worker's own try/catch (or
-    // any other unexpected process-level throw) instead of only ever
-    // hitting the container log. Both no-op on self-host (no PostHog
-    // client configured).
-    const { captureServerException, captureServerExceptionImmediate } =
-        require("./lib/posthog-server") as PosthogServerModule;
-
-    // `uncaughtException` means the process is in an unknown state --
-    // Node's own guidance is log then exit, never swallow-and-continue.
-    // Without an explicit exit here, adding this listener would silently
-    // change today's behavior from "process crashes, orchestrator restarts
-    // it" to "process keeps running corrupted", which is worse than not
-    // capturing at all. Capture is awaited (bounded) so the exception has
-    // a chance to actually reach PostHog before the process dies --
-    // `captureServerException`'s normal fire-and-forget shape can't
-    // guarantee that here.
+    // After an uncaught exception the process is in an unknown state. Having a
+    // listener keeps it running, so it has to exit itself: the container restarts it.
     process.on("uncaughtException", (error) => {
         console.error("[process] uncaughtException:", error);
-        const flush = captureServerExceptionImmediate(error, {
-            source: "process:uncaughtException",
-        });
-        Promise.race([flush, new Promise((r) => setTimeout(r, 3000))]).finally(
-            () => process.exit(1),
-        );
+        process.exit(1);
     });
+    // Without a listener an unhandled rejection would end the process.
     process.on("unhandledRejection", (reason) => {
         console.error("[process] unhandledRejection:", reason);
-        captureServerException(reason, {
-            source: "process:unhandledRejection",
-        });
-    });
-}
-
-/**
- * Next.js request-error hook (App Router, Node runtime). Fires for any
- * error that escapes a Server Component, Route Handler, or Server Action
- * without being caught -- this is what closes the gap `apiHandler`-based
- * capture can't: routes that don't use `apiHandler` (better-auth, health,
- * the Rybbit proxy passthroughs, etc.) and React Server Component render
- * errors. Hard-gated on IS_HOSTED inside `captureServerException` itself.
- */
-export async function onRequestError(
-    error: unknown,
-    request: Readonly<{ path: string; method: string }>,
-    context: Readonly<{ routerKind: string; routeType: string }>,
-): Promise<void> {
-    if (process.env.NEXT_RUNTIME !== "nodejs") return;
-    const { captureServerException } =
-        require("./lib/posthog-server") as PosthogServerModule;
-    captureServerException(error, {
-        source: "onRequestError",
-        route: request.path,
-        method: request.method,
-        routerKind: context.routerKind,
-        routeType: context.routeType,
     });
 }

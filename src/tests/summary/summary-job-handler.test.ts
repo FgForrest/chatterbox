@@ -45,10 +45,6 @@ vi.mock("@/lib/recordings/title-after-summary", () => ({
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/rate-limit", () => ({
     consumeRateLimitBucket: vi.fn(),
 }));

@@ -53,7 +53,6 @@ const { dbProxy, dbRef, mockEnv, state, transcribe, persist } = vi.hoisted(
                 },
             ),
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 ORG_ACCOUNT_EMAIL: "org@example.test",
                 ORG_ACCOUNT_PASSWORD: "password" as string | undefined,
@@ -63,7 +62,7 @@ const { dbProxy, dbRef, mockEnv, state, transcribe, persist } = vi.hoisted(
                 ORG_PROVIDER_CALLS_PER_MEMBER_PER_HOUR: 60,
                 BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
             },
-            state: { mayUse: true, idp: false, mynahConfigured: false },
+            state: { mayUse: true, idp: false },
             transcribe: vi.fn(),
             persist: vi.fn(),
         };
@@ -85,15 +84,15 @@ vi.mock("@/lib/authz/access-state", () => ({
               }
             : { ok: false, reason: "not-granted" },
 }));
-vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: async () => false }));
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: () => state.mynahConfigured,
-}));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({
         downloadFile: async () => Buffer.from("audio"),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/transcription/elevenlabs-transcribe", () => ({
     elevenLabsTakesKeyterms: () => false,
     elevenLabsTranscribe: transcribe,
@@ -106,11 +105,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     removeRecordingSidecar: async () => {},
 }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: async () => {} }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: async () => {} }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: async () => {},
-    captureServerException: () => {},
-}));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: async () => {} }));
 
 const url = getTestDatabaseUrl();
 const withDatabase = url ? describe : describe.skip;
@@ -191,9 +186,7 @@ withDatabase(
 
         beforeEach(async () => {
             mockEnv.ORG_ACCOUNT_PASSWORD = "password";
-            mockEnv.IS_HOSTED = false;
             state.idp = false;
-            state.mynahConfigured = false;
             state.mayUse = true;
             transcribe.mockReset().mockResolvedValue({
                 text: "A meeting",
@@ -394,22 +387,6 @@ withDatabase(
                     actorUserId: ORG,
                 }),
             ).rejects.toMatchObject({ code: "NO_TRANSCRIPTION_PROVIDER" });
-        });
-
-        it("keeps hosted Mynah fallback ahead of inaccessible Organization credentials", async () => {
-            mockEnv.IS_HOSTED = true;
-            state.mynahConfigured = true;
-            expect(
-                await resolveStepProviderSelection({
-                    step: "transcription",
-                    pin: null,
-                    actorUserId: MEMBER,
-                }),
-            ).toMatchObject({
-                kind: "managed",
-                payerUserId: MEMBER,
-                organizationCredential: false,
-            });
         });
 
         it("prefers the member's own implicit chat credential", async () => {

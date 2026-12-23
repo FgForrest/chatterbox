@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
 
 interface DueKind {
-    kind: "audio" | "transcript" | "summary";
+    kind: "audio" | "transcript" | "summary" | "screenshots";
     days: number;
 }
 
@@ -110,6 +110,17 @@ export function WithdrawRetentionWarning({
             : preview.due;
     if (visibleDue.length === 0) return null;
     const line = ({ kind: dueKind, days }: DueKind) => {
+        if (dueKind === "screenshots") {
+            return ofOwner
+                ? i18n(
+                      "The owner's screenshot retention period is {days, plural, one {# day} other {# days}}. This recording's screenshots will be deleted at the next retention sweep.",
+                      { days },
+                  )
+                : i18n(
+                      "Your screenshot retention period is {days, plural, one {# day} other {# days}}. This recording's screenshots will be deleted at the next retention sweep.",
+                      { days },
+                  );
+        }
         if (ofOwner) {
             switch (dueKind) {
                 case "audio":

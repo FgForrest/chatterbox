@@ -26,7 +26,10 @@ import {
     assertAlmanacOwner,
 } from "@/lib/knowledge/almanac-access";
 import { entitiesVisibleTo } from "@/lib/knowledge/entities";
-import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
+import {
+    domainLookupHash,
+    normalizeLabelForLookup,
+} from "@/lib/knowledge/lookup-hash";
 import { matchNames } from "@/lib/knowledge/name-match";
 import {
     lockOrgPeopleShared,
@@ -217,6 +220,27 @@ export async function addAliasInTx(
 }
 
 /**
+ * Keep the name a private record had as its owner's nickname for the
+ * Organization's record it was folded into, so what is heard under it is
+ * still known. Both names are ciphertext. Nothing when they are one name.
+ */
+export async function addFormerNameInTx(
+    tx: Tx,
+    ownerUserId: string,
+    target: KnowledgeTarget,
+    { former, current }: { former: string; current: string },
+): Promise<void> {
+    const name = decryptText(former);
+    if (
+        normalizeLabelForLookup(name) ===
+        normalizeLabelForLookup(decryptText(current))
+    ) {
+        return;
+    }
+    await addAliasInTx(tx, ownerUserId, target, name);
+}
+
+/**
  * Take back a name the actor gave. A heard-as form goes with its
  * correction instead. 404 alike for a missing alias and another account's.
  */
@@ -312,9 +336,8 @@ export async function aliasTextsVisibleTo(
 /**
  * Remember how the transcription heard a name a person just corrected, in
  * the scope the correction was made in (`scopeUserId`: the owner on a
- * private recording, the organization account on a shared one). The next
- * run may then pre-tick the same correction. Only a person's confirmation
- * teaches: callers skip pre-ticked corrections, and bump `scopeUserId`.
+ * private recording, the organization account on a shared one). Only a
+ * person's confirmation teaches: callers skip pre-ticked corrections, and bump `scopeUserId`.
  * Inflected forms already covered by a heard-as name in the same language
  * and provider are omitted.
  */

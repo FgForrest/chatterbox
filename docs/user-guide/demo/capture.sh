@@ -61,8 +61,12 @@ Summary|Shrnutí
 Change summary profile|Změnit profil shrnutí
 Processing profile|Profil
 Task review|Kontrola úkolů
-Keep as new|Ponechat jako nový
+You spoke of tasks you already have|Mluvili jste o úkolech, které už máte
+Keep open|Nechat otevřený
+Mark as done|Dokončit
 Merge into an earlier task|Sloučit do dřívějšího úkolu
+Request read and write access to the Bluefin dispatch API|Požádat o přístup pro čtení i zápis v dispečerském API firmy Parma
+Recruit five or six business customers for the tracking page sessions|Sehnat pět nebo šest firemních zákazníků na test stránky sledování zásilek
 Folder tasks|Úkoly ve složce
 Folder settings|Nastavení složky
 Change|Změnit
@@ -392,6 +396,20 @@ section_summary() {
     crop summary-multi-pass summary
 }
 
+# Choose `$2` on the card of the earlier task `$1`.
+answer_card() {
+    tag card "$1" "[data-task-review-card]"
+    js "(() => {
+        const choice = [...document.querySelectorAll('[data-shot=\"card\"] label')]
+            .find((label) => label.querySelector('[data-label=\"$(t "$2")\"]'));
+        if (!choice) throw new Error('No choice $2');
+        choice.click();
+        return 'ok';
+    })()" >/dev/null
+    ab wait 1200 >/dev/null
+}
+
+# The answers are saved: seed again before retaking task-review.
 section_task_review() {
     viewport 1440 1700
     select_recording "Weekly product sync"
@@ -402,8 +420,11 @@ section_task_review() {
         return 'ok';
     })()" >/dev/null
     crop task-review task-review
+    answer_card "Request read and write access to the Bluefin dispatch API" "Mark as done"
+    answer_card "Recruit five or six business customers for the tracking page sessions" "Keep open"
+    blur
     viewport 1440 900
-    tag candidate "Keep as new" "li"
+    tag candidate "You spoke of tasks you already have" "section"
     scroll_to candidate
     crop task-review-changes candidate
     js "(() => {

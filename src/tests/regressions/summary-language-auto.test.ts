@@ -70,7 +70,7 @@ vi.mock("@/lib/sharing/run-context", () => ({
 vi.mock("@/lib/sharing/writer", () => ({
     contentWriterRefusalNow: vi.fn().mockResolvedValue(null),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/pipeline/driver", () => ({
     pipelineDriver: () => ({ view: "private" }),
 }));
@@ -114,11 +114,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({ recordChatCompletionUsage: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 const transcriptText = "Zítra pošlu návrh smlouvy. Termín potvrdíme v pátek.";
 
@@ -195,7 +191,6 @@ describe("auto output language ignores an incorrect provider detection", () => {
         vi.clearAllMocks();
         mocks.rows.clear();
         mocks.provider.mockResolvedValue({
-            kind: "credential",
             credential: {
                 id: "credential",
                 provider: "Custom",

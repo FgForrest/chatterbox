@@ -51,7 +51,6 @@ const { dbProxy, dbRef, state, mockEnv } = vi.hoisted(() => {
         ),
         state: { viewerId: "profile-review-member" },
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local",
             ORG_ACCOUNT_EMAIL: "profile-review-org@example.test",
@@ -69,10 +68,6 @@ vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn(async () => ({
         user: { id: state.viewerId, email: `${state.viewerId}@example.test` },
     })),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 

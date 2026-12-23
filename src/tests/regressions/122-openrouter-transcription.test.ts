@@ -49,9 +49,10 @@ vi.mock("@/lib/encryption/fields", async () => {
 });
 
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+    createMediaStorage: vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("fake-mp3-bytes")),
     }),
+    createPlainStorage: vi.fn().mockReturnValue({}),
 }));
 
 const audioCreate = vi.fn();
@@ -69,21 +70,12 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@/lib/env", () => ({
     env: {
         WHISPER_MAX_BYTES: 24 * 1024 * 1024,
         WHISPER_COMPRESS_BITRATE_KBPS: 12,
         WHISPER_REQUEST_TIMEOUT_MS: 60 * 60 * 1000,
     },
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/transcription/ffmpeg", () => ({
@@ -102,7 +94,10 @@ vi.mock("@/lib/plaud/client-factory", () => ({
 
 import { OpenAI } from "openai";
 import { db } from "@/db";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { encryptSegmentedBuffer } from "@/lib/encryption/segmented";
+import { createMediaStorage } from "@/lib/storage/factory";
+import { MediaStorage } from "@/lib/storage/media-storage";
+import type { StorageProvider } from "@/lib/storage/types";
 import { transcodeToMp3 } from "@/lib/transcription/ffmpeg";
 import { transcribeRecording } from "@/lib/transcription/transcribe-recording";
 
@@ -121,12 +116,27 @@ describe("issue #122 — OpenRouter transcription uses chat-completions", () => 
         vi.clearAllMocks();
         audioCreate.mockReset();
         chatCreate.mockReset();
-        const storage = (await createUserStorageProvider(
-            userId,
-        )) as unknown as {
+        const storage = createMediaStorage() as unknown as {
             downloadFile: Mock;
         };
-        storage.downloadFile.mockResolvedValue(Buffer.from("fake-mp3-bytes"));
+        const masterKey = Buffer.alloc(32, 12);
+        const stored = encryptSegmentedBuffer(
+            Buffer.from("fake-mp3-bytes"),
+            masterKey,
+        );
+        const media = new MediaStorage(
+            {
+                openRead: async () => ({
+                    body: new Response(new Uint8Array(stored)).body,
+                    totalSize: stored.length,
+                    range: null,
+                }),
+            } as unknown as StorageProvider,
+            { encryptWrites: false, masterKey: () => masterKey },
+        );
+        storage.downloadFile.mockImplementation((key: string) =>
+            media.downloadFile(key),
+        );
         // biome-ignore lint/complexity/useArrowFunction: mock must be constructable
         (OpenAI as unknown as Mock).mockImplementation(function () {
             return {
@@ -296,15 +306,17 @@ describe("issue #122 — OpenRouter transcription uses chat-completions", () => 
         expect(Array.isArray(contentParts)).toBe(true);
         const audioPart = contentParts.find((p) => p.type === "input_audio");
         expect(audioPart?.input_audio?.format).toBe("mp3");
-        expect(typeof audioPart?.input_audio?.data).toBe("string");
-        expect(audioPart?.input_audio?.data.length).toBeGreaterThan(0);
+        expect(
+            Buffer.from(
+                audioPart?.input_audio?.data ?? "",
+                "base64",
+            ).toString(),
+        ).toBe("fake-mp3-bytes");
     });
 
     it("transcodes a .mp3 whose bytes are Ogg/Opus before chat.completions", async () => {
         const ogg = oggOpusBytes();
-        const storage = (await createUserStorageProvider(
-            userId,
-        )) as unknown as {
+        const storage = createMediaStorage() as unknown as {
             downloadFile: Mock;
         };
         storage.downloadFile.mockResolvedValue(ogg);

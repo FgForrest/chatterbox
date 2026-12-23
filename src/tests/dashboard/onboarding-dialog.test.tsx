@@ -207,7 +207,7 @@ describe("onboarding audience and effective AI coverage", () => {
             screen.getByRole("button", { name: "Open provider settings" }),
         ).toBeTruthy();
     });
-    it("does not skip personal or managed coverage for a member", async () => {
+    it("does not skip personal coverage for a member", async () => {
         const own = {
             ...orgReady,
             ai: {
@@ -258,51 +258,6 @@ describe("onboarding audience and effective AI coverage", () => {
         expect(screen.getByText("Audio profile: Meetings")).toBeTruthy();
         for (const name of ["Plaud", "Google", "Recorder", "Claude"])
             expect(screen.queryByText(new RegExp(`^${name}:`))).toBeNull();
-    });
-    it("keeps included Mynah separate from optional personal provider setup", async () => {
-        const included = {
-            ...snapshot,
-            ai: {
-                ...snapshot.ai,
-                transcription: {
-                    source: "managed",
-                    name: "Mynah",
-                    status: "ready",
-                },
-            },
-        };
-        vi.stubGlobal(
-            "fetch",
-            vi.fn().mockResolvedValue(Response.json(included)),
-        );
-        render(wizard({ initialStep: "ai-provider" }));
-        expect(await screen.findByText("Mynah is ready")).toBeTruthy();
-        expect(
-            screen.getByText(/Mynah transcription is included with your plan/),
-        ).toBeTruthy();
-        expect(
-            screen.getByRole("button", { name: "Add your own provider" }),
-        ).toBeTruthy();
-    });
-    it("does not mark unavailable managed transcription ready", async () => {
-        const lapsed = {
-            ...snapshot,
-            ai: {
-                ...snapshot.ai,
-                transcription: {
-                    source: "managed",
-                    name: "Mynah",
-                    status: "not-connected",
-                },
-            },
-        };
-        vi.stubGlobal(
-            "fetch",
-            vi.fn().mockResolvedValue(Response.json(lapsed)),
-        );
-        render(wizard({ initialStep: "ai-provider" }));
-        await screen.findByText("Still needed: transcription and summaries.");
-        expect(screen.queryByText("Mynah is ready")).toBeNull();
     });
 });
 

@@ -59,7 +59,6 @@ const { dbProxy, dbRef, state, mockEnv } = vi.hoisted(() => {
         ),
         state: { userId: "member", signedIn: true },
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local",
             ORG_ACCOUNT_EMAIL: "org@example.com",
@@ -88,10 +87,6 @@ vi.mock("@/lib/auth-server", () => ({
             );
         return { user: { id: state.userId } };
     },
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));

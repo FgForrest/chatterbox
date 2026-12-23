@@ -7,7 +7,7 @@
  * share a single in-flight promise; the second call returns the same
  * result with `inProgress: true` and triggers zero extra Plaud round-trips.
  *
- * Multi-process correctness (across hosted workers) is handled by the
+ * Multi-process correctness (across workers) is handled by the
  * per-user rate limit at the route boundary, tested separately.
  */
 
@@ -48,11 +48,15 @@ vi.mock("@/lib/profiles/resolve", () => ({
     }),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),

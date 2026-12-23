@@ -16,7 +16,6 @@ import {
 
 const mockEnv = vi.hoisted(() => ({
     APP_URL: "https://riffado.example",
-    IS_HOSTED: false,
     WEBHOOKS_REQUIRE_PUBLIC_TARGETS: undefined as boolean | undefined,
 }));
 
@@ -121,6 +120,7 @@ vi.mock("@/lib/v1/serialize", () => ({
     }),
 }));
 
+import { createHmac } from "node:crypto";
 import { db } from "@/db";
 import { recordings, webhookDeliveries, webhookEndpoints } from "@/db/schema";
 import { getV1RecordingDetailForUser } from "@/lib/v1/serialize";
@@ -133,7 +133,6 @@ import {
 import {
     createWebhookSignature,
     formatWebhookSignatureHeader,
-    verifyWebhookSignature,
 } from "@/lib/webhooks/signature";
 import { parseWebhookUrl, resolveWebhookUrl } from "@/lib/webhooks/url";
 import { deliverDueWebhooks, getWebhookBackoffMs } from "@/lib/webhooks/worker";
@@ -413,7 +412,6 @@ describe("webhooks", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockEnv.APP_URL = "https://riffado.example";
-        mockEnv.IS_HOSTED = false;
         mockEnv.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = undefined;
         lastMockRequest = null;
     });
@@ -429,20 +427,20 @@ describe("webhooks", () => {
         const signature = createWebhookSignature(secret, timestamp, body);
         const header = formatWebhookSignatureHeader(secret, timestamp, body);
 
-        expect(signature).toHaveLength(64);
+        // What a receiver computes, as the webhook guide tells it to.
+        expect(signature).toBe(
+            createHmac("sha256", secret)
+                .update(`${timestamp}.${body}`)
+                .digest("hex"),
+        );
         expect(header).toBe(`t=${timestamp},v1=${signature}`);
         expect(
-            verifyWebhookSignature(secret, header, body, 300, timestamp + 60),
-        ).toBe(true);
-        expect(
-            verifyWebhookSignature(
+            createWebhookSignature(
                 secret,
-                header,
+                timestamp,
                 JSON.stringify({ event: "recording.updated" }),
-                300,
-                timestamp + 60,
             ),
-        ).toBe(false);
+        ).not.toBe(signature);
     });
 
     it("uses the documented retry backoff schedule", () => {
@@ -527,7 +525,7 @@ describe("webhooks", () => {
         ).toBe(true);
     });
 
-    it("allows self-host HTTP and local targets without DNS pinning by default", () => {
+    it("allows HTTP and local targets without DNS pinning by default", () => {
         expect(() => parseWebhookUrl("http://n8n:5678/webhook")).not.toThrow();
         expect(() => parseWebhookUrl("http://127.0.0.1/hook")).not.toThrow();
         expect(() =>
@@ -541,8 +539,8 @@ describe("webhooks", () => {
         );
     });
 
-    it("enforces HTTPS and public targets when hosted defaults strict", async () => {
-        mockEnv.IS_HOSTED = true;
+    it("enforces HTTPS and public targets in strict mode", async () => {
+        mockEnv.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = true;
         expect(() =>
             parseWebhookUrl("https://example.com/webhook"),
         ).not.toThrow();
@@ -564,7 +562,7 @@ describe("webhooks", () => {
     });
 
     it("rejects expanded IPv6 loopback targets in strict mode", async () => {
-        mockEnv.IS_HOSTED = true;
+        mockEnv.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = true;
         const message = "Webhook URL must use a public hostname or IP address";
 
         for (const url of [
@@ -582,18 +580,6 @@ describe("webhooks", () => {
         await expect(
             resolveWebhookUrl("https://example.com/hook"),
         ).rejects.toThrow("Webhook URL must resolve to public IP addresses");
-    });
-
-    it("lets WEBHOOKS_REQUIRE_PUBLIC_TARGETS override IS_HOSTED", () => {
-        mockEnv.IS_HOSTED = true;
-        mockEnv.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = false;
-        expect(() => parseWebhookUrl("http://127.0.0.1/hook")).not.toThrow();
-
-        mockEnv.IS_HOSTED = false;
-        mockEnv.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = true;
-        expect(() => parseWebhookUrl("http://127.0.0.1/hook")).toThrow(
-            "Webhook URL must use HTTPS",
-        );
     });
 
     it("encrypts webhook secrets before storage and masks decrypted values", () => {

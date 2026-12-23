@@ -11,7 +11,7 @@ Otevřete **Statistiky** v patičce kterékoliv stránky po přihlášení. Klep
 - **Organizace** zahrnuje položky právě sdílené ve složkách Organizace, záznamy Almanachu vlastněné Organizací a požadavky placené Organizací. Žebříček ukazuje příspěvky členů Organizaci. Položka ve více složkách Organizace se počítá jen jednou.
 - **Všichni** zahrnuje položky všech účtů, včetně soukromých, pouze jako čísla. Žebříček vidí každý přihlášený člen. Pohled nikdy neodhaluje názvy položek, hlavičky pošty, přepisy, shrnutí ani text úkolů.
 
-Pohledy **Organizace** a **Všichni** jsou dostupné jen při vlastní instalaci ve sdíleném režimu. Pohled **Organizace** navíc vyžaduje organizační účet. Hostovaná služba a místní režim mají jen **Moje**. Organizační účet se nikdy neobjeví mezi lidmi v žebříčku.
+Pohledy **Organizace** a **Všichni** jsou dostupné jen na instanci ve sdíleném režimu. Pohled **Organizace** navíc vyžaduje organizační účet. Místní režim má jen **Moje**. Organizační účet se nikdy neobjeví mezi lidmi v žebříčku.
 
 ## Výběr období
 

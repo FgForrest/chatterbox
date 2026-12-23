@@ -7,7 +7,6 @@ import {
 } from "@/lib/ai/provider-presets";
 import { nudge } from "@/lib/jobs/nudge";
 import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
-import { isRiffadoIncludedProviderId } from "@/lib/transcription/included-provider";
 
 export type ProviderRole =
     | "transcription"
@@ -221,7 +220,7 @@ export async function setDefaultProvider(
                         eq(apiCredentials.isDefaultTranscription, true),
                     ),
                 );
-            if (value && !isRiffadoIncludedProviderId(value)) {
+            if (value) {
                 await tx
                     .update(apiCredentials)
                     .set({ isDefaultTranscription: true })

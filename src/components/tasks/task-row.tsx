@@ -100,6 +100,7 @@ export function TaskRow({
     onFollow,
     folders = [],
     hideFolderControl = false,
+    compact = false,
 }: {
     task: TaskView;
     readOnly?: boolean;
@@ -135,6 +136,13 @@ export function TaskRow({
     onFollow?: () => void;
     folders?: RecordingFolder[];
     hideFolderControl?: boolean;
+    /**
+     * One line, as a live meeting lists its tasks: the text, then the
+     * assignee (with `showAssignee`) and the due date only when set, and the
+     * actions always visible. Where the task came from, the pickers and the
+     * `badges` stay out.
+     */
+    compact?: boolean;
 }) {
     const task =
         readOnly || pending || statusOnly
@@ -274,7 +282,10 @@ export function TaskRow({
             <input
                 type="checkbox"
                 disabled={pending || !task.canClose}
-                className="mt-1 size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                className={cn(
+                    "size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
+                    compact ? "mt-2" : "mt-1",
+                )}
                 checked={done}
                 onChange={(event) => {
                     const status = event.target.checked ? "done" : "open";
@@ -294,10 +305,281 @@ export function TaskRow({
                           : i18n({ id: "task-status-open", message: "Open" })
                 }
                 tabIndex={closeReason ? 0 : undefined}
-                className="mt-1 inline-flex size-4 shrink-0 rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                className={cn(
+                    "inline-flex size-4 shrink-0 rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2",
+                    compact ? "mt-2" : "mt-1",
+                )}
             >
                 <StatusIcon className="size-4" aria-hidden="true" />
             </span>
+        );
+    const statusControl = closeReason ? (
+        <TooltipProvider>
+            <Tooltip open={reasonOpen} onOpenChange={setReasonOpen}>
+                <TooltipTrigger
+                    asChild
+                    onClick={(event) => {
+                        // A tap opens the reason too; touch has no hover and Radix closes on click.
+                        event.preventDefault();
+                        setReasonOpen(true);
+                    }}
+                >
+                    {statusMark}
+                </TooltipTrigger>
+                <TooltipContent className="max-w-72">
+                    {closeReason}
+                </TooltipContent>
+            </Tooltip>
+        </TooltipProvider>
+    ) : (
+        statusMark
+    );
+    const textBlock = editable ? (
+        <TaskTextInput
+            linkify
+            text={task.text}
+            onSave={(text) => onChange({ text }, { text })}
+            className={cn(
+                "-mx-1 w-[calc(100%+0.5rem)]",
+                done && "text-muted-foreground line-through",
+            )}
+        />
+    ) : (
+        <p
+            className={cn(
+                "whitespace-pre-wrap",
+                (done || dropped) && "text-muted-foreground line-through",
+            )}
+        >
+            <LinkedText text={task.text} />
+        </p>
+    );
+    const audience =
+        direct && task.assignee && task.assigneeHasEmail
+            ? i18n("You and {name}", {
+                  name: suppliedTask.canEdit
+                      ? task.assignee.name
+                      : (task.assignedBy ?? task.assignee.name),
+              })
+            : i18n("Only you");
+    const dueField = (
+        <DueDateField
+            value={task.dueDate}
+            overdue={task.status === "open"}
+            disabled={!editable}
+            plain={compact}
+            onChange={(dueDate) => onChange({ dueDate }, { dueDate })}
+        />
+    );
+    const notes = (
+        <>
+            {task.note && !noteOpen && (
+                <div className="flex gap-2 border-l-2 border-border pl-3">
+                    <MessageSquare className="mt-1 size-3 shrink-0" />
+                    <div className="min-w-0">
+                        <p className="whitespace-pre-wrap">
+                            <LinkedText text={task.note} />
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                            {task.noteBy?.name ?? i18n("Unknown author")}
+                            {task.noteUpdatedAt && (
+                                <>
+                                    {" "}
+                                    ·{" "}
+                                    {format.dateTime(
+                                        new Date(task.noteUpdatedAt),
+                                        {
+                                            dateStyle: "medium",
+                                            timeStyle: "short",
+                                        },
+                                    )}
+                                </>
+                            )}
+                        </p>
+                    </div>
+                </div>
+            )}
+            {noteOpen && canNote && (
+                <div className="space-y-2">
+                    <Textarea
+                        autoGrow
+                        ref={noteInput}
+                        aria-label={i18n("Note")}
+                        maxLength={2000}
+                        value={noteDraft}
+                        onChange={(event) => setNoteDraft(event.target.value)}
+                        className="min-h-20 max-h-[50vh]"
+                    />
+                    <EditorActions
+                        hint={i18n(
+                            "One note per task. Everyone who sees the task can read it.",
+                        )}
+                        cancelLabel={i18n("Skip")}
+                        saveLabel={i18n("Save note")}
+                        onCancel={closeNote}
+                        saveDisabled={pending}
+                        onSave={() => {
+                            const note = noteDraft.trim() || null;
+                            onChange({ note }, { note });
+                            closeNote();
+                        }}
+                    />
+                </div>
+            )}
+        </>
+    );
+    const tools = (
+        <>
+            {task.canClose && !notesReadOnly && (
+                <ActionTooltip label={i18n("Note")}>
+                    <InlineEditorTrigger
+                        ref={noteTrigger}
+                        open={noteOpen}
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={i18n("Note")}
+                        className="text-muted-foreground hover:text-foreground"
+                        onClick={() => setNoteOpen(true)}
+                    >
+                        <MessageSquare className="size-3" />
+                    </InlineEditorTrigger>
+                </ActionTooltip>
+            )}
+            {(task.canMerge || (!direct && task.canEdit)) &&
+                task.status === "open" &&
+                onMerge && (
+                    <MergeTaskPicker
+                        itemId={task.recordingId}
+                        sourceTaskId={task.id}
+                        taskVersion={task.version}
+                        inlineTrigger
+                        onMerge={onMerge}
+                    />
+                )}
+            {task.canUndoMatch && onUndoMatch && (
+                <ActionTooltip label={i18n("Undo match")}>
+                    <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={i18n("Undo match")}
+                        className="text-muted-foreground hover:text-foreground"
+                        onClick={onUndoMatch}
+                    >
+                        <Unlink className="size-3" />
+                    </Button>
+                </ActionTooltip>
+            )}
+            {task.canEdit && (
+                <ActionTooltip label={dropped ? i18n("Restore") : i18n("Drop")}>
+                    <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={dropped ? i18n("Restore") : i18n("Drop")}
+                        className="text-muted-foreground hover:text-foreground"
+                        onClick={() => {
+                            const status = dropped ? "open" : "dropped";
+                            onChange({ status }, { status });
+                        }}
+                    >
+                        {dropped ? (
+                            <RotateCcw className="size-3" />
+                        ) : (
+                            <Trash2 className="size-3" />
+                        )}
+                    </Button>
+                </ActionTooltip>
+            )}
+        </>
+    );
+    const follow = task.canFollow && !own && (
+        <button
+            type="button"
+            aria-pressed={following}
+            title={following ? i18n("Stop following") : i18n("Follow")}
+            className={cn(
+                "inline-flex items-center gap-1 hover:text-foreground",
+                following && "task-following text-primary",
+            )}
+            onClick={() => {
+                const next = !following;
+                setFollowing(next);
+                void setTaskFollow(task.id, next)
+                    .then(() => {
+                        announceTasksChanged();
+                        onFollow?.();
+                    })
+                    .catch(() => {
+                        setFollowing(!next);
+                        toast.error(i18n("Could not save the task"));
+                    });
+            }}
+        >
+            <Eye className="size-3" />
+            {following ? i18n("Following") : i18n("Follow")}
+        </button>
+    );
+    const cornerSlot = corner && (
+        <div className="absolute top-2.5 right-3">{corner}</div>
+    );
+
+    if (compact)
+        return (
+            <li
+                {...rowProps}
+                className={cn(
+                    "task-row group relative flex items-start gap-2 py-1 pr-2 pl-3 text-sm",
+                    rowProps?.className,
+                )}
+            >
+                {leading}
+                {statusControl}
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-start gap-2">
+                        <div
+                            className={cn(
+                                "min-w-0 flex-1 py-1 leading-6",
+                                corner && "pr-7",
+                            )}
+                        >
+                            {textBlock}
+                        </div>
+                        {itemless && (
+                            <span
+                                role="img"
+                                aria-label={audience}
+                                title={audience}
+                                className="mt-2 shrink-0 text-muted-foreground"
+                            >
+                                <VisibilityIcon
+                                    className="size-3"
+                                    aria-hidden="true"
+                                />
+                            </span>
+                        )}
+                        {showAssignee && !itemless && task.assignee && (
+                            <span className="mt-1 max-w-40 shrink-0 truncate py-1 text-xs text-muted-foreground">
+                                {task.assignee.name}
+                            </span>
+                        )}
+                        {task.dueDate && (
+                            <span className="mt-1 shrink-0">{dueField}</span>
+                        )}
+                        <TooltipProvider>
+                            <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                                {actions}
+                                {tools}
+                                {follow}
+                            </div>
+                        </TooltipProvider>
+                    </div>
+                    {notes}
+                    {extraNotes}
+                </div>
+                {cornerSlot}
+            </li>
         );
 
     return (
@@ -309,51 +591,9 @@ export function TaskRow({
             )}
         >
             {leading}
-            {closeReason ? (
-                <TooltipProvider>
-                    <Tooltip open={reasonOpen} onOpenChange={setReasonOpen}>
-                        <TooltipTrigger
-                            asChild
-                            onClick={(event) => {
-                                // A tap opens the reason too; touch has no hover and Radix closes on click.
-                                event.preventDefault();
-                                setReasonOpen(true);
-                            }}
-                        >
-                            {statusMark}
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-72">
-                            {closeReason}
-                        </TooltipContent>
-                    </Tooltip>
-                </TooltipProvider>
-            ) : (
-                statusMark
-            )}
+            {statusControl}
             <div className="min-w-0 flex-1 space-y-1.5">
-                <div className={cn(corner && "pr-7")}>
-                    {editable ? (
-                        <TaskTextInput
-                            linkify
-                            text={task.text}
-                            onSave={(text) => onChange({ text }, { text })}
-                            className={cn(
-                                "-mx-1 w-[calc(100%+0.5rem)]",
-                                done && "text-muted-foreground line-through",
-                            )}
-                        />
-                    ) : (
-                        <p
-                            className={cn(
-                                "whitespace-pre-wrap",
-                                (done || dropped) &&
-                                    "text-muted-foreground line-through",
-                            )}
-                        >
-                            <LinkedText text={task.text} />
-                        </p>
-                    )}
-                </div>
+                <div className={cn(corner && "pr-7")}>{textBlock}</div>
                 {task.receivedOwnerName && !editable && (
                     <p className="text-xs text-muted-foreground">
                         {i18n("Only {owner} can edit this task.", {
@@ -448,61 +688,7 @@ export function TaskRow({
                         )}
                     </div>
                 )}
-                {task.note && !noteOpen && (
-                    <div className="flex gap-2 border-l-2 border-border pl-3">
-                        <MessageSquare className="mt-1 size-3 shrink-0" />
-                        <div className="min-w-0">
-                            <p className="whitespace-pre-wrap">
-                                <LinkedText text={task.note} />
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                                {task.noteBy?.name ?? i18n("Unknown author")}
-                                {task.noteUpdatedAt && (
-                                    <>
-                                        {" "}
-                                        ·{" "}
-                                        {format.dateTime(
-                                            new Date(task.noteUpdatedAt),
-                                            {
-                                                dateStyle: "medium",
-                                                timeStyle: "short",
-                                            },
-                                        )}
-                                    </>
-                                )}
-                            </p>
-                        </div>
-                    </div>
-                )}
-                {noteOpen && canNote && (
-                    <div className="space-y-2">
-                        <Textarea
-                            autoGrow
-                            ref={noteInput}
-                            aria-label={i18n("Note")}
-                            maxLength={2000}
-                            value={noteDraft}
-                            onChange={(event) =>
-                                setNoteDraft(event.target.value)
-                            }
-                            className="min-h-20 max-h-[50vh]"
-                        />
-                        <EditorActions
-                            hint={i18n(
-                                "One note per task. Everyone who sees the task can read it.",
-                            )}
-                            cancelLabel={i18n("Skip")}
-                            saveLabel={i18n("Save note")}
-                            onCancel={closeNote}
-                            saveDisabled={pending}
-                            onSave={() => {
-                                const note = noteDraft.trim() || null;
-                                onChange({ note }, { note });
-                                closeNote();
-                            }}
-                        />
-                    </div>
-                )}
+                {notes}
                 {showAssignmentPanels && assignmentWarning && (
                     <RestrictedTaskWarning
                         assignment={assignmentWarning}
@@ -560,14 +746,7 @@ export function TaskRow({
                     {itemless && (
                         <span className="inline-flex items-center gap-1 rounded-md border bg-muted px-2 py-1">
                             <VisibilityIcon className="size-3" />
-                            {direct && task.assignee && task.assigneeHasEmail
-                                ? i18n("You and {name}", {
-                                      name: suppliedTask.canEdit
-                                          ? task.assignee.name
-                                          : (task.assignedBy ??
-                                            task.assignee.name),
-                                  })
-                                : i18n("Only you")}
+                            {audience}
                         </span>
                     )}
                     {itemless ? (
@@ -629,14 +808,7 @@ export function TaskRow({
                             />
                         )
                     )}
-                    <DueDateField
-                        value={task.dueDate}
-                        overdue={task.status === "open"}
-                        disabled={!editable}
-                        onChange={(dueDate) =>
-                            onChange({ dueDate }, { dueDate })
-                        }
-                    />
+                    {dueField}
                     {!pageRow &&
                         task.evidenceItemId === currentItemId &&
                         task.evidenceItemKind === "audio" &&
@@ -690,127 +862,14 @@ export function TaskRow({
                                         {actions}
                                     </div>
                                 )}
-                                {task.canClose && !notesReadOnly && (
-                                    <ActionTooltip label={i18n("Note")}>
-                                        <InlineEditorTrigger
-                                            ref={noteTrigger}
-                                            open={noteOpen}
-                                            type="button"
-                                            size="icon-xs"
-                                            variant="ghost"
-                                            aria-label={i18n("Note")}
-                                            className="text-muted-foreground hover:text-foreground"
-                                            onClick={() => setNoteOpen(true)}
-                                        >
-                                            <MessageSquare className="size-3" />
-                                        </InlineEditorTrigger>
-                                    </ActionTooltip>
-                                )}
-                                {(task.canMerge || (!direct && task.canEdit)) &&
-                                    task.status === "open" &&
-                                    onMerge && (
-                                        <MergeTaskPicker
-                                            itemId={task.recordingId}
-                                            sourceTaskId={task.id}
-                                            taskVersion={task.version}
-                                            inlineTrigger
-                                            onMerge={onMerge}
-                                        />
-                                    )}
-                                {task.canUndoMatch && onUndoMatch && (
-                                    <ActionTooltip label={i18n("Undo match")}>
-                                        <Button
-                                            type="button"
-                                            size="icon-xs"
-                                            variant="ghost"
-                                            aria-label={i18n("Undo match")}
-                                            className="text-muted-foreground hover:text-foreground"
-                                            onClick={onUndoMatch}
-                                        >
-                                            <Unlink className="size-3" />
-                                        </Button>
-                                    </ActionTooltip>
-                                )}
-                                {task.canEdit && (
-                                    <ActionTooltip
-                                        label={
-                                            dropped
-                                                ? i18n("Restore")
-                                                : i18n("Drop")
-                                        }
-                                    >
-                                        <Button
-                                            type="button"
-                                            size="icon-xs"
-                                            variant="ghost"
-                                            aria-label={
-                                                dropped
-                                                    ? i18n("Restore")
-                                                    : i18n("Drop")
-                                            }
-                                            className="text-muted-foreground hover:text-foreground"
-                                            onClick={() => {
-                                                const status = dropped
-                                                    ? "open"
-                                                    : "dropped";
-                                                onChange(
-                                                    { status },
-                                                    { status },
-                                                );
-                                            }}
-                                        >
-                                            {dropped ? (
-                                                <RotateCcw className="size-3" />
-                                            ) : (
-                                                <Trash2 className="size-3" />
-                                            )}
-                                        </Button>
-                                    </ActionTooltip>
-                                )}
+                                {tools}
                             </div>
-                            {task.canFollow && !own && (
-                                <button
-                                    type="button"
-                                    aria-pressed={following}
-                                    title={
-                                        following
-                                            ? i18n("Stop following")
-                                            : i18n("Follow")
-                                    }
-                                    className={cn(
-                                        "inline-flex items-center gap-1 hover:text-foreground",
-                                        following &&
-                                            "task-following text-primary",
-                                    )}
-                                    onClick={() => {
-                                        const next = !following;
-                                        setFollowing(next);
-                                        void setTaskFollow(task.id, next)
-                                            .then(() => {
-                                                announceTasksChanged();
-                                                onFollow?.();
-                                            })
-                                            .catch(() => {
-                                                setFollowing(!next);
-                                                toast.error(
-                                                    i18n(
-                                                        "Could not save the task",
-                                                    ),
-                                                );
-                                            });
-                                    }}
-                                >
-                                    <Eye className="size-3" />
-                                    {following
-                                        ? i18n("Following")
-                                        : i18n("Follow")}
-                                </button>
-                            )}
+                            {follow}
                         </div>
                     </TooltipProvider>
                 </div>
             </div>
-            {corner && <div className="absolute top-2.5 right-3">{corner}</div>}
+            {cornerSlot}
         </li>
     );
 }

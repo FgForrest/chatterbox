@@ -15,7 +15,6 @@ import {
 } from "@/lib/authz/curator";
 import { DashboardRenderTiming } from "@/lib/dashboard/render-timing";
 import { decryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
 import { exportProvidersAvailability } from "@/lib/folder-exports/configurations";
 import { listMyRestrictedAccessInvitations } from "@/lib/folders/access-requests";
 import {
@@ -82,7 +81,7 @@ async function loadLibrary(
     }
     const [audio, mail] = await Promise.all([
         timing.measure(`${scope}QueriesMs`, () =>
-            listDashboardRecordingRows(visibility, view, orgUserId),
+            listDashboardRecordingRows(visibility, view, orgUserId, viewerId),
         ),
         timing.measure("mailRowsMs", loadMail),
     ]);
@@ -314,7 +313,7 @@ async function renderDashboard(timing: DashboardRenderTiming) {
                 connectionRow?.sessionExpiresAt?.toISOString() ?? null,
             plaudConnectionUpdatedAt:
                 connectionRow?.updatedAt?.toISOString() ?? null,
-            isHosted: env.IS_HOSTED,
+            plaudPreviousSignIn: connectionRow?.previousSignIn ?? null,
             mailEnabled: isMailEnabled() && !viewerIsOrgAccount,
             canCurate,
             exportProviders: exportProvidersAvailability(),

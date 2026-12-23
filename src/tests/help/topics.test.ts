@@ -41,7 +41,7 @@ describe("topicForLocation", () => {
     });
 
     it("falls back to the guide's first page", () => {
-        expect(at("/changelog")).toBe("guide");
+        expect(at("/unknown")).toBe("guide");
     });
 });
 

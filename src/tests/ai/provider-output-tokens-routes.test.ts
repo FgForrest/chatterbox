@@ -13,7 +13,7 @@ const { create, update, transaction, select } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/db", () => ({ db: { select, transaction } }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({
         user: { id: "user-1", email: "user@example.test" },
@@ -22,10 +22,6 @@ vi.mock("@/lib/auth-server", () => ({
         session: { user: { id: "user-1", email: "user@example.test" } },
         actor: { kind: "user", actorId: "user-1" },
     }),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 vi.mock("@/lib/encryption", () => ({
     encrypt: (value: string) => `encrypted:${value}`,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
     itemTaskRowsVersion,
@@ -36,7 +36,7 @@ import {
     users,
 } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
-import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
+import { decryptText } from "@/lib/encryption/fields";
 import { AppError } from "@/lib/errors";
 import { folderDisplayName, folderDisplayPath } from "@/lib/folders/labels";
 import {
@@ -45,15 +45,17 @@ import {
     normalizeLocale,
 } from "@/lib/i18n/config";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
+import { countWaitingFindings } from "@/lib/learn/known-review-facts";
 import { learnRunCurrentScope } from "@/lib/learn/learn-open";
-import { needsLearnReview } from "@/lib/learn/review-policy";
 import { getOrgUserId, isOrgScopeEnabled } from "@/lib/org/config";
 import { pipelineDriver } from "@/lib/pipeline/driver";
 import {
     effectiveManualOnly,
     effectiveProfilePinSql,
 } from "@/lib/pipeline/effective-profile";
+import { gatherFacts } from "@/lib/pipeline/facts";
 import { processAgainPending } from "@/lib/pipeline/outdated";
+import { rerunsAfterNewTranscript } from "@/lib/pipeline/plan";
 import {
     type ProcessingRequestOrigin,
     processingStartedBy,
@@ -82,7 +84,7 @@ import {
 import { resolveRecordingLanguageProfile } from "@/lib/recordings/language-metadata";
 import type { StoredTrimProposal } from "@/lib/recordings/trim-proposal";
 import { requestedRecordingView } from "@/lib/sharing/access";
-import { isRecordingShared, sharedItemCondition } from "@/lib/sharing/shared";
+import { sharedItemCondition } from "@/lib/sharing/shared";
 import { type RecordingView, recordingJobSubject } from "@/lib/sharing/view";
 import { assertMayChange } from "@/lib/sharing/writer";
 import { SUMMARY_JOB_KIND } from "@/lib/summary/summary-job";
@@ -310,19 +312,6 @@ export function processingOutdatedReason(
     return processAgainPending(phases) ? "profile_changed" : null;
 }
 
-/** Count the task decisions shown by the review dialog for one item. */
-export async function countItemTaskReviewWaiting(
-    itemId: string,
-    ownerUserId: string,
-    orgUserId: string | null,
-): Promise<number> {
-    const shared = orgUserId
-        ? await isRecordingShared(itemId, orgUserId)
-        : false;
-    const view = shared ? "org" : "private";
-    return (await waitingTaskDecisions(db, itemId, ownerUserId, view)).total;
-}
-
 /** Present a settled task review while its durable phase catches up. */
 export function settleTaskReviewPhase(
     phases: PipelinePhases,
@@ -548,8 +537,7 @@ export async function loadPrivateItemProcessing(
         recentTranscriptionJobs,
         recentTopicsJobs,
         recentSummaryJobs,
-        nonSpeakerFindings,
-        speakerFindings,
+        learnFindingsWaiting,
         transcripts,
         mailContent,
         summaries,
@@ -671,7 +659,18 @@ export async function loadPrivateItemProcessing(
             .limit(1),
         db
             .select({
-                n: count(),
+                id: learnReviewItems.id,
+                kind: learnReviewItems.kind,
+                payload: learnReviewItems.payload,
+                choice: learnReviewItems.choice,
+                run: {
+                    id: learnRuns.id,
+                    userId: learnRuns.userId,
+                    scopeUserId: learnRuns.scopeUserId,
+                    itemId: learnRuns.itemId,
+                    transcriptionId: learnRuns.transcriptionId,
+                    view: learnRuns.view,
+                },
             })
             .from(learnReviewItems)
             .innerJoin(
@@ -691,33 +690,17 @@ export async function loadPrivateItemProcessing(
                     eq(learnReviewItems.userId, learnRuns.scopeUserId),
                     ne(learnReviewItems.kind, "known_fact"),
                     ne(learnReviewItems.kind, "relation_phrase"),
-                    ne(learnReviewItems.kind, "speaker"),
-                ),
-            ),
-        db
-            .select({
-                kind: learnReviewItems.kind,
-                payload: learnReviewItems.payload,
-            })
-            .from(learnReviewItems)
-            .innerJoin(
-                learnRuns,
-                and(
-                    eq(learnRuns.id, learnReviewItems.runId),
-                    eq(learnRuns.userId, ownerUserId),
                 ),
             )
-            .where(
-                and(
-                    eq(learnRuns.itemId, itemId),
-                    eq(learnRuns.userId, ownerUserId),
-                    learnRunCurrentScope(orgUserId),
-                    eq(learnRuns.view, contentView),
-                    eq(learnRuns.status, "ready"),
-                    eq(learnReviewItems.userId, learnRuns.scopeUserId),
-                    eq(learnReviewItems.kind, "speaker"),
-                ),
-            ),
+            .then(async (rows) => {
+                const byRun = Map.groupBy(rows, (row) => row.run.id);
+                const counts = await Promise.all(
+                    [...byRun.values()].map((own) =>
+                        countWaitingFindings(own[0].run, own, orgUserId),
+                    ),
+                );
+                return counts.reduce((sum, one) => sum + one, 0);
+            }),
         item.kind === "audio" && !item.contentReapedAt
             ? db
                   .select({
@@ -1060,6 +1043,36 @@ export async function loadPrivateItemProcessing(
         if (run) learn[source] = learnRunVersion(run);
     }
     const preferredContent = preferredTranscript(transcripts);
+    const summaryContent = content ?? preferredContent;
+    const savedSummary = summaries.find(
+        (row) => row.source === "riffado" && row.hasSummary,
+    );
+    const summaryInputs = savedSummary?.inputs;
+    let savedSummaryReason:
+        | "completed"
+        | "content_changed"
+        | "learn_changed"
+        | undefined;
+    if (savedSummary) {
+        if (
+            summaryContent &&
+            typeof summaryInputs?.contentId === "string" &&
+            typeof summaryInputs.contentRevision === "number" &&
+            (summaryInputs.contentId !== summaryContent.id ||
+                summaryInputs.contentRevision !== summaryContent.revision)
+        ) {
+            savedSummaryReason = "content_changed";
+        } else if (
+            phases.summary?.reason === "learn_changed" &&
+            savedSummary.inputFingerprint !== phases.summary.staleFingerprint
+        ) {
+            savedSummaryReason = "learn_changed";
+        } else {
+            savedSummaryReason = "completed";
+        }
+    }
+    const onlyImportedSummary =
+        !savedSummary && summaries.some(({ hasSummary }) => hasSummary);
     const hasPipelineTranscript =
         preferredContent?.source === "plaud" &&
         transcriptionPolicy?.plaudTranscript === "use"
@@ -1084,8 +1097,7 @@ export async function loadPrivateItemProcessing(
         const source = row.inputs.contentSourceId;
         if (source === "mail") return content;
         if (source !== "riffado" && source !== "plaud") return undefined;
-        if (row.editedAt) return preferredContent;
-        return transcripts.find((transcript) => transcript.source === source);
+        return preferredContent;
     };
     const summaryVersions = Object.fromEntries(
         summaries.map((row) => {
@@ -1208,14 +1220,7 @@ export async function loadPrivateItemProcessing(
         processAgainReason: processAgain
             ? processingOutdatedReason(item.phases ?? {})
             : null,
-        learnFindingsWaiting:
-            (nonSpeakerFindings[0]?.n ?? 0) +
-            speakerFindings.filter((item) =>
-                needsLearnReview({
-                    ...item,
-                    payload: decryptJsonField(item.payload),
-                }),
-            ).length,
+        learnFindingsWaiting,
         latestLearnRun: learnRunRows[0]
             ? {
                   status: learnRunRows[0].status,
@@ -1242,17 +1247,56 @@ export async function loadPrivateItemProcessing(
         ),
         failures: processingFailures(phases),
     };
+    const advancePending =
+        (item.processedGeneration ?? 0) < (item.requestedGeneration ?? 0);
+    const transcriptionLive = processingJobs.some(
+        (job) =>
+            job.kind === TRANSCRIPTION_JOB_KIND &&
+            (job.status === "pending" || job.status === "processing"),
+    );
+    const madeFromReplacedTranscript = (phase: "learn" | "summary") => {
+        const record = phases[phase];
+        if (item.kind !== "audio" || record?.state !== "done") return false;
+        if (transcriptionLive) return true;
+        return Boolean(
+            advancePending &&
+                preferredContent &&
+                record.inputs &&
+                (record.inputs.contentId !== preferredContent.id ||
+                    record.inputs.contentRevision !==
+                        preferredContent.revision ||
+                    record.inputs.contentSourceId !== preferredContent.source),
+        );
+    };
+    const replaced = {
+        learn: madeFromReplacedTranscript("learn"),
+        summary: madeFromReplacedTranscript("summary"),
+    };
+    const reruns =
+        replaced.learn || replaced.summary
+            ? rerunsAfterNewTranscript(
+                  await gatherFacts(itemId, driver.view, ownerUserId),
+              )
+            : undefined;
     const projected = projectProcessing(
         {
             ...presentation,
+            savedSummaryReason,
+            onlyImportedSummary,
             taskReviewSkipped: Boolean(taskReviewMarkers?.skipped),
+            ...(reruns
+                ? {
+                      rerunAfterTranscript: {
+                          learn: reruns.learn && replaced.learn,
+                          summary: reruns.summary && replaced.summary,
+                      },
+                  }
+                : {}),
         },
         processingJobs,
         {
             hasEligibleTranscript: hasPipelineTranscript,
-            advancePending:
-                (item.processedGeneration ?? 0) <
-                (item.requestedGeneration ?? 0),
+            advancePending,
             canChange:
                 (isOwner || restrictedViewer.isCurator) &&
                 (!placementRows.some((folder) => folder.userId === orgUserId) ||

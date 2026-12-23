@@ -1,12 +1,9 @@
-import { deploymentProductName } from "@/lib/deployment-brand";
+import { productName } from "@/lib/brand";
 import { defaultLocale } from "@/lib/i18n/config";
 import { source } from "@/lib/source";
 
 export function GET() {
-    const lines: string[] = [
-        `# ${deploymentProductName(defaultLocale)} docs`,
-        "",
-    ];
+    const lines: string[] = [`# ${productName(defaultLocale)} docs`, ""];
 
     for (const page of source.getPages(defaultLocale)) {
         lines.push(`## ${page.data.title}`);

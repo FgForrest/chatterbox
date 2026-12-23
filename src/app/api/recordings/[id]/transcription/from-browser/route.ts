@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { allowManualArtifactGeneration } from "@/lib/recordings/erase";
 import { requireRecordingView } from "@/lib/sharing/access";
 import { recordingShared } from "@/lib/sharing/writer";
@@ -70,6 +71,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         model: parsed.data.model,
         audioMd5: parsed.data.audioMd5,
         audioCutAt: parsed.data.audioCutAt,
+        origin: readEventOrigin(request.headers),
     });
 
     if (!result.success) {
@@ -88,12 +90,6 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
                 );
             case "RECORDING_SHARED":
                 throw recordingShared();
-            case "HOSTED_LOCKED_OUT":
-                throw new AppError(
-                    ErrorCode.ACCOUNT_LOCKED,
-                    result.error ?? "Your hosted plan has lapsed.",
-                    403,
-                );
             default:
                 throw new AppError(
                     ErrorCode.TRANSCRIPTION_FAILED,

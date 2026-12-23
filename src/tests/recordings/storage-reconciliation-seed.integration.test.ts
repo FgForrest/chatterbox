@@ -39,9 +39,6 @@ const { dbProxy, dbRef, enqueueJob } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/db/queries/async-jobs", () => ({ enqueueJob }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 
 import { seedStorageReconciliationJobs } from "@/lib/recordings/storage-reconciliation-job";
 import { insertRecordings } from "@/tests/integration/items";

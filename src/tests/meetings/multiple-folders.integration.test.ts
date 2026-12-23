@@ -52,7 +52,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "multiple-folders-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
     },
 }));
@@ -100,10 +99,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: async () => undefined,
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 
 import { DELETE, PATCH, POST } from "@/app/api/recordings/[id]/folders/route";
 import { db } from "@/db";

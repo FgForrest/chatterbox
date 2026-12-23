@@ -63,7 +63,7 @@ Pouze osoby s oprávněním `access.manage` mohou poskytovatele Organizace přid
 
 Noví členové nemusejí poskytovatele nastavovat. Bez poskytovatele připnutého v profilu se použije volba člena pro danou roli, jeho volba pro shrnutí u Učení, témat a názvů, výchozí poskytovatel Organizace pro danou roli, její výchozí poskytovatel shrnutí u navazujících rolí, nejstarší povolený vlastní poskytovatel chatu člena (jen pro chatové role) a nakonec nejstarší povolený vhodný poskytovatel Organizace. Pořadí určuje čas vytvoření a poté ID přihlašovacích údajů. Přepis přeskakuje poskytovatele pouze pro rozšíření; chatové role přeskakují poskytovatele pouze pro přepis. Výslovně zvolený chybějící nebo zakázaný poskytovatel způsobí chybu bez přechodu na jiného.
 
-Správci vidí upozornění, pokud není zvolen výchozí poskytovatel přepisu nebo shrnutí, a mohou náhradního nastavit jako výchozího. Pokud vhodný poskytovatel neexistuje, upozornění vysvětluje, že členové poskytovatele potřebují. Karty jen pro čtení označují náhradního poskytovatele, kterého člen skutečně používá. Náhradní výběr vyžaduje povolenou Organizaci a oprávnění k jejímu použití; náklady hradí Organizace a platí obvyklé limity na člena. Výběr pro samotný účet Organizace a chování náhradního výběru v hostované verzi se nemění.
+Správci vidí upozornění, pokud není zvolen výchozí poskytovatel přepisu nebo shrnutí, a mohou náhradního nastavit jako výchozího. Pokud vhodný poskytovatel neexistuje, upozornění vysvětluje, že členové poskytovatele potřebují. Karty jen pro čtení označují náhradního poskytovatele, kterého člen skutečně používá. Náhradní výběr vyžaduje povolenou Organizaci a oprávnění k jejímu použití; náklady hradí Organizace a platí obvyklé limity na člena. Výběr pro samotný účet Organizace se nemění.
 
 Ve výchozím nastavení může každý člen provést 60 volání za hodinu u každého poskytovatele Organizace. Po dosažení limitu se další volání daného člena odmítne až do obnovení hodinového okna, aniž by využilo limit jiného člena. Administrátor může limit instance změnit.
 
@@ -75,6 +75,7 @@ Při autorizaci přes poskytovatele identity jsou osoby s oprávněním `org.cur
 - na otevřené sdílené položce dokončit Učení v pohledu Organizace a upravovat přijaté sdílené úkoly,
 - spravovat profily, osoby, věci a navržené vztahy Organizace,
 - procházet **Almanach → Péče → Možné duplicity**, porovnávat a slučovat záznamy Organizace nebo zvolit **Nejsou stejní**, aby se dvojice už nenabízela žádnému kurátorovi (viz [Péče](almanac.md#care-possible-duplicates)),
+- rozhodovat o změnách Almanachu Organizace, které navrhl jejich AI klient, pod **Almanach → Péče → Návrhy od agenta** (viz [Péče](almanac.md#care-agent-proposals)),
 - nastavit export složek Organizace,
 - zálohovat Organizaci s evidencí vlastníka každé položky.
 

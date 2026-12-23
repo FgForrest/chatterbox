@@ -41,7 +41,6 @@ const { gate, holderAccess, state, dbRef, dbProxy, testEnv } = vi.hoisted(
             holderAccess: vi.fn(),
             state: { idp: false },
             testEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 ORG_ACCOUNT_EMAIL: "organization@recorder.test",
                 ORG_ACCOUNT_PASSWORD: "test-password",
@@ -59,10 +58,6 @@ vi.mock("@/lib/identity/factory", () => ({
     isIdpAuthorization: () => state.idp,
 }));
 vi.mock("@/lib/authz/access-state", () => ({ holderAccess }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: gate,
 }));
@@ -126,7 +121,7 @@ describeWithDatabase("GET /api/v1/recorder/folders", () => {
     beforeEach(async () => {
         vi.clearAllMocks();
         state.idp = false;
-        testEnv.IS_HOSTED = false;
+        testEnv.SELF_HOST_MODE = "shared";
         testEnv.ORG_ACCOUNT_PASSWORD = "test-password";
         gate.mockResolvedValue({
             authn: {
@@ -304,8 +299,8 @@ describeWithDatabase("GET /api/v1/recorder/folders", () => {
             assertCategorizableFolders("owner", ["org", "org-two"]),
         ).resolves.toHaveLength(2);
     });
-    it("keeps personal folders usable in hosted mode", async () => {
-        testEnv.IS_HOSTED = true;
+    it("keeps personal folders usable in local mode", async () => {
+        testEnv.SELF_HOST_MODE = "local";
         expect(await ids()).toEqual(["personal"]);
     });
     it("keeps root rejection in the shared upload check", async () => {

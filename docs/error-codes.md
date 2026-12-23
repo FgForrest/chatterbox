@@ -103,7 +103,7 @@ rephrased between releases without notice; `code` will not.
 | Code                       | Status | When                                                                           |
 | -------------------------- | -----: | ------------------------------------------------------------------------------ |
 | `STORAGE_ERROR`            |   500  | Storage adapter failed and we don't have a more specific code yet.             |
-| `STORAGE_QUOTA_EXCEEDED`   |   413  | Quota check failed before write.                                               |
+| `STORAGE_QUOTA_EXCEEDED`   |   413  | No longer returned. Released recorder extensions still handle it.              |
 | `FILE_TOO_LARGE`           |   413  | Upload exceeds `MAX_UPLOAD_BYTES` or adapter limit.                            |
 | `PATH_TRAVERSAL_DETECTED`  |   400  | Local-storage path-traversal sanity check tripped.                             |
 

@@ -14,7 +14,6 @@ import {
     recordings,
     transcriptions,
 } from "@/db/schema";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { recordingSharedCondition } from "@/lib/knowledge/org-people";
 import { correctionBlocksSummary } from "@/lib/learn/correction-liveness";
 import { learnRunCurrentScope, learnRunOpen } from "@/lib/learn/learn-open";
@@ -166,9 +165,7 @@ export async function gatherFacts(
                 "summary",
                 null,
             ),
-            learnAvailability: isLearnDeploymentAvailable()
-                ? "no_provider"
-                : "hosted",
+            learnAvailability: "no_provider",
             learnRunOpen: false,
             mail: null,
             summary: { exists: false, stale: false, jobActive: false },
@@ -449,6 +446,9 @@ export async function gatherFacts(
                 transcriptRevision: learnRuns.transcriptRevision,
                 createdAt: learnRuns.createdAt,
                 status: learnRuns.status,
+                contentId: sql<
+                    string | null
+                >`${learnRuns.inputs}->>'contentId'`,
             })
             .from(learnRuns)
             .where(
@@ -645,9 +645,7 @@ export async function gatherFacts(
           }
         : null;
     let learnAvailability: PipelineFacts["learnAvailability"] = "no_provider";
-    if (!isLearnDeploymentAvailable()) {
-        learnAvailability = "hosted";
-    } else if (
+    if (
         !manualOnly &&
         resolvedProfile &&
         resolvedProfile.settings.steps.learn.automatic
@@ -758,6 +756,44 @@ export async function gatherFacts(
             : null,
         processing ?? undefined,
     );
+    const nextOwnTranscript = {
+        contentId: content?.id ?? "",
+        contentSourceId: "riffado",
+        contentRevision: (content?.revision ?? -1) + 1,
+    };
+    const summaryAfterNewTranscript =
+        item.kind === "audio" && summary
+            ? {
+                  replaceable: automaticSummaryReplacementAllowed(
+                      summary,
+                      nextOwnTranscript,
+                      processing ?? undefined,
+                  ),
+                  stale: Boolean(
+                      summary.inputFingerprint &&
+                          content &&
+                          summary.transcriptionId === content.id,
+                  ),
+              }
+            : undefined;
+    const [latestLearnRun] = recentLearnRuns;
+    const latestLearnContent = [
+        content && {
+            ...content,
+            source: item.kind === "audio" ? "riffado" : "mail",
+        },
+        plaudTranscript,
+    ].find(
+        (candidate) =>
+            candidate &&
+            latestLearnRun &&
+            candidate.revision === latestLearnRun.transcriptRevision &&
+            (candidate.source === "mail"
+                ? latestLearnRun.transcriptionId === null &&
+                  // One content row per mail item: runs saved before inputs.contentId match by revision.
+                  candidate.id === (latestLearnRun.contentId ?? candidate.id)
+                : candidate.id === latestLearnRun.transcriptionId),
+    );
     return {
         trimContent: trimTranscript
             ? {
@@ -841,6 +877,16 @@ export async function gatherFacts(
             openLearnRun?.status === "queued" ||
             openLearnRun?.status === "running",
         learnRunReadyForReview: openLearnRun?.status === "ready",
+        latestLearnRun: latestLearnRun && {
+            status: latestLearnRun.status,
+            input: latestLearnContent
+                ? {
+                      contentId: latestLearnContent.id,
+                      contentSourceId: latestLearnContent.source,
+                      contentRevision: latestLearnContent.revision,
+                  }
+                : undefined,
+        },
         preferredLearnFinished: Boolean(
             trimTranscript &&
                 recentLearnRuns.find(
@@ -879,6 +925,9 @@ export async function gatherFacts(
                         summary.revision),
             stale: summaryStale,
             staleFingerprint: staleFingerprint ?? undefined,
+            ...(summaryAfterNewTranscript
+                ? { afterNewTranscript: summaryAfterNewTranscript }
+                : {}),
             current: !summaryStale && summaryInputsCurrent,
             jobActive: activeSummaryJobs.some(
                 (job) => job.kind === SUMMARY_JOB_KIND,

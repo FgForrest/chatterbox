@@ -13,7 +13,6 @@ const pipelineMocks = vi.hoisted(() => ({
     completeProcessingGenerationInTx: vi.fn(),
     gatherFacts: vi.fn(),
     readProcessing: vi.fn(),
-    requestAdvance: vi.fn(),
     requestAdvanceInTx: vi.fn(),
     updatePhaseInTx: vi.fn(),
 }));
@@ -40,11 +39,15 @@ vi.mock("@/lib/encryption", () => ({
     encrypt: vi.fn((plaintext: string) => `encrypted:${plaintext}`),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("openai", () => {
     // biome-ignore lint/complexity/useArrowFunction: mock must be constructable
@@ -67,10 +70,6 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
 vi.mock("@/db/queries/pipeline", () => ({
     completeProcessingGenerationInTx:
         pipelineMocks.completeProcessingGenerationInTx,
@@ -87,7 +86,6 @@ vi.mock("@/lib/pipeline/state", () => ({
 
 vi.mock("@/lib/pipeline/trigger", () => ({
     PIPELINE_ADVANCE_JOB_KIND: "pipeline.advance",
-    requestAdvance: pipelineMocks.requestAdvance,
     requestAdvanceInTx: pipelineMocks.requestAdvanceInTx,
 }));
 
@@ -98,11 +96,6 @@ vi.mock("@/lib/env", () => ({
         WHISPER_REQUEST_TIMEOUT_MS: 60 * 60 * 1000,
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 60,
     },
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/generate-title", () => ({
@@ -400,10 +393,6 @@ describe("Auto-summarize integration with transcribeRecording", () => {
         (enqueueSummaryJob as Mock).mockImplementation(async (input) => {
             scheduled = await input.schedule({});
             return { job: { id: "job-1" }, created: true };
-        });
-        pipelineMocks.requestAdvance.mockResolvedValue({
-            requestedGeneration: 1,
-            enqueued: true,
         });
         pipelineMocks.requestAdvanceInTx.mockResolvedValue({
             requestedGeneration: 1,

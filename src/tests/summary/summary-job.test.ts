@@ -116,9 +116,9 @@ describe("parseSummaryJobPayload", () => {
     });
 
     it("reads an unknown trigger as automatic", () => {
-        // The trigger selects analytics labelling and the multi-pass auto
-        // opt-in. The conservative reading of a value we do not recognise is
-        // the one that does not spend extra passes.
+        // The trigger selects the multi-pass auto opt-in. The conservative
+        // reading of a value we do not recognise is the one that does not
+        // spend extra passes.
         expect(parseSummaryJobPayload({ recordingId: "rec-1" }).trigger).toBe(
             "auto",
         );

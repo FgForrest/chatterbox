@@ -1,10 +1,8 @@
-import { pruneAdminAuditLog } from "@/db/queries/admin";
 import { pruneFinishedJobs } from "@/db/queries/async-jobs";
 import {
     pruneExpiredSessions,
     pruneExpiredVerifications,
 } from "@/db/queries/auth-sessions";
-import { pruneCompletedStripeWebhookEvents } from "@/db/queries/billing";
 import {
     MAIL_DELIVERY_LOG_RETENTION_DAYS,
     pruneMailDeliveryLog,
@@ -16,7 +14,6 @@ import { pruneRecorderRoomPresence } from "@/db/queries/recorder-rooms";
 import { writeStorageSnapshots } from "@/db/queries/storage-snapshots";
 import { pruneSettledWebhookDeliveries } from "@/db/queries/webhook-deliveries";
 import { env } from "@/lib/env";
-import { captureServerException } from "@/lib/posthog-server";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -55,9 +52,8 @@ export async function pruneInBatches(
 /**
  * Delete expired bookkeeping rows: finished jobs after a day, settled
  * webhook deliveries after 30 days, closed rate-limit windows after a day,
- * completed Stripe events after 90 days, expired sessions after a day,
- * expired verification values, admin read-audit rows after 90 days, and
- * MCP access-log rows after MCP_AUDIT_RETENTION_DAYS.
+ * expired sessions after a day, expired verification values, and MCP
+ * access-log rows after MCP_AUDIT_RETENTION_DAYS.
  *
  * Each table is pruned on its own, so one failing does not stop the rest.
  * Safe to run in several processes at once. Returns the rows deleted per
@@ -93,14 +89,6 @@ export async function runHousekeeping(
                 pruneExpiredRateLimitBuckets(new Date(now - DAY_MS), limit),
         ],
         [
-            "stripe_webhook_events",
-            (limit) =>
-                pruneCompletedStripeWebhookEvents(
-                    new Date(now - 90 * DAY_MS),
-                    limit,
-                ),
-        ],
-        [
             "sessions",
             (limit) => pruneExpiredSessions(new Date(now - DAY_MS), limit),
         ],
@@ -108,7 +96,6 @@ export async function runHousekeeping(
             "verifications",
             (limit) => pruneExpiredVerifications(new Date(now), limit),
         ],
-        ["admin_audit_log", (limit) => pruneAdminAuditLog(limit, 90)],
         [
             "mcp_access_log",
             (limit) => pruneMcpAccessLog(env.MCP_AUDIT_RETENTION_DAYS, limit),
@@ -126,20 +113,12 @@ export async function runHousekeeping(
             pruned[table] = await pruneInBatches(prune, limits);
         } catch (error) {
             console.error(`[housekeeping] pruning ${table} failed:`, error);
-            captureServerException(error, {
-                source: "worker:housekeeping",
-                table,
-            });
         }
     }
     try {
         await writeStorageSnapshots(new Date(now));
     } catch (error) {
         console.error("[housekeeping] storage snapshot failed:", error);
-        captureServerException(error, {
-            source: "worker:housekeeping",
-            table: "storage_daily_snapshots",
-        });
         throw error;
     }
     return pruned;

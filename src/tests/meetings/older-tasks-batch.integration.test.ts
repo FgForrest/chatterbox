@@ -48,7 +48,6 @@ vi.mock("@/lib/env", () => ({
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         BETTER_AUTH_SECRET: "meeting-batch-test",
         APP_URL: "https://example.com",
     },
@@ -65,7 +64,6 @@ vi.mock("@/lib/authz/curator", () => ({
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: holder.caller } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { POST } from "@/app/api/meetings/[id]/tasks/route";
 import {

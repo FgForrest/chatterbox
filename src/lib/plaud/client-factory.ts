@@ -3,7 +3,6 @@ import { db } from "@/db";
 import { plaudConnections } from "@/db/schema";
 import { decrypt } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { captureServerException } from "@/lib/posthog-server";
 import { plaudRefreshUserToken } from "./auth";
 import {
     isPlaudTokenRejection,
@@ -153,11 +152,6 @@ export async function createPlaudClient(
             }
         } catch {
             console.error("[plaud] failed to store refreshed tokens");
-            captureServerException(new Error("plaud_refresh_persist_failed"), {
-                source: "plaud",
-                distinctId: userId,
-                reason: "refresh_persist_failed",
-            });
             throw new AppError(
                 ErrorCode.PLAUD_UPSTREAM_ERROR,
                 "Could not save refreshed Plaud credentials. Please try again later.",

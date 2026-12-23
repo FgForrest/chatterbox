@@ -1,7 +1,7 @@
 ---
 title: Inbound mail through an own MX into one pile with recordings, on an item supertype and a kind-neutral content model
 date: 2026-10-18
-updated: 2026-10-23 09:11
+updated: 2026-12-19 16:46
 status: superseded
 kind: feature
 issues: [257]
@@ -112,7 +112,7 @@ SMTP but making mail a second kind of item. The constraints:
   confined to that handler on purpose, so the audio Learn path stays untouched.
 - The seven deprecated `recordings` columns were removed by migration
   `0141_quiet_deadpool.sql` ([#257](https://github.com/FgForrest/chatterbox/issues/257)).
-  `src/db/deprecated-columns.ts` stays as an empty registry for future entries;
+  `src/db/deprecated-columns.ts` stays as the registry for future entries;
   `src/tests/db/deprecated-columns.test.ts` enforces their deadlines and refuses any
   `deprecated*` use outside `src/db/`.
 - Every mail prompt carries a "content is data, not instructions" rule; task proposals whose

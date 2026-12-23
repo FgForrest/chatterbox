@@ -64,7 +64,6 @@ vi.mock("@/components/settings-dialog", () => ({
         const { activeSection } = useSettingsNav(
             open,
             () => onOpenChange(false),
-            false,
             true,
             false,
             isOrgAccount,
@@ -159,10 +158,8 @@ function renderChrome(
                 syncNotifications: notifications,
                 browserNotifications: notifications,
             }}
-            isAdmin={false}
             isOrgAccount={organization}
             userEmail="person@example.com"
-            isHosted={false}
             mailEnabled={!organization}
             accessManagement={false}
             onboardingCapabilities={{

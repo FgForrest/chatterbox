@@ -26,9 +26,6 @@ vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/db/items", () => ({
     recordingItemJoin: undefined,
     touchRecording: vi.fn(),
@@ -55,11 +52,15 @@ vi.mock("@/lib/sharing/writer", () => ({
     sharingOrgUserId: vi.fn().mockResolvedValue(null),
     writerRefusalError: vi.fn(),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/tasks/mentions", () => ({
     deleteItemTaskDataInTx,
     deleteItemTaskVectorsInTx: vi.fn(),
@@ -173,7 +174,11 @@ describe("recording artifact erasure", () => {
             })),
             update: vi.fn().mockReturnValue({
                 set: vi.fn().mockReturnValue({
-                    where: vi.fn().mockResolvedValue(undefined),
+                    where: vi.fn().mockReturnValue(
+                        Object.assign(Promise.resolve(undefined), {
+                            returning: vi.fn().mockResolvedValue([]),
+                        }),
+                    ),
                 }),
             }),
         };

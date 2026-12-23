@@ -20,7 +20,6 @@ import {
 } from "@/db/schema";
 import type { ActorContext } from "@/lib/authz/model";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
-import { RIFFADO_INCLUDED_PROVIDER_ID } from "@/lib/transcription/included-provider";
 import {
     createMigratedTestDatabase,
     getTestDatabaseUrl,
@@ -52,7 +51,6 @@ const { dbProxy, dbRef, state } = vi.hoisted(() => {
             orgEnabled: true,
             capabilities: new Set<"use" | "org.curate">(["use"]),
             usableUsers: new Set(["profile-owner", "profile-other", "curator"]),
-            mynahConfigured: false,
             uiLocale: "en",
         },
     };
@@ -61,7 +59,6 @@ const { dbProxy, dbRef, state } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "idp",
         ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -70,10 +67,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         DATABASE_URL: "postgres://unused",
     },
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 vi.mock("@/lib/org/config", () => ({
     getOrgUserId: async () => "profile-org",
@@ -96,9 +89,6 @@ vi.mock("@/lib/authz/curator", () => ({
             : actor.kind === "local-org" && actor.actorId === "profile-org",
     userCuratesOrganizationNow: async (userId: string) =>
         userId === "curator" || userId === "profile-org",
-}));
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: () => state.mynahConfigured,
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSessionActor: async () => {
@@ -207,7 +197,6 @@ describeWithDatabase("profile settings routes", () => {
             "profile-other",
             "curator",
         ]);
-        state.mynahConfigured = false;
         state.uiLocale = "en";
         await databaseClient().delete(asyncJobs);
         await databaseClient().delete(recordingFolders);
@@ -573,50 +562,19 @@ describeWithDatabase("profile settings routes", () => {
         ).toBe(400);
     });
 
-    it("accepts a configured Mynah transcription pin and rejects it elsewhere", async () => {
+    it("rejects a pin on the former included transcription", async () => {
         const transcription = defaultProfileSettings("audio");
         transcription.steps.transcribe.provider = {
-            credentialId: RIFFADO_INCLUDED_PROVIDER_ID,
-            scope: "personal",
-        };
-
-        state.mynahConfigured = true;
-        expect(
-            (
-                await create({
-                    name: "Mynah transcription",
-                    channel: "audio",
-                    scope: "personal",
-                    settings: transcription,
-                })
-            ).response.status,
-        ).toBe(201);
-
-        state.mynahConfigured = false;
-        expect(
-            (
-                await create({
-                    name: "Unavailable Mynah",
-                    channel: "audio",
-                    scope: "personal",
-                    settings: transcription,
-                })
-            ).response.status,
-        ).toBe(400);
-
-        state.mynahConfigured = true;
-        const summary = defaultProfileSettings("audio");
-        summary.steps.summary.provider = {
-            credentialId: RIFFADO_INCLUDED_PROVIDER_ID,
+            credentialId: "riffado-included",
             scope: "personal",
         };
         expect(
             (
                 await create({
-                    name: "Mynah summary",
+                    name: "Former included transcription",
                     channel: "audio",
                     scope: "personal",
-                    settings: summary,
+                    settings: transcription,
                 })
             ).response.status,
         ).toBe(400);

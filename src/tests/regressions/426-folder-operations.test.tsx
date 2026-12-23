@@ -389,7 +389,6 @@ function open(
             onboardingCompleted: true,
         },
         plaudNeedsReconnect: false,
-        isHosted: false,
         exportProviders: { filesystem: false, googleDrive: false, mail: false },
         initialFolderOrganization: {
             folders: dashboardFolders,

@@ -21,8 +21,6 @@ vi.mock("@/hooks/use-transcription-summary", () => ({
         isSummarizing: false,
         summaryProgress: null,
         summaryElapsedMs: 0,
-        summaryExpanded: true,
-        setSummaryExpanded: vi.fn(),
         summaryPreset: "general",
         setSummaryPreset: vi.fn(),
         summaryPromptOptions: [],

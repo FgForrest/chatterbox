@@ -19,6 +19,7 @@ export const MCP_PERMISSIONS = [
     "tasks:read",
     "tasks:write",
     "mail:read",
+    "knowledge:curate",
 ] as const;
 
 /** One of {@link MCP_PERMISSIONS}. */
@@ -40,6 +41,7 @@ export interface Implication {
  */
 export const IMPLICATIONS: readonly Implication[] = [
     { from: "tasks:write", to: "tasks:read" },
+    { from: "knowledge:curate", to: "knowledge:read" },
 ];
 
 /** Version of the exported catalog format; bump on any incompatible change. */
@@ -56,6 +58,8 @@ export const GRANT_DESCRIPTIONS: Readonly<Record<Grant, string>> = {
     "tasks:read": "MCP: read tasks",
     "tasks:write": "MCP: change tasks",
     "mail:read": "MCP: read mail",
+    "knowledge:curate":
+        "MCP: propose changes to the Organization's knowledge (curators only)",
 };
 
 const CAPABILITY_SET = new Set<string>(CAPABILITIES);

@@ -11,7 +11,7 @@ import type * as util from "node:util";
 import * as metadata from "music-metadata";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sniffAudio } from "@/lib/audio/sniff";
-import { cutAudio } from "@/lib/recordings/cut-audio";
+import { cutAudio } from "@/tests/helpers/cut-audio";
 
 vi.mock("music-metadata", { spy: true });
 

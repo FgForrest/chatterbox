@@ -63,7 +63,7 @@ Only people with `access.manage` can add, edit, enable, disable, or delete an Or
 
 New members need no provider setup. Without a profile pin, resolution uses the member’s role choice, their summary choice for Learn/topics/titles, the Organization’s role default, its summary default for those following roles, the member’s oldest enabled chat provider (chat roles only), then the Organization’s oldest enabled suitable provider. Oldest means creation time, then credential ID. Transcription skips enhancement-only providers; chat roles skip transcription-only providers. An explicit missing or disabled choice fails without falling through.
 
-Managers see a notice when no transcription or summary default is chosen and can make the fallback the default. If no suitable provider exists, the notice explains that members need a provider. Read-only cards identify the fallback a member actually uses. Fallback requires an enabled Organization and permission to use it; the Organization pays and the usual per-member limits apply. The organization account’s own resolution and hosted fallback behavior are unchanged.
+Managers see a notice when no transcription or summary default is chosen and can make the fallback the default. If no suitable provider exists, the notice explains that members need a provider. Read-only cards identify the fallback a member actually uses. Fallback requires an enabled Organization and permission to use it; the Organization pays and the usual per-member limits apply. The organization account’s own resolution is unchanged.
 
 Each member may make 60 calls per hour to each Organization provider by default. When the limit is reached, that member's next call is refused until the hourly window resets, without using another member's allowance. The administrator can change the limit for the instance.
 
@@ -75,6 +75,7 @@ With identity-provider authorization, people granted `org.curate` are curators a
 - finish Organization-view Learn on an opened shared item and edit accepted shared tasks,
 - manage Organization profiles, people, things, and suggested relations,
 - review **Almanac → Care → Possible duplicates**, compare and join Organization records, or mark a pair **Not the same** so it stays dismissed for all curators (see [Care](almanac.md#care-possible-duplicates)),
+- decide the changes to the Organization's Almanac their AI client proposed, under **Almanac → Care → Agent proposals** (see [Care](almanac.md#care-agent-proposals)),
 - set up folder exports of Organization folders,
 - back up the Organization, with each item's owner recorded.
 

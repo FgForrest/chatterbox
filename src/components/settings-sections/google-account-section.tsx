@@ -2,7 +2,6 @@
 
 import { useExtracted } from "next-intl";
 import { GoogleConnectionPanel } from "@/components/integrations/google-connection-panel";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { Button } from "@/components/ui/button";
@@ -10,6 +9,7 @@ import {
     useGoogleConnection,
     useGoogleConnectOutcome,
 } from "@/hooks/use-google-connection";
+import { useProductName } from "@/hooks/use-product-name";
 
 export function GoogleAccountSection() {
     const i18n = useExtracted();

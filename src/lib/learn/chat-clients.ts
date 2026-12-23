@@ -15,7 +15,6 @@ import {
 } from "@/lib/ai/usage-attempt";
 import type { AiOperation } from "@/lib/ai/usage-cost";
 import { providerBaseUrl } from "@/lib/ai/validate-base-url";
-import { AppError, ErrorCode } from "@/lib/errors";
 import { retryWithBackoff } from "@/lib/jobs/backoff";
 import { isRetryableError } from "@/lib/jobs/retryable";
 import type { LearnBridgeChat } from "@/lib/learn/run-bridge";
@@ -57,13 +56,6 @@ export async function learnChatClients(input: {
         pin: input.pin ?? null,
         actorUserId,
     });
-    if (resolved.kind !== "credential") {
-        throw new AppError(
-            ErrorCode.AI_PROVIDER_NOT_CONFIGURED,
-            "No AI provider configured",
-            400,
-        );
-    }
     const credentials = resolved.credential;
     const baseURL = providerBaseUrl(credentials.baseUrl);
     const openai = new OpenAI({

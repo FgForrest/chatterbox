@@ -1,12 +1,7 @@
 import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import { db } from "@/db";
 import type { TaskViewer } from "@/db/queries/task-visibility";
-import {
-    chatterItems,
-    people,
-    recordingTasks,
-    taskUpdateProposals,
-} from "@/db/schema";
+import { chatterItems, people, recordingTasks } from "@/db/schema";
 import { recordingSharedCondition } from "@/lib/knowledge/org-people";
 
 /** SQL: an open task target that the named reviewer can currently see. */
@@ -37,14 +32,6 @@ export function reviewableTaskTargetCondition(
                 or ${organizationOnly ? sql`false` : sql`(target.recording_id is null and (target.user_id = ${reviewerUserId} or ${assignee}))`}
             )
     )`;
-}
-
-/** SQL: a follow-up whose open target item is still visible to its owner. */
-export function liveFollowUpCondition(): SQL {
-    return reviewableTaskTargetCondition(
-        taskUpdateProposals.taskId,
-        taskUpdateProposals.userId,
-    );
 }
 
 /**

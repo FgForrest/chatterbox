@@ -410,7 +410,7 @@ describe("POST /api/plaud/auth/connect-token (happy path)", () => {
             makeRequest({
                 accessToken: makeJwt({ exp: futureSec }),
                 apiBase: "https://api-euc1.plaud.ai",
-                source: "paste",
+                method: "connector",
             }),
         );
 
@@ -432,11 +432,13 @@ describe("POST /api/plaud/auth/connect-token (happy path)", () => {
             bearerToken: string;
             apiBase: string;
             plaudEmail: string | null;
+            connectMethod: string | null;
             workspaceId: string | null;
         };
         expect(connRow.userId).toBe(USER_ID);
         expect(connRow.apiBase).toBe("https://api-euc1.plaud.ai");
         expect(connRow.plaudEmail).toBe("kacper@example.com"); // lowercased
+        expect(connRow.connectMethod).toBe("connector");
         expect(connRow.workspaceId).toBe("ws_personal");
         // bearerToken is encrypted, NOT the raw JWT.
         expect(connRow.bearerToken).not.toContain("eyJ");

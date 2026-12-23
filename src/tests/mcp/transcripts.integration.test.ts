@@ -51,7 +51,6 @@ const { dbProxy, dbRef, mockEnv, audit, scanAllowed } = vi.hoisted(() => {
         audit: vi.fn(),
         scanAllowed: vi.fn(),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             APP_URL: "https://riffado.example.test",
             ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -69,10 +68,6 @@ vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: audit }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: scanAllowed }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -562,6 +557,7 @@ describeWithDatabase("MCP transcript tools (PostgreSQL)", () => {
                 confirmed_language: null,
                 detected_language: "cs",
                 timed: true,
+                screenshots: [],
                 turns: [
                     {
                         speaker: "Petra Malá",

@@ -64,7 +64,6 @@ vi.mock("@/lib/env", () => ({
     env: {
         API_TOKEN_HASH_SECRET: "plaud-proposals-test-secret",
         BETTER_AUTH_SECRET: "plaud-proposals-test-secret",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
     },
 }));

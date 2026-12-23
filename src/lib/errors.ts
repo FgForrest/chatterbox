@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { APIError as OpenAIAPIError } from "openai";
 import { sanitizeDatabaseError } from "@/lib/database-error";
-import { captureServerException } from "@/lib/posthog-server";
 
 export enum ErrorCode {
     UNAUTHORIZED = "UNAUTHORIZED",
     FORBIDDEN = "FORBIDDEN",
     ACCOUNT_SUSPENDED = "ACCOUNT_SUSPENDED",
-    ACCOUNT_LOCKED = "ACCOUNT_LOCKED",
     AUTH_SESSION_MISSING = "AUTH_SESSION_MISSING",
     /** The identity provider grants this person no `use` of Chatterbox (403). */
     ACCESS_NOT_GRANTED = "ACCESS_NOT_GRANTED",
@@ -36,6 +34,8 @@ export enum ErrorCode {
     RECORDING_LEASE_REFUSED = "RECORDING_LEASE_REFUSED",
     RECORDER_KEY_MISMATCH = "RECORDER_KEY_MISMATCH",
     OFFLINE_KEY_UNAVAILABLE = "OFFLINE_KEY_UNAVAILABLE",
+    SCREENSHOTS_DISABLED = "SCREENSHOTS_DISABLED",
+    SCREENSHOTS_MISSING = "SCREENSHOTS_MISSING",
 
     PLAUD_INVALID_TOKEN = "PLAUD_INVALID_TOKEN",
     PLAUD_API_ERROR = "PLAUD_API_ERROR",
@@ -56,8 +56,6 @@ export enum ErrorCode {
 
     TRANSCRIPTION_FAILED = "TRANSCRIPTION_FAILED",
     NO_TRANSCRIPTION_PROVIDER = "NO_TRANSCRIPTION_PROVIDER",
-    /** Hosted-only: a user's included Mynah transcription budget for the cycle is exhausted. */
-    MYNAH_BUDGET_EXHAUSTED = "MYNAH_BUDGET_EXHAUSTED",
 
     AI_PROVIDER_NOT_CONFIGURED = "AI_PROVIDER_NOT_CONFIGURED",
     AI_PROVIDER_API_ERROR = "AI_PROVIDER_API_ERROR",
@@ -146,35 +144,6 @@ export class AppError extends Error {
     }
 }
 
-export function createErrorResponse(error: AppError | Error | unknown): {
-    body: AppErrorJSON;
-    status: number;
-} {
-    const app = mapErrorToAppError(error);
-    return { body: app.toJSON(), status: app.statusCode };
-}
-
-export function errorResponse(error: AppError | Error | unknown): NextResponse {
-    const app = mapErrorToAppError(error);
-    if (app.statusCode >= 500) {
-        const errorId = attachErrorId(app);
-        console.error(
-            `[api] [${errorId}]`,
-            app.code,
-            sanitizeDatabaseError(error),
-        );
-        captureServerException(error, {
-            source: "api",
-            errorId,
-            code: app.code,
-        });
-    }
-    return NextResponse.json(app.toJSON(), {
-        status: app.statusCode,
-        headers: app.headers,
-    });
-}
-
 type RouteHandler<Ctx> = (
     request: Request,
     context?: Ctx,
@@ -197,13 +166,6 @@ export function apiHandler<Ctx = unknown>(
                     app.code,
                     sanitizeDatabaseError(error),
                 );
-                captureServerException(error, {
-                    source: "api",
-                    errorId,
-                    code: app.code,
-                    route: pathname,
-                    method: request.method,
-                });
             }
             return NextResponse.json(app.toJSON(), {
                 status: app.statusCode,
@@ -333,14 +295,6 @@ export function mapErrorToAppError(error: unknown): AppError {
             );
         }
 
-        if (error.name === "MynahBudgetExhaustedError") {
-            return new AppError(
-                ErrorCode.MYNAH_BUDGET_EXHAUSTED,
-                "You've used all of your included Mynah transcription for this cycle. It resets next cycle, or add your own AI provider to keep transcribing.",
-                402,
-            );
-        }
-
         if (error.message.includes("Plaud API error")) {
             const match = /^Plaud API error \((\d{3})\):/.exec(error.message);
             if (match) {
@@ -397,11 +351,9 @@ export function mapErrorToAppError(error: unknown): AppError {
 
         // NOTE: message-substring matching below is fragile by
         // construction -- an error whose message happens to contain both
-        // "storage" and "transcription" (e.g. a Mynah storage-config
-        // error) will match whichever check runs first, not necessarily
-        // the correct category. Known limitation; prefer throwing a typed
-        // error (see MynahBudgetExhaustedError above) over adding more
-        // substrings here.
+        // "storage" and "transcription" will match whichever check runs
+        // first, not necessarily the correct category. Known limitation;
+        // prefer throwing a typed error over adding more substrings here.
         if (error.message.includes("storage")) {
             return new AppError(
                 ErrorCode.STORAGE_ERROR,

@@ -18,7 +18,6 @@ import {
     vi,
 } from "vitest";
 import {
-    adminAuditLog,
     apiRateLimitBuckets,
     asyncJobs,
     mailDeliveryLog,
@@ -26,7 +25,6 @@ import {
     recorderRoomPresence,
     sessions,
     storageDailySnapshots,
-    stripeWebhookEvents,
     users,
     verifications,
     webhookDeliveries,
@@ -62,10 +60,6 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy }));
 vi.mock("@/lib/env", () => ({ env: { MCP_AUDIT_RETENTION_DAYS: 90 } }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 import { runHousekeeping } from "@/lib/jobs/housekeeping";
 
@@ -103,10 +97,8 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
     }, 30_000);
 
     beforeEach(async () => {
-        await db().delete(stripeWebhookEvents);
         await db().delete(apiRateLimitBuckets);
         await db().delete(verifications);
-        await db().delete(adminAuditLog);
         await db().delete(users);
         await db()
             .insert(users)
@@ -189,25 +181,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
                 { key: "closed-recent", resetAt: ago(HOUR) },
                 { key: "open", resetAt: new Date(Date.now() + MINUTE) },
             ]);
-        const event = (
-            eventId: string,
-            status: "pending" | "completed" | "failed",
-            createdAt: Date,
-        ) => ({
-            eventId,
-            status,
-            createdAt,
-            type: "invoice.paid",
-            eventCreatedAt: createdAt,
-        });
-        await db()
-            .insert(stripeWebhookEvents)
-            .values([
-                event("evt-completed-old", "completed", ago(91 * DAY)),
-                event("evt-failed-old", "failed", ago(91 * DAY)),
-                event("evt-pending-old", "pending", ago(91 * DAY)),
-                event("evt-completed-recent", "completed", ago(89 * DAY)),
-            ]);
         const session = (id: string, expiresAt: Date) => ({
             id,
             expiresAt,
@@ -235,19 +208,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
                     "verification-live",
                     new Date(Date.now() + MINUTE),
                 ),
-            ]);
-        const audit = (id: string, createdAt: Date) => ({
-            id,
-            createdAt,
-            adminUserEmail: "admin@example.test",
-            route: "/admin",
-            method: "GET",
-        });
-        await db()
-            .insert(adminAuditLog)
-            .values([
-                audit("audit-old", ago(91 * DAY)),
-                audit("audit-recent", ago(89 * DAY)),
             ]);
         await db()
             .insert(mcpAccessLog)
@@ -278,10 +238,8 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
             async_jobs: 2,
             webhook_deliveries: 2,
             api_rate_limit_buckets: 1,
-            stripe_webhook_events: 1,
             sessions: 1,
             verifications: 1,
-            admin_audit_log: 1,
             mcp_access_log: 1,
             mail_delivery_log: 1,
         });
@@ -315,17 +273,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
             ),
         ).toEqual(["closed-recent", "open"]);
         expect(
-            await ids(
-                db()
-                    .select({ id: stripeWebhookEvents.eventId })
-                    .from(stripeWebhookEvents),
-            ),
-        ).toEqual([
-            "evt-completed-recent",
-            "evt-failed-old",
-            "evt-pending-old",
-        ]);
-        expect(
             await ids(db().select({ id: sessions.id }).from(sessions)),
         ).toEqual(["session-live", "session-recent"]);
         expect(
@@ -333,11 +280,6 @@ describeWithDatabase("housekeeping prunes (PostgreSQL)", () => {
                 db().select({ id: verifications.id }).from(verifications),
             ),
         ).toEqual(["verification-live"]);
-        expect(
-            await ids(
-                db().select({ id: adminAuditLog.id }).from(adminAuditLog),
-            ),
-        ).toEqual(["audit-recent"]);
         expect(
             await ids(db().select({ id: mcpAccessLog.id }).from(mcpAccessLog)),
         ).toEqual(["mcp-recent"]);

@@ -26,7 +26,6 @@ vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: mocks.curator,
 }));
 vi.mock("@/lib/search/item-search", () => ({ searchItems: mocks.items }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const viewer = {
     userId: "alice",

@@ -194,7 +194,9 @@ describe("WorkflowStrip", () => {
                         id: index === 0 ? "record" : "summary",
                         state,
                         current: state === "review",
-                        ...(state === "skipped" ? { reason: "hosted" } : {}),
+                        ...(state === "skipped"
+                            ? { reason: "no_provider" }
+                            : {}),
                     })),
                     status: {
                         actor: "yours",
@@ -326,6 +328,28 @@ describe("WorkflowStrip", () => {
         );
         fireEvent.click(screen.getByRole("button", { name: "Transcribe" }));
         expect(onAction).toHaveBeenCalledWith("transcribe");
+    });
+
+    it("explains an outdated summary and offers Summarize again", () => {
+        const onAction = vi.fn();
+        render(
+            <WorkflowStrip
+                workflow={workflow({
+                    status: {
+                        actor: "yours",
+                        message: "outdatedSummary",
+                        action: "summarize",
+                    },
+                })}
+                onAction={onAction}
+            />,
+        );
+
+        expect(screen.getByRole("status").textContent).toContain(
+            "This summary comes from an earlier transcript. Summarize again when you are ready.",
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Summarize" }));
+        expect(onAction).toHaveBeenCalledWith("summarize");
     });
 
     it.each([

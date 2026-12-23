@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from "node:fs";
+import { type BigIntStats, createReadStream, createWriteStream } from "node:fs";
 import {
     access,
     copyFile,
@@ -16,9 +16,18 @@ import { env } from "../env";
 import { resolveByteRange } from "./byte-range";
 import { StorageObjectChangedError, StorageObjectMissingError } from "./errors";
 import { createReadBody } from "./read-body";
-import type { RequestedByteRange, StorageProvider, StorageRead } from "./types";
+import type {
+    RequestedByteRange,
+    StorageProvider,
+    StorageRead,
+    StorageWriteOptions,
+} from "./types";
 
 const READ_CHUNK_SIZE = 64 * 1024;
+
+function versionOf(stats: BigIntStats): string {
+    return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
+}
 
 function readError(error: unknown): unknown {
     return (error as NodeJS.ErrnoException | null)?.code === "ENOENT"
@@ -81,6 +90,7 @@ export class LocalStorage implements StorageProvider {
         key: string,
         buffer: Buffer,
         contentType: string,
+        options?: StorageWriteOptions,
     ): Promise<string> {
         try {
             await this.ensureBaseDir();
@@ -94,7 +104,12 @@ export class LocalStorage implements StorageProvider {
             }
 
             void contentType;
-            await writeFile(filePath, buffer);
+            options?.signal.throwIfAborted();
+            await writeFile(
+                filePath,
+                buffer,
+                options ? { signal: options.signal, flag: "wx" } : undefined,
+            );
             return key;
         } catch (error) {
             throw new Error(
@@ -130,6 +145,7 @@ export class LocalStorage implements StorageProvider {
         key: string,
         requested: RequestedByteRange | null,
         signal?: AbortSignal,
+        ifMatch?: string,
     ): Promise<StorageRead> {
         signal?.throwIfAborted();
         const filePath = this.getFilePath(key);
@@ -141,6 +157,9 @@ export class LocalStorage implements StorageProvider {
                 signal?.throwIfAborted();
                 if (!stats.isFile())
                     throw new Error("Storage path is not a file");
+                const version = versionOf(stats);
+                if (ifMatch !== undefined && ifMatch !== version)
+                    throw new StorageObjectChangedError();
                 const totalSize = Number(stats.size);
                 if (!Number.isSafeInteger(totalSize))
                     throw new Error(
@@ -164,6 +183,7 @@ export class LocalStorage implements StorageProvider {
                             signal?.throwIfAborted();
                             const current = await file.stat({ bigint: true });
                             if (
+                                current.nlink === BigInt(0) ||
                                 current.size !== stats.size ||
                                 current.mtimeNs !== stats.mtimeNs ||
                                 current.ctimeNs !== stats.ctimeNs
@@ -180,7 +200,7 @@ export class LocalStorage implements StorageProvider {
                     end - position,
                     signal,
                 );
-                return { body, totalSize, range };
+                return { body, totalSize, range, version };
             } catch (error) {
                 await file.close();
                 throw error;
@@ -198,6 +218,25 @@ export class LocalStorage implements StorageProvider {
             signal?.throwIfAborted();
             if (!file.isFile()) throw new Error("Storage path is not a file");
             return file.size;
+        } catch (error) {
+            throw readError(error);
+        }
+    }
+
+    async getObjectInfo(
+        key: string,
+        signal?: AbortSignal,
+    ): Promise<{ size: number; version: string }> {
+        signal?.throwIfAborted();
+        const filePath = this.getFilePath(key);
+        try {
+            const file = await stat(filePath, { bigint: true });
+            signal?.throwIfAborted();
+            if (!file.isFile()) throw new Error("Storage path is not a file");
+            const size = Number(file.size);
+            if (!Number.isSafeInteger(size))
+                throw new Error("Storage object exceeds the supported size");
+            return { size, version: versionOf(file) };
         } catch (error) {
             throw readError(error);
         }
@@ -256,11 +295,14 @@ export class LocalStorage implements StorageProvider {
         return `/api/recordings/audio/${encodeURIComponent(key)}`;
     }
 
-    async deleteFile(key: string): Promise<void> {
+    async deleteFile(key: string, signal?: AbortSignal): Promise<void> {
         try {
             const filePath = this.getFilePath(key);
+            signal?.throwIfAborted();
             await unlink(filePath);
         } catch (error) {
+            const failure = readError(error);
+            if (failure instanceof StorageObjectMissingError) throw failure;
             throw new Error(
                 `Failed to delete file from local storage: ${error instanceof Error ? error.message : String(error)}`,
             );

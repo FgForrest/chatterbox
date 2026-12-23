@@ -3,7 +3,10 @@ import {
     markPhasesOutdatedForInputs,
     processAgainPending,
 } from "@/lib/pipeline/outdated";
-import { automaticTitleSettled } from "@/lib/pipeline/title-step";
+import {
+    automaticTitleSettled,
+    automaticTitleStepSettled,
+} from "@/lib/pipeline/title-step";
 import {
     currentTranscriptionPhase,
     learnHoldReleased,
@@ -85,6 +88,22 @@ function phaseMatches(
     );
 }
 
+function markManualOnlyPhase(
+    facts: PipelineFacts,
+    phase: "transcribe" | "learn" | "summary",
+): PipelineAction {
+    const action = markPhase(facts, phase, "skipped", "manual_only");
+    const title =
+        phase === "summary" ? facts.phases.summary?.steps?.title : undefined;
+    if (
+        action.type === "markPhase" &&
+        title &&
+        automaticTitleStepSettled(title)
+    )
+        action.record.steps = { title };
+    return action;
+}
+
 const PROVIDER_BLOCKED_REASONS = new Set([
     "no_provider",
     "NO_PROVIDER",
@@ -144,6 +163,14 @@ function stepProviderAvailable(
         facts.stepAvailability?.[step] === "available" ||
         (facts.stepAvailability?.[step] === undefined &&
             facts.hasEnhancementCredential)
+    );
+}
+
+function summaryRunsAutomatically(facts: PipelineFacts): boolean {
+    return (
+        !facts.summary.edited &&
+        facts.profile?.automatic.summary === true &&
+        stepProviderAvailable(facts, "summary")
     );
 }
 
@@ -462,10 +489,8 @@ function planMail(
         }
     }
     if (
-        !facts.summary.edited &&
+        summaryRunsAutomatically(facts) &&
         !facts.summary.manualRefreshOnly &&
-        facts.profile?.automatic.summary &&
-        stepProviderAvailable(facts, "summary") &&
         !stepRequested(
             facts.phases.summary,
             "summary",
@@ -487,7 +512,7 @@ function planMail(
 function learnSkipReason(
     facts: PipelineFacts,
     content: NonNullable<PipelineFacts["content"]>,
-): "profile_off" | "hosted" | "no_provider" | "no_timings" | null {
+): "profile_off" | "no_provider" | "no_timings" | null {
     if (facts.item.kind === "audio" && !content.timed) return "no_timings";
     const automatic =
         facts.profile?.learn?.automatic ??
@@ -694,10 +719,8 @@ function planReleasedAudio(
     if (plaudTasksPending(facts, input, minimumGeneration)) {
         actions.push(plaudTasksAction(facts, input, steps));
     } else if (
-        !facts.summary.edited &&
+        summaryRunsAutomatically(facts) &&
         !facts.summary.manualRefreshOnly &&
-        facts.profile?.automatic.summary &&
-        stepProviderAvailable(facts, "summary") &&
         !facts.summary.jobActive &&
         (!facts.summary.exists ||
             facts.summary.stale ||
@@ -798,10 +821,8 @@ function planTranscriptAudio(
     if (plaudTasksPending(facts, input, minimumGeneration)) {
         actions.push(plaudTasksAction(facts, input, steps));
     } else if (
-        !facts.summary.edited &&
+        summaryRunsAutomatically(facts) &&
         !facts.summary.manualRefreshOnly &&
-        facts.profile?.automatic.summary &&
-        stepProviderAvailable(facts, "summary") &&
         notRequested("summary", true)
     ) {
         actions.push({
@@ -905,6 +926,37 @@ function placementPreservesStartedPhase(
                         step.state === "pending",
                 )),
     );
+}
+
+/**
+ * Which completed steps the planner runs again once a new own transcript of a
+ * recording replaces their input: the Learn skip rule, and the Summary
+ * conditions of the path that follows (a Learn release requires a summary
+ * the new reading makes stale).
+ */
+export function rerunsAfterNewTranscript(facts: PipelineFacts): {
+    learn: boolean;
+    summary: boolean;
+} {
+    const content = pipelineContent(facts);
+    if (facts.manualOnly || facts.item.kind !== "audio" || !content)
+        return { learn: false, summary: false };
+    const learn =
+        learnSkipReason(facts, {
+            ...content,
+            timed: facts.transcription?.riffado?.timed ?? content.timed,
+        }) === null;
+    const next = facts.summary.afterNewTranscript;
+    return {
+        learn,
+        summary:
+            summaryRunsAutomatically(facts) &&
+            next?.replaceable !== false &&
+            (!learn ||
+                !facts.summary.exists ||
+                next?.stale === true ||
+                facts.summary.refreshRequested === true),
+    };
 }
 
 /** Decide the work due solely from durable item facts. */
@@ -1122,7 +1174,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
                 ) {
                     continue;
                 }
-                actions.push(markPhase(facts, phase, "skipped", "manual_only"));
+                actions.push(markManualOnlyPhase(facts, phase));
             }
             actions.push(...taskReviewActions(facts, true));
             planShare(facts, actions);
@@ -1209,6 +1261,8 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         contentSourceId: content.contentSourceId,
         contentRevision: content.contentRevision,
     };
+    const learnBeforeOutdating = facts.phases.learn;
+    const latestRun = facts.latestLearnRun;
     const summary = facts.phases.summary;
     const keepStoredTopics =
         !facts.summary.refreshRequested &&
@@ -1225,6 +1279,21 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         facts.summary.staleFingerprint,
         keepStoredTopics && facts.summary.manualRefreshOnly === true,
     );
+    if (
+        learnBeforeOutdating?.reason === "manual_finished" &&
+        sameInput(learnBeforeOutdating, input) &&
+        latestRun?.status === "finished" &&
+        !latestRun.input
+    ) {
+        outdated.phases.learn = {
+            ...learnBeforeOutdating,
+            state: "outdated",
+            reason: "content_changed",
+            generation: facts.generation,
+            at: facts.at,
+        };
+        outdated.changed.push("learn");
+    }
     for (const phase of outdated.changed) {
         const record = outdated.phases[phase];
         if (record) actions.push({ type: "markPhase", phase, record });
@@ -1288,8 +1357,18 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         }
     }
 
+    const learn = facts.phases.learn;
+    const jobSettledCurrentRun =
+        latestRun?.status === "finished" &&
+        latestRun.input !== undefined &&
+        sameInput(learnBeforeOutdating, latestRun.input) &&
+        (sameInput(learnBeforeOutdating, input) ||
+            sameInput(facts.phases.transcribe, input));
+    const jobSettledDone =
+        jobSettledCurrentRun &&
+        learnBeforeOutdating?.state === "done" &&
+        learn?.state === "outdated";
     if (facts.manualOnly) {
-        const learn = facts.phases.learn;
         if (trimHolds(facts.phases.trim)) {
             actions.push({ type: "resolveTrim", reason: "profile_off" });
             return { actions };
@@ -1332,22 +1411,22 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
         ) {
             actions.push({ type: "releaseLearnHold" });
         } else if (
-            learn?.state === "running" &&
+            latestRun?.status === "finished" &&
+            latestRun.input &&
+            (learn?.state === "running" ||
+                (learn?.state === "waiting" &&
+                    learn.reason === "manual_review_pending" &&
+                    sameInput(learn, input)) ||
+                (jobSettledCurrentRun &&
+                    learnBeforeOutdating?.state === "waiting" &&
+                    learnBeforeOutdating.reason === "review_pending") ||
+                jobSettledDone) &&
             !facts.learnRunOpen &&
             !facts.learnCorrectionInFlight
         ) {
-            actions.push({
-                type: "markPhase",
-                phase: "learn",
-                record: {
-                    ...learn,
-                    state: "done",
-                    reason: "review_finished",
-                    generation: facts.generation,
-                    at: facts.at,
-                    inputs: input,
-                },
-            });
+            actions.push(
+                markPhase(facts, "learn", "done", "manual_finished", input),
+            );
         }
         for (const phase of ["learn", "summary"] as const) {
             const current = facts.phases[phase];
@@ -1363,8 +1442,20 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
                     ))
             )
                 continue;
-            if (placementPreservesStartedPhase(facts, current)) continue;
-            if (current?.state === "outdated") continue;
+            if (current?.state === "outdated") {
+                if (
+                    phase !== "summary" ||
+                    current.reason !== "learn_changed" ||
+                    facts.summary.stale ||
+                    facts.summary.jobActive
+                )
+                    continue;
+            } else if (
+                (phase !== "learn" || current?.state !== "running") &&
+                placementPreservesStartedPhase(facts, current)
+            )
+                continue;
+            if (phase === "learn" && current?.state === "done") continue;
             if (
                 current?.state === "skipped" &&
                 current.reason === "manual_only" &&
@@ -1373,7 +1464,7 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
             ) {
                 continue;
             }
-            actions.push(markPhase(facts, phase, "skipped", "manual_only"));
+            actions.push(markManualOnlyPhase(facts, phase));
         }
         actions.push(...taskReviewActions(facts, true));
         planShare(facts, actions);
@@ -1423,7 +1514,6 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
             }
         }
     }
-    const learn = facts.phases.learn;
     const timedOut = !facts.summaryDueAt && learnReviewTimedOut(learn, input);
     if (
         learn?.jobId &&
@@ -1638,12 +1728,20 @@ function planProcessing(facts: PipelineFacts): PipelinePlan {
     }
 
     if (
-        ((learn?.state === "running" && learn.reason === "manual") ||
-            (learn?.state === "waiting" &&
-                learn.reason === "manual_review_pending")) &&
-        sameInput(learn, input) &&
-        (minimumGeneration === undefined ||
-            learn.generation >= minimumGeneration)
+        (latestRun?.input &&
+            (latestRun.status === "finished" ||
+                latestRun.status === "failed") &&
+            ((learn?.state === "running" && learn.reason === "manual") ||
+                (learn?.state === "waiting" &&
+                    learn.reason === "manual_review_pending")) &&
+            sameInput(learn, input) &&
+            (minimumGeneration === undefined ||
+                learn.generation >= minimumGeneration)) ||
+        (jobSettledDone &&
+            (learnSkipReason(facts, content) !== null ||
+                facts.preferredLearnFinished) &&
+            (minimumGeneration === undefined ||
+                learnBeforeOutdating.generation >= minimumGeneration))
     ) {
         actions.push(
             markPhase(facts, "learn", "done", "manual_finished", input),

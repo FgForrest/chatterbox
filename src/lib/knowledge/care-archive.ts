@@ -4,6 +4,11 @@ import { db } from "@/db";
 import { almanacDuplicateDismissals } from "@/db/schema";
 import { decryptJsonField } from "@/lib/encryption/fields";
 import type { ArchiveScope } from "@/lib/export/archive-scope";
+import {
+    collectProposalArchive,
+    proposalArchiveSchema,
+} from "@/lib/knowledge/change-proposals";
+import { rejectedNameOf } from "@/lib/knowledge/rejected-things";
 
 /** Maximum UTF-8 restore request size, including an independently retryable archive chunk and ID map. */
 export const CARE_RESTORE_MAX_BYTES = 32 * 1024 * 1024;
@@ -37,6 +42,19 @@ export const careArchiveSchema = z.object({
         )
         .max(100000),
     problems: z.array(content).max(100000),
+    /** Things curators rejected for good; absent in archives made before them. */
+    rejectedThings: z
+        .array(
+            z.object({
+                name: z.string().min(1).max(200),
+                typeKey: z.string().min(1).max(64),
+                rejectedAt: z.string().datetime(),
+            }),
+        )
+        .max(100000)
+        .optional(),
+    /** Agents' change proposals, as history; absent in archives made before them. */
+    proposals: z.array(proposalArchiveSchema).max(10000).optional(),
 });
 export type CareArchive = z.infer<typeof careArchiveSchema>;
 
@@ -45,10 +63,13 @@ export async function collectCareArchive(
     scope: ArchiveScope,
 ): Promise<CareArchive | null> {
     if (scope.kind !== "organization") return null;
-    const rows = await db
-        .select()
-        .from(almanacDuplicateDismissals)
-        .where(eq(almanacDuplicateDismissals.userId, scope.orgUserId));
+    const [rows, proposals] = await Promise.all([
+        db
+            .select()
+            .from(almanacDuplicateDismissals)
+            .where(eq(almanacDuplicateDismissals.userId, scope.orgUserId)),
+        collectProposalArchive(scope.orgUserId),
+    ]);
     return {
         version: 1,
         provenance: "not-included",
@@ -76,5 +97,12 @@ export async function collectCareArchive(
             const parsed = content.safeParse(decryptJsonField(row.problemData));
             return parsed.success ? [parsed.data] : [];
         }),
+        rejectedThings: rows.flatMap((row) => {
+            const rejected = rejectedNameOf(row);
+            return rejected
+                ? [{ ...rejected, rejectedAt: row.createdAt.toISOString() }]
+                : [];
+        }),
+        proposals,
     };
 }

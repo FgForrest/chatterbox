@@ -4,29 +4,54 @@ import { useExtracted } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CareProblemList } from "@/components/almanac/care-problem-list";
+import { ChangeProposalList } from "@/components/almanac/change-proposal-list";
 import { DuplicateFixCard } from "@/components/almanac/duplicate-fix-card";
+import { RejectedThingsList } from "@/components/almanac/rejected-things-list";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import type { CareProblemKind } from "@/lib/knowledge/care-types";
+import type { ProposalView } from "@/lib/knowledge/change-proposals";
 import { MAX_DUPLICATE_RECORDS } from "@/lib/knowledge/duplicate-limits";
 import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
 import type {
     DuplicateCandidate,
     DuplicatePage,
 } from "@/lib/knowledge/duplicates";
+import type { RejectedThingView } from "@/lib/knowledge/rejected-things";
 
 /** Extensible curator queue: problem types on the left and actionable evidence cards on the right. */
 export function CareQueue({
     initial,
     sessionKey,
+    proposals = [],
+    rejected: listedRejected = [],
+    focusProposal,
 }: {
     initial?: DuplicatePage;
     sessionKey: string;
+    /** Changes curators' agents proposed, open first; the section shows while any exist. */
+    proposals?: ProposalView[];
+    /** Things rejected for good; the section shows while any exist. */
+    rejected?: RejectedThingView[];
+    /** The proposal a link named: its section opens on it. */
+    focusProposal?: string | null;
 }) {
     const i18n = useExtracted();
-    const [section, setSection] = useState<"duplicates" | CareProblemKind>(
-        "duplicates",
+    const openChanges = proposals.reduce(
+        (sum, proposal) => sum + proposal.openChanges,
+        0,
     );
+    const [section, setSection] = useState<
+        "proposals" | "duplicates" | "rejected" | CareProblemKind
+    >(
+        openChanges > 0 ||
+            (focusProposal &&
+                proposals.some((proposal) => proposal.id === focusProposal))
+            ? "proposals"
+            : "duplicates",
+    );
+    const [allowed, setAllowed] = useState<ReadonlySet<string>>(new Set());
+    const rejected = listedRejected.filter((thing) => !allowed.has(thing.id));
     const [page, setPage] = useState<DuplicatePage>(
         initial ?? { candidates: [], nextCursor: null, limited: false },
     );
@@ -136,6 +161,20 @@ export function CareQueue({
         }
     }
     const kinds = [
+        ...(proposals.length > 0
+            ? [
+                  {
+                      id: "proposals",
+                      label:
+                          openChanges > 0
+                              ? i18n("Agent proposals ({count, number})", {
+                                    count: openChanges,
+                                })
+                              : i18n("Agent proposals"),
+                      hint: i18n("Changes a curator's agent asks for"),
+                  } as const,
+              ]
+            : []),
         {
             id: "duplicates",
             label: i18n("Possible duplicates"),
@@ -156,6 +195,16 @@ export function CareQueue({
             label: i18n("Thin records"),
             hint: i18n("One mention, no facts, unused for 120 days"),
         },
+        // Stays while it is open, also once its last thing is allowed again.
+        ...(rejected.length > 0 || section === "rejected"
+            ? [
+                  {
+                      id: "rejected",
+                      label: i18n("Rejected things"),
+                      hint: i18n("Kept out of the Almanac for good"),
+                  } as const,
+              ]
+            : []),
     ] as const;
     const cards = page.candidates.filter(
         (candidate) => !hidden.has(candidate.key),
@@ -182,7 +231,19 @@ export function CareQueue({
                 ))}
             </nav>
             <div className="min-w-0 space-y-3 p-4" aria-live="polite">
-                {section !== "duplicates" ? (
+                {section === "proposals" ? (
+                    <ChangeProposalList
+                        proposals={proposals}
+                        focus={focusProposal}
+                    />
+                ) : section === "rejected" ? (
+                    <RejectedThingsList
+                        things={rejected}
+                        onAllowed={(id) =>
+                            setAllowed((current) => new Set(current).add(id))
+                        }
+                    />
+                ) : section !== "duplicates" ? (
                     <CareProblemList key={section} kind={section} />
                 ) : (
                     <>

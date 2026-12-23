@@ -60,7 +60,6 @@ const mocks = vi.hoisted(() => {
         ref,
         viewer: "member",
         env: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "invented-test-password",
@@ -89,7 +88,6 @@ vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: mocks.viewer } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const url = getTestDatabaseUrl();
 const withDatabase = url ? describe : describe.skip;
@@ -215,7 +213,7 @@ withDatabase("folder knowledge API (PostgreSQL)", () => {
     }, 30_000);
     beforeEach(async () => {
         mocks.viewer = "member";
-        mocks.env.IS_HOSTED = false;
+        mocks.env.SELF_HOST_MODE = "shared";
         knowledgeStore().invalidateAll();
         await db().delete(users);
         await db()
@@ -446,12 +444,12 @@ withDatabase("folder knowledge API (PostgreSQL)", () => {
             records: [{ id: "org-person" }],
         });
     });
-    it("rejects invisible folders and hides Organization folders in hosted mode", async () => {
+    it("rejects invisible folders and hides Organization folders in local mode", async () => {
         expect((await request("other-root")).status).toBe(404);
         expect((await request("missing")).status).toBe(404);
         mocks.viewer = "other";
         expect((await request("private-folder")).status).toBe(404);
-        mocks.env.IS_HOSTED = true;
+        mocks.env.SELF_HOST_MODE = "local";
         expect((await request("org-folder")).status).toBe(404);
         mocks.viewer = "member";
         expect(await read("private-folder")).toMatchObject({
@@ -784,7 +782,7 @@ withDatabase("folder knowledge API (PostgreSQL)", () => {
                 nextOffset: null,
                 [rowsKey]: [],
             });
-            mocks.env.IS_HOSTED = true;
+            mocks.env.SELF_HOST_MODE = "local";
             expect(
                 await read("private-folder", tab, "&offset=1000"),
             ).toMatchObject({

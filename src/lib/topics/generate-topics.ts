@@ -31,13 +31,13 @@ import { isRetryableError } from "@/lib/jobs/retryable";
 import type { JobProgress } from "@/lib/jobs/types";
 import { modelInput } from "@/lib/learn/llm-input";
 import { markSummaryStepDoneInTx } from "@/lib/pipeline/state";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { resolveTopicPrompt } from "@/lib/profiles/prompts";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import type { AudioProfileSettings } from "@/lib/profiles/settings";
 import { recordingOutputLanguage } from "@/lib/recordings/language";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { resolveRunContext } from "@/lib/sharing/run-context";
 import type { RecordingView } from "@/lib/sharing/view";
 import {
@@ -241,13 +241,6 @@ export async function generateTopicsForTranscript(
         pin: settings.steps.topics.provider,
         actorUserId: ctx.actorUserId,
     });
-    if (resolved.kind !== "credential") {
-        throw new AppError(
-            ErrorCode.AI_PROVIDER_NOT_CONFIGURED,
-            "No AI provider configured",
-            400,
-        );
-    }
     const credentials = resolved.credential;
     const model = enhancementChatModel(credentials);
     const recipe: TopicsRecipe = {
@@ -512,17 +505,7 @@ export async function generateTopicsForTranscript(
         );
     }
     if (outcome.advance) nudge();
-
-    await captureServerEvent({
-        distinctId: ctx.actorUserId,
-        event: "topics_generated",
-        properties: {
-            trigger: opts.trigger,
-            provider: credentials.provider,
-            topic_count: topics.length,
-            windows: windows.length,
-        },
-    });
+    await notifyItemChanged(recordingId);
 
     return {
         topics,

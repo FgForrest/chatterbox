@@ -6,7 +6,7 @@ import { type LearnRunFrame, validateLearnOutput } from "@/lib/learn/validate";
 import { mergeMeetingTerms } from "@/lib/transcription/meeting-terms";
 
 vi.mock("@/db", () => ({ db: {} }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/knowledge/people", () => ({ findPersonByEmail: vi.fn() }));
 const lookup = vi.mocked(findPersonByEmail);
 const people = new Map([
@@ -195,7 +195,6 @@ describe("roster email matching", () => {
             revision: 0,
             currentRevision: 0,
             language: "en",
-            provider: null,
             turns: [
                 {
                     speaker: "speaker_0",
@@ -211,7 +210,6 @@ describe("roster email matching", () => {
             entities: new Map(),
             relations: new Map(),
             answeredLabels: new Map(),
-            confirmedHeardAs: new Set(),
             knownFacts: new Map(),
             dismissed: new Set(),
             speakerCandidates: result.attendees,

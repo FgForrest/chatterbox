@@ -50,7 +50,6 @@ const { dbProxy, dbRef, mockEnv, fallback } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local",
             ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -69,10 +68,6 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn(),
     exportRecordingSidecarsIfEnabled: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -90,7 +85,7 @@ vi.mock("@/lib/learn/chat-clients", () => ({
         payerUserId: "quick-owner",
     }),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 
 import { encrypt } from "@/lib/encryption";
 import * as encryptionFields from "@/lib/encryption/fields";
@@ -101,10 +96,8 @@ import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { readItemKnowledge } from "@/lib/knowledge/read-item-knowledge";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
-import {
-    learnFingerprintHmac,
-    learnJobHandler,
-} from "@/lib/learn/learn-job-handler";
+import { learnFingerprintHmac } from "@/lib/learn/fingerprint-hmac";
+import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import {
     pendingReviewCount,
     recordingsNeedingReview,
@@ -121,7 +114,7 @@ import { gatherFacts } from "@/lib/pipeline/facts";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { emitEvent } from "@/lib/webhooks/emit";
 import { insertRecordings } from "@/tests/integration/items";
 import { shareRecording } from "@/tests/mcp/fixtures";
@@ -270,12 +263,10 @@ const turns = [0, 1].map((n) => ({
         transcriptKey: `${transcriptId}@0`,
         turns,
         language: "en",
-        provider: null,
         people: new Map(),
         entities: new Map(),
         relations: new Map(),
         answeredLabels: new Map(),
-        confirmedHeardAs: new Set(),
         knownFacts: new Map(),
         dismissed: new Set(),
     });
@@ -721,7 +712,8 @@ const turns = [0, 1].map((n) => ({
         expect(
             (await db().select().from(chatterItems))[0].summaryDueAt,
         ).toBeNull();
-        expect(notifyIfShared).not.toHaveBeenCalled();
+        // What the run applied by itself; who hears of it is up to notifyItemChanged.
+        expect(notifyItemChanged).toHaveBeenCalledExactlyOnceWith(ITEM);
         expect(emitEvent).not.toHaveBeenCalled();
     });
 });

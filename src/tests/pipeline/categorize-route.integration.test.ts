@@ -73,7 +73,6 @@ vi.mock("@/lib/encryption/fields", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "categorize-org@example.test",
         ORG_ACCOUNT_PASSWORD: "password",
@@ -84,10 +83,6 @@ vi.mock("@/lib/env", () => ({
 vi.mock("@/lib/jobs/nudge", () => ({ nudge }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser,
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 
 import { POST as PREVIEW } from "@/app/api/recordings/[id]/categorize/preview/route";

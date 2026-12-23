@@ -36,10 +36,7 @@ import * as summaryRefresh from "@/lib/learn/summary-refresh";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
-import {
-    PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
-} from "@/lib/pipeline/trigger";
+import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import {
     resolveDefaultProfile,
     resolveItemProfile,
@@ -81,7 +78,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         ),
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -111,10 +107,6 @@ vi.mock("@/lib/mail/auto-process", () => ({
 vi.mock("@/lib/recordings/title-job", () => ({
     TITLE_JOB_KIND: "title.generate",
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/summary/auto-summary", () => ({
     queueAutoSummary: mocks.queueAutoSummary,
 }));
@@ -131,6 +123,7 @@ import {
     sweepStalledPipelines,
 } from "@/lib/pipeline/sweep";
 import { TRANSCRIPTION_JOB_KIND } from "@/lib/transcription/transcription-job";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -343,7 +336,6 @@ describeWithDatabase("pipeline.advance (PostgreSQL)", () => {
     beforeEach(async () => {
         vi.restoreAllMocks();
         vi.clearAllMocks();
-        mockEnv.IS_HOSTED = false;
         mocks.autoLearnMail.mockResolvedValue({ status: "started" });
         mocks.queueAutoSummary.mockResolvedValue(undefined);
         mocks.queueAutoTopics.mockResolvedValue(undefined);
@@ -388,29 +380,6 @@ describeWithDatabase("pipeline.advance (PostgreSQL)", () => {
                     kind: "custom",
                 },
             ]);
-    });
-
-    it("skips Learn as hosted and still queues Summary", async () => {
-        mockEnv.IS_HOSTED = true;
-        await db()
-            .update(userSettings)
-            .set({ autoLearn: true })
-            .where(eq(userSettings.userId, USER_ID));
-        await seedAudio();
-        await requestAdvance({
-            itemId: ITEM_ID,
-            userId: USER_ID,
-            view: "private",
-            reason: "transcript",
-        });
-
-        await pipelineAdvanceJobHandler.run(jobContext());
-
-        expect((await processing())?.phases.learn).toMatchObject({
-            state: "skipped",
-            reason: "hosted",
-        });
-        expect(mocks.queueAutoSummary).toHaveBeenCalledOnce();
     });
 
     it("loops when a trigger arrives after the generation read", async () => {

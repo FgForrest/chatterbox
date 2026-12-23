@@ -79,7 +79,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 3,
         BETTER_AUTH_SECRET: "topics-loop-test-secret",
     },
@@ -90,7 +89,6 @@ vi.mock("@/lib/profiles/resolve", () => ({
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProviderSelection: async () => ({}),
     resolveStepProvider: async () => ({
-        kind: "credential",
         credential: {
             id: "provider",
             provider: "test",
@@ -128,7 +126,6 @@ vi.mock("@/lib/sharing/writer", async (importOriginal) => ({
     sharingOrgUserId: async () => null,
 }));
 vi.mock("@/lib/ai/usage-cost", () => ({ recordChatCompletionUsage: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerEvent: vi.fn() }));
 vi.mock("openai", () => ({
     OpenAI: class {
         chat = { completions: { create: mocks.create } };

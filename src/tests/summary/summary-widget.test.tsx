@@ -11,7 +11,6 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openWidget } from "@/components/pipeline/workflow-widget";
-import { SummaryWidget } from "@/components/summary/summary-widget";
 import type { SummaryData } from "@/hooks/use-transcription-summary";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
@@ -19,8 +18,10 @@ import {
     deriveWorkflowWidgets,
     type WorkflowWidgetState,
 } from "@/lib/pipeline/workflow-widgets";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import type { RecordingView } from "@/lib/sharing/view";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
+import { SummaryWidgetWithSection } from "@/tests/summary/summary-widget-with-section";
 
 const mocks = vi.hoisted(() => ({
     copy: vi.fn(),
@@ -28,7 +29,6 @@ const mocks = vi.hoisted(() => ({
     handleSummarize: vi.fn(),
     saveSummary: vi.fn().mockResolvedValue(true),
     recheckSummary: vi.fn(),
-    setSummaryExpanded: vi.fn(),
     setSummaryProfileId: vi.fn(),
     useSummary: vi.fn(),
 }));
@@ -56,7 +56,18 @@ vi.mock("@/components/dashboard/markdown-actions", () => ({
 }));
 
 vi.mock("@/components/markdown", () => ({
-    Markdown: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Markdown: ({
+        children,
+        screenshots,
+    }: {
+        children: ReactNode;
+        screenshots?: { attached: readonly unknown[] };
+    }) => (
+        <>
+            {children}
+            {screenshots && ` with ${screenshots.attached.length} images`}
+        </>
+    ),
 }));
 
 vi.mock("@/components/help/help-button", () => ({
@@ -128,8 +139,6 @@ interface HookState {
         total: number;
     } | null;
     summaryElapsedMs: number;
-    summaryExpanded: boolean;
-    setSummaryExpanded: typeof mocks.setSummaryExpanded;
     summaryProfileId: string;
     setSummaryProfileId: typeof mocks.setSummaryProfileId;
     summaryProfileOptions: Array<{
@@ -168,8 +177,6 @@ function resetState(): void {
         isSummarizing: false,
         summaryProgress: null,
         summaryElapsedMs: 0,
-        summaryExpanded: true,
-        setSummaryExpanded: mocks.setSummaryExpanded,
         summaryProfileId: "profile-1",
         setSummaryProfileId: mocks.setSummaryProfileId,
         summaryProfileOptions: [
@@ -206,12 +213,14 @@ interface RenderWidgetOptions {
     profileName?: string;
     workflowVisible?: boolean;
     widget?: WorkflowWidgetState;
+    screenshots?: RecordingScreenshot[];
+    itemId?: string;
 }
 
 function getWidget(kind: "audio" | "mail", options: RenderWidgetOptions = {}) {
     return (
-        <SummaryWidget
-            itemId={`${kind}-1`}
+        <SummaryWidgetWithSection
+            itemId={options.itemId ?? `${kind}-1`}
             kind={kind}
             view={options.view}
             source={options.source}
@@ -220,6 +229,7 @@ function getWidget(kind: "audio" | "mail", options: RenderWidgetOptions = {}) {
             canSummarize
             canSwitchSource={kind === "audio"}
             onSourceChange={vi.fn()}
+            screenshots={options.screenshots}
             widget={options.widget ?? widget()}
             taskWidget={widget()}
             workflowVisible={options.workflowVisible ?? false}
@@ -265,11 +275,15 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
         hasText,
         collapsed,
     }) => {
+        const view = renderWidget(kind);
+        if (collapsed)
+            fireEvent.click(
+                screen.getByRole("button", { name: "Collapse summary" }),
+            );
         state.summaryData = hasText ? summary() : null;
         state.summaryLoaded = false;
         state.summaryStatus = "error";
-        state.summaryExpanded = !collapsed;
-        const view = renderWidget(kind);
+        view.rerender(getWidget(kind));
         expect(
             screen.getByText(
                 hasText
@@ -554,13 +568,11 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
     });
 
     it("hides tasks, summary and metadata until expanded", () => {
-        const rendered = renderWidget(kind);
+        renderWidget(kind);
         const content = screen.getByRole("region", { name: "Summary content" });
         fireEvent.click(
             screen.getByRole("button", { name: "Collapse summary" }),
         );
-        state.summaryExpanded = false;
-        rendered.rerender(getWidget(kind));
         expect(
             screen.getByRole("button", { name: "Expand summary" }),
         ).toBeTruthy();
@@ -574,8 +586,6 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
             screen.getByText("Send the proposal").closest("[hidden]"),
         ).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Expand summary" }));
-        state.summaryExpanded = true;
-        rendered.rerender(getWidget(kind));
         expect(screen.getByRole("region", { name: "Summary content" })).toBe(
             content,
         );
@@ -584,6 +594,22 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
         ).toBeNull();
         expect(screen.getByText("Send the proposal")).toBeTruthy();
         expect(screen.getByText("gpt-summary")).toBeTruthy();
+    });
+
+    it("decides again whether to fold when another item is entered", () => {
+        const finished = {
+            workflowVisible: true,
+            widget: widget({ collapsed: true }),
+        };
+        const rendered = renderWidget(kind, finished);
+        const content = () =>
+            screen.queryByRole("region", { name: "Summary content" });
+        fireEvent.click(screen.getByRole("button", { name: "View summary" }));
+        expect(content()).toBeTruthy();
+        rendered.rerender(
+            getWidget(kind, { ...finished, itemId: `${kind}-2` }),
+        );
+        expect(content()).toBeNull();
     });
 
     it("starts a first summary from the compact line in one click", () => {
@@ -670,7 +696,9 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
         expect(mocks.setSummaryProfileId).toHaveBeenCalledWith("profile-2");
         expect(mocks.download).toHaveBeenCalledOnce();
         expect(mocks.copy).toHaveBeenCalledOnce();
-        expect(mocks.setSummaryExpanded).toHaveBeenCalledWith(false);
+        expect(
+            screen.getByRole("button", { name: "Expand summary" }),
+        ).toBeTruthy();
     });
 
     it("starts a first summary inline", () => {
@@ -1069,7 +1097,7 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
             workflowVisible,
             widget: widget({
                 collapsed: workflowVisible,
-                active: true,
+                active: !workflowVisible,
                 tone: "working",
             }),
         });
@@ -1138,6 +1166,26 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
     });
 
     if (kind === "audio") {
+        it("keeps the pictures while the summary is read again and drops them when that fails", () => {
+            const screenshots = [
+                { id: "a", ordinal: 1, offsetMs: 0, width: 10, height: 10 },
+            ];
+            const options = { screenshots };
+            state.summaryStatus = "ready";
+            const rendered = renderWidget(kind, options);
+            const shown = () =>
+                screen.getByRole("region", { name: "Summary content" })
+                    .textContent;
+            expect(shown()).toContain("A concise result with 1 images");
+            state.summaryStatus = "loading";
+            rendered.rerender(getWidget(kind, options));
+            expect(shown()).toContain("A concise result with 1 images");
+            state.summaryStatus = "error";
+            state.summaryLoaded = false;
+            rendered.rerender(getWidget(kind, options));
+            expect(shown()).not.toContain("images");
+        });
+
         it("starts Plaud provenance with Plaud and hides our notices and profile", () => {
             state.summaryData = summary({
                 source: "plaud",
@@ -1170,7 +1218,7 @@ describe.each(["audio", "mail"] as const)("%s summary widget", (kind) => {
 it("keeps the existing no-transcript guidance and disables Summarize", () => {
     state.summaryData = null;
     render(
-        <SummaryWidget
+        <SummaryWidgetWithSection
             itemId="mira-empty"
             kind="audio"
             canChange

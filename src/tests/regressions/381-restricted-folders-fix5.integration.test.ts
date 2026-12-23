@@ -84,7 +84,6 @@ const { ref, sqlRef, mockEnv, authority } = vi.hoisted(() => ({
     sqlRef: { current: null as postgres.Sql | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
@@ -137,10 +136,6 @@ vi.mock("@/lib/authz/curator", () => ({
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({

@@ -5,15 +5,21 @@ import {
     desc,
     eq,
     exists,
+    getTableColumns,
     inArray,
     isNotNull,
-    isNull,
     lt,
-    or,
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
 import { publishAgendaEventInTx } from "@/db/queries/agenda-events";
+import { lockRecorderCredential } from "@/db/queries/recorder-credentials";
+import {
+    freezeSessionScreenshotsInTx,
+    lockScreenshotOwner,
+    releaseSessionScreenshotsInTx,
+} from "@/db/queries/recording-screenshots";
+import { releaseSessionChunksInTx } from "@/db/queries/recording-session-sweep";
 import {
     recordingCaptureKeys,
     recordingSessionChunks,
@@ -23,18 +29,20 @@ import {
 import { decrypt, encrypt } from "@/lib/encryption";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { assertCategorizableFolderInput } from "@/lib/folders/folders";
+import { nudge } from "@/lib/jobs/nudge";
 import { meetingViewer, requireMeetingAccess } from "@/lib/meetings/access";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import type { StorageProvider } from "@/lib/storage/types";
-import { MAX_SESSION_BYTES } from "./constants";
+import { CAPTURE_KEY_RETENTION_MS, MAX_SESSION_BYTES } from "./constants";
+import { enqueueRecordingSessionFinalize } from "./finalize-job";
 import type { RecordingSessionMetadata } from "./metadata";
 import { resolveSealedCaptureKey, type SealedCapture } from "./offline-key";
+import { screenshotManifestDigest } from "./screenshot-crypto";
 
 export type RecordingSessionRow = typeof recordingSessions.$inferSelect;
 export type RecordingSessionChunkRow =
     typeof recordingSessionChunks.$inferSelect;
 export type RecordingSessionStatus = RecordingSessionRow["status"];
-const CAPTURE_KEY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_DISCARD_ATTEMPTS = 5;
 type CaptureKeyRow = typeof recordingCaptureKeys.$inferSelect;
 
@@ -485,16 +493,35 @@ export async function replaceRecordingSession(input: {
         sessionId: input.sessionId,
     });
     return db.transaction(async (tx) => {
+        const scope = and(
+            eq(recordingSessions.id, input.sessionId),
+            eq(recordingSessions.userId, input.userId),
+            eq(recordingSessions.apiKeyId, input.apiKeyId),
+        );
+        try {
+            await lockRecorderCredential(tx, input, "complete");
+        } catch (error) {
+            if (
+                !(error instanceof AppError) ||
+                error.code !== ErrorCode.UNAUTHORIZED
+            )
+                throw error;
+            const [ownedSession] = await tx
+                .select({ id: recordingSessions.id })
+                .from(recordingSessions)
+                .where(scope)
+                .limit(1);
+            if (ownedSession) throw error;
+            throw new AppError(
+                ErrorCode.NOT_FOUND,
+                "Recording session not found",
+                404,
+            );
+        }
         const [old] = await tx
             .select()
             .from(recordingSessions)
-            .where(
-                and(
-                    eq(recordingSessions.id, input.sessionId),
-                    eq(recordingSessions.userId, input.userId),
-                    eq(recordingSessions.apiKeyId, input.apiKeyId),
-                ),
-            )
+            .where(scope)
             .for("update")
             .limit(1);
         if (!old)
@@ -542,6 +569,7 @@ export async function replaceRecordingSession(input: {
             return { session: current, sealed };
         }
         if (
+            old.terminalCode === "finalize_receipt_conflict" ||
             (sealed ? current?.id : capture.activeSessionId) !== old.id ||
             (old.status !== "failed" &&
                 !(
@@ -587,6 +615,12 @@ export async function replaceRecordingSession(input: {
                         eq(recordingCaptureKeys.apiKeyId, input.apiKeyId),
                     ),
                 );
+        await releaseSessionScreenshotsInTx(
+            tx,
+            old.userId,
+            old.id,
+            "session-replaced",
+        );
         return { session: replacement, sealed };
     });
 }
@@ -620,6 +654,7 @@ export async function discardSealedRecordingCapture(input: {
     );
     for (let attempt = 0; attempt < MAX_DISCARD_ATTEMPTS; attempt++) {
         const result = await db.transaction(async (tx) => {
+            await lockRecorderCredential(tx, input, "complete");
             const [snapshot] = await tx
                 .select()
                 .from(recordingCaptureKeys)
@@ -696,6 +731,13 @@ export async function discardSealedRecordingCapture(input: {
                     updatedAt: new Date(),
                 })
                 .where(captureScope);
+            await releaseSessionScreenshotsInTx(
+                tx,
+                userId,
+                current.id,
+                "session-discarded",
+            );
+            await releaseSessionChunksInTx(tx, current);
             return { sessionId: current.id, purge: true };
         });
         if (result) return result;
@@ -709,68 +751,49 @@ export async function discardSealedRecordingCapture(input: {
 
 const sealedSessionPointer = sql`case when ${recordingCaptureKeys.offlineKid} is not null then ${recordingCaptureKeys.activeSessionId} else null end`;
 
-/** Irreversibly retire a capture when its owner discards it. */
-export async function retireRecordingCaptureKey(input: {
-    userId: string;
-    captureKeyId: string;
-    sessionId: string;
-}): Promise<void> {
-    await db
-        .update(recordingCaptureKeys)
-        .set({
-            status: "discarded",
-            encryptedKey: null,
-            activeSessionId: sealedSessionPointer,
-            updatedAt: new Date(),
-        })
-        .where(
-            and(
-                eq(recordingCaptureKeys.id, input.captureKeyId),
-                eq(recordingCaptureKeys.userId, input.userId),
-                or(
-                    isNull(recordingCaptureKeys.offlineKid),
-                    eq(recordingCaptureKeys.activeSessionId, input.sessionId),
-                ),
-            ),
-        );
-}
-
 /** Remove expired key material while keeping a replay tombstone. */
 export async function expireRecordingCaptureKeys(
     limit: number,
 ): Promise<number> {
-    const expired = await db
-        .select({
-            id: recordingCaptureKeys.id,
-            userId: recordingCaptureKeys.userId,
-        })
-        .from(recordingCaptureKeys)
-        .where(
-            and(
-                eq(recordingCaptureKeys.status, "active"),
-                lt(recordingCaptureKeys.expiresAt, new Date()),
-            ),
-        )
-        .limit(limit);
-    for (const capture of expired) {
-        await db
-            .update(recordingCaptureKeys)
-            .set({
-                status: "expired",
-                encryptedKey: null,
-                activeSessionId: sealedSessionPointer,
-                updatedAt: new Date(),
+    return db.transaction(async (tx) => {
+        const expired = await tx
+            .select({
+                id: recordingCaptureKeys.id,
+                userId: recordingCaptureKeys.userId,
             })
+            .from(recordingCaptureKeys)
             .where(
                 and(
-                    eq(recordingCaptureKeys.id, capture.id),
-                    eq(recordingCaptureKeys.userId, capture.userId),
                     eq(recordingCaptureKeys.status, "active"),
                     lt(recordingCaptureKeys.expiresAt, new Date()),
                 ),
-            );
-    }
-    return expired.length;
+            )
+            .orderBy(
+                asc(recordingCaptureKeys.expiresAt),
+                asc(recordingCaptureKeys.id),
+            )
+            .limit(limit)
+            .for("update", { skipLocked: true });
+        for (const capture of expired) {
+            await tx
+                .update(recordingCaptureKeys)
+                .set({
+                    status: "expired",
+                    encryptedKey: null,
+                    activeSessionId: sealedSessionPointer,
+                    updatedAt: new Date(),
+                })
+                .where(
+                    and(
+                        eq(recordingCaptureKeys.id, capture.id),
+                        eq(recordingCaptureKeys.userId, capture.userId),
+                        eq(recordingCaptureKeys.status, "active"),
+                        lt(recordingCaptureKeys.expiresAt, new Date()),
+                    ),
+                );
+        }
+        return expired.length;
+    });
 }
 
 /** One session by id, scoped to its owner so an id alone grants nothing. */
@@ -869,6 +892,7 @@ function ownedChunkSession(sessionId: string, ownerUserId?: string) {
 export async function getRecordingSessionChunk(
     sessionId: string,
     index: number,
+    userId: string,
 ): Promise<RecordingSessionChunkRow | null> {
     const [row] = await db
         .select()
@@ -877,6 +901,7 @@ export async function getRecordingSessionChunk(
             and(
                 eq(recordingSessionChunks.sessionId, sessionId),
                 eq(recordingSessionChunks.index, index),
+                ownedChunkSession(sessionId, userId),
             ),
         )
         .limit(1);
@@ -897,8 +922,17 @@ export async function insertRecordingSessionChunk(input: {
     storageKey: string;
 }): Promise<{ inserted: boolean; row: RecordingSessionChunkRow }> {
     return db.transaction(async (tx) => {
+        if (!(await lockScreenshotOwner(tx, input.userId)))
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "Recording session is no longer open",
+                409,
+            );
         const [session] = await tx
-            .select({ status: recordingSessions.status })
+            .select({
+                status: recordingSessions.status,
+                captureKeyId: recordingSessions.captureKeyId,
+            })
             .from(recordingSessions)
             .where(
                 and(
@@ -925,7 +959,11 @@ export async function insertRecordingSessionChunk(input: {
                 ),
             )
             .limit(1);
-        if (existing) return { inserted: false, row: existing };
+        if (existing) {
+            if (existing.sha256 === input.sha256)
+                await refreshChunkActivityInTx(tx, input, session.captureKeyId);
+            return { inserted: false, row: existing };
+        }
         const [total] = await tx
             .select({
                 value: sql<number>`coalesce(sum(${recordingSessionChunks.size}), 0)::bigint`,
@@ -950,27 +988,28 @@ export async function insertRecordingSessionChunk(input: {
             })
             .returning();
         if (!inserted) throw new Error("Chunk insert returned no row");
+        await refreshChunkActivityInTx(tx, input, session.captureKeyId);
         return { inserted: true, row: inserted };
     });
 }
 
-/** Touch `updated_at` so the sweeper knows the session is alive. */
-export async function touchRecordingSession(
-    sessionId: string,
-    userId: string,
+async function refreshChunkActivityInTx(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    { sessionId, userId }: { sessionId: string; userId: string },
     captureKeyId: string,
-): Promise<void> {
+) {
     const now = new Date();
-    await db
+    await tx
         .update(recordingSessions)
         .set({ updatedAt: now })
         .where(
             and(
                 eq(recordingSessions.id, sessionId),
                 eq(recordingSessions.userId, userId),
+                eq(recordingSessions.status, "open"),
             ),
         );
-    await db
+    await tx
         .update(recordingCaptureKeys)
         .set({
             expiresAt: new Date(now.getTime() + CAPTURE_KEY_RETENTION_MS),
@@ -986,23 +1025,23 @@ export async function touchRecordingSession(
         );
 }
 
-/**
- * Move an `open` session to `completing`. Returns null when the session was
- * not open, which the route reports as a conflict rather than racing a
- * second finalize.
- */
+/** Atomically freeze the audio prefix and screenshot manifest and enqueue finalization. */
 export async function markRecordingSessionCompleting(input: {
     sessionId: string;
     userId: string;
+    apiKeyId: string;
+    screenshots?: string[];
+    folderError?: { error: unknown };
     endedAt: Date;
     stopReason: string;
     expectedChunkCount: number;
     folderId?: string | null;
     truncatedAtChunk: number | null;
     agendaId?: string | null;
-}): Promise<RecordingSessionRow | null> {
+}) {
     const viewer = input.agendaId ? await meetingViewer(input.userId) : null;
-    return db.transaction(async (tx) => {
+    const outcome = await db.transaction(async (tx) => {
+        await lockRecorderCredential(tx, input, "complete");
         let agendaAvailable = false;
         if (input.agendaId && viewer) {
             try {
@@ -1022,7 +1061,7 @@ export async function markRecordingSessionCompleting(input: {
             }
         }
         const [session] = await tx
-            .select({ status: recordingSessions.status })
+            .select()
             .from(recordingSessions)
             .where(
                 and(
@@ -1032,30 +1071,83 @@ export async function markRecordingSessionCompleting(input: {
             )
             .for("update")
             .limit(1);
-        if (!session || session.status !== "open") return null;
+        if (!session)
+            throw new AppError(
+                ErrorCode.NOT_FOUND,
+                "Recording session not found",
+                404,
+            );
+        if (session.apiKeyId !== input.apiKeyId)
+            throw new AppError(
+                ErrorCode.FORBIDDEN,
+                "Recorder key mismatch",
+                403,
+            );
         const chunks = await tx
-            .select({ index: recordingSessionChunks.index })
+            .select(getTableColumns(recordingSessionChunks))
             .from(recordingSessionChunks)
-            .where(eq(recordingSessionChunks.sessionId, input.sessionId))
+            .innerJoin(
+                recordingSessions,
+                eq(recordingSessions.id, recordingSessionChunks.sessionId),
+            )
+            .where(
+                and(
+                    eq(recordingSessionChunks.sessionId, session.id),
+                    eq(recordingSessions.userId, input.userId),
+                ),
+            )
             .orderBy(asc(recordingSessionChunks.index));
+        if (session.status !== "open") {
+            if (
+                input.screenshots !== undefined &&
+                (session.screenshotManifestDigest !==
+                    screenshotManifestDigest(input.screenshots) ||
+                    session.screenshotsAccepted !== input.screenshots.length)
+            ) {
+                throw new AppError(
+                    ErrorCode.CONFLICT,
+                    "The screenshot manifest is already frozen",
+                    409,
+                );
+            }
+            return { kind: "replay" as const, session, chunks };
+        }
+        if (input.folderError) throw input.folderError.error;
         const prefix = chunks.filter(
             (chunk) => chunk.index < input.expectedChunkCount,
         );
         if (
             prefix.length !== input.expectedChunkCount ||
-            prefix.some((chunk, index) => chunk.index !== index) ||
-            (!input.truncatedAtChunk &&
+            (input.truncatedAtChunk === null &&
                 chunks.length !== input.expectedChunkCount)
         ) {
             throw new AppError(
                 ErrorCode.INVALID_INPUT,
-                "Recording chunks changed while completing; retry with current server state",
+                `Expected ${input.expectedChunkCount} prefix chunks but ${prefix.length} were uploaded`,
                 422,
+                { field: "chunkCount" },
             );
         }
+        const gap = prefix.findIndex((chunk, index) => chunk.index !== index);
+        if (gap >= 0) {
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                `Recording is missing chunk ${gap}`,
+                422,
+                { missingChunk: gap },
+            );
+        }
+        const receipt = await freezeSessionScreenshotsInTx(
+            tx,
+            session,
+            input.screenshots,
+        );
+        const enqueued = await enqueueRecordingSessionFinalize(input, tx);
         const [row] = await tx
             .update(recordingSessions)
             .set({
+                ...receipt,
+                jobId: enqueued.job.id,
                 ...(input.folderId !== undefined
                     ? { folderId: input.folderId }
                     : {}),
@@ -1099,97 +1191,11 @@ export async function markRecordingSessionCompleting(input: {
             .returning();
         if (typeof row?.metadata?.liveAgendaId === "string")
             await publishAgendaEventInTx(tx, row.metadata.liveAgendaId, "0");
-        return row ?? null;
+        if (!row) throw new Error("Recording session update returned no row");
+        return { kind: "fresh" as const, session: row, chunks: prefix };
     });
-}
-
-export async function setRecordingSessionJob(
-    sessionId: string,
-    userId: string,
-    jobId: string,
-): Promise<void> {
-    await db
-        .update(recordingSessions)
-        .set({ jobId, updatedAt: new Date() })
-        .where(
-            and(
-                eq(recordingSessions.id, sessionId),
-                eq(recordingSessions.userId, userId),
-            ),
-        );
-}
-
-export async function markRecordingSessionCompleted(
-    sessionId: string,
-    userId: string,
-    recordingId: string,
-): Promise<boolean> {
-    return db.transaction(async (tx) => {
-        const [session] = await tx
-            .update(recordingSessions)
-            .set({
-                status: "completed",
-                recordingId,
-                lastError: null,
-                terminalCode: null,
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(recordingSessions.id, sessionId),
-                    eq(recordingSessions.userId, userId),
-                    eq(recordingSessions.status, "completing"),
-                ),
-            )
-            .returning({
-                captureKeyId: recordingSessions.captureKeyId,
-                metadata: recordingSessions.metadata,
-            });
-        if (!session) return false;
-        if (typeof session.metadata?.liveAgendaId === "string")
-            await publishAgendaEventInTx(
-                tx,
-                session.metadata.liveAgendaId,
-                "0",
-            );
-        await tx
-            .update(recordingCaptureKeys)
-            .set({
-                status: "completed",
-                encryptedKey: null,
-                activeSessionId: sealedSessionPointer,
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(recordingCaptureKeys.id, session.captureKeyId),
-                    eq(recordingCaptureKeys.userId, userId),
-                ),
-            );
-        return true;
-    });
-}
-
-export async function markRecordingSessionFailed(
-    sessionId: string,
-    userId: string,
-    message: string,
-): Promise<void> {
-    await db
-        .update(recordingSessions)
-        .set({
-            status: "failed",
-            lastError: message,
-            terminalCode: "finalize_failed",
-            updatedAt: new Date(),
-        })
-        .where(
-            and(
-                eq(recordingSessions.id, sessionId),
-                eq(recordingSessions.userId, userId),
-                eq(recordingSessions.status, "completing"),
-            ),
-        );
+    if (outcome.kind === "fresh") nudge();
+    return outcome;
 }
 
 /**
@@ -1201,55 +1207,63 @@ export async function markRecordingSessionAborted(
     userId: string,
     code: "user_discard" | "stale_open",
     reason: string | null,
+    apiKeyId?: string,
 ): Promise<boolean> {
-    const rows = await db
-        .update(recordingSessions)
-        .set({
-            status: "aborted",
-            liveRoomKey: null,
-            liveUntil: null,
-            terminalCode: code,
-            ...(reason ? { lastError: reason } : {}),
-            updatedAt: new Date(),
-        })
-        .where(
-            and(
-                eq(recordingSessions.id, sessionId),
-                eq(recordingSessions.userId, userId),
-                inArray(recordingSessions.status, ["open", "failed"]),
-            ),
-        )
-        .returning({
-            id: recordingSessions.id,
-            metadata: recordingSessions.metadata,
-        });
-    for (const row of rows)
-        if (typeof row.metadata?.liveAgendaId === "string")
-            await publishAgendaEventInTx(db, row.metadata.liveAgendaId, "0");
-    return rows.length > 0;
-}
-
-/** Retire a failed session after its recovery chunks have been purged. */
-export async function markFailedRecordingSessionPurged(
-    sessionId: string,
-    userId: string,
-): Promise<void> {
-    await db
-        .update(recordingSessions)
-        .set({
-            status: "aborted",
-            liveRoomKey: null,
-            liveUntil: null,
-            terminalCode: "failed_expired",
-            updatedAt: new Date(),
-        })
-        .where(
-            and(
-                eq(recordingSessions.id, sessionId),
-                eq(recordingSessions.userId, userId),
-                eq(recordingSessions.status, "failed"),
-            ),
+    return db.transaction(async (tx) => {
+        if (apiKeyId)
+            await lockRecorderCredential(tx, { userId, apiKeyId }, "complete");
+        else if (!(await lockScreenshotOwner(tx, userId))) return false;
+        const [row] = await tx
+            .update(recordingSessions)
+            .set({
+                status: "aborted",
+                liveRoomKey: null,
+                liveUntil: null,
+                terminalCode: code,
+                ...(reason ? { lastError: reason } : {}),
+                updatedAt: new Date(),
+            })
+            .where(
+                and(
+                    eq(recordingSessions.id, sessionId),
+                    eq(recordingSessions.userId, userId),
+                    apiKeyId
+                        ? eq(recordingSessions.apiKeyId, apiKeyId)
+                        : undefined,
+                    inArray(recordingSessions.status, ["open", "failed"]),
+                ),
+            )
+            .returning();
+        if (!row) return false;
+        if (apiKeyId && code === "user_discard") {
+            await tx
+                .update(recordingCaptureKeys)
+                .set({
+                    status: "discarded",
+                    encryptedKey: null,
+                    activeSessionId: sealedSessionPointer,
+                    updatedAt: new Date(),
+                })
+                .where(
+                    and(
+                        eq(recordingCaptureKeys.id, row.captureKeyId),
+                        eq(recordingCaptureKeys.userId, userId),
+                        eq(recordingCaptureKeys.apiKeyId, apiKeyId),
+                        eq(recordingCaptureKeys.activeSessionId, row.id),
+                    ),
+                );
+        }
+        await releaseSessionScreenshotsInTx(
+            tx,
+            userId,
+            row.id,
+            "session-discarded",
         );
+        await releaseSessionChunksInTx(tx, row);
+        if (typeof row.metadata.liveAgendaId === "string")
+            await publishAgendaEventInTx(tx, row.metadata.liveAgendaId, "0");
+        return true;
+    });
 }
 
 export async function deleteRecordingSessionChunkRows(
@@ -1264,24 +1278,6 @@ export async function deleteRecordingSessionChunkRows(
                 ownedChunkSession(sessionId, ownerUserId),
             ),
         );
-}
-
-export async function listStaleRecordingSessions(
-    status: RecordingSessionStatus,
-    olderThan: Date,
-    limit: number,
-): Promise<RecordingSessionRow[]> {
-    return db
-        .select()
-        .from(recordingSessions)
-        .where(
-            and(
-                eq(recordingSessions.status, status),
-                lt(recordingSessions.updatedAt, olderThan),
-            ),
-        )
-        .orderBy(asc(recordingSessions.updatedAt))
-        .limit(limit);
 }
 
 /**

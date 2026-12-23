@@ -61,7 +61,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password" as string | undefined,
@@ -75,10 +74,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -149,11 +144,12 @@ import {
     getEntity,
     mergeEntities,
 } from "@/lib/knowledge/entities";
-import { confirmManualFact, listFacts } from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { createPerson, listPeople } from "@/lib/knowledge/people";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { shownFacts } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -842,10 +838,12 @@ describeWithDatabase("editing the Almanac (PostgreSQL)", () => {
             });
             expect(replaced.status).toBe(201);
             expect(
-                (await listFacts(OWNER, { personId: jan.id })).map(
-                    (fact) => fact.object,
+                (await shownFacts(OWNER, { personId: jan.id })).map(
+                    (fact) => fact.other,
                 ),
-            ).toEqual([{ entityId: tavesi.id }]);
+            ).toEqual([
+                expect.objectContaining({ kind: "entity", id: tavesi.id }),
+            ]);
         });
 
         it("changes what a fact says in place of it, and erases it", async () => {
@@ -866,9 +864,9 @@ describeWithDatabase("editing the Almanac (PostgreSQL)", () => {
                 { id: role.body.id as string },
             );
             expect(changed.status).toBe(200);
-            const facts = await listFacts(OWNER, { personId: jan.id });
-            expect(facts.map((fact) => fact.object)).toEqual([
-                { literal: "product owner" },
+            const facts = await shownFacts(OWNER, { personId: jan.id });
+            expect(facts.map((fact) => fact.other)).toEqual([
+                { kind: "literal", text: "product owner" },
             ]);
             expect(
                 await db()
@@ -899,7 +897,7 @@ describeWithDatabase("editing the Almanac (PostgreSQL)", () => {
                     })
                 ).status,
             ).toBe(200);
-            expect(await listFacts(OWNER, { personId: jan.id })).toEqual([]);
+            expect(await shownFacts(OWNER, { personId: jan.id })).toEqual([]);
         });
 
         it("refuses text about a person on a denied topic, but not what a term means", async () => {

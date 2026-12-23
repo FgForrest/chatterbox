@@ -63,7 +63,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -77,29 +76,34 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addAlias } from "@/lib/knowledge/aliases";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import {
     createEntity,
     deleteEntity,
     mergeEntities,
 } from "@/lib/knowledge/entities";
-import { confirmFactFromRecording, deleteFact } from "@/lib/knowledge/facts";
+import { confirmManualFact, deleteFact } from "@/lib/knowledge/facts";
 import { lockOrgPeople, lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { deletePerson, mergePeople } from "@/lib/knowledge/people";
+import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
-import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+import {
+    createOrgType,
+    mergeEntityTypesInTx,
+    mergeRelationsInTx,
+    seedCoreVocabulary,
+} from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import {
+    acceptCorrection,
+    confirmFactFromRecording,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 type Tx = Parameters<
@@ -411,6 +415,65 @@ describeWithDatabase(
             return outcome;
         }
 
+        it("merging two entity types takes every recording before it touches a scope", async () => {
+            const [tool, gadget] = [
+                await createOrgType(orgUserId, {
+                    kind: "entity",
+                    label: "Tool",
+                }),
+                await createOrgType(orgUserId, {
+                    kind: "entity",
+                    label: "Gadget",
+                }),
+            ];
+            await createEntity(orgUserId, { typeKey: tool, name: "Hammer" });
+            const phone = (
+                await createEntity(ALICE, { typeKey: gadget, name: "Phone" })
+            ).id;
+            await acceptCorrection({
+                userId: ALICE,
+                transcriptionId: transcriptId,
+                revision: 0,
+                anchor: {
+                    turnIndex: 0,
+                    charStart: 5,
+                    charEnd: 10,
+                    heard: "Novák",
+                },
+                kind: "correct",
+                target: { entityId: phone },
+                replacement: "Phone",
+                actorUserId: ALICE,
+                orgUserId,
+            });
+            let merging: Promise<unknown> = Promise.resolve();
+            // As a rewrite does: the recording, and the scope last.
+            await db().transaction(async (tx) => {
+                await tx
+                    .select({ id: recordings.id })
+                    .from(recordings)
+                    .where(eq(recordings.id, REC))
+                    .for("update");
+                merging = db().transaction(async (other) => {
+                    await lockOrgPeople(other);
+                    await mergeEntityTypesInTx(
+                        other,
+                        orgUserId,
+                        [tool, gadget],
+                        "product",
+                    );
+                });
+                expect(await waitForLockWaiters(1)).toBe(true);
+                await bumpScopeInTx(tx, [orgUserId]);
+            });
+            await merging;
+            const types = await db()
+                .select({ typeKey: knowledgeEntities.typeKey })
+                .from(knowledgeEntities)
+                .where(eq(knowledgeEntities.id, phone));
+            expect(types).toEqual([{ typeKey: "product" }]);
+        });
+
         it("deleting a person waits for a rewrite of a recording with evidence about them", async () => {
             const jan = await person("Jan Novotný");
             await confirmFactFromRecording({
@@ -451,6 +514,71 @@ describeWithDatabase(
                 await waitsForRewrite(() => deleteEntity(ALICE, orion)),
             ).toBe(true);
             expect(await db().select().from(knowledgeFacts)).toEqual([]);
+        });
+
+        it("merging relations waits for a rewrite of a recording with evidence of a fact that moves, or that one joins", async () => {
+            const spec = {
+                kind: "relation" as const,
+                subjectTypes: ["person"],
+                objectTypes: ["project"],
+                objectKind: "entity" as const,
+                cardinality: "many" as const,
+            };
+            const steers = await createOrgType(orgUserId, {
+                ...spec,
+                label: "steers",
+            });
+            const drives = await createOrgType(orgUserId, {
+                ...spec,
+                label: "drives",
+            });
+            const runs = await createOrgType(orgUserId, {
+                ...spec,
+                label: "runs",
+            });
+            const jan = await person("Jan Novotný");
+            const evidenced = (relationKey: string) =>
+                confirmFactFromRecording({
+                    subject: { personId: jan },
+                    relationKey,
+                    object: { entityId: orion },
+                    ownerUserId: ALICE,
+                    transcriptionId: transcriptId,
+                    revision: 0,
+                    actorUserId: ALICE,
+                    orgUserId,
+                    startMs: 0,
+                    endMs: 10_000,
+                });
+            const merge = (from: string, into: string) => () =>
+                db().transaction(async (tx) => {
+                    await lockOrgPeople(tx as never);
+                    return mergeRelationsInTx(tx as never, {
+                        orgUserId,
+                        actorUserId: orgUserId,
+                        from: [from],
+                        into,
+                    });
+                });
+
+            // The fact that moves has evidence on the recording.
+            const moving = await evidenced(steers);
+            expect(await waitsForRewrite(merge(steers, drives))).toBe(true);
+            // It now joins: a fact of a relation merged into it, stated by
+            // hand, has evidence nowhere; the one it joins has it there.
+            await confirmManualFact(ALICE, {
+                subject: { personId: jan },
+                relationKey: runs,
+                object: { entityId: orion },
+            });
+            expect(await waitsForRewrite(merge(runs, drives))).toBe(true);
+            const facts = await db()
+                .select({
+                    id: knowledgeFacts.id,
+                    relationKey: knowledgeFacts.relationKey,
+                })
+                .from(knowledgeFacts);
+            expect(facts).toEqual([{ id: moving, relationKey: drives }]);
         });
 
         /** Whether `act` waits while another transaction holds the Organization-people lock. */

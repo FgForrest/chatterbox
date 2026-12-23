@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { LearnOutput } from "@/lib/learn/output";
 import {
     prepareSpeakerCandidateRanking,
-    rankSpeakerCandidates,
     speakerExclusions,
 } from "@/lib/learn/speaker-candidates";
 import { type LearnRunFrame, validateLearnOutput } from "@/lib/learn/validate";
@@ -22,23 +21,25 @@ const turns = (...texts: string[]) =>
         endMs: 1000 * (index + 1),
     }));
 
-type Input = Parameters<typeof rankSpeakerCandidates>[0];
-function rank(overrides: Partial<Input> = {}) {
+type Input = Parameters<typeof prepareSpeakerCandidateRanking>[0];
+function rank({
+    recent = new Map([
+        ["eva", 3],
+        ["acme", 1],
+    ]),
+    ...overrides
+}: Partial<Input> & { recent?: ReadonlyMap<string, number> } = {}) {
     return (
-        rankSpeakerCandidates({
+        prepareSpeakerCandidateRanking({
             language: "cs",
             turns: [],
             people,
             recorderId: "jitka",
             rosterIds: ["petr"],
-            recent: new Map([
-                ["eva", 3],
-                ["acme", 1],
-            ]),
             answered: new Map(),
             dismissed: [],
             ...overrides,
-        }).get("speaker_1") ?? []
+        })(recent).get("speaker_1") ?? []
     );
 }
 
@@ -328,12 +329,11 @@ describe("speaker picker ranking", () => {
         true,
         false,
     ])("counts a vocative mention for other speakers when the address exclusion is %s", (excludeAddressees) => {
-        const ranks = rankSpeakerCandidates(
+        const ranks = prepareSpeakerCandidateRanking(
             {
                 people,
                 language: "cs",
                 recorderId: null,
-                recent: new Map(),
                 rosterIds: ["petr"],
                 dismissed: [],
                 answered: new Map(),
@@ -344,7 +344,7 @@ describe("speaker picker ranking", () => {
             },
             undefined,
             { excludeAddressees },
-        );
+        )(new Map());
         expect(ranks.get("A")).toEqual(
             excludeAddressees
                 ? []
@@ -496,13 +496,11 @@ describe("speaker candidates on validated rows", () => {
             },
         ],
         language: "cs",
-        provider: null,
         people,
         entities: new Map(),
         relations: new Map(),
         answeredLabels: new Map(),
         recorderPersonId: "jitka",
-        confirmedHeardAs: new Set(),
         knownFacts: new Map(),
         dismissed: new Set(),
     };

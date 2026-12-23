@@ -39,17 +39,12 @@ const { dbRef, dbProxy } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "personal",
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
         DATABASE_URL: "postgres://unused",
     },
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
@@ -234,6 +229,7 @@ describeWithDatabase("#257 deprecated recording column removal", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: USER_ID },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "backup.zip",
         });
@@ -241,7 +237,7 @@ describeWithDatabase("#257 deprecated recording column removal", () => {
         const file = zip.files.find((entry) => entry.path === "manifest.json");
         if (!file) throw new Error("archive has no manifest");
         const manifest = JSON.parse((await file.buffer()).toString("utf8"));
-        expect(manifest.version).toBe("2.5");
+        expect(manifest.version).toBe("2.6");
         expect(manifest.recordings).toHaveLength(1);
         expect(manifest.recordings[0]).toMatchObject({
             id: RECORDING_ID,

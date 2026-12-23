@@ -5,7 +5,6 @@ import { useExtracted, useLocale } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PlaudConnectTabs } from "@/components/plaud-connect-tabs";
-import { useProductName } from "@/components/product-name-provider";
 import { SettingsSectionHeader } from "@/components/settings/section-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,14 +18,21 @@ import {
 } from "@/components/ui/dialog";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
 import { useLiveNow } from "@/hooks/use-live-now";
+import { useProductName } from "@/hooks/use-product-name";
 import { getApiErrorMessage } from "@/lib/api-errors";
+import type { PlaudConnectMethod } from "@/lib/plaud/connect-method";
 import { plaudConnectionBannerState } from "@/lib/plaud/connection-expiry";
-import { PLAUD_SERVERS, type PlaudServerKey } from "@/lib/plaud/servers";
+import {
+    DEFAULT_SERVER_KEY,
+    PLAUD_SERVERS,
+    type PlaudServerKey,
+} from "@/lib/plaud/servers";
 
 interface ConnectionInfo {
     connected: boolean;
     server?: PlaudServerKey;
     plaudEmail?: string | null;
+    connectMethod?: PlaudConnectMethod | null;
     needsReconnect?: boolean;
     sessionExpiresAt?: string | null;
     createdAt?: string;
@@ -428,6 +434,12 @@ export function PlaudAccountSection({
                     </DialogHeader>
                     {reconnectDialogOpen && (
                         <PlaudConnectTabs
+                            previousSignIn={{
+                                method: info?.connectMethod ?? null,
+                                email: currentEmail,
+                                server: info?.server ?? DEFAULT_SERVER_KEY,
+                                apiBase: info?.apiBase,
+                            }}
                             onConnected={handleReconnectSuccess}
                         />
                     )}

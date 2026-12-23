@@ -12,6 +12,7 @@ import { automaticTitleSettled } from "@/lib/pipeline/title-step";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { applyGeneratedTitle } from "@/lib/recordings/apply-generated-title";
 import type { TitleInputFence } from "@/lib/recordings/title-input";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { contentWriterRefusalNow } from "@/lib/sharing/writer";
 import { emitEvent } from "@/lib/webhooks/emit";
 
@@ -142,6 +143,7 @@ export async function updateTitleAfterSummary(input: {
     }
     if (retitled) {
         await emitEvent("recording.updated", input.userId, input.recordingId);
+        await notifyItemChanged(input.recordingId);
         return { kind: "done" };
     } else {
         if (await skipIfShared()) return { kind: "skipped", reason: "shared" };

@@ -22,7 +22,6 @@ import {
 import { recentLearnSpeakers } from "@/db/queries/learn-speaker-history";
 import {
     chatterItems,
-    knowledgeAliases,
     knowledgeScopeGenerations,
     knowledgeVocabularyVersion,
     learnDismissals,
@@ -31,7 +30,6 @@ import {
     mailContents,
     mailLearnedParts,
     recordings,
-    transcriptCorrections,
     transcriptions,
     transcriptSpeakerRejections,
     transcriptSpeakers,
@@ -41,7 +39,7 @@ import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { readItemContent } from "@/lib/content/read-item-content";
 import type { ContentParticipant, ContentSegment } from "@/lib/content/types";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
-import { decryptText, encryptJsonField } from "@/lib/encryption/fields";
+import { encryptJsonField } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { itemScopeAlmanacUsage } from "@/lib/folders/item-scope";
@@ -58,17 +56,21 @@ import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
 import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
 import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { findPersonByEmail } from "@/lib/knowledge/people";
+import { rejectedThingNames } from "@/lib/knowledge/rejected-things";
 import { readableScopes } from "@/lib/knowledge/scope";
 import { learnGuessRowId } from "@/lib/knowledge/speaker-label-rules";
 import { detectLanguage } from "@/lib/knowledge/stemming/detect-language";
-import {
-    type Vocabulary,
-    vocabularyVisibleTo,
-} from "@/lib/knowledge/vocabulary";
+import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
+import {
+    isAutomaticCorrection,
+    writeAutomaticCorrectionsInTx,
+} from "@/lib/learn/automatic-corrections";
 import { learnChatClients } from "@/lib/learn/chat-clients";
+import { readSummaryCorrectionBlocker } from "@/lib/learn/correction-liveness";
 import { queueCorrectionPassInTx } from "@/lib/learn/correction-pass-queue";
 import { isFinalLearnError } from "@/lib/learn/errors";
+import { learnFingerprintHmac } from "@/lib/learn/fingerprint-hmac";
 import { learnLanguageCandidate } from "@/lib/learn/language";
 import {
     failLearnRunAfterTerminalJob,
@@ -92,6 +94,7 @@ import {
 import { recordNameKey } from "@/lib/learn/new-refs";
 import type { LearnObject } from "@/lib/learn/output";
 import { chooseLearnPath } from "@/lib/learn/provider";
+import { learnRelationTypes } from "@/lib/learn/relations";
 import { finishKnownFactsOnly } from "@/lib/learn/review";
 import { resolveLearnReviewLocale } from "@/lib/learn/review-language";
 import {
@@ -106,11 +109,11 @@ import {
 import { issueLearnRunToken } from "@/lib/learn/run-token";
 import { liveSpeakerCandidateIds } from "@/lib/learn/speaker-candidate-visibility";
 import { speakerPromptContext } from "@/lib/learn/speaker-prompt-context";
+import { refreshSummaryAfterCorrections } from "@/lib/learn/summary-refresh";
 import { findEntities, type LearnToolContext } from "@/lib/learn/tools";
 import {
     currentFactKey,
     factKey,
-    heardAsKey,
     type LearnRunFrame,
     prepareSpeakerCandidateAttachment,
     type ReviewCandidate,
@@ -123,6 +126,7 @@ import {
     agendaPlanBlock,
     loadRecordingAgenda,
 } from "@/lib/meetings/pipeline-context";
+import { getOrgUserId } from "@/lib/org/config";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import { BUILTIN_PROMPTS_VERSION } from "@/lib/profiles/prompts";
 import {
@@ -132,16 +136,16 @@ import {
 } from "@/lib/profiles/resolve";
 import type { ProviderPin } from "@/lib/profiles/settings";
 import { readConfirmedLanguage } from "@/lib/recordings/read-language";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     type contentWriterRefusal,
     contentWriterScope,
     sharingOrgUserId,
 } from "@/lib/sharing/writer";
-import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
+import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import "@/lib/learn/review-message-catalog";
 
-const FINGERPRINT_DOMAIN = "learn-fingerprint";
 /**
  * Knowledge lookups one run may make: room for every distinct mention of a
  * long recording (up to 40 a window, four windows for about two hours),
@@ -171,11 +175,6 @@ async function commitLearnFrame<T>(write: (tx: Tx) => Promise<T>) {
         }
         throw error;
     }
-}
-
-/** How a review item's fingerprint is stored: a keyed HMAC. */
-export function learnFingerprintHmac(fingerprint: string): string {
-    return domainLookupHash(FINGERPRINT_DOMAIN, fingerprint);
 }
 
 /** Any run: on a recording, or on a mail (no transcript). */
@@ -355,7 +354,7 @@ async function fenceOf(
     executor: Executor,
     run: AnyRun,
     orgUserId: string | null,
-    { lock = false }: { lock?: boolean } = {},
+    { lock }: { lock?: "share" | "update" } = {},
 ): Promise<string> {
     const scopes = readableScopes(
         {
@@ -368,7 +367,9 @@ async function fenceOf(
     // Under the write, the counters are held for share: a change that has
     // bumped them and not yet committed is waited for, and then seen. In
     // the order writers take them (the vocabulary's version first, the
-    // scope generations last), so the two never wait on each other.
+    // scope generations last), so the two never wait on each other. A run
+    // that will bump them itself takes them for update at once: two runs of
+    // one scope raising a shared hold would deadlock.
     const versioned = executor
         .select({ version: knowledgeVocabularyVersion.version })
         .from(knowledgeVocabularyVersion)
@@ -385,7 +386,7 @@ async function fenceOf(
         // The order `bumpScopeInTx` sorts in (code units), whatever the
         // database's collation.
         .orderBy(sql`${knowledgeScopeGenerations.userId} collate "C"`);
-    for (const row of await (lock ? counted.for("share") : counted)) {
+    for (const row of await (lock ? counted.for(lock) : counted)) {
         generations.set(row.userId, row.generation);
     }
     // A mail has no speakers to answer: its participants are known by
@@ -440,79 +441,6 @@ async function fenceOf(
 }
 
 /**
- * A heard form and the name its correction wrote, as compared: in its own
- * language and transcription provider, as a heard form is kept.
- */
-function heardFormKey(
-    target: { personId: string } | { entityId: string },
-    heard: string,
-    wrote: string,
-    language: string | null,
-    provider: string | null,
-): string {
-    const fold = (text: string) => text.trim().normalize("NFC").toLowerCase();
-    return JSON.stringify([
-        "personId" in target ? target.personId : target.entityId,
-        fold(heard),
-        fold(wrote),
-        transcriptionLanguageKey(language),
-        provider ?? "",
-    ]);
-}
-
-/**
- * The heard forms in the run's scopes whose correction wrote the record's
- * name exactly (`heardFormKey` of heard, target, what it wrote, language
- * and provider).
- */
-async function heardFormsWritingName(
-    run: AnyRun,
-    shared: boolean,
-): Promise<Set<string>> {
-    const scopes = readableScopes(
-        { kind: "recording", ownerUserId: run.userId, shared },
-        await sharingOrgUserId(),
-    );
-    const rows = await db
-        .select({
-            text: knowledgeAliases.text,
-            personId: knowledgeAliases.personId,
-            entityId: knowledgeAliases.entityId,
-            language: knowledgeAliases.language,
-            provider: knowledgeAliases.provider,
-            replacement: transcriptCorrections.replacement,
-        })
-        .from(knowledgeAliases)
-        .innerJoin(
-            transcriptCorrections,
-            eq(transcriptCorrections.id, knowledgeAliases.correctionId),
-        )
-        .where(
-            and(
-                eq(knowledgeAliases.kind, "heard_as"),
-                inArray(knowledgeAliases.userId, scopes),
-            ),
-        );
-    const found = new Set<string>();
-    for (const row of rows) {
-        if (!row.replacement) continue;
-        const target = row.personId
-            ? { personId: row.personId }
-            : { entityId: row.entityId ?? "" };
-        found.add(
-            heardFormKey(
-                target,
-                decryptText(row.text),
-                decryptText(row.replacement),
-                row.language,
-                row.provider,
-            ),
-        );
-    }
-    return found;
-}
-
-/**
  * The person who made the recording: the record in the run's scopes that
  * carries the recording owner's account email. Null without one.
  */
@@ -551,12 +479,6 @@ async function knowledgeFrame(run: AnyRun) {
         string,
         { typeKey: string; name: string; aliases: string[] }
     >();
-    // A heard form pre-ticks only a rewrite the person accepted word for
-    // word: their correction wrote exactly the record's name. One they
-    // accepted in another grammatical form ("Terradomě" for "Terra doma")
-    // says nothing about the base name elsewhere.
-    const wroteName = await heardFormsWritingName(run, shared);
-    const confirmedHeardAs = new Set<string>();
     for (const item of view.items) {
         const aliases = item.names
             .filter((name) => name.kind === "alias")
@@ -569,30 +491,6 @@ async function knowledgeFrame(run: AnyRun) {
                 name: item.name,
                 aliases,
             });
-        }
-        for (const name of item.names) {
-            if (name.kind !== "heard_as") continue;
-            if (
-                !wroteName.has(
-                    heardFormKey(
-                        name.target,
-                        name.text,
-                        item.name,
-                        name.language,
-                        name.provider,
-                    ),
-                )
-            ) {
-                continue;
-            }
-            confirmedHeardAs.add(
-                heardAsKey(
-                    name.target,
-                    name.text,
-                    name.language,
-                    name.provider,
-                ),
-            );
         }
     }
     const literalKey = (literal: string) => objectKeyOf({ literal });
@@ -633,11 +531,11 @@ async function knowledgeFrame(run: AnyRun) {
                 relation,
             ]),
         ),
-        confirmedHeardAs,
         knownFacts,
         foreignFacts,
         currentFacts,
         dismissed: new Set(dismissed.map((row) => row.hmac)),
+        rejectedThings: await rejectedThingNames(db, run.scopeUserId),
         fingerprintKey: learnFingerprintHmac,
         literalKey,
     };
@@ -650,7 +548,6 @@ async function frameFor(
         revision: number;
         turns: NonNullable<ReturnType<typeof readTranscriptTurns>>;
         language: string | null;
-        provider: string | null;
     },
 ): Promise<LearnRunFrame> {
     const known = await knowledgeFrame(run);
@@ -691,7 +588,6 @@ async function frameFor(
         transcriptKey: `${run.transcriptionId}@${run.transcriptRevision}`,
         turns: transcript.turns,
         language: transcript.language,
-        provider: transcript.provider,
         answeredLabels: new Map(
             answered
                 .filter(
@@ -716,26 +612,6 @@ async function frameFor(
             charEnd,
         })),
     };
-}
-
-const LEARN_CORE_RELATIONS = new Set([
-    "has_role",
-    "works_for",
-    "member_of",
-    "works_on",
-    "leads",
-    "contact_for",
-    "reports_to",
-    "means",
-]);
-
-function learnRelationTypes(vocabulary: Vocabulary) {
-    return vocabulary.relationTypes.filter(
-        (relation) =>
-            (relation.layer === "core" &&
-                LEARN_CORE_RELATIONS.has(relation.key)) ||
-            (relation.layer === "org" && !relation.adoptedFromShare),
-    );
 }
 
 /** The types a new thing may take: the scope's, but no adopted private one. */
@@ -771,11 +647,43 @@ async function settled(runId: string): Promise<void> {
         .select({
             recordingId: learnRuns.itemId,
             status: learnRuns.status,
+            userId: learnRuns.userId,
+            view: learnRuns.view,
+            transcriptionId: learnRuns.transcriptionId,
+            transcriptRevision: learnRuns.transcriptRevision,
+            stats: learnRuns.stats,
         })
         .from(learnRuns)
         .where(eq(learnRuns.id, runId));
     if (!run || run.status === "queued" || run.status === "running") return;
-    await releaseAutoLearnHold(run.recordingId);
+    const released = await releaseAutoLearnHold(run.recordingId);
+    // A summary made before the run's own corrections is made again. A
+    // waiting review or correction pass does it when it ends.
+    if (
+        !released &&
+        run.status === "finished" &&
+        run.transcriptionId &&
+        (run.stats?.fixed ?? 0) > 0 &&
+        !(await readSummaryCorrectionBlocker(
+            db,
+            run.recordingId,
+            run.userId,
+            await getOrgUserId(),
+        ))
+    ) {
+        await refreshSummaryAfterCorrections({
+            ownerUserId: run.userId,
+            recordingId: run.recordingId,
+            view: run.view,
+            correctedInput: {
+                contentId: run.transcriptionId,
+                contentRevision: run.transcriptRevision,
+            },
+        });
+    }
+    // Lists show that the item waits for its review. A run that finished by itself applied what it knew.
+    if (run.status === "ready" || run.status === "finished")
+        await notifyItemChanged(run.recordingId);
 }
 
 export const learnJobHandler: JobHandler<LearnJobPayload> = {
@@ -953,7 +861,6 @@ async function runLearnJob({
             revision: transcript.revision,
             turns,
             language: contentLanguage,
-            provider: transcript.provider,
         });
         const labels = [...new Set(turns.map((turn) => turn.speaker))];
         const { chat, bridge, provider, baseUrl, model, payerUserId } =
@@ -1137,7 +1044,6 @@ async function runLearnJob({
                 revision: transcript.revision,
                 turns,
                 language: contentLanguage,
-                provider: transcript.provider,
             });
             const validationFrame = {
                 ...frame,
@@ -1234,12 +1140,14 @@ async function runLearnJob({
                     : preparedItems;
                 const finish = async (
                     status: "ready" | "finished" | "superseded" | "cancelled",
+                    fixed = 0,
                 ) => {
                     const stats = counts(items, {
                         ...baseStats,
                         ...(fenceAttempt > 1
                             ? { fence_retries: fenceAttempt - 1 }
                             : {}),
+                        ...(fixed > 0 ? { fixed } : {}),
                         ...Object.fromEntries(
                             Object.entries(validated.dropped).map(
                                 ([reason, n]) => [`dropped_${reason}`, n ?? 0],
@@ -1260,11 +1168,26 @@ async function runLearnJob({
                             updatedAt: new Date(),
                         })
                         .where(eq(learnRuns.id, run.id));
+                    // Words corrected now let a summary that read them be
+                    // made again, as the correction pass's fixes do. With a
+                    // review open, its finish does.
+                    const preferred =
+                        fixed > 0 && status === "finished"
+                            ? await readPreferredTranscriptInput(
+                                  run.itemId,
+                                  run.userId,
+                                  tx,
+                              )
+                            : null;
                     await requestAdvanceInTx(tx, {
                         itemId: run.itemId,
                         userId: run.userId,
                         view: run.view,
-                        reason: "learn-settled",
+                        reason:
+                            preferred?.contentId === run.transcriptionId &&
+                            preferred.contentRevision === run.transcriptRevision
+                                ? "summary-input-changed"
+                                : "learn-settled",
                     });
                     return stats;
                 };
@@ -1285,13 +1208,26 @@ async function runLearnJob({
                     validated.seenNewRecords,
                     validated.recurrenceSightings,
                 );
+                // Not on knowledge that kept moving: those are asked about.
+                const automatic = lastAttempt
+                    ? []
+                    : items.filter(isAutomaticCorrection);
                 if (
                     !lastAttempt &&
-                    (await fenceOf(tx, run, orgUserId, { lock: true })) !==
-                        fence
+                    (await fenceOf(tx, run, orgUserId, {
+                        lock: automatic.length > 0 ? "update" : "share",
+                    })) !== fence
                 ) {
                     throw new LearnFrameStale();
                 }
+                const { written: fixed, taken } =
+                    await writeAutomaticCorrectionsInTx(
+                        tx,
+                        run,
+                        turns,
+                        automatic,
+                    );
+                items = items.filter((item) => !taken.has(item));
                 if (!items.some(needsLearnReview)) {
                     items = items.filter((item) => !isUnmentionedSpeaker(item));
                 } else if (attachCandidates) {
@@ -1396,7 +1332,7 @@ async function runLearnJob({
                     items.length > 0
                         ? ("ready" as const)
                         : ("finished" as const);
-                const stats = await finish(status);
+                const stats = await finish(status, fixed);
                 // Nothing to review: the transcript is read again now.
                 const correcting =
                     status === "finished" &&
@@ -1673,7 +1609,6 @@ async function runMailLearnJob(
                 transcriptKey: `${run.itemId}@${content.revision}`,
                 turns,
                 language: content.language,
-                provider: null,
                 answeredLabels,
                 recorderPersonId: null,
                 corrected: [],
@@ -1857,7 +1792,7 @@ async function runMailLearnJob(
                 );
                 if (
                     !lastAttempt &&
-                    (await fenceOf(tx, run, orgUserId, { lock: true })) !==
+                    (await fenceOf(tx, run, orgUserId, { lock: "share" })) !==
                         fence
                 ) {
                     throw new LearnFrameStale();

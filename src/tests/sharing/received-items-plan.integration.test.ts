@@ -34,7 +34,7 @@ const { ref, proxy } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: proxy, sqlClient: null }));
 
 vi.mock("@/lib/env", () => ({
-    env: { AUTHZ_MODE: "local", IS_HOSTED: false },
+    env: { AUTHZ_MODE: "local" },
 }));
 vi.mock("@/lib/org/config", () => ({ isOrgScopeVisible: () => true }));
 interface PlanNode {

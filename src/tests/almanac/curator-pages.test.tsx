@@ -114,6 +114,7 @@ vi.mock("@/lib/knowledge/fact-page", () => ({
                     other: { kind: "literal", text: `${scope} fact` },
                     scope,
                     origin: "manual",
+                    earlierWordings: [],
                     evidence: [],
                 })),
         },
@@ -140,7 +141,17 @@ vi.mock("@/lib/knowledge/vocabulary", () => ({
                 layer: "private",
             },
         ],
-        relationTypes: [],
+        relationTypes: (["org", "private"] as const).map((layer) => ({
+            kind: "relation",
+            key: `${layer}_relation`,
+            label: `${layer} relation`,
+            layer,
+            subjectTypes: ["person", "project"],
+            objectTypes: [],
+            objectKind: "literal",
+            cardinality: "many",
+            adoptedAsKey: null,
+        })),
     }),
 }));
 vi.mock("@/lib/knowledge/vocabulary-labels", () => ({
@@ -278,6 +289,21 @@ describe("curator Almanac pages", () => {
             expect(userCuratesOrganizationNow).toHaveBeenCalledWith(userId);
         });
 
+        it.each([
+            ["curator", true, ["org relation"]],
+            ["member", false, ["org relation", "private relation"]],
+        ] as const)("offers a %s only relations the new fact may use", async (userId, canCurate, expected) => {
+            viewer.id = userId;
+            vi.mocked(userCuratesOrganizationNow).mockResolvedValue(canCurate);
+            render(await page({ params: Promise.resolve({ id }) }));
+            fireEvent.click(screen.getByRole("button", { name: "Add a fact" }));
+            expect(
+                screen
+                    .getAllByRole("option")
+                    .map((option) => option.textContent),
+            ).toEqual(expected);
+        });
+
         it("keeps Organization controls for the local Organization account", async () => {
             viewer.id = "org";
             render(await page({ params: Promise.resolve({ id }) }));
@@ -310,6 +336,23 @@ describe("curator Almanac pages", () => {
             screen.getByRole("heading", { name: "Your vocabulary" }),
         ).toBeTruthy();
         expect(listOwnTypes).toHaveBeenCalledWith("curator");
+    });
+
+    it.each([
+        ["the Organization's", {}, ["Choose…", "Project", "Team", "a text"]],
+        [
+            "a private",
+            { scope: "personal" },
+            ["Choose…", "Private initiative", "Project", "Team", "a text"],
+        ],
+    ])("offers what %s new relation may relate", async (_name, scope, expected) => {
+        render(await VocabularyPage({ searchParams: Promise.resolve(scope) }));
+        fireEvent.click(screen.getByRole("button", { name: "Add a relation" }));
+        expect(
+            within(screen.getByRole("combobox", { name: "What it relates to" }))
+                .getAllByRole("option")
+                .map((option) => option.textContent),
+        ).toEqual(expected);
     });
 
     it("offers private, Organization and core types for a curator's new private thing", async () => {

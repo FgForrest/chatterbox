@@ -46,6 +46,8 @@ export interface KnownFact {
     relationKey: string;
     object: KnowledgeTarget | { literal: string };
     origin: "recording" | "mail" | "manual";
+    /** The names of relations since merged into this one that stated it, if any. */
+    earlierWordings?: string[];
 }
 
 /** What one scope knows, as loaded. */

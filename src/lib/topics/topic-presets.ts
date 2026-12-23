@@ -1,6 +1,6 @@
 /**
- * Prompt templates for topic detection. One built-in; users can edit it or
- * add their own, through the same template list as summaries and titles.
+ * Prompt templates for topic detection, with one built-in. A processing
+ * profile may replace its text.
  *
  * The template sets the style -- how many topics, how titles read. The reply
  * format and the rule that starts must be copied from the transcript live in
@@ -9,7 +9,6 @@
  */
 
 import {
-    isValidTemplateConfig,
     normalizeTemplateConfig,
     type TemplateConfiguration,
     type TemplateKind,
@@ -72,9 +71,4 @@ export function normalizeTopicPromptConfig(
     raw: unknown,
 ): TemplateConfiguration {
     return normalizeTemplateConfig(raw, TOPIC_TEMPLATE_KIND);
-}
-
-/** Validate an untrusted `topicPrompt`; see isValidTemplateConfig. */
-export function isValidTopicPromptConfig(value: unknown): boolean {
-    return isValidTemplateConfig(value, TOPIC_TEMPLATE_KIND);
 }

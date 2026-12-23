@@ -55,7 +55,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -69,10 +68,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -88,20 +83,15 @@ vi.mock("@/lib/webhooks/emit", () => ({
 import { db as appDb } from "@/db";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addAlias, listAliases, removeAlias } from "@/lib/knowledge/aliases";
-import {
-    acceptCorrection,
-    listCorrections,
-    revertCorrection,
-} from "@/lib/knowledge/corrections";
+import { listCorrections, revertCorrection } from "@/lib/knowledge/corrections";
 import {
     createEntity,
     deleteEntity,
-    describeEntity,
     getEntity,
     listEntities,
     mergeEntities,
     promoteEntityInTx,
-    renameEntity,
+    updateEntity,
 } from "@/lib/knowledge/entities";
 import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import {
@@ -113,6 +103,7 @@ import {
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -285,9 +276,9 @@ describeWithDatabase("entities and aliases (PostgreSQL)", () => {
                 name: "Tavesi",
             });
             expect(
-                await refusal(renameEntity(ALICE, other.id, "ORION")),
+                await refusal(updateEntity(ALICE, other.id, { name: "ORION" })),
             ).toMatchObject({ statusCode: 409 });
-            await renameEntity(ALICE, other.id, "Tavesi CZ");
+            await updateEntity(ALICE, other.id, { name: "Tavesi CZ" });
             expect((await getEntity(ALICE, other.id))?.name).toBe("Tavesi CZ");
         });
 
@@ -301,17 +292,19 @@ describeWithDatabase("entities and aliases (PostgreSQL)", () => {
                 (await listEntities(BOB)).map((entity) => entity.name),
             ).toEqual(["Tavesi"]);
             expect(
-                await refusal(renameEntity(BOB, tavesi.id, "Tavesi a.s.")),
+                await refusal(
+                    updateEntity(BOB, tavesi.id, { name: "Tavesi a.s." }),
+                ),
             ).toMatchObject({ statusCode: 403 });
 
             // A member's description is their private note.
-            await describeEntity(BOB, tavesi.id, "Pays late");
+            await updateEntity(BOB, tavesi.id, { description: "Pays late" });
             expect(await getEntity(BOB, tavesi.id)).toMatchObject({
                 description: "Client",
                 notes: "Pays late",
             });
             expect((await getEntity(ALICE, tavesi.id))?.notes).toBeNull();
-            await describeEntity(BOB, tavesi.id, null);
+            await updateEntity(BOB, tavesi.id, { description: null });
             expect((await getEntity(BOB, tavesi.id))?.notes).toBeNull();
         });
 
@@ -614,7 +607,7 @@ describeWithDatabase("entities and aliases (PostgreSQL)", () => {
                 typeKey: "project",
                 name: "Orion",
             });
-            await describeEntity(ALICE, shared.id, "Mine");
+            await updateEntity(ALICE, shared.id, { description: "Mine" });
             await deleteEntity(orgUserId, shared.id);
             expect(await db().select().from(knowledgeEntityNotes)).toEqual([]);
         });

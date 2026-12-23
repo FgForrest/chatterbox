@@ -48,7 +48,6 @@ const mocks = vi.hoisted(() => {
             },
         ),
         env: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "organization@example.test",
             ORG_ACCOUNT_PASSWORD: "test-password",
@@ -68,10 +67,6 @@ vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/sharing/learn-access", () => ({
     requireLearnAccess: mocks.learnAccess,
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/integrations/google/connection", () => ({
     getGoogleConnectionStatus: mocks.connection,

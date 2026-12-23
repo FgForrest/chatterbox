@@ -12,13 +12,11 @@ const { dnsLookup, env, httpsRequest } = vi.hoisted(() => ({
     env: {
         APP_URL: "https://app.example.com",
         ENCRYPTION_KEY: "ab".repeat(32),
-        IS_HOSTED: false,
         WEBHOOKS_REQUIRE_PUBLIC_TARGETS: undefined as boolean | undefined,
     },
 }));
 
 vi.mock("@/lib/env", () => ({ env }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: dnsLookup }));
 vi.mock("node:https", () => ({ request: httpsRequest }));
 
@@ -39,7 +37,6 @@ function stubPinnedResponse(statusCode: number) {
 describe("Bark notifications", () => {
     beforeEach(() => {
         vi.resetAllMocks();
-        env.IS_HOSTED = false;
         env.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = undefined;
         vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)));
         vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -60,7 +57,7 @@ describe("Bark notifications", () => {
         expect(httpsRequest).not.toHaveBeenCalled();
     });
 
-    it("accepts a legacy plaintext private HTTP target in self-host mode", async () => {
+    it("accepts a legacy plaintext private HTTP target by default", async () => {
         const url = "http://bark.internal:8080/test-device-key/push";
         await expect(sendNewRecordingBarkNotification(url, 1)).resolves.toBe(
             true,
@@ -73,8 +70,8 @@ describe("Bark notifications", () => {
         expect(httpsRequest).not.toHaveBeenCalled();
     });
 
-    it("decrypts the stored URL and pins hosted delivery to the checked addresses", async () => {
-        env.IS_HOSTED = true;
+    it("decrypts the stored URL and pins delivery to the checked addresses in strict mode", async () => {
+        env.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = true;
         dnsLookup.mockResolvedValue(addresses);
         const { response, end } = stubPinnedResponse(204);
 
@@ -146,7 +143,7 @@ describe("Bark notifications", () => {
     });
 
     it("fails a pinned redirect after the first response headers", async () => {
-        env.IS_HOSTED = true;
+        env.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = true;
         dnsLookup.mockResolvedValue(addresses);
         const { response } = stubPinnedResponse(307);
 
@@ -160,7 +157,7 @@ describe("Bark notifications", () => {
 
     it("times out after three seconds including DNS and skips a late answer", async () => {
         vi.useFakeTimers();
-        env.IS_HOSTED = true;
+        env.WEBHOOKS_REQUIRE_PUBLIC_TARGETS = true;
         const dns = Promise.withResolvers<typeof addresses>();
         dnsLookup.mockReturnValue(dns.promise);
         const result = sendBarkNotification(pushUrl, payload);

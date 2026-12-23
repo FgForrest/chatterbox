@@ -6,7 +6,7 @@
  * create scratch databases on.
  */
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
     afterAll,
     beforeAll,
@@ -55,7 +55,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -69,16 +68,13 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { createEntity } from "@/lib/knowledge/entities";
+import { createEntity, mergeEntities } from "@/lib/knowledge/entities";
+import { readWordings, storedWordings } from "@/lib/knowledge/fact-wordings";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { readScopeGenerations } from "@/lib/knowledge/scope-generation";
 import {
@@ -162,6 +158,20 @@ describeWithDatabase("the knowledge vocabulary (PostgreSQL)", () => {
         expect(await waiting()).toBeGreaterThanOrEqual(count);
     }
 
+    /** The earlier wordings of the facts `userId` has, by fact. */
+    async function wordingsOf(userId: string) {
+        const rows = await db()
+            .select({
+                id: knowledgeFacts.id,
+                earlierWordings: knowledgeFacts.earlierWordings,
+            })
+            .from(knowledgeFacts)
+            .where(eq(knowledgeFacts.userId, userId));
+        return new Map(
+            rows.map((row) => [row.id, readWordings(row.earlierWordings)]),
+        );
+    }
+
     beforeEach(async () => {
         await db().delete(knowledgeVocabularyProposals);
         await db().delete(knowledgeRelationTypes);
@@ -210,6 +220,28 @@ describeWithDatabase("the knowledge vocabulary (PostgreSQL)", () => {
                 (r) => r.key === "leads",
             ),
         ).toMatchObject({ cardinality: "many" });
+    });
+
+    it("lets a product use a product, also where the older shape was seeded", async () => {
+        await db()
+            .update(knowledgeRelationTypes)
+            .set({
+                subjectTypes: ["person", "organization", "team", "project"],
+            })
+            .where(eq(knowledgeRelationTypes.key, "uses"));
+        await seedCoreVocabulary();
+
+        const [portal, search] = [
+            await createEntity(ALICE, { typeKey: "product", name: "Portal" }),
+            await createEntity(ALICE, { typeKey: "product", name: "Search" }),
+        ];
+        await expect(
+            confirmManualFact(ALICE, {
+                subject: { entityId: portal.id },
+                relationKey: "uses",
+                object: { entityId: search.id },
+            }),
+        ).resolves.toEqual(expect.any(String));
     });
 
     it("tells the scopes using a core label the code changed", async () => {
@@ -493,6 +525,15 @@ describeWithDatabase("the knowledge vocabulary (PostgreSQL)", () => {
         // After it, the Organization's key: once the same, once new.
         await mentors(ALICE, alicesKey, jan ?? "", pavel ?? "");
         await mentors(ALICE, alicesKey, jan ?? "", eva ?? "");
+        await db()
+            .update(knowledgeFacts)
+            .set({ earlierWordings: storedWordings(["guides"]) })
+            .where(
+                and(
+                    eq(knowledgeFacts.userId, ALICE),
+                    eq(knowledgeFacts.relationKey, key),
+                ),
+            );
         // Bob uses the Organization's type directly.
         await mentors(BOB, key, petr ?? "", olga ?? "");
         const factsOf = (userId: string) =>
@@ -519,6 +560,11 @@ describeWithDatabase("the knowledge vocabulary (PostgreSQL)", () => {
         expect(alices.map((fact) => fact.objectPersonId).sort()).toEqual(
             [pavel, eva].sort(),
         );
+        // Coming back is no merge: nothing is added to how they were worded.
+        expect([...(await wordingsOf(ALICE)).values()]).toEqual([
+            ["guides"],
+            ["guides"],
+        ]);
         expect(
             (await vocabularyVisibleTo(ALICE)).relationTypes.find(
                 (r) => r.key === alicesKey,
@@ -794,6 +840,118 @@ describeWithDatabase("the knowledge vocabulary (PostgreSQL)", () => {
             (await vocabularyVisibleTo(ALICE)).relationTypes.map((r) => r.key),
         ).not.toContain(mentors);
         expect(await vocabularyVersion()).toBeGreaterThan(version);
+    });
+
+    it("keeps on each fact, whoever's, the name of every relation merged into its own", async () => {
+        const [mentors, coaches, teaches] = [
+            await createOrgType(orgUserId, worksWith),
+            await createOrgType(orgUserId, { ...worksWith, label: "coaches" }),
+            await createOrgType(orgUserId, { ...worksWith, label: "teaches" }),
+        ];
+        const pair = async (userId: string) => {
+            const [jan, pavel] = await db()
+                .insert(people)
+                .values([
+                    { userId, displayName: encryptText("Jan") },
+                    { userId, displayName: encryptText("Pavel") },
+                ])
+                .returning({ id: people.id });
+            return (relationKey: string, turned = false) =>
+                confirmManualFact(userId, {
+                    subject: { personId: (turned ? pavel : jan)?.id ?? "" },
+                    relationKey,
+                    object: { personId: (turned ? jan : pavel)?.id ?? "" },
+                });
+        };
+        const orgFact = await pair(orgUserId);
+        const aliceFact = await pair(ALICE);
+        // Jan and Pavel: said all three ways; the other way round: one.
+        await orgFact(mentors);
+        await orgFact(coaches);
+        const taught = await orgFact(teaches);
+        await orgFact(mentors, true);
+        const untouched = await orgFact(teaches, true);
+        const alices = await aliceFact(mentors);
+
+        await mergeOwnTypes(orgUserId, "relation", mentors, coaches, 0);
+        await mergeOwnTypes(orgUserId, "relation", coaches, teaches, 0);
+
+        expect(await wordingsOf(orgUserId)).toEqual(
+            new Map([
+                [taught, ["mentors", "coaches"]],
+                [untouched, ["mentors", "coaches"]],
+            ]),
+        );
+        expect(await wordingsOf(ALICE)).toEqual(
+            new Map([[alices, ["mentors", "coaches"]]]),
+        );
+        const [stored] = await db()
+            .select({ earlierWordings: knowledgeFacts.earlierWordings })
+            .from(knowledgeFacts)
+            .where(eq(knowledgeFacts.id, alices));
+        expect(JSON.stringify(stored)).not.toContain("mentors");
+
+        // A relation of a name merged before: the name is kept once.
+        const again = await createOrgType(orgUserId, worksWith);
+        expect(await aliceFact(again)).not.toBe(alices);
+        await mergeOwnTypes(orgUserId, "relation", again, teaches, 0);
+        expect(await wordingsOf(ALICE)).toEqual(
+            new Map([[alices, ["mentors", "coaches"]]]),
+        );
+
+        // A rename is no merge: the facts say what they said.
+        await renameOwnType(orgUserId, "relation", teaches, "instructs");
+        expect((await wordingsOf(ALICE)).get(alices)).toEqual([
+            "mentors",
+            "coaches",
+        ]);
+    });
+
+    it("keeps the earlier wordings of both facts when the things they name are merged", async () => {
+        const caresFor = {
+            ...worksWith,
+            label: "takes care of",
+            objectTypes: ["project"],
+        };
+        const handles = await createPrivateType(ALICE, {
+            ...caresFor,
+            label: "handles",
+        });
+        const tends = await createPrivateType(ALICE, {
+            ...caresFor,
+            label: "tends to",
+        });
+        const into = await createPrivateType(ALICE, caresFor);
+        const [jan] = await db()
+            .insert(people)
+            .values({ userId: ALICE, displayName: encryptText("Jan") })
+            .returning({ id: people.id });
+        const fact = async (relationKey: string, project: string) =>
+            confirmManualFact(ALICE, {
+                subject: { personId: jan?.id ?? "" },
+                relationKey,
+                object: { entityId: project },
+            });
+        const orion = await createEntity(ALICE, {
+            typeKey: "project",
+            name: "Orion",
+        });
+        const orionTwo = await createEntity(ALICE, {
+            typeKey: "project",
+            name: "Orion II",
+        });
+        const kept = await fact(handles, orion.id);
+        await fact(tends, orionTwo.id);
+        // As if learned from a recording.
+        await db().update(knowledgeFacts).set({ origin: "recording" });
+        await mergeOwnTypes(ALICE, "relation", handles, into, 0);
+        await mergeOwnTypes(ALICE, "relation", tends, into, 0);
+
+        await mergeEntities(ALICE, orion.id, orionTwo.id);
+
+        expect(await wordingsOf(ALICE)).toEqual(
+            new Map([[kept, ["handles", "tends to"]]]),
+        );
     });
 
     it("gives the type a member merges into the adoption of the one that goes, so their facts come back to it", async () => {

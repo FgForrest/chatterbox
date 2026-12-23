@@ -15,6 +15,7 @@ import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
 import {
+    almanacDuplicateDismissals,
     knowledgeAliases,
     knowledgeEntities,
     knowledgeEntityNotes,
@@ -27,6 +28,7 @@ import {
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { addFormerNameInTx } from "@/lib/knowledge/aliases";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
 import { deleteFactsNamingInTx } from "@/lib/knowledge/fact-chains";
 import { moveFactsInTx } from "@/lib/knowledge/fact-merge";
@@ -44,6 +46,11 @@ import {
     orgOwnedCondition,
     visibleOwnerCondition,
 } from "@/lib/knowledge/org-people";
+import {
+    isNameRejected,
+    liftRejectionInTx,
+    rejectionRow,
+} from "@/lib/knowledge/rejected-things";
 import {
     bumpScopeInTx,
     scopesNamingInTx,
@@ -138,7 +145,8 @@ function cleanDescription(description: string | null): string | null {
     return clean || null;
 }
 
-function nameHmacOf(name: string): string {
+/** What things are looked up by name with: equal for names that count as the same. */
+export function entityNameHmac(name: string): string {
     return domainLookupHash(NAME_DOMAIN, name);
 }
 
@@ -309,8 +317,8 @@ export async function createEntity(
  * `createEntity` inside a caller's transaction, which holds the
  * Organization-people lock and bumps the scope. The entity goes into
  * `actorUserId`'s scope; `createdByUserId` names its author when that is
- * someone else (a curator writing into the Organization's). Returns the
- * id.
+ * someone else (a curator writing into the Organization's). A name a
+ * curator rejected is allowed again. Returns the id.
  */
 export async function createEntityInTx(
     tx: Tx,
@@ -329,10 +337,11 @@ export async function createEntityInTx(
 ): Promise<string> {
     const clean = cleanName(name);
     const cleanText = cleanDescription(description);
-    const nameHmac = nameHmacOf(clean);
+    const nameHmac = entityNameHmac(clean);
     await assertTypeUsable(tx, actorUserId, typeKey);
     const existing = await sameNamed(tx, actorUserId, typeKey, nameHmac);
     if (existing) throw alreadyNamed(existing);
+    await liftRejectionInTx(tx, actorUserId, nameHmac);
     const [created] = await tx
         .insert(knowledgeEntities)
         .values({
@@ -357,7 +366,7 @@ export async function findEntityByNameInTx(
     typeKey: string,
     name: string,
 ): Promise<string | null> {
-    return sameNamed(tx, ownerUserId, typeKey, nameHmacOf(cleanName(name)));
+    return sameNamed(tx, ownerUserId, typeKey, entityNameHmac(cleanName(name)));
 }
 
 /** An entity by id, tombstones included, if `viewerUserId` may see it. */
@@ -409,123 +418,120 @@ export async function listEntities(
     return rows.map((row) => toEntity(row, notes.get(row.id)));
 }
 
-/** Rename an entity the actor may change. */
-export async function renameEntity(
-    actorUserId: string,
-    entityId: string,
-    name: string,
-): Promise<void> {
-    await updateEntity(actorUserId, entityId, { name });
-}
-
 /**
- * Give an entity the actor may change another type: a product that is
- * really a project, say. 409 when that type already has one of its name,
- * or when a current fact of the actor's own about it would no longer fit
- * its relation (`details.factId`, `details.relationKey`): change or erase
- * that fact first. Facts others keep about it are theirs, and stay.
- */
-export async function retypeEntity(
-    actorUserId: string,
-    entityId: string,
-    typeKey: string,
-): Promise<void> {
-    await updateEntity(actorUserId, entityId, { typeKey });
-}
-
-/**
- * Change an entity's name, type and description at once, all or nothing:
- * `renameEntity`, `retypeEntity` and `describeEntity` in one transaction.
+ * Change an entity's name, type and description at once, all or nothing.
  * A member's description of an Organization entity is their private
  * notes; curators may change the Organization's name, type and description.
+ *
+ * Another type is refused with 409 when that type already has an entity of
+ * its name, or when a current fact of the actor's own about it would no
+ * longer fit its relation (`details.factId`, `details.relationKey`): change
+ * or erase that fact first. Facts others keep about it are theirs, and stay.
  */
 export async function updateEntity(
     actorUserId: string,
     entityId: string,
     changes: { name?: string; typeKey?: string; description?: string | null },
 ): Promise<void> {
+    await db.transaction(async (tx) => {
+        await lockOrgPeople(tx);
+        await updateEntityInTx(tx, actorUserId, entityId, changes);
+    });
+}
+
+/**
+ * `updateEntity` inside the caller's transaction, which holds the
+ * Organization-people lock. Returns the scopes it reads differently in.
+ */
+export async function updateEntityInTx(
+    tx: Tx,
+    actorUserId: string,
+    entityId: string,
+    changes: { name?: string; typeKey?: string; description?: string | null },
+): Promise<Set<string>> {
     const clean = changes.name === undefined ? null : cleanName(changes.name);
     const cleanText =
         changes.description === undefined
             ? undefined
             : cleanDescription(changes.description);
-    await db.transaction(async (tx) => {
-        await lockOrgPeople(tx);
-        const scopes = new Set<string>();
-        let row: EntityRow;
-        if (clean !== null || changes.typeKey !== undefined) {
-            row = await requireManageable(tx, actorUserId, entityId);
-        } else {
-            const read = await readEntityRow(tx, entityId);
-            if (
-                !read ||
-                (read.userId !== actorUserId && read.ownerRole !== "org")
-            ) {
-                throw entityNotFound();
-            }
-            row = read;
+    const scopes = new Set<string>();
+    let row: EntityRow;
+    if (clean !== null || changes.typeKey !== undefined) {
+        row = await requireManageable(tx, actorUserId, entityId);
+    } else {
+        const read = await readEntityRow(tx, entityId);
+        if (
+            !read ||
+            (read.userId !== actorUserId && read.ownerRole !== "org")
+        ) {
+            throw entityNotFound();
         }
-        if (row.mergedIntoId) throw entityNotFound();
-        const typeKey = changes.typeKey ?? row.typeKey;
-        const nameHmac = clean === null ? row.nameHmac : nameHmacOf(clean);
-        if (typeKey !== row.typeKey) {
-            await assertTypeUsable(tx, row.userId, typeKey);
-            const misfit = await factNotFittingInTx(
-                tx,
-                entityId,
-                typeKey,
-                row.userId,
+        row = read;
+    }
+    if (row.mergedIntoId) throw entityNotFound();
+    const typeKey = changes.typeKey ?? row.typeKey;
+    const nameHmac = clean === null ? row.nameHmac : entityNameHmac(clean);
+    if (typeKey !== row.typeKey) {
+        await assertTypeUsable(tx, row.userId, typeKey);
+        const misfit = await factNotFittingInTx(
+            tx,
+            entityId,
+            typeKey,
+            row.userId,
+        );
+        if (misfit) {
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "A fact about it would no longer fit its relation",
+                409,
+                { field: "typeKey", ...misfit },
             );
-            if (misfit) {
-                throw new AppError(
-                    ErrorCode.CONFLICT,
-                    "A fact about it would no longer fit its relation",
-                    409,
-                    { field: "typeKey", ...misfit },
-                );
-            }
         }
-        if (typeKey !== row.typeKey || nameHmac !== row.nameHmac) {
-            const existing = await sameNamed(tx, row.userId, typeKey, nameHmac);
-            if (existing && existing !== entityId) throw alreadyNamed(existing);
-        }
-        if (clean !== null || typeKey !== row.typeKey) {
+    }
+    if (typeKey !== row.typeKey || nameHmac !== row.nameHmac) {
+        const existing = await sameNamed(tx, row.userId, typeKey, nameHmac);
+        if (existing && existing !== entityId) throw alreadyNamed(existing);
+    }
+    if (nameHmac !== row.nameHmac) {
+        await liftRejectionInTx(tx, row.userId, nameHmac);
+    }
+    if (clean !== null || typeKey !== row.typeKey) {
+        await tx
+            .update(knowledgeEntities)
+            .set({
+                ...(clean === null
+                    ? {}
+                    : { name: encryptText(clean), nameHmac }),
+                typeKey,
+                updatedAt: new Date(),
+            })
+            .where(eq(knowledgeEntities.id, entityId));
+        // Its merged-away records follow, so a merge into a stale id
+        // compares the type the entity has now.
+        if (typeKey !== row.typeKey) {
             await tx
                 .update(knowledgeEntities)
-                .set({
-                    ...(clean === null
-                        ? {}
-                        : { name: encryptText(clean), nameHmac }),
-                    typeKey,
-                    updatedAt: new Date(),
-                })
-                .where(eq(knowledgeEntities.id, entityId));
-            // Its merged-away records follow, so a merge into a stale id
-            // compares the type the entity has now.
-            if (typeKey !== row.typeKey) {
-                await tx
-                    .update(knowledgeEntities)
-                    .set({ typeKey, updatedAt: new Date() })
-                    .where(eq(knowledgeEntities.mergedIntoId, entityId));
-            }
-            // A new name or type reads differently everywhere it is named.
-            for (const scope of await scopesNamingInTx(tx, {
-                entityIds: [entityId],
-            })) {
-                scopes.add(scope);
-            }
+                .set({ typeKey, updatedAt: new Date() })
+                .where(eq(knowledgeEntities.mergedIntoId, entityId));
         }
-        if (cleanText !== undefined) {
-            const descriptionScope =
-                row.ownerRole === "org" &&
-                (await userCuratesOrganizationNow(actorUserId))
-                    ? row.userId
-                    : actorUserId;
-            await describeEntityInTx(tx, descriptionScope, row, cleanText);
-            scopes.add(descriptionScope);
+        // A new name or type reads differently everywhere it is named.
+        for (const scope of await scopesNamingInTx(tx, {
+            entityIds: [entityId],
+        })) {
+            scopes.add(scope);
         }
-        await bumpScopeInTx(tx, scopes);
-    });
+    }
+    if (cleanText !== undefined) {
+        const descriptionScope =
+            row.ownerRole === "org" &&
+            (await userCuratesOrganizationNow(actorUserId))
+                ? row.userId
+                : actorUserId;
+        await describeEntityInTx(tx, descriptionScope, row, cleanText);
+        scopes.add(descriptionScope);
+    }
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
 }
 
 /**
@@ -620,20 +626,11 @@ async function factNotFittingInTx(
 }
 
 /**
- * Describe an entity. The actor's own entity (the organization account's
- * being the Organization's) gets its description; an Organization entity
- * described by a member gets that member's private notes instead. Null or
- * blank clears it.
+ * Describe an entity the caller read under the lock. The actor's own entity
+ * (the organization account's being the Organization's) gets its
+ * description; an Organization entity described by a member gets that
+ * member's private notes instead. Null clears it.
  */
-export async function describeEntity(
-    actorUserId: string,
-    entityId: string,
-    description: string | null,
-): Promise<void> {
-    await updateEntity(actorUserId, entityId, { description });
-}
-
-/** `describeEntity` on a row the caller read under the lock. */
 async function describeEntityInTx(
     tx: Tx,
     actorUserId: string,
@@ -789,6 +786,142 @@ async function mergeEntitiesInTx(
         .where(eq(knowledgeEntities.mergedIntoId, loserId));
 }
 
+/** Refuse a merge whose survivor's type an Organization fact of `loser` does not fit. */
+async function assertFactsFitSurvivorInTx(
+    tx: Tx,
+    keep: EntityRow,
+    loser: EntityRow,
+): Promise<void> {
+    if (keep.typeKey === loser.typeKey) return;
+    const misfit = await factNotFittingInTx(
+        tx,
+        loser.id,
+        keep.typeKey,
+        keep.userId,
+    );
+    if (misfit)
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "A fact would not fit the surviving type. Change or erase it first.",
+            409,
+            { ...misfit, reason: "incompatible_facts" },
+        );
+}
+
+/**
+ * After `losers` were folded into `keep`, all of one scope: their
+ * tombstones take the survivor's type, the survivor the name chosen (the
+ * tombstone it came from takes the survivor's, so that every former name
+ * stays known), and the facts chosen are settled.
+ */
+async function finishChosenMergeInTx(
+    tx: Tx,
+    actorUserId: string,
+    keep: EntityRow,
+    losers: readonly EntityRow[],
+    prepared: Awaited<ReturnType<typeof prepareMergeChoices>>,
+): Promise<void> {
+    if (losers.some((loser) => loser.typeKey !== keep.typeKey)) {
+        await tx
+            .update(knowledgeEntities)
+            .set({ typeKey: keep.typeKey, updatedAt: new Date() })
+            .where(
+                and(
+                    eq(knowledgeEntities.userId, keep.userId),
+                    eq(knowledgeEntities.mergedIntoId, keep.id),
+                ),
+            );
+    }
+    const hmac = entityNameHmac(prepared.name);
+    const existing = await sameNamed(tx, keep.userId, keep.typeKey, hmac);
+    if (existing && existing !== keep.id) throw alreadyNamed(existing);
+    const namesake = losers.find((loser) => loser.nameHmac === hmac);
+    if (namesake && hmac !== keep.nameHmac) {
+        await tx
+            .update(knowledgeEntities)
+            .set({
+                name: keep.name,
+                nameHmac: keep.nameHmac,
+                updatedAt: new Date(),
+            })
+            .where(
+                and(
+                    eq(knowledgeEntities.id, namesake.id),
+                    eq(knowledgeEntities.userId, keep.userId),
+                ),
+            );
+    }
+    await tx
+        .update(knowledgeEntities)
+        .set({
+            name: encryptText(prepared.name),
+            nameHmac: hmac,
+            updatedAt: new Date(),
+        })
+        .where(
+            and(
+                eq(knowledgeEntities.id, keep.id),
+                eq(knowledgeEntities.userId, keep.userId),
+            ),
+        );
+    await finishMergeChoices(
+        tx,
+        keep.userId,
+        actorUserId,
+        "entity",
+        keep.id,
+        losers.map((loser) => loser.id),
+        prepared,
+    );
+}
+
+/**
+ * Fold the Organization's things `loserIds` into `keepId` as a curator, the
+ * name and the facts that clash chosen for all of them at once
+ * (`mergeState`). Their types may differ when their Organization facts fit
+ * the survivor's. Inside the caller's transaction, under the
+ * Organization-people lock. Returns the scopes whose knowledge names them.
+ */
+export async function mergeOrgEntitiesInTx(
+    tx: Tx,
+    actorUserId: string,
+    orgUserId: string,
+    keepId: string,
+    loserIds: readonly string[],
+    choices: MergeChoices,
+): Promise<Set<string>> {
+    const ids = [keepId, ...loserIds];
+    // Refuses a record that is not a live one of the Organization's.
+    const prepared = await prepareMergeChoices(
+        tx,
+        actorUserId,
+        orgUserId,
+        "entity",
+        ids,
+        choices,
+    );
+    const keep = await readEntityRow(tx, keepId);
+    const losers: EntityRow[] = [];
+    for (const id of loserIds) {
+        const row = await readEntityRow(tx, id);
+        if (row) losers.push(row);
+    }
+    if (!keep || losers.length !== loserIds.length) throw entityNotFound();
+    for (const loser of losers) {
+        await assertFactsFitSurvivorInTx(tx, keep, loser);
+    }
+    const scopes = await scopesNamingInTx(tx, { entityIds: ids });
+    // All of them before the first moves, in one order.
+    await lockRecordingsNaming(tx, { entityIds: ids });
+    for (const loser of losers) {
+        await mergeEntitiesInTx(tx, keepId, loser.id);
+        await mergeDescriptionInTx(tx, keep, loser, keepId);
+    }
+    await finishChosenMergeInTx(tx, actorUserId, keep, losers, prepared);
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
+}
+
 /**
  * Fold `loserId` into `keepId`: two records of one project, say. The loser
  * must be the actor's; the survivor theirs or the Organization's, so a
@@ -797,7 +930,8 @@ async function mergeEntitiesInTx(
  * may compare Organization things of different types and keep the survivor's
  * type when their current facts still fit. A private loser's description goes
  * with it into the survivor: as the description when both are the actor's,
- * as the actor's private notes on an Organization survivor.
+ * as the actor's private notes on an Organization survivor, where the name
+ * it had also stays as the actor's own nickname.
  */
 export async function mergeEntities(
     actorUserId: string,
@@ -840,66 +974,26 @@ export async function mergeEntities(
                 { field: "typeKey", reason: "type_mismatch" },
             );
         }
-        if (prepared && keep.typeKey !== loser.typeKey) {
-            const misfit = await factNotFittingInTx(
-                tx,
-                loserId,
-                keep.typeKey,
-                keep.userId,
-            );
-            if (misfit)
-                throw new AppError(
-                    ErrorCode.CONFLICT,
-                    "A fact would not fit the surviving type. Change or erase it first.",
-                    409,
-                    { ...misfit, reason: "incompatible_facts" },
-                );
-        }
+        if (prepared) await assertFactsFitSurvivorInTx(tx, keep, loser);
         const scopes = await scopesNamingInTx(tx, {
             entityIds: [winnerId, loserId],
         });
         await mergeEntitiesInTx(tx, winnerId, loserId);
         await mergeDescriptionInTx(tx, keep, loser, winnerId);
-        if (prepared) {
-            if (keep.typeKey !== loser.typeKey) {
-                await tx
-                    .update(knowledgeEntities)
-                    .set({ typeKey: keep.typeKey, updatedAt: new Date() })
-                    .where(
-                        and(
-                            eq(knowledgeEntities.userId, keep.userId),
-                            eq(knowledgeEntities.mergedIntoId, winnerId),
-                        ),
-                    );
-            }
-            const hmac = nameHmacOf(prepared.name);
-            const existing = await sameNamed(
+        if (loser.ownerRole !== "org" && keep.ownerRole === "org") {
+            await addFormerNameInTx(
                 tx,
-                keep.userId,
-                keep.typeKey,
-                hmac,
+                loser.userId,
+                { entityId: winnerId },
+                { former: loser.name, current: keep.name },
             );
-            if (existing && existing !== winnerId) throw alreadyNamed(existing);
-            await tx
-                .update(knowledgeEntities)
-                .set({
-                    name: encryptText(prepared.name),
-                    nameHmac: hmac,
-                    updatedAt: new Date(),
-                })
-                .where(
-                    and(
-                        eq(knowledgeEntities.id, winnerId),
-                        eq(knowledgeEntities.userId, keep.userId),
-                    ),
-                );
-            await finishMergeChoices(
+        }
+        if (prepared) {
+            await finishChosenMergeInTx(
                 tx,
-                keep.userId,
                 actorUserId,
-                "entity",
-                winnerId,
-                loserId,
+                keep,
+                [loser],
                 prepared,
             );
         }
@@ -1007,20 +1101,72 @@ export async function deleteEntityInTx(
 }
 
 /**
+ * Reject one of the Organization's things for good, as a curator: erase it
+ * as `deleteEntityInTx` does, and remember its name and those of the records
+ * merged into it, so that neither Learn nor sharing brings it back
+ * (`rejected-things.ts`). Inside the caller's transaction, under the
+ * Organization-people lock. Returns the scopes it reads differently in.
+ */
+export async function rejectOrgEntityInTx(
+    tx: Tx,
+    actorUserId: string,
+    orgUserId: string,
+    entityId: string,
+): Promise<Set<string>> {
+    const rows = await tx
+        .select({
+            id: knowledgeEntities.id,
+            name: knowledgeEntities.name,
+            nameHmac: knowledgeEntities.nameHmac,
+            typeKey: knowledgeEntities.typeKey,
+            mergedIntoId: knowledgeEntities.mergedIntoId,
+        })
+        .from(knowledgeEntities)
+        .where(
+            and(
+                eq(knowledgeEntities.userId, orgUserId),
+                or(
+                    eq(knowledgeEntities.id, entityId),
+                    eq(knowledgeEntities.mergedIntoId, entityId),
+                ),
+            ),
+        );
+    if (!rows.some((row) => row.id === entityId && !row.mergedIntoId)) {
+        throw entityNotFound();
+    }
+    const scopes = await deleteEntityInTx(tx, actorUserId, entityId);
+    await tx
+        .insert(almanacDuplicateDismissals)
+        .values(
+            rows.map((row) =>
+                rejectionRow(orgUserId, actorUserId, row.nameHmac, {
+                    name: decryptText(row.name),
+                    typeKey: row.typeKey,
+                }),
+            ),
+        )
+        .onConflictDoNothing();
+    scopes.add(orgUserId);
+    await bumpScopeInTx(tx, scopes);
+    return scopes;
+}
+
+/**
  * What sharing would make of an entity, decided without writing anything
  * (`promoteEntityInTx` acts on it). Null when it is gone; a merged-away id
  * stands for the one it was folded into.
  *
  * - `org`: it is the Organization's already.
- * - `private`: its type is private and not adopted (or adopted as a type
- *   the Organization no longer has), so the Organization cannot see it.
+ * - `private`: it stays its owner's. Its type is private and not adopted (or
+ *   adopted as a type the Organization no longer has), so the Organization
+ *   cannot see it (`type`), or a curator rejected its name (`rejected`).
  * - `promote`: the Organization entity it would be, with the type it would
  *   take, and the Organization entity of that name and type it would fold
  *   into, if any.
  */
 export type EntityPromotion =
     | { kind: "org"; orgEntityId: string; typeKey: string }
-    | { kind: "private"; entityId: string }
+    | { kind: "private"; entityId: string; because: "type" | "rejected" }
     | {
           kind: "promote";
           orgEntityId: string;
@@ -1068,11 +1214,14 @@ export async function planEntityPromotionInTx(
             !type.adoptedAsKey ||
             !(await isSharedEntityType(tx, type.adoptedAsKey))
         ) {
-            return { kind: "private", entityId: row.id };
+            return { kind: "private", entityId: row.id, because: "type" };
         }
         typeKey = type.adoptedAsKey;
     }
     const known = await sameNamed(tx, orgUserId, typeKey, row.nameHmac);
+    if (!known && (await isNameRejected(tx, orgUserId, row.nameHmac))) {
+        return { kind: "private", entityId: row.id, because: "rejected" };
+    }
     return {
         kind: "promote",
         orgEntityId: known ?? row.id,
@@ -1108,7 +1257,8 @@ async function isSharedEntityType(tx: Tx, key: string): Promise<boolean> {
  *
  * A private type goes to the Organization type it was adopted as; one not
  * adopted refuses (409, `details.reason: "entityTypePrivate"`), as the
- * Organization cannot see it. An Organization entity of the same name and
+ * Organization cannot see it, and so does a name a curator rejected
+ * (`"entityRejected"`). An Organization entity of the same name and
  * type takes it in; otherwise it is reassigned in place. Its description
  * becomes its former owner's private notes, as a person's notes do.
  *
@@ -1123,6 +1273,14 @@ export async function promoteEntityInTx(
     const plan = await planEntityPromotionInTx(tx, entityId, orgUserId);
     if (!plan) return null;
     if (plan.kind === "org") return plan.orgEntityId;
+    if (plan.kind === "private" && plan.because === "rejected") {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "A curator rejected this thing",
+            409,
+            { reason: "entityRejected", entityId: plan.entityId },
+        );
+    }
     if (plan.kind === "private") {
         throw new AppError(
             ErrorCode.CONFLICT,
@@ -1134,10 +1292,7 @@ export async function promoteEntityInTx(
 
     const { row, typeKey, foldInto } = plan;
     if (foldInto) {
-        await mergeEntitiesInTx(tx, foldInto, row.id);
-        if (row.description) {
-            await appendEntityNotes(tx, foldInto, row.userId, row.description);
-        }
+        await foldIntoOrgInTx(tx, foldInto, row);
         return foldInto;
     }
 
@@ -1156,4 +1311,33 @@ export async function promoteEntityInTx(
         .where(eq(knowledgeEntities.id, row.id))
         .returning({ id: knowledgeEntities.id });
     return promoted?.id ?? null;
+}
+
+/** A private entity into the Organization's of its name and type. */
+async function foldIntoOrgInTx(
+    tx: Tx,
+    orgEntityId: string,
+    row: EntityRow,
+): Promise<void> {
+    await mergeEntitiesInTx(tx, orgEntityId, row.id);
+    if (row.description) {
+        await appendEntityNotes(tx, orgEntityId, row.userId, row.description);
+    }
+}
+
+/**
+ * Fold a private entity into the Organization's when it has one of the same
+ * name and type, exactly as `promoteEntityInTx` would; without one it stays
+ * private. The caller holds the Organization-people lock and bumps the
+ * scopes, as there. Whether it was folded.
+ */
+export async function foldEntityTwinInTx(
+    tx: Tx,
+    entityId: string,
+    orgUserId: string,
+): Promise<boolean> {
+    const plan = await planEntityPromotionInTx(tx, entityId, orgUserId);
+    if (plan?.kind !== "promote" || !plan.foldInto) return false;
+    await foldIntoOrgInTx(tx, plan.foldInto, plan.row);
+    return true;
 }

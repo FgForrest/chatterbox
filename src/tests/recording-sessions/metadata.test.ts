@@ -1,12 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
-
-// `@/lib/errors` pulls in `@/lib/posthog-server`, which eagerly validates
-// `@/lib/env`. Stub it; this file tests pure parsing, not capture.
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
-
+import { describe, expect, it } from "vitest";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
     buildMeetingTitle,

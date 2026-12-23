@@ -102,7 +102,6 @@ vi.mock("@/lib/env", () => ({
     env: {
         BETTER_AUTH_SECRET: "recording-cut-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ENCRYPTION_KEY:
@@ -116,19 +115,19 @@ vi.mock("@/lib/org/config", () => ({
     isOrgScopeVisible: () => true,
     assertOrgScopeWritable: () => {},
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn(),
 }));
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: async () => mocks.client,
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => mocks.storage,
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => mocks.storage;
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn(),
 }));
@@ -178,13 +177,13 @@ import {
     encryptJsonField,
     encryptText,
 } from "@/lib/encryption/fields";
+import { encryptSegmentedBuffer } from "@/lib/encryption/segmented";
 import { recheckEvidenceInTx } from "@/lib/knowledge/fact-evidence";
 import {
     QUOTE_SIMILARITY_THRESHOLD,
     quoteFromTurns,
     quoteSimilarity,
 } from "@/lib/knowledge/fact-rules";
-import { listFacts } from "@/lib/knowledge/facts";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { getMeeting } from "@/lib/meetings/service";
 import { agendaSuggestionsJobHandler } from "@/lib/meetings/suggestions-job";
@@ -195,6 +194,8 @@ import {
     recordingCutJobHandler,
 } from "@/lib/recordings/cut-job-handler";
 import { restoreAudioFromPlaud } from "@/lib/recordings/erase";
+import { MediaStorage } from "@/lib/storage/media-storage";
+import type { StorageProvider } from "@/lib/storage/types";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 import { persistContentVectors } from "@/lib/tasks/proposals";
 import { sentenceStarts } from "@/lib/topics/timeline";
@@ -207,8 +208,10 @@ import {
     renderTurnsAsText,
     type TranscriptTurn,
 } from "@/lib/transcription/turns";
+import { shownFacts } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 import { seededAudioProfileSettings } from "@/tests/profiles/seeded-profile-fixture";
+import { readsFrom } from "@/tests/storage/memory-reads";
 
 function hasFfmpeg(): boolean {
     const probe = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" });
@@ -856,7 +859,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
         );
         expect((await db.select().from(knowledgeFacts))[0].id).toBe("fact");
         expect(
-            (await listFacts("owner", { personId: "person" })).map(
+            (await shownFacts("owner", { personId: "person" })).map(
                 (fact) => fact.id,
             ),
         ).toContain("fact");
@@ -1407,6 +1410,57 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             ).toBe(true);
         },
     );
+    itIfFfmpeg("cuts an original stored in the encrypted format", async () => {
+        const original = execFileSync("ffmpeg", [
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+            "-c:a",
+            "libopus",
+            "-f",
+            "ogg",
+            "pipe:1",
+        ]);
+        const masterKey = Buffer.alloc(32, 14);
+        const stored = encryptSegmentedBuffer(original, masterKey);
+        const media = new MediaStorage(
+            {
+                openRead: readsFrom(() => stored),
+            } as unknown as StorageProvider,
+            { encryptWrites: false, masterKey: () => masterKey },
+        );
+        mocks.storage.downloadStream.mockImplementation((key: string) =>
+            media.downloadStream(key),
+        );
+        let uploaded = Buffer.alloc(0);
+        mocks.storage.uploadStream.mockImplementation(
+            async (_key: string, stream: Readable) => {
+                const parts: Buffer[] = [];
+                for await (const part of stream) parts.push(part);
+                uploaded = Buffer.concat(parts);
+            },
+        );
+        const job = await queued();
+        await recordingCutJobHandler.run({
+            userId: "owner",
+            jobId: job.id,
+            payload: job.payload,
+            attempt: 1,
+            maxAttempts: 3,
+            signal: new AbortController().signal,
+            reportProgress: vi.fn(),
+        });
+        const [recording] = await database.db.select().from(recordings);
+        expect(recording.duration).toBe(5000);
+        expect(recording.waveformPeaks).toHaveLength(500);
+        expect(uploaded.subarray(0, 4).toString()).toBe("OggS");
+    });
+
     it("cuts in place and preserves private and Organization facts as manual", async () => {
         await share();
         await database.db.insert(people).values({
@@ -1501,12 +1555,12 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             ]),
         );
         expect(
-            (await listFacts("org", { personId: "org-person" })).map(
+            (await shownFacts("org", { personId: "org-person" })).map(
                 (fact) => fact.id,
             ),
         ).toEqual(["org-fact"]);
         expect(
-            (await listFacts("owner", { personId: "private-person" })).map(
+            (await shownFacts("owner", { personId: "private-person" })).map(
                 (fact) => fact.id,
             ),
         ).toContain("private-fact");
@@ -1723,7 +1777,7 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
             [],
         );
         expect(
-            (await listFacts("owner", { personId: "person" })).map(
+            (await shownFacts("owner", { personId: "person" })).map(
                 (fact) => fact.id,
             ),
         ).toContain("overlap-fact");

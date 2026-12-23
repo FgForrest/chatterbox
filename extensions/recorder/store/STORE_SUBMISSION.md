@@ -4,15 +4,15 @@ Use the public [extension privacy policy](../PRIVACY.md) in the Store's **Privac
 
 ## Single purpose
 
-Record meeting audio at the user's request and upload it to the self-hosted instance of the open-source Chatterbox server they pair with the extension.
+Record meeting audio and user-requested screenshots of the recorded tab, and upload them to the self-hosted instance of the open-source Chatterbox server they pair with the extension.
 
 ## Prominent data disclosure
 
-> When you record, Chatterbox Meeting Recorder captures your microphone and the meeting tab's or selected system audio. It encrypts short audio chunks before buffering them in this browser and sends them over HTTPS to the Chatterbox server you pair. With a public key for your account from an upgraded server, the extension can encrypt new recordings while that server is unreachable. Waiting recordings use browser storage until sent or discarded. That server decrypts them for storage and processing. It does not automatically download a playable copy; you can download one from your account after upload. The recorder token is encrypted in this browser. The server operator controls data after upload. You must inform participants and obtain any consent required to record them.
+> When you record, Chatterbox Meeting Recorder captures your microphone and the meeting tab's or selected system audio. It encrypts short audio chunks before buffering them in this browser and sends them over HTTPS to the Chatterbox server you pair. With a public key for your account from an upgraded server, the extension can encrypt new recordings while that server is unreachable. On supporting servers, clicking the camera or using its shortcut captures one image of the recorded tab’s visible area. The extension encrypts images before buffering and sends them only to the same paired server. Waiting recordings and screenshots use browser storage until sent or discarded. A recording is saved together with its screenshots; only the user can choose to save it without those that were not sent. That server decrypts them for storage and processing. It does not automatically download a playable copy; you can download one from your account after upload. The recorder token is encrypted in this browser. The server operator controls data after upload. You must inform participants and obtain any consent required to record them.
 
 ## In-extension consent and setup
 
-Before connecting or recording, Options shows three points:
+Before connecting or recording, Options shows three points. On supporting servers, the capture and processing points also cover on-demand screenshots, their encryption and upload to the paired server.
 
 - When recording, the extension captures your microphone and meeting audio.
 - It encrypts audio in your browser and sends it only to the Chatterbox server
@@ -47,11 +47,12 @@ how to finish there. Manual address-and-key pairing stays available.
 | --- | --- |
 | `offscreen` | Runs Chrome's audio capture and encoder while the extension popup is closed. |
 | `desktopCapture` | Opens Chrome's picker when the user records audio from a desktop meeting app or another screen. The extension keeps the selected system audio, not screen video. |
+| `activeTab` | Temporarily allows Chrome to capture the recorded tab’s visible area. The extension calls capture only after a click on its camera control or the screenshot shortcut, during a supported tab recording. No continuous image capture or desktop screenshots. |
 | `tabCapture` | Captures audio from the current tab when the user clicks Record this tab. |
 | `tabs` | Reads tab URLs and audible status to recognize supported meeting sites, show the recording prompt, and stop a recording when its meeting tab closes. Finds marked recorder setup tabs and shows their host and title for the user's connection choice. Tab URLs and titles are not uploaded. With agenda support, only the Meet room code from the URL and current time go to the paired server for matching. |
 | `notifications` | Tells the user when a meeting is detected, when recording stops, and when an upload completes or needs attention. |
 | `storage` | Keeps the paired server URL, encrypted recorder token (creates recordings and looks up folder names for filing, and reads and edits visible agendas on supporting servers, but cannot read recordings), random installation identifier, preferences, and recording state on the user's device. Encrypted audio segments use Chrome's separate private file system so interrupted uploads can resume. |
-| `scripting` | Installs a narrow pairing relay on the Chatterbox site the user authorizes. After the user turns on In-meeting prompt and grants meeting-site access, registers and injects a top-frame isolated recording banner on supported meeting sites. The banner reads no page content and makes no network requests. |
+| `scripting` | Installs a narrow pairing relay on the Chatterbox site the user authorizes. After the user turns on In-meeting prompt and grants meeting-site access, registers and injects a top-frame isolated recording banner on supported meeting sites. The banner reads no page content and makes no network requests. For an explicitly requested screenshot, the extension checks that the recorded tab is visible and temporarily hides its own controls before capturing the frame. |
 | `sidePanel` | Shows the user-selected meeting agenda alongside browser tabs, with discussion ticks, notes and task review while recording. Opened only by a user click; if Chrome refuses, the same packaged page opens in a small extension window. |
 | `alarms` | Schedules optional Calendar reminders with the user’s chosen lead time (legacy agenda reminders on older servers) and refreshes server recording preferences, retries interrupted uploads, polls completion, and stops Auto recordings after the configured quiet period. |
 | Optional `https://*/*` host access | Allows pairing and uploads to the Chatterbox HTTPS server origin chosen by the user. Separately, when the user turns on In-meeting prompt, requests Google Meet, Zoom web, Microsoft Teams, Webex and Whereby together to show recording instructions and controls inside supported meetings. The isolated banner reads no page content, makes no network requests and sends no page content anywhere. Turning the switch off removes that meeting-site access. Version 0.8.0 adds only the required sidePanel permission. |
@@ -60,7 +61,7 @@ how to finish there. Manual address-and-key pairing stays available.
 
 ## Data-use declarations to check in the dashboard
 
-Declare recording audio, authentication information (the recorder key), the random installation identifier, website/tab information used for meeting detection, meeting agenda titles, points and notes, invitee and author names, task texts, assignees, task notes and edits (agenda content cached only in session storage), and user settings as applicable to the current Store form. State that recordings go to the user-selected server, not to the extension publisher by default. Declare no advertising use or sale only while the implementation continues to match those statements. If the publisher also operates a selectable server, disclose that service and its separate privacy policy accurately.
+Declare user-requested screenshots under **Website content**. Declare recording audio, authentication information (the recorder key), the random installation identifier, website/tab information used for meeting detection, meeting agenda titles, points and notes, invitee and author names, task texts, assignees, task notes and edits (agenda content cached only in session storage), and user settings as applicable to the current Store form. State that recordings go to the user-selected server, not to the extension publisher by default. Declare no advertising use or sale only while the implementation continues to match those statements. If the publisher also operates a selectable server, disclose that service and its separate privacy policy accurately.
 
 The privacy policy, store listing, permission explanations, and in-extension consent text must describe the same behavior. Approval remains the Chrome Web Store reviewer's decision.
 
@@ -69,6 +70,14 @@ The privacy policy, store listing, permission explanations, and in-extension con
 - The recorder token is encrypted under a non-exportable Web Crypto key in extension IndexedDB, and the OPFS recovery chunks are encrypted with a separate key per capture. On upgraded servers, the extension derives that key using the paired account’s public key. These measures do not protect against malicious code running in the extension or every browser-profile compromise. Describe that boundary accurately in the dashboard.
 - The Store assigns the extension ID when the ZIP is uploaded. If it differs from the unpacked development ID, set `NEXT_PUBLIC_RECORDER_EXTENSION_ID` for the Chatterbox web app before using site-based pairing.
 - Verify the consent, pairing, microphone, manual recording, confirmed Auto recording, failed-upload recovery, and authenticated web-download flows in Chrome before submission. Automated tests do not exercise Chrome's permission dialogs or the screen picker.
+
+## Reviewer steps for 0.12.0
+
+1. Pair with a Chatterbox server that advertises screenshot support. Start recording a browser meeting tab.
+2. On that tab, use the assigned screenshot shortcut shown in the popup, side panel or Options. If Chrome left it unassigned, use **Change** to assign one. Verify that only the tab’s visible area appears in the preview.
+3. Take another picture with the camera. Open the strip from the pill’s count, open a preview, delete a tile and undo the deletion. The meeting pill shows a count and confirmation without displaying the captured image.
+4. Stop and save. The recording waits until its screenshots are sent. If some are still sending, choose **Save without these screenshots**. Verify that the recording is saved and that remaining pictures can be discarded separately from the completion screen or Options.
+5. Check a desktop recording and a pairing with a server that lacks screenshot support. Both retain audio recording and have no camera.
 
 ## What changed in 0.9.11
 

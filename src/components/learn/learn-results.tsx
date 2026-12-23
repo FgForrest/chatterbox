@@ -1,11 +1,10 @@
 "use client";
 
 import { Check, Minus, X } from "lucide-react";
-import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { type ReactNode, useState } from "react";
+import { IntentLink } from "@/components/intent-link";
 import { LearnOutcomeLine } from "@/components/learn/review-parts";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -15,6 +14,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
+import { useProductName } from "@/hooks/use-product-name";
 
 /** An item of a finished run, as the review answer gives it. */
 export interface LearnResultItem {
@@ -64,6 +64,8 @@ export function useSkipReason(): (code: string | undefined) => string {
                 return i18n("it exists already");
             case "changed":
                 return i18n("it changed since Learn ran");
+            case "rejected_by_curator":
+                return i18n("a curator keeps it out of the Almanac");
             case "record_not_added":
                 return i18n("a person or thing it needs was not added");
             default:
@@ -243,12 +245,12 @@ export function LearnResults({
                                           },
                                       )}
                             </p>
-                            <Link
+                            <IntentLink
                                 href="/almanac/things"
                                 className="font-medium text-primary hover:underline"
                             >
                                 {i18n("Add people and things")}
-                            </Link>
+                            </IntentLink>
                         </div>
                     )}
 

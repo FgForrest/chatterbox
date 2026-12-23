@@ -54,7 +54,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: mocks.proxy }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         DATABASE_URL: "postgres://unused",
         BETTER_AUTH_SECRET: "fixture-secret",
@@ -80,14 +79,9 @@ vi.mock("@/lib/auth-server", () => ({
         actor: { userId: mocks.viewer },
     }),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProvider: async () => ({
-        kind: "credential",
         payerUserId: mocks.viewer,
     }),
 }));

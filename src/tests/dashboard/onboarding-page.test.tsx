@@ -62,7 +62,7 @@ vi.mock("@/lib/encryption/fields", () => ({
     decryptText: (value: string) => value,
 }));
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, SELF_HOST_MODE: "local" },
+    env: { SELF_HOST_MODE: "local" },
 }));
 vi.mock("@/lib/folder-exports/configurations", () => ({
     exportProvidersAvailability: () => ({}),
@@ -70,7 +70,6 @@ vi.mock("@/lib/folder-exports/configurations", () => ({
 vi.mock("@/lib/folders/folders", () => ({
     listFolderOrganization: async () => ({ folders: [], assignments: [] }),
 }));
-vi.mock("@/lib/hosted/admin/guard", () => ({ isAdminEmail: () => false }));
 vi.mock("@/lib/learn/pending", () => ({ recordingsNeedingReview: review }));
 vi.mock("@/lib/learn/render", () => ({ readTextOf: () => null }));
 vi.mock("@/lib/meetings/service", () => ({ listMeetings: async () => [] }));

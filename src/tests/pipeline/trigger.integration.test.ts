@@ -45,7 +45,6 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -55,16 +54,12 @@ vi.mock("@/lib/env", () => ({
         DATABASE_URL: "postgres://unused",
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 
 import {
     PIPELINE_ADVANCE_JOB_KIND,
-    requestAdvance,
     requestAdvanceForViewInTx,
 } from "@/lib/pipeline/trigger";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -337,7 +332,7 @@ describeWithDatabase("pipeline triggers (PostgreSQL)", () => {
                 itemId: ITEM_ID,
                 userId: USER_ID,
                 view: "org",
-                reason: "summary-step-failed",
+                reason: "summary",
             }),
         );
         expect(await processingRows()).toHaveLength(2);
@@ -349,7 +344,7 @@ describeWithDatabase("pipeline triggers (PostgreSQL)", () => {
                     payload: {
                         itemId: ITEM_ID,
                         view: "org",
-                        reason: "summary-step-failed",
+                        reason: "summary",
                     },
                 }),
             ]),

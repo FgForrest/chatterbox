@@ -1,5 +1,8 @@
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { db } from "@/db";
+import { apiCredentials } from "@/db/schema";
 import {
     parseProviderMaxOutputTokens,
     providerMaxOutputTokensSchema,
@@ -8,7 +11,6 @@ import { parseProviderRates } from "@/lib/ai/provider-rate-input";
 import { validateAiBaseUrl } from "@/lib/ai/validate-base-url";
 import { requireApiSessionActor } from "@/lib/auth-server";
 import { encrypt } from "@/lib/encryption";
-import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import {
     deleteOrganizationProvider,
@@ -80,9 +82,23 @@ export const PUT = apiHandler<IdContext>(async (request, routeContext) => {
     }
     const body = parsed.data;
     if (body.baseUrl !== undefined) {
-        const baseUrlCheck = await validateAiBaseUrl(body.baseUrl, {
-            isHosted: env.IS_HOSTED,
-        });
+        const [existing] = await db
+            .select({ provider: apiCredentials.provider })
+            .from(apiCredentials)
+            .where(
+                and(
+                    eq(apiCredentials.id, id),
+                    eq(apiCredentials.userId, context.orgUserId),
+                ),
+            )
+            .limit(1);
+        if (!existing) {
+            throw new AppError(ErrorCode.NOT_FOUND, "Provider not found", 404);
+        }
+        const baseUrlCheck = await validateAiBaseUrl(
+            body.baseUrl,
+            existing.provider,
+        );
         if (!baseUrlCheck.ok) {
             throw new AppError(
                 ErrorCode.INVALID_INPUT,

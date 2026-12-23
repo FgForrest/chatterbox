@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { recordingItemJoin } from "@/db/items";
+import { recordingMediaBytes } from "@/db/queries/recording-media-bytes";
 import { chatterItems, recordings } from "@/db/schema";
 import { requireApiSession } from "@/lib/auth-server";
 import { decryptText } from "@/lib/encryption/fields";
@@ -19,10 +20,11 @@ export const GET = apiHandler(async (request: Request) => {
         isNull(recordings.deletedAt),
     );
 
+    const mediaBytes = recordingMediaBytes();
     const [[totals], largestRows] = await Promise.all([
         db
             .select({
-                usedBytes: sql<number>`coalesce(sum(${recordings.filesize}), 0)::bigint`,
+                usedBytes: sql<number>`coalesce(sum(${mediaBytes}), 0)::bigint`,
                 recordingCount: sql<number>`count(*)::int`,
                 totalDurationMs: sql<number>`coalesce(sum(${recordings.duration}), 0)::bigint`,
             })
@@ -33,13 +35,14 @@ export const GET = apiHandler(async (request: Request) => {
                 id: recordings.id,
                 filename: chatterItems.title,
                 filesize: recordings.filesize,
+                mediaBytes,
                 duration: recordings.duration,
                 startTime: chatterItems.occurredAt,
             })
             .from(recordings)
             .innerJoin(chatterItems, recordingItemJoin)
             .where(activeRecording)
-            .orderBy(desc(recordings.filesize))
+            .orderBy(desc(mediaBytes))
             .limit(5),
     ]);
     const largest = largestRows.map((r) => ({
@@ -47,12 +50,9 @@ export const GET = apiHandler(async (request: Request) => {
         filename: decryptText(r.filename),
     }));
 
-    // Disk-free is self-host + local only.
+    // Disk-free is known for local storage only.
     let diskFreeBytes: number | null = null;
-    let storageType: string = env.DEFAULT_STORAGE_TYPE;
-    if (env.IS_HOSTED) {
-        storageType = "hosted";
-    } else if (env.DEFAULT_STORAGE_TYPE === "local") {
+    if (env.DEFAULT_STORAGE_TYPE === "local") {
         try {
             const stat = await fsp.statfs(env.LOCAL_STORAGE_PATH);
             diskFreeBytes = Number(stat.bavail) * Number(stat.bsize);
@@ -65,13 +65,12 @@ export const GET = apiHandler(async (request: Request) => {
     }
 
     return NextResponse.json({
-        storageType,
+        storageType: env.DEFAULT_STORAGE_TYPE,
         usedBytes: Number(totals?.usedBytes ?? 0),
         recordingCount: Number(totals?.recordingCount ?? 0),
         totalDurationMs: Number(totals?.totalDurationMs ?? 0),
         largest,
         diskFreeBytes,
-        quotaBytes: null as number | null,
         // Mail has its own retention policy here, the Organization's too.
         mailRetentionOffered: isMailEnabled(),
     });

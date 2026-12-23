@@ -48,7 +48,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as "local" | "shared",
             ORG_ACCOUNT_EMAIL: "organization@example.test",
             ORG_ACCOUNT_PASSWORD: "password" as string | undefined,
@@ -612,7 +611,6 @@ describeWithDatabase("item profile resolution", () => {
             scope: "organization",
         });
         expect(provider).toMatchObject({
-            kind: "credential",
             payerUserId: OWNER,
             credential: {
                 id: "actor-summary-provider",

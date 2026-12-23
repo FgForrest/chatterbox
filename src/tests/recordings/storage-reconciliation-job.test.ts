@@ -16,9 +16,6 @@ vi.mock("@/db/queries/async-jobs", () => ({
     enqueueJob: mocks.enqueueJob,
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: mocks.nudge }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-}));
 
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
 import {

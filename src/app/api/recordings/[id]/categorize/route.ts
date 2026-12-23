@@ -27,6 +27,8 @@ import {
 import { requireApiSession } from "@/lib/auth-server";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import {
     lockCategorizableFolderInTx,
     lockItemForFolderMutation,
@@ -622,6 +624,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         };
     });
     await scheduleFolderExportProjection(ownerUserId);
+    await notifyLibraryChanged(ownerUserId, readEventOrigin(request.headers));
     if (result.organizationIntentChanged && orgUserId) {
         await scheduleFolderExportProjection(orgUserId);
     }

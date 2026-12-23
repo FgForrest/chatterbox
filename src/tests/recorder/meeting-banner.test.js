@@ -276,7 +276,7 @@ describe("in-meeting banner", () => {
     it("shows recording time and folder, and collapses and expands the pill", async () => {
         prompt();
         render("recording", { state });
-        expect(el("recording-label").textContent).toBe(
+        expect(root.querySelector(".pill .logo").title).toBe(
             "Recording to Chatterbox",
         );
         expect(el("elapsed").textContent).toBe("04:12");
@@ -461,7 +461,7 @@ describe("in-meeting banner", () => {
     it.each([
         "attach",
         "none",
-    ])("offers untouched agenda choices in the pill and sends %s", async (agenda) => {
+    ])("asks for untouched agenda choices in a dialog over the page and sends %s", async (agenda) => {
         send.mockImplementation(async (message) =>
             message.askAgenda
                 ? { ok: true, agendaChoice: true, agendaId: "agenda-one" }
@@ -470,18 +470,24 @@ describe("in-meeting banner", () => {
         render("recording", { state: { ...state, captureId: "capture-one" } });
         el("stop").click();
         await vi.advanceTimersByTimeAsync(0);
-        const group = root.querySelector(".pill-row .stop-agenda-choice");
-        const [attach, none] = group.querySelectorAll("button");
-        expect(el("stop").hidden).toBe(true);
+        const dialog = root.querySelector(".pill-row .stop-dialog");
+        const card = dialog.querySelector("[role=alertdialog]");
+        const [attach, none, keep] = card.querySelectorAll("button");
+        expect(el("stop").hidden).toBe(false);
+        expect(el("stop").disabled).toBe(true);
+        expect(card.querySelector("h2").textContent).toBe("Stop recording?");
         expect(el("stop-agenda-hint").textContent).toBe(
             "No agenda point is ticked.",
         );
-        expect(attach.getAttribute("aria-describedby")).toBe(
-            "stop-agenda-hint",
-        );
+        expect(card.getAttribute("aria-describedby")).toBe("stop-agenda-hint");
         expect(attach.textContent).toBe("Stop and attach agenda");
+        expect(attach.className).toBe("stop");
         expect(none.textContent).toBe("Stop without agenda");
+        expect(keep.textContent).toBe("Keep recording");
         expect(root.activeElement).toBe(attach);
+        expect(root.querySelector("style").textContent).toMatch(
+            /\.stop-dialog \{[^}]*position:fixed;[^}]*pointer-events:auto/,
+        );
         const chosen = agenda === "attach" ? attach : none;
         send.mockClear();
         chosen.click();
@@ -497,9 +503,10 @@ describe("in-meeting banner", () => {
     });
     it.each([
         "Escape",
-        "outside click",
-        "outside focus",
-    ])("cancels the pill choice with %s", async (action) => {
+        "Keep recording",
+        "backdrop click",
+        "window blur",
+    ])("keeps recording when the pill dialog is dismissed with %s", async (action) => {
         send.mockImplementation(async (message) =>
             message.askAgenda
                 ? { ok: true, agendaChoice: true, agendaId: "agenda-one" }
@@ -508,21 +515,77 @@ describe("in-meeting banner", () => {
         render("recording", { state });
         el("stop").click();
         await vi.advanceTimersByTimeAsync(0);
+        const dialog = root.querySelector(".stop-dialog");
         if (action === "Escape") {
             root.activeElement.dispatchEvent(
                 new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
             );
+        } else if (action === "Keep recording")
+            dialog.querySelectorAll("button")[2].click();
+        else if (action === "backdrop click") dialog.click();
+        else window.dispatchEvent(new Event("blur"));
+        if (action !== "window blur")
             expect(root.activeElement).toBe(el("stop"));
-        } else if (action === "outside click") document.body.click();
-        else el("dot-toggle").focus();
-        expect(el("stop").hidden).toBe(false);
+        expect(el("stop").disabled).toBe(false);
         expect(el("pill-details").hidden).toBe(false);
-        expect(root.querySelector(".stop-agenda-choice")).toBeNull();
+        expect(root.querySelector(".stop-dialog")).toBeNull();
         expect(
             send.mock.calls.filter(
                 ([message]) => message.type === "stop-recording",
             ),
         ).toHaveLength(1);
+    });
+    it("keeps the dialog open for clicks inside the card", async () => {
+        send.mockImplementation(async (message) =>
+            message.askAgenda
+                ? { ok: true, meetingActive: true }
+                : { ok: true },
+        );
+        render("recording", { state });
+        el("stop").click();
+        await vi.advanceTimersByTimeAsync(0);
+        root.querySelector(".stop-dialog-card h2").click();
+        expect(root.querySelector(".stop-dialog")).not.toBeNull();
+    });
+    it.each([
+        ["en", "The meeting is still going", "Keep recording", "Stop and save"],
+        ["cs", "Schůzka pořád běží", "Nahrávat dál", "Zastavit a uložit"],
+    ])("asks in %s before stopping while the meeting still runs", async (locale, title, keepLabel, stopLabel) => {
+        messages = locale === "cs" ? czechMessages : englishMessages;
+        send.mockImplementation(async (message) =>
+            message.askAgenda
+                ? { ok: true, meetingActive: true }
+                : { ok: true },
+        );
+        render("recording", { state: { ...state, captureId: "capture-one" } });
+        el("stop").click();
+        await vi.advanceTimersByTimeAsync(0);
+        const card = root.querySelector(".stop-dialog-card");
+        expect(card.querySelector("h2").textContent).toBe(title);
+        expect(el("stop-dialog-body").textContent).toBe(
+            messages.stopMeetingActiveBody.message,
+        );
+        expect(
+            card.querySelector(".stop-dialog-logo").getAttribute("src"),
+        ).toBe(
+            root.querySelector("img.logo")?.getAttribute("src") ??
+                `data:image/png;base64,${readFileSync("extensions/recorder/icons/icon-48.png").toString("base64")}`,
+        );
+        const [keep, stop] = card.querySelectorAll("button");
+        expect([keep.textContent, stop.textContent]).toEqual([
+            keepLabel,
+            stopLabel,
+        ]);
+        expect(root.activeElement).toBe(keep);
+        send.mockClear();
+        stop.click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(send).toHaveBeenCalledExactlyOnceWith({
+            type: "stop-recording",
+            reason: "user",
+            captureId: "capture-one",
+        });
+        expect(root.querySelector(".stop-dialog")).toBeNull();
     });
     it("reports a refused stop after the worker leaves the recording running", async () => {
         const reply = Promise.withResolvers();
@@ -537,6 +600,24 @@ describe("in-meeting banner", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(el("action-error").textContent).toBe("Could not stop recording");
         expect(el("stop").disabled).toBe(false);
+    });
+    it("says in the pill when only the microphone records after sharing ended", () => {
+        render("recording", { state: { ...state, sourceEnded: true } });
+        expect(el("action-error").textContent).toBe(
+            messages.sourceEndedNotice.message,
+        );
+        render("recording", {
+            state: {
+                ...state,
+                sourceEnded: true,
+                uploadNotice: "Upload paused",
+            },
+        });
+        expect(el("action-error").textContent).toBe(
+            `${messages.sourceEndedNotice.message} Upload paused`,
+        );
+        render("recording", { state });
+        expect(el("action-error").textContent).toBe("");
     });
     it("shows an existing recording error and removes all UI on disarm", () => {
         render("error", { state: { ...state, error: "Capture failed" } });
@@ -860,6 +941,55 @@ describe("Chrome-check banner fixes", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(el("pill-folder").hidden).toBe(true);
         expect(root.activeElement).toBe(el("folder-toggle"));
+    });
+    it("hides the focus ring after a mouse pick until the keyboard is used", async () => {
+        const option = () => el("meeting-folder-listbox").children[0];
+        const pointer = (node) =>
+            node.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        const ringHidden = () =>
+            el("folder-toggle").classList.contains("picked-by-pointer");
+        const key = (node, name) =>
+            node.dispatchEvent(
+                new KeyboardEvent("keydown", { key: name, bubbles: true }),
+            );
+        render("recording", { state });
+        el("folder-toggle").click();
+        pointer(option());
+        option().click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(root.activeElement).toBe(el("folder-toggle"));
+        expect(ringHidden()).toBe(true);
+        key(el("folder-toggle"), "Shift");
+        expect(ringHidden()).toBe(false);
+
+        el("folder-toggle").click();
+        pointer(option());
+        option().click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ringHidden()).toBe(true);
+        el("folder-remove").focus();
+        expect(ringHidden()).toBe(false);
+
+        el("folder-toggle").click();
+        const input = el("meeting-folder-picker");
+        pointer(input);
+        key(input, "ArrowDown");
+        key(input, "Enter");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(root.activeElement).toBe(el("folder-toggle"));
+        expect(ringHidden()).toBe(false);
+
+        // Clicked into the picker, left it without a pick, then went on with the keyboard.
+        el("folder-toggle").click();
+        pointer(input);
+        el("folder-remove").focus();
+        el("folder-toggle").focus();
+        expect(ringHidden()).toBe(false);
+        el("folder-remove").focus();
+        el("folder-remove").click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(root.activeElement).toBe(el("folder-toggle"));
+        expect(ringHidden()).toBe(false);
     });
     it.each([
         "Private / Aurora / Weekly planning",

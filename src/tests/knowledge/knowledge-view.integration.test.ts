@@ -47,7 +47,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -62,10 +61,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -75,8 +70,7 @@ import { addAlias } from "@/lib/knowledge/aliases";
 import {
     createEntity,
     deleteEntity,
-    describeEntity,
-    renameEntity,
+    updateEntity,
 } from "@/lib/knowledge/entities";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
@@ -146,7 +140,7 @@ describeWithDatabase("the knowledge view (PostgreSQL)", () => {
             await createEntity(ALICE, { typeKey: "project", name: "Orion" })
         ).id;
         await addAlias(ALICE, { personId: orgJan }, "Honza");
-        await describeEntity(ALICE, orion, "CRM migration");
+        await updateEntity(ALICE, orion, { description: "CRM migration" });
         await confirmManualFact(ALICE, {
             subject: { personId: orgJan },
             relationKey: "leads",
@@ -189,7 +183,7 @@ describeWithDatabase("the knowledge view (PostgreSQL)", () => {
 
     it("shows a change on the next read, and forgets what was erased", async () => {
         await knowledgeView(pages(ALICE));
-        await renameEntity(ALICE, orion, "Orion CRM");
+        await updateEntity(ALICE, orion, { name: "Orion CRM" });
         expect(
             (await knowledgeView(pages(ALICE))).items
                 .map((item) => item.name)

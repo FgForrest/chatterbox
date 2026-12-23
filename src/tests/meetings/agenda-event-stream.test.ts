@@ -25,7 +25,6 @@ vi.mock("@/lib/auth-server", () => ({ requireApiSession: mocks.session }));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: mocks.gate,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { GET as web } from "@/app/api/meetings/[id]/events/route";
 import { GET as recorder } from "@/app/api/v1/recorder/agendas/[id]/events/route";

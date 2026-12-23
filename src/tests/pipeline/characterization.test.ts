@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
     parseTranscriptionResponse: vi.fn(),
     resolveRunContext: vi.fn(),
     contentWriterRefusalNow: vi.fn(),
-    isHostedLockedOut: vi.fn(),
     isOrgScopeEnabled: vi.fn(),
     upsertTranscription: vi.fn(),
     applyGeneratedTitle: vi.fn(),
@@ -22,7 +21,6 @@ const mocks = vi.hoisted(() => ({
     getActiveJob: vi.fn(),
     staleReadingFingerprint: vi.fn(),
     recordingJobSubject: vi.fn(),
-    requestAdvance: vi.fn(),
     requestAdvanceInTx: vi.fn(),
     readProcessing: vi.fn(),
     gatherFacts: vi.fn(),
@@ -77,10 +75,6 @@ vi.mock("@/lib/encryption/fields", () => ({
     encryptText: vi.fn((value: string) => value),
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: mocks.isHostedLockedOut,
-}));
-
 vi.mock("@/lib/env", () => ({
     env: {
         AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 60,
@@ -93,11 +87,6 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     removeRecordingSidecar: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
-    transcribeViaMynah: vi.fn(),
-}));
-
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 vi.mock("@/lib/knowledge/attribution", () => ({
@@ -106,7 +95,6 @@ vi.mock("@/lib/knowledge/attribution", () => ({
 
 vi.mock("@/lib/knowledge/availability", () => ({
     isLearnAvailableFor: mocks.isLearnAvailableFor,
-    isLearnDeploymentAvailable: vi.fn().mockReturnValue(true),
 }));
 
 vi.mock("@/lib/knowledge/speaker-label-rules", () => ({
@@ -158,13 +146,7 @@ vi.mock("@/lib/pipeline/state", () => ({
 
 vi.mock("@/lib/pipeline/trigger", () => ({
     PIPELINE_ADVANCE_JOB_KIND: "pipeline.advance",
-    requestAdvance: mocks.requestAdvance,
     requestAdvanceInTx: mocks.requestAdvanceInTx,
-}));
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
 }));
 
 vi.mock("@/lib/profiles/resolve", () => ({
@@ -184,7 +166,7 @@ vi.mock("@/lib/sharing/access", () => ({
 }));
 
 vi.mock("@/lib/sharing/notify", () => ({
-    notifyIfShared: vi.fn().mockResolvedValue(undefined),
+    notifyItemChanged: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/sharing/run-context", () => ({
@@ -201,11 +183,15 @@ vi.mock("@/lib/sharing/writer", () => ({
     sharingOrgUserId: vi.fn().mockResolvedValue(null),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/summary/auto-summary", () => ({
     queueAutoSummary: mocks.queueAutoSummary,
@@ -257,10 +243,6 @@ vi.mock("@/lib/transcription/gemini-transcribe", () => ({
     geminiTranscribe: vi.fn(),
 }));
 
-vi.mock("@/lib/transcription/included-provider", () => ({
-    isRiffadoIncludedProviderId: vi.fn().mockReturnValue(false),
-}));
-
 vi.mock("@/lib/transcription/persist", () => ({
     upsertTranscription: mocks.upsertTranscription,
 }));
@@ -301,7 +283,6 @@ function profileAutomatic(
     };
 }
 let pipelineFacts: PipelineFacts;
-let pipelineRequested = false;
 const TRANSCRIPT_TURN = {
     speaker: "speaker_0",
     startMs: 0,
@@ -414,17 +395,6 @@ async function transcribeAndAdvance(
     if (opts.view === "org") return result;
     await runPipelineAdvance();
     return result;
-}
-
-async function processMailAndAdvance() {
-    pipelineRequested = false;
-    await mocks.requestAdvance({
-        itemId: ITEM_ID,
-        userId: USER_ID,
-        view: "private",
-        reason: "arrival",
-    });
-    if (pipelineRequested) await runPipelineAdvance();
 }
 
 function mountTranscription({
@@ -646,15 +616,10 @@ beforeEach(() => {
     vi.clearAllMocks();
     mocks.dbSelect.mockReset();
     pipelineFacts = baseFacts();
-    pipelineRequested = false;
     mocks.dbTransaction.mockImplementation(
         async (callback: (tx: { select: typeof mocks.dbSelect }) => unknown) =>
             callback({ select: mocks.dbSelect }),
     );
-    mocks.requestAdvance.mockImplementation(async () => {
-        pipelineRequested = true;
-        return { requestedGeneration: 1, enqueued: true };
-    });
     mocks.requestAdvanceInTx.mockResolvedValue({
         requestedGeneration: 1,
         enqueued: true,
@@ -675,7 +640,6 @@ beforeEach(() => {
         }),
     );
     mocks.contentWriterRefusalNow.mockResolvedValue(null);
-    mocks.isHostedLockedOut.mockResolvedValue(false);
     mocks.isOrgScopeEnabled.mockReturnValue(true);
     mocks.openAiCreate.mockResolvedValue({ text: "unused" });
     mocks.upsertTranscription.mockResolvedValue({ committed: true });
@@ -874,7 +838,7 @@ describe("mail arrival pipeline triggers", () => {
     it("does nothing when automatic mail processing is off", async () => {
         mountMail({ mailAutoProcess: false });
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).not.toHaveBeenCalled();
         expect(mocks.startLearnRun).not.toHaveBeenCalled();
@@ -883,7 +847,7 @@ describe("mail arrival pipeline triggers", () => {
     it("does nothing for machine-sent mail", async () => {
         mountMail({ autoGenerated: true });
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).not.toHaveBeenCalled();
         expect(mocks.startLearnRun).not.toHaveBeenCalled();
@@ -892,7 +856,7 @@ describe("mail arrival pipeline triggers", () => {
     it("does nothing for unreadable mail", async () => {
         mountMail({ unreadable: true });
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).not.toHaveBeenCalled();
         expect(mocks.startLearnRun).not.toHaveBeenCalled();
@@ -902,7 +866,7 @@ describe("mail arrival pipeline triggers", () => {
         mountMail({ autoLearn: true });
         pipelineFacts.learnAvailability = "no_provider";
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).toHaveBeenCalledWith(
             USER_ID,
@@ -920,7 +884,7 @@ describe("mail arrival pipeline triggers", () => {
             delayMs: 60_000,
         });
 
-        await expect(processMailAndAdvance()).rejects.toThrow(
+        await expect(runPipelineAdvance()).rejects.toThrow(
             "hourly cap on automatic Learn is full",
         );
 
@@ -949,7 +913,7 @@ describe("mail arrival pipeline triggers", () => {
             reason: access ? "shared" : "gone",
         });
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).not.toHaveBeenCalled();
         expect(mocks.autoLearnMail).toHaveBeenCalledWith(USER_ID, ITEM_ID);
@@ -959,7 +923,7 @@ describe("mail arrival pipeline triggers", () => {
     it("uses the seeded mail profile without running Learn", async () => {
         mountMail();
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).toHaveBeenCalledWith(
             USER_ID,
@@ -973,7 +937,7 @@ describe("mail arrival pipeline triggers", () => {
     it("does nothing without an enhancement credential", async () => {
         mountMail({ credentials: [] });
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).not.toHaveBeenCalled();
         expect(mocks.startLearnRun).not.toHaveBeenCalled();
@@ -988,7 +952,7 @@ describe("mail arrival pipeline triggers", () => {
     }) => {
         mountMail({ autoLearn: shouldLearn });
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         if (shouldLearn) {
             expect(mocks.queueAutoSummary).not.toHaveBeenCalled();
@@ -1021,7 +985,7 @@ describe("mail arrival pipeline triggers", () => {
             reason: "shared",
         });
 
-        await processMailAndAdvance();
+        await runPipelineAdvance();
 
         expect(mocks.queueAutoSummary).not.toHaveBeenCalled();
         expect(mocks.autoLearnMail).toHaveBeenCalledWith(USER_ID, ITEM_ID);

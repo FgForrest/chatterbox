@@ -9,10 +9,9 @@ import { emailLog } from "@/db/schema";
  * send). Returns `false` when a prior row already exists for this
  * `(userId, kind)` (caller skips the send -- it already happened).
  *
- * Pattern: for marketing/transactional emails that must NEVER reach
- * the same user twice (welcome, billing-launch broadcast, transition
- * cohort emails, payment-failed nudge). High-volume per-event emails
- * (`new-recording`, etc.) bypass this -- they don't need dedup.
+ * Pattern: for transactional emails that must NEVER reach the same user
+ * twice, such as the one that says an export is ready. High-volume per-event
+ * emails (`new-recording`, etc.) bypass this -- they don't need dedup.
  */
 export async function claimEmailSend(input: {
     userId: string;
@@ -26,24 +25,6 @@ export async function claimEmailSend(input: {
         })
         .returning({ id: emailLog.id });
     return inserted.length > 0;
-}
-
-/** Check whether a once-only email key is already claimed for a user. */
-export async function hasEmailSend(input: {
-    userId: string;
-    kind: string;
-}): Promise<boolean> {
-    const rows = await db
-        .select({ id: emailLog.id })
-        .from(emailLog)
-        .where(
-            and(
-                eq(emailLog.userId, input.userId),
-                eq(emailLog.kind, input.kind),
-            ),
-        )
-        .limit(1);
-    return rows.length > 0;
 }
 
 /**

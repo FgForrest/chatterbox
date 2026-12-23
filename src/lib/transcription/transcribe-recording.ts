@@ -10,31 +10,27 @@ import {
     userSettings,
     users,
 } from "@/db/schema";
-import { fetchWithoutIdleTimeout } from "@/lib/ai/provider-fetch";
 import {
     getDefaultTranscriptionModel,
     getTranscriptionStyle,
 } from "@/lib/ai/provider-presets";
 import {
     createUsageAttemptFetch,
-    createUsageFetch,
     withUsageFailure,
 } from "@/lib/ai/usage-attempt";
 import { recordAiUsage } from "@/lib/ai/usage-cost";
-import { providerBaseUrl } from "@/lib/ai/validate-base-url";
+import {
+    ProviderHostNotAllowedError,
+    providerBaseUrl,
+} from "@/lib/ai/validate-base-url";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { isHostedLockedOut } from "@/lib/entitlements";
 import { env } from "@/lib/env";
-import { AppError, ErrorCode } from "@/lib/errors";
+import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";
 import {
     exportRecordingSidecarsIfEnabled,
     removeRecordingSidecar,
 } from "@/lib/export/document-sidecars";
 import { itemScopeFolderIds } from "@/lib/folders/item-scope";
-import {
-    isMynahConfigured,
-    transcribeViaMynah,
-} from "@/lib/hosted/transcription/mynah";
 import { resolveMeetingRoster } from "@/lib/integrations/google/meeting-roster";
 import { nudge } from "@/lib/jobs/nudge";
 import { copyMatchingSpeakerAttributions } from "@/lib/knowledge/attribution";
@@ -53,10 +49,6 @@ import { InvalidHttpUrlError } from "@/lib/net/http-url";
 import { isOrgScopeEnabled } from "@/lib/org/config";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import {
-    captureServerEvent,
-    captureServerException,
-} from "@/lib/posthog-server";
-import {
     type ResolvedStepProvider,
     resolveStepProvider,
 } from "@/lib/profiles/providers";
@@ -64,7 +56,7 @@ import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import type { AudioProfileSettings } from "@/lib/profiles/settings";
 import type { RecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { resolveRunContext } from "@/lib/sharing/run-context";
 import {
     contentWriterRefusal,
@@ -72,7 +64,7 @@ import {
     sharingOrgUserId,
     type WriterRefusal,
 } from "@/lib/sharing/writer";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { summaryEditState } from "@/lib/summary/corrections";
 import { dropReplaceableTaskReviewInTx } from "@/lib/tasks/store";
 import {
@@ -115,8 +107,6 @@ export type TranscribeErrorCode =
     | "RECORDING_DELETED"
     /** The retention sweep deleted the audio; nothing left to transcribe. */
     | "AUDIO_REAPED"
-    | "HOSTED_LOCKED_OUT"
-    | "MYNAH_BUDGET_EXHAUSTED"
     /**
      * Shared with the Organization and the actor is neither its owner nor
      * a vouched-for Organization writer.
@@ -132,6 +122,8 @@ export interface StoreBrowserTranscriptionInput {
     text: string;
     detectedLanguage: string | null;
     model: string;
+    /** The tab that made it. */
+    origin?: string;
 }
 
 /**
@@ -145,21 +137,6 @@ export async function storeBrowserTranscription(
     input: StoreBrowserTranscriptionInput,
 ): Promise<TranscribeResult> {
     const { userId, recordingId, text, detectedLanguage, model } = input;
-
-    // Hosted lockout: a lapsed account is read-only, even for the
-    // zero-cost browser path. No-op on self-host.
-    if (await isHostedLockedOut(userId)) {
-        await captureServerEvent({
-            distinctId: userId,
-            event: "hosted_locked_out_attempt",
-            properties: { trigger: "browser" },
-        });
-        return {
-            success: false,
-            error: "Your hosted plan has lapsed. Subscribe to resume transcription.",
-            errorCode: "HOSTED_LOCKED_OUT",
-        };
-    }
 
     const [recording] = await db
         .select({
@@ -412,11 +389,7 @@ export async function storeBrowserTranscription(
     );
 
     await emitEvent("transcription.completed", userId, recordingId);
-    await captureServerEvent({
-        distinctId: userId,
-        event: "recording_transcribed",
-        properties: { trigger: "browser", provider_type: "browser" },
-    });
+    await notifyItemChanged(recordingId, input.origin);
     return { success: true, text, detectedLanguage };
 }
 
@@ -438,7 +411,7 @@ export interface TranscribeOptions {
      * idempotent.
      */
     force?: boolean;
-    /** What triggered this call. Drives the `recording_transcribed` event's `trigger` property. */
+    /** What asked for the transcript. Defaults to a person. */
     trigger?: "manual" | "sync" | "upload" | "pipeline";
     /**
      * `org` transcribes the Organization view of a shared recording: the
@@ -523,21 +496,6 @@ async function transcribeRecordingInner(
     });
     if (refusal) return refusedResult(refusal);
     try {
-        // Hosted lockout: a lapsed account is read-only. No-op on
-        // self-host (isHostedLockedOut always false there).
-        if (await isHostedLockedOut(ctx.actorUserId)) {
-            await captureServerEvent({
-                distinctId: ctx.actorUserId,
-                event: "hosted_locked_out_attempt",
-                properties: { trigger: opts.trigger ?? "manual" },
-            });
-            return {
-                success: false,
-                error: "Your hosted plan has lapsed. Subscribe to resume transcription.",
-                errorCode: "HOSTED_LOCKED_OUT",
-            };
-        }
-
         const [recording] = await db
             .select(audioItemColumns)
             .from(recordings)
@@ -684,55 +642,9 @@ async function transcribeRecordingInner(
         const quality = transcribeStep.quality;
         void quality;
 
-        const credentials =
-            resolved.kind === "credential" ? resolved.credential : undefined;
-        const useManaged = resolved.kind === "managed";
+        const credentials = resolved.credential;
         const payerUserId = resolved.payerUserId;
         const reserveCall = resolved.reserveCall;
-
-        const runManagedTranscription = async () => {
-            const input = {
-                userId: ctx.actorUserId,
-                storagePath: recording.storagePath,
-                durationMs: recording.duration,
-                language: defaultLanguage,
-                filename: decryptText(recording.title),
-            };
-            await reserveCall();
-            const result = await transcribeViaMynah({
-                ...input,
-                fetch: createUsageFetch(
-                    {
-                        recordingId,
-                        ownerUserId: ctx.ownerUserId,
-                        actorUserId: ctx.actorUserId,
-                        payerUserId,
-                        operation: "transcription",
-                        provider: "Mynah",
-                        model: "parakeet",
-                    },
-                    fetchWithoutIdleTimeout,
-                ),
-            });
-            await recordAiUsage(
-                {
-                    recordingId,
-                    ownerUserId: ctx.ownerUserId,
-                    actorUserId: ctx.actorUserId,
-                    payerUserId,
-                    operation: "transcription",
-                    provider: "Mynah",
-                    model: "parakeet",
-                },
-                { reportedCostUsd: 0, audioSeconds: recording.duration / 1000 },
-            );
-            return {
-                text: result.text,
-                detectedLanguage: result.detectedLanguage,
-                provider: "mynah",
-                model: "parakeet",
-            };
-        };
 
         // The Almanac's names, for the providers that can be told what to
         // expect. A failure to read them costs accuracy, not the run.
@@ -812,82 +724,132 @@ async function transcribeRecordingInner(
 
         let transcriptionText: string;
         let detectedLanguage: string | null;
-        let persistProvider: string;
-        let persistModel: string;
         // Only providers that report timings set this (the diarizing ones, and
         // Whisper's verbose format as speakerless paragraphs); the rest leave
         // it undefined and `upsertTranscription` clears any turns a previous
         // run stored.
         let turns: TranscriptTurn[] | undefined;
 
-        if (useManaged) {
-            if (!isMynahConfigured()) {
-                return {
-                    success: false,
-                    error: "No transcription API configured",
-                    errorCode: "NO_TRANSCRIPTION_PROVIDER",
-                };
-            }
-            const result = await runManagedTranscription();
+        const apiKey = credentials.apiKey;
+        const transcriptionStyle = getTranscriptionStyle(credentials.provider);
+        const baseUrl =
+            transcriptionStyle === "gemini"
+                ? undefined
+                : providerBaseUrl(credentials.baseUrl);
+
+        const storage = createMediaStorage();
+        const audioBuffer = await storage.downloadFile(recording.storagePath);
+
+        // `recording.title` is encrypted at rest; decrypt before
+        // passing to the transcription provider as a filename hint.
+        const decryptedFilename = decryptText(recording.title);
+        const { file: audioFile, contentType } = buildAudioFile(
+            audioBuffer,
+            recording.storagePath,
+            decryptedFilename,
+        );
+
+        const model =
+            opts.model ||
+            credentials.defaultModel ||
+            getDefaultTranscriptionModel(credentials.provider) ||
+            "whisper-1";
+        const usageContext = {
+            recordingId,
+            ownerUserId: ctx.ownerUserId,
+            actorUserId: ctx.actorUserId,
+            payerUserId,
+            operation: "transcription" as const,
+            provider: credentials.provider,
+            model,
+            baseUrl: credentials.baseUrl,
+            credentialId: credentials.id,
+        };
+
+        // Route based on the provider's transcription style:
+        // - "gemini": Google Gemini native generateContent API (inlineData)
+        // - "elevenlabs": ElevenLabs Scribe /v1/speech-to-text multipart
+        // - "speechmatics": Speechmatics Batch jobs API (submit, poll,
+        //   download), hidden behind one awaited adapter call
+        // - "chat": OpenAI-compatible chat completions with input_audio
+        //   (OpenRouter today; #122 -- /v1/audio/transcriptions 404s there)
+        // - "whisper": OpenAI-compatible /v1/audio/transcriptions
+        if (transcriptionStyle === "gemini") {
+            await reserveCall();
+            const result = await geminiTranscribe({
+                apiKey,
+                model,
+                audioBuffer,
+                contentType,
+                language: defaultLanguage,
+                attempt: (run) => withUsageFailure(usageContext, run),
+            });
+            await recordAiUsage(usageContext, {
+                inputTokens: result.inputTokens,
+                outputTokens: result.outputTokens,
+            });
             transcriptionText = result.text;
             detectedLanguage = result.detectedLanguage;
-            persistProvider = result.provider;
-            persistModel = result.model;
-        } else if (credentials) {
-            const apiKey = credentials.apiKey;
-            const transcriptionStyle = getTranscriptionStyle(
-                credentials.provider,
-            );
-            const baseUrl =
-                transcriptionStyle === "gemini"
-                    ? undefined
-                    : providerBaseUrl(credentials.baseUrl);
-
-            const storage = await createUserStorageProvider(ctx.ownerUserId);
-            const audioBuffer = await storage.downloadFile(
-                recording.storagePath,
-            );
-
-            // `recording.title` is encrypted at rest; decrypt before
-            // passing to the transcription provider as a filename hint.
-            const decryptedFilename = decryptText(recording.title);
-            const { file: audioFile, contentType } = buildAudioFile(
-                audioBuffer,
-                recording.storagePath,
-                decryptedFilename,
-            );
-
-            const model =
-                opts.model ||
-                credentials.defaultModel ||
-                getDefaultTranscriptionModel(credentials.provider) ||
-                "whisper-1";
-            const usageContext = {
-                recordingId,
-                ownerUserId: ctx.ownerUserId,
-                actorUserId: ctx.actorUserId,
-                payerUserId,
-                operation: "transcription" as const,
-                provider: credentials.provider,
-                model,
-                baseUrl: credentials.baseUrl,
-                credentialId: credentials.id,
-            };
-            persistProvider = credentials.provider;
-            persistModel = model;
-
-            // Route based on the provider's transcription style:
-            // - "gemini": Google Gemini native generateContent API (inlineData)
-            // - "elevenlabs": ElevenLabs Scribe /v1/speech-to-text multipart
-            // - "speechmatics": Speechmatics Batch jobs API (submit, poll,
-            //   download), hidden behind one awaited adapter call
-            // - "chat": OpenAI-compatible chat completions with input_audio
-            //   (OpenRouter today; #122 -- /v1/audio/transcriptions 404s there)
-            // - "whisper": OpenAI-compatible /v1/audio/transcriptions
-            if (transcriptionStyle === "gemini") {
-                await reserveCall();
-                const result = await geminiTranscribe({
+        } else if (transcriptionStyle === "elevenlabs") {
+            // Scribe accepts multi-gigabyte uploads, so the Whisper
+            // 25 MiB re-encode is deliberately skipped here.
+            const keyterms = elevenLabsTakesKeyterms(model)
+                ? (await almanacTerms()).map((term) => term.text)
+                : [];
+            await reserveCall();
+            const result = await withUsageFailure(usageContext, () =>
+                elevenLabsTranscribe({
                     apiKey,
+                    model,
+                    file: audioFile,
+                    language: defaultLanguage,
+                    baseUrl,
+                    keyterms,
+                }),
+            );
+            await recordAiUsage(usageContext, {
+                audioSeconds: recording.duration / 1000,
+                keytermCount: keyterms.length,
+            });
+            transcriptionText = result.text;
+            detectedLanguage = result.detectedLanguage;
+            turns = result.turns;
+        } else if (transcriptionStyle === "speechmatics") {
+            // Batch accepts hours-long uploads, so the Whisper 25 MiB
+            // re-encode is skipped here the same way it is for Scribe.
+            const vocabulary = speechmaticsTakesVocabulary(model)
+                ? await almanacTerms()
+                : [];
+            await reserveCall();
+            const result = await withUsageFailure(usageContext, () =>
+                speechmaticsTranscribe({
+                    apiKey,
+                    model,
+                    file: audioFile,
+                    language: defaultLanguage,
+                    baseUrl,
+                    vocabulary,
+                }),
+            );
+            await recordAiUsage(usageContext, {
+                audioSeconds: recording.duration / 1000,
+            });
+            transcriptionText = result.text;
+            detectedLanguage = result.detectedLanguage;
+            turns = result.turns;
+        } else {
+            const openai = new OpenAI({
+                fetch: createUsageAttemptFetch(fetchTranscription),
+                apiKey,
+                baseURL: baseUrl,
+                timeout: env.WHISPER_REQUEST_TIMEOUT_MS,
+                maxRetries: 0,
+            });
+
+            if (transcriptionStyle === "chat") {
+                await reserveCall();
+                const result = await chatTranscribe({
+                    client: openai,
                     model,
                     audioBuffer,
                     contentType,
@@ -897,160 +859,72 @@ async function transcribeRecordingInner(
                 await recordAiUsage(usageContext, {
                     inputTokens: result.inputTokens,
                     outputTokens: result.outputTokens,
+                    reportedCostUsd: result.reportedCostUsd,
                 });
                 transcriptionText = result.text;
                 detectedLanguage = result.detectedLanguage;
-            } else if (transcriptionStyle === "elevenlabs") {
-                // Scribe accepts multi-gigabyte uploads, so the Whisper
-                // 25 MiB re-encode is deliberately skipped here.
-                const keyterms = elevenLabsTakesKeyterms(model)
-                    ? (await almanacTerms()).map((term) => term.text)
-                    : [];
-                await reserveCall();
-                const result = await withUsageFailure(usageContext, () =>
-                    elevenLabsTranscribe({
-                        apiKey,
-                        model,
-                        file: audioFile,
-                        language: defaultLanguage,
-                        baseUrl,
-                        keyterms,
-                    }),
-                );
-                await recordAiUsage(usageContext, {
-                    audioSeconds: recording.duration / 1000,
-                    keytermCount: keyterms.length,
-                });
-                transcriptionText = result.text;
-                detectedLanguage = result.detectedLanguage;
-                turns = result.turns;
-            } else if (transcriptionStyle === "speechmatics") {
-                // Batch accepts hours-long uploads, so the Whisper 25 MiB
-                // re-encode is skipped here the same way it is for Scribe.
-                const vocabulary = speechmaticsTakesVocabulary(model)
-                    ? await almanacTerms()
-                    : [];
-                await reserveCall();
-                const result = await withUsageFailure(usageContext, () =>
-                    speechmaticsTranscribe({
-                        apiKey,
-                        model,
-                        file: audioFile,
-                        language: defaultLanguage,
-                        baseUrl,
-                        vocabulary,
-                    }),
-                );
-                await recordAiUsage(usageContext, {
-                    audioSeconds: recording.duration / 1000,
-                });
-                transcriptionText = result.text;
-                detectedLanguage = result.detectedLanguage;
-                turns = result.turns;
             } else {
-                const openai = new OpenAI({
-                    fetch: createUsageAttemptFetch(fetchTranscription),
-                    apiKey,
-                    baseURL: baseUrl,
-                    timeout: env.WHISPER_REQUEST_TIMEOUT_MS,
-                    maxRetries: 0,
+                const responseFormat = getResponseFormat(model);
+
+                // OpenAI's /v1/audio/transcriptions endpoint has a hard
+                // 25 MiB per-request limit. For meeting-length recordings
+                // that limit is the common case, not the edge case -- fall
+                // back to a mono Opus re-encode so 3 h+ uploads don't get
+                // rejected with a 413.
+                const compressed = await maybeCompressForWhisper(
+                    audioBuffer,
+                    contentType,
+                );
+                const fileToSend = compressed.compressed
+                    ? buildAudioFile(
+                          compressed.buffer,
+                          recording.storagePath,
+                          decryptedFilename,
+                      ).file
+                    : audioFile;
+
+                // Whisper-1 runs ~0.1-0.3x realtime, so a 3 h recording
+                // can keep the request open 20-40 min. The SDK default
+                // (10 min) times out long before that; override
+                // per-request so other OpenAI calls keep the default.
+                await reserveCall();
+                const transcription = await withUsageFailure(usageContext, () =>
+                    openai.audio.transcriptions.create(
+                        buildTranscriptionParams({
+                            file: fileToSend,
+                            model,
+                            responseFormat,
+                            language: defaultLanguage,
+                        }),
+                        { timeout: env.WHISPER_REQUEST_TIMEOUT_MS },
+                    ),
+                );
+                const measured =
+                    typeof transcription === "string"
+                        ? null
+                        : (
+                              transcription as {
+                                  usage?: {
+                                      input_tokens?: number;
+                                      output_tokens?: number;
+                                      seconds?: number;
+                                  };
+                              }
+                          ).usage;
+                await recordAiUsage(usageContext, {
+                    inputTokens: measured?.input_tokens,
+                    outputTokens: measured?.output_tokens,
+                    audioSeconds:
+                        measured?.seconds ?? recording.duration / 1000,
                 });
-
-                if (transcriptionStyle === "chat") {
-                    await reserveCall();
-                    const result = await chatTranscribe({
-                        client: openai,
-                        model,
-                        audioBuffer,
-                        contentType,
-                        language: defaultLanguage,
-                        attempt: (run) => withUsageFailure(usageContext, run),
-                    });
-                    await recordAiUsage(usageContext, {
-                        inputTokens: result.inputTokens,
-                        outputTokens: result.outputTokens,
-                        reportedCostUsd: result.reportedCostUsd,
-                    });
-                    transcriptionText = result.text;
-                    detectedLanguage = result.detectedLanguage;
-                } else {
-                    const responseFormat = getResponseFormat(model);
-
-                    // OpenAI's /v1/audio/transcriptions endpoint has a hard
-                    // 25 MiB per-request limit. For meeting-length recordings
-                    // that limit is the common case, not the edge case -- fall
-                    // back to a mono Opus re-encode so 3 h+ uploads don't get
-                    // rejected with a 413.
-                    const compressed = await maybeCompressForWhisper(
-                        audioBuffer,
-                        contentType,
-                    );
-                    const fileToSend = compressed.compressed
-                        ? buildAudioFile(
-                              compressed.buffer,
-                              recording.storagePath,
-                              decryptedFilename,
-                          ).file
-                        : audioFile;
-
-                    // Whisper-1 runs ~0.1-0.3x realtime, so a 3 h recording
-                    // can keep the request open 20-40 min. The SDK default
-                    // (10 min) times out long before that; override
-                    // per-request so other OpenAI calls keep the default.
-                    await reserveCall();
-                    const transcription = await withUsageFailure(
-                        usageContext,
-                        () =>
-                            openai.audio.transcriptions.create(
-                                buildTranscriptionParams({
-                                    file: fileToSend,
-                                    model,
-                                    responseFormat,
-                                    language: defaultLanguage,
-                                }),
-                                { timeout: env.WHISPER_REQUEST_TIMEOUT_MS },
-                            ),
-                    );
-                    const measured =
-                        typeof transcription === "string"
-                            ? null
-                            : (
-                                  transcription as {
-                                      usage?: {
-                                          input_tokens?: number;
-                                          output_tokens?: number;
-                                          seconds?: number;
-                                      };
-                                  }
-                              ).usage;
-                    await recordAiUsage(usageContext, {
-                        inputTokens: measured?.input_tokens,
-                        outputTokens: measured?.output_tokens,
-                        audioSeconds:
-                            measured?.seconds ?? recording.duration / 1000,
-                    });
-                    const parsed = parseTranscriptionResponse(
-                        transcription,
-                        responseFormat,
-                    );
-                    transcriptionText = parsed.text;
-                    detectedLanguage = parsed.detectedLanguage;
-                    turns = parsed.turns;
-                }
+                const parsed = parseTranscriptionResponse(
+                    transcription,
+                    responseFormat,
+                );
+                transcriptionText = parsed.text;
+                detectedLanguage = parsed.detectedLanguage;
+                turns = parsed.turns;
             }
-        } else {
-            if (opts.providerId || !isMynahConfigured()) {
-                return {
-                    success: false,
-                    error: "No transcription API configured",
-                    errorCode: "NO_TRANSCRIPTION_PROVIDER",
-                };
-            }
-            const result = await runManagedTranscription();
-            transcriptionText = result.text;
-            detectedLanguage = result.detectedLanguage;
-            persistProvider = result.provider;
-            persistModel = result.model;
         }
 
         // Persist the user's own ('riffado') transcript via the shared,
@@ -1063,8 +937,8 @@ async function transcribeRecordingInner(
             text: transcriptionText,
             detectedLanguage,
             source: "riffado",
-            provider: persistProvider,
-            model: persistModel,
+            provider: credentials.provider,
+            model,
             turns,
             profileRevisionId: profile.revisionId,
             builtinPromptsVersion: null,
@@ -1100,7 +974,7 @@ async function transcribeRecordingInner(
         // The upsert moved the speaker names onto the new labels itself.
         const nextSpeakerCount = speakerVersionOf({
             source: "riffado",
-            model: persistModel,
+            model,
             text: transcriptionText,
             turns,
         }).labels.length;
@@ -1152,17 +1026,7 @@ async function transcribeRecordingInner(
         }
 
         await emitEvent("transcription.completed", userId, recordingId);
-        await notifyIfShared(recordingId);
-        await captureServerEvent({
-            distinctId: ctx.actorUserId,
-            event: "recording_transcribed",
-            properties: {
-                trigger: opts.trigger ?? "manual",
-                provider_type:
-                    persistProvider === "mynah" ? "mynah" : "own_key",
-                detected_language: detectedLanguage ?? null,
-            },
-        });
+        await notifyItemChanged(recordingId);
 
         return {
             success: true,
@@ -1170,37 +1034,20 @@ async function transcribeRecordingInner(
             detectedLanguage,
         };
     } catch (error) {
-        if (error instanceof InvalidHttpUrlError) {
+        // The OpenAI SDK wraps what its fetch throws.
+        const refusal = mapErrorToAppError(error);
+        if (
+            refusal instanceof InvalidHttpUrlError ||
+            refusal instanceof ProviderHostNotAllowedError
+        ) {
             if (!orgView) {
                 await emitEvent("transcription.failed", userId, recordingId, {
-                    error: error.message,
+                    error: refusal.message,
                 });
             }
-            throw error;
+            throw refusal;
         }
         console.error("Error transcribing recording:", error);
-        if (isMynahBudgetExhausted(error)) {
-            if (!orgView) {
-                await emitEvent("transcription.failed", userId, recordingId, {
-                    error: "included_transcription_budget_exhausted",
-                });
-            }
-            await captureServerEvent({
-                distinctId: ctx.actorUserId,
-                event: "mynah_budget_exhausted",
-                properties: { trigger: opts.trigger ?? "manual" },
-            });
-            return {
-                success: false,
-                error: "You've used all of your included Mynah transcription for this cycle. It resets next cycle, or add your own AI provider to keep transcribing.",
-                errorCode: "MYNAH_BUDGET_EXHAUSTED",
-            };
-        }
-        captureServerException(error, {
-            source: "transcription",
-            distinctId: ctx.actorUserId,
-            trigger: opts.trigger ?? "manual",
-        });
         if (!orgView) {
             await emitEvent("transcription.failed", userId, recordingId, {
                 error: error instanceof Error ? error.message : String(error),
@@ -1231,13 +1078,4 @@ function refusedResult(refusal: WriterRefusal | "cancelled"): TranscribeResult {
                 : "Recording not found",
         errorCode: "RECORDING_NOT_FOUND",
     };
-}
-
-function isMynahBudgetExhausted(error: unknown): boolean {
-    return (
-        (error instanceof Error &&
-            error.name === "MynahBudgetExhaustedError") ||
-        (error instanceof AppError &&
-            error.code === ErrorCode.MYNAH_BUDGET_EXHAUSTED)
-    );
 }

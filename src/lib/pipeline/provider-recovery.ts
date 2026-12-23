@@ -1,9 +1,8 @@
 import { and, eq } from "drizzle-orm";
-import { db } from "@/db";
+import type { db } from "@/db";
 import { listProviderRecoveryRowsInTx } from "@/db/queries/pipeline";
 import { users } from "@/db/schema";
 import { env } from "@/lib/env";
-import { nudge } from "@/lib/jobs/nudge";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -14,7 +13,7 @@ export async function requestProviderRecoveryInTx(
     userId: string,
 ): Promise<number> {
     const [organization] =
-        !env.IS_HOSTED && env.SELF_HOST_MODE === "shared"
+        env.SELF_HOST_MODE === "shared"
             ? await tx
                   .select({ id: users.id })
                   .from(users)
@@ -33,14 +32,5 @@ export async function requestProviderRecoveryInTx(
         )
             requested++;
     }
-    return requested;
-}
-
-/** Request the same bounded recovery explicitly, then wake the worker. */
-export async function requestProviderRecovery(userId: string): Promise<number> {
-    const requested = await db.transaction((tx) =>
-        requestProviderRecoveryInTx(tx, userId),
-    );
-    if (requested > 0) nudge();
     return requested;
 }

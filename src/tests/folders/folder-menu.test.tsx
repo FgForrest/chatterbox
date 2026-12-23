@@ -30,7 +30,6 @@ vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh, push, replace }),
     useSearchParams: () => new URLSearchParams(window.location.search),
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("@/components/app-chrome-provider", () => ({
     useAppChrome: () => ({
         settingsOpen: false,
@@ -59,9 +58,6 @@ vi.mock("@/hooks/use-upload-queue", () => ({
 vi.mock("@/components/app-header", () => ({ AppHeader: () => null }));
 vi.mock("@/components/dashboard/command-palette", () => ({
     CommandPalette: () => null,
-}));
-vi.mock("@/components/dashboard/trial-banner", () => ({
-    TrialBanner: () => null,
 }));
 vi.mock("@/components/dashboard/plaud-reconnect-banner", () => ({
     PlaudReconnectBanner: () => null,
@@ -182,7 +178,6 @@ const props: ComponentProps<typeof Workstation> = {
         onboardingCompleted: true,
     },
     plaudNeedsReconnect: false,
-    isHosted: false,
     exportProviders: { filesystem: false, googleDrive: false, mail: false },
     initialFolderOrganization: {
         folders: [privateRoot, privateFolder, orgRoot, orgFolder],

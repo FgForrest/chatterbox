@@ -44,6 +44,7 @@ import {
 } from "@/db/schema";
 import { recordAccessState } from "@/lib/authz/access-state";
 import { encryptText } from "@/lib/encryption/fields";
+import { encryptSegmentedBuffer } from "@/lib/encryption/segmented";
 import { ErrorCode } from "@/lib/errors";
 import type { ArchiveScope } from "@/lib/export/archive-scope";
 import { buildAndUploadExportArchive } from "@/lib/export/build-archive";
@@ -77,11 +78,12 @@ import { clearJobHandlers, registerJobHandler } from "@/lib/jobs/registry";
 import { tick, waitForIdle } from "@/lib/jobs/worker";
 import { MEETING_TOOLS } from "@/lib/mcp/tools/meetings";
 import { prepareMeeting } from "@/lib/meetings/service";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import { ensureProfiles } from "@/lib/profiles/seed";
 import { resolveRecordingAccess } from "@/lib/sharing/access";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import * as storageProviders from "@/lib/storage/factory";
+import { MediaStorage } from "@/lib/storage/media-storage";
 import type { StorageProvider } from "@/lib/storage/types";
 import { saveUploadedAudio } from "@/lib/uploads/save-uploaded-audio";
 import { saveUploadedAudioFile } from "@/lib/uploads/save-uploaded-audio-file";
@@ -99,6 +101,7 @@ import {
     serviceCaller,
     userCaller,
 } from "@/tests/mcp/fixtures";
+import { readsFrom } from "@/tests/storage/memory-reads";
 
 vi.mock("@/lib/jobs/housekeeping", () => ({
     runHousekeeping: async () => ({}),
@@ -110,11 +113,12 @@ vi.mock("node:child_process", () => ({
             stderr: new PassThrough(),
         });
         queueMicrotask(async () => {
-            if (command === "ffprobe")
+            if (command === "ffprobe") {
+                probedInputs.push(await readFile(args.at(-1) ?? "", "utf8"));
                 child.stdout.end(
                     JSON.stringify({ streams: [{ duration: "1" }] }),
                 );
-            else {
+            } else {
                 await writeFile(args.at(-1) ?? "", "audio");
                 child.stdout.end();
             }
@@ -140,12 +144,12 @@ vi.mock("@/lib/audio/server-waveform", () => ({
 vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
     enqueueStorageReconciliationJob: async () => {},
 }));
-const { ref, sqlRef, mockEnv, authority } = vi.hoisted(() => ({
+const { ref, sqlRef, mockEnv, authority, probedInputs } = vi.hoisted(() => ({
+    probedInputs: [] as string[],
     ref: { current: null as Record<PropertyKey, unknown> | null },
     sqlRef: { current: null as postgres.Sql | null },
     authority: { curator: true },
     mockEnv: {
-        IS_HOSTED: false,
         DEFAULT_STORAGE_TYPE: "local",
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
@@ -197,10 +201,6 @@ vi.mock("@/lib/authz/curator", () => ({
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
@@ -350,6 +350,7 @@ suite("restricted folders review 3 (PostgreSQL)", () => {
         await buildAndUploadExportArchive({
             scope,
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive.zip",
         });
@@ -393,10 +394,22 @@ suite("restricted folders review 3 (PostgreSQL)", () => {
         await writeFile(file, "audio");
         const storage = new RestrictedArchiveStorage();
         const source = "member/video-uploads/source";
-        storage.files.set(source, Buffer.from("video"));
+        const masterKey = Buffer.alloc(32, 15);
+        storage.files.set(
+            source,
+            kind === "video"
+                ? encryptSegmentedBuffer(Buffer.from("video"), masterKey)
+                : Buffer.from("video"),
+        );
+        probedInputs.length = 0;
         const storageSpy = vi
-            .spyOn(storageProviders, "createUserStorageProvider")
-            .mockResolvedValue(storage);
+            .spyOn(storageProviders, "createMediaStorage")
+            .mockReturnValue(
+                new MediaStorage(storage, {
+                    encryptWrites: false,
+                    masterKey: () => masterKey,
+                }),
+            );
         const start = async () => {
             if (kind === "recorder")
                 return saveUploadedAudioFile({
@@ -436,8 +449,6 @@ suite("restricted folders review 3 (PostgreSQL)", () => {
                 extension: ".wav",
                 buffer: Buffer.from("audio"),
                 storage,
-                sourceExtension: ".wav",
-                convertedFromVideo: false,
                 folderId: folder.id,
             });
         };
@@ -490,6 +501,7 @@ suite("restricted folders review 3 (PostgreSQL)", () => {
             expect(processing.profileId).toBeNull();
             expect(await isRecordingShared(recording.id, "org")).toBe(false);
             if (kind === "video") {
+                expect(probedInputs).toEqual(["video"]);
                 expect(storage.sourceDeletedWithRecording).toBe(true);
                 expect(storage.deleted).toEqual([source]);
             } else {
@@ -1297,15 +1309,13 @@ suite("restricted folders review 3 (PostgreSQL)", () => {
         ).toMatchObject([
             { folderId: restored.id, confirmedAt: expect.any(Date) },
         ]);
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "restored"))
-                .shared,
-        ).toBe(false);
+        expect((await executeIntendedShares("owner", "restored")).shared).toBe(
+            false,
+        );
         await insertTranscript(database.db, "restored", "owner");
-        expect(
-            (await executeIntendedSharesWithOutcome("owner", "restored"))
-                .shared,
-        ).toBe(true);
+        expect((await executeIntendedShares("owner", "restored")).shared).toBe(
+            true,
+        );
         expect(
             await db
                 .select()
@@ -1329,7 +1339,7 @@ class RestrictedArchiveStorage implements StorageProvider {
         if (!data) throw new Error("not found");
         return data;
     }
-    openRead = vi.fn<StorageProvider["openRead"]>();
+    openRead = readsFrom((key) => this.files.get(key));
     async getObjectSize(key: string): Promise<number> {
         return (await this.downloadFile(key)).length;
     }

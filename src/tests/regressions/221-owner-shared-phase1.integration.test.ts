@@ -62,14 +62,13 @@ import { planAdvance } from "@/lib/pipeline/plan";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import {
     confirmIntendedPlacements,
-    executeIntendedSharesWithOutcome,
+    executeIntendedShares,
 } from "@/lib/pipeline/share-intent";
 import {
     markSummaryStepDoneInTx,
     readProcessing,
     updatePhaseInTx,
 } from "@/lib/pipeline/state";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import type { PipelinePhases } from "@/lib/pipeline/types";
 import * as placementBinding from "@/lib/profiles/placement-binding";
 import { bindPlacementProfileInTx } from "@/lib/profiles/placement-binding";
@@ -79,6 +78,7 @@ import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { storeGeneratedTitle } from "@/lib/recordings/generated-title";
 import { taskFingerprint } from "@/lib/tasks/proposals";
 import { upsertEnhancement } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -107,7 +107,6 @@ const mocks = vi.hoisted(() => {
             },
         ),
         env: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local",
             AUTHZ_VERIFICATION_MAX_AGE: 600,
@@ -127,10 +126,6 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi
         .fn()
@@ -147,7 +142,6 @@ vi.mock("@/lib/ai/usage-cost", () => ({
 vi.mock("@/lib/profiles/providers", () => ({
     validateProfileProviderPins: vi.fn(),
     resolveStepProvider: vi.fn().mockResolvedValue({
-        kind: "credential",
         credential: {
             id: "test-credential",
             provider: "OpenAI",
@@ -157,9 +151,7 @@ vi.mock("@/lib/profiles/providers", () => ({
         payerUserId: "owner-zava",
         reserveCall: vi.fn().mockResolvedValue(undefined),
     }),
-    resolveStepProviderSelection: vi
-        .fn()
-        .mockResolvedValue({ kind: "credential" }),
+    resolveStepProviderSelection: vi.fn().mockResolvedValue({}),
 }));
 
 const databaseUrl = getTestDatabaseUrl();
@@ -1512,9 +1504,10 @@ const content = {
             await db()
                 .insert(mailPendingShares)
                 .values({ itemId: ITEM, userId: OWNER, folderId: "org-other" });
-            expect(
-                await executeIntendedSharesWithOutcome(OWNER, ITEM),
-            ).toMatchObject({ confirmationRequired: true, shared: false });
+            expect(await executeIntendedShares(OWNER, ITEM)).toMatchObject({
+                confirmationRequired: true,
+                shared: false,
+            });
             expect(await confirmIntendedPlacements(OWNER, ITEM)).toBe(1);
         });
 

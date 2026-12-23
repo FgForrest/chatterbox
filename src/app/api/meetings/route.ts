@@ -1,3 +1,4 @@
+import { readEventOrigin } from "@/lib/events/origin";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { meetingRoute } from "@/lib/meetings/route";
 import { listMeetings, prepareMeeting } from "@/lib/meetings/service";
@@ -9,5 +10,9 @@ export const GET = meetingRoute(async ({ userId, email, url }) => ({
     }),
 }));
 export const POST = meetingRoute(async ({ userId, request }) =>
-    prepareMeeting(userId, await request.json()),
+    prepareMeeting(
+        userId,
+        await request.json(),
+        readEventOrigin(request.headers),
+    ),
 );

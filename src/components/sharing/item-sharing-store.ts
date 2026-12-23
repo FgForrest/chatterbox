@@ -88,7 +88,8 @@ function subscribe(itemId: string, listener: () => void) {
     current.listeners.add(listener);
     if (current.listeners.size === 1) {
         current.stopEvents = subscribeEvents((event) => {
-            if (event.type === "share") void load(itemId);
+            if (event.type === "share" || event.type === "resync")
+                void load(itemId);
         });
         void load(itemId);
     }

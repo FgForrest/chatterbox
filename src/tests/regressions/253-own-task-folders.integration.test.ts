@@ -74,7 +74,6 @@ const { ref, proxy } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: proxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ENCRYPTION_KEY:
@@ -103,10 +102,9 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: vi.fn(),
     refreshExistingRecordingSidecars: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: async () => true }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const url = getTestDatabaseUrl();
 function viewer(userId: string): TaskViewer {
@@ -654,6 +652,7 @@ describe.skipIf(!url)("#253 own tasks in private folders", () => {
         await buildAndUploadExportArchive({
             scope: { kind: "personal", userId: "author" },
             sourceStorage: storage,
+            mailStorage: storage,
             destinationStorage: storage,
             storageKey: "archive",
         });

@@ -1,21 +1,10 @@
 import { env } from "@/lib/env";
 
-/**
- * Whether sign-in goes through the OpenID Connect provider, and only through
- * it. Self-host only: hosted keeps email/password and its billing sign-up.
- */
+/** Whether sign-in goes through the OpenID Connect provider, and only there. */
 export function isSsoEnabled(): boolean {
-    return (
-        !env.IS_HOSTED &&
-        Boolean(
-            env.OIDC_ISSUER_URL && env.OIDC_CLIENT_ID && env.OIDC_CLIENT_SECRET,
-        )
+    return Boolean(
+        env.OIDC_ISSUER_URL && env.OIDC_CLIENT_ID && env.OIDC_CLIENT_SECRET,
     );
-}
-
-/** Whether OIDC variables are set on a deployment that ignores them. */
-export function isSsoConfiguredButIgnored(): boolean {
-    return env.IS_HOSTED && Boolean(env.OIDC_ISSUER_URL);
 }
 
 /** The OpenID discovery document of the configured issuer. */

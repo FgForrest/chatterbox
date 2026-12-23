@@ -1,11 +1,12 @@
 "use client";
 
 import { Check, Loader2, X } from "lucide-react";
-import Link from "next/link";
 import { useExtracted } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { IntentLink } from "@/components/intent-link";
 import { useItemPartVersion } from "@/components/items/item-detail-store";
+import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import { useSpeakerSource } from "@/components/learn/speaker-source";
 import { personNameIssueFromApi } from "@/components/people/person-name-notice";
 import { speakerAccent } from "@/components/people/speaker-accents";
@@ -13,8 +14,8 @@ import { SpeakerPicker } from "@/components/people/speaker-picker";
 import type { PlayAtTarget } from "@/components/playback/play-at-button";
 import { SpeakerTurnChip } from "@/components/playback/play-turn-button";
 import { usePlayback } from "@/components/playback/playback-context";
-import { useProductName } from "@/components/product-name-provider";
 import { useItemPartFetch } from "@/hooks/use-item-part-fetch";
+import { useProductName } from "@/hooks/use-product-name";
 import { parseApiError, toastApiError } from "@/lib/api-errors";
 import type {
     PersonNameIssue,
@@ -353,6 +354,8 @@ export function SpeakerTags({
             return true;
         }
         const body = (await response.json()) as SpeakersResponse;
+        // Facts that depend on who spoke there may wait for a decision now.
+        announceLearnReviewsChanged();
         if (currentScope.current !== scope) return true;
         if (body.speakerScope !== expectedScope) {
             await onStaleRef.current?.("scope");
@@ -449,12 +452,12 @@ export function SpeakerTags({
                             view !== "received"
                         ) {
                             return (
-                                <Link
+                                <IntentLink
                                     href={`/almanac/${attribution.personId}`}
                                     className={`${segmentClass} min-w-0 break-words pr-3 text-left`}
                                 >
                                     {label}
-                                </Link>
+                                </IntentLink>
                             );
                         }
                         if (readOnly) {

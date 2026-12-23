@@ -1,6 +1,5 @@
 import {
     claimRemoteOriginalReap,
-    clearReapedMarkers,
     deleteSummaryForRecording,
     deleteTranscriptsForRecording,
     type ReapCandidate,
@@ -8,9 +7,11 @@ import {
     type RetentionKind,
     type RetentionPolicy,
     reapAudioForRecording,
+    reapScreenshotsForRecording,
     releaseRemoteOriginalReapClaim,
 } from "@/db/queries/retention";
 import { movePlaudRecordingToTrash } from "@/lib/recordings/erase";
+import { notifyItemChanged, replanItemExports } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
 export type { RetentionKind } from "@/db/queries/retention";
@@ -46,7 +47,9 @@ function isDue(startTime: Date, retentionDays: number | null, now: Date) {
  * is an *export* the user asked to have written into a folder they own,
  * not Riffado's copy of the data, and deleting files out of someone's
  * Documents folder is not a thing a retention setting should quietly do.
- * Removing the export is a manual act.
+ * Removing the export is a manual act. A folder export is different: its
+ * next plan drops the documents and images that are gone here and keeps the
+ * audio. Removed screenshots queue that plan at once.
  *
  * A shared recording is the Organization's policy's, and only its: each
  * kind is re-checked before it goes, the rows under the lock sharing and
@@ -61,12 +64,32 @@ export async function reapRecording(
     now = new Date(),
     orgUserId: string | null = null,
 ): Promise<ReapOutcome> {
+    const outcome: ReapOutcome = { reaped: [], skipped: {}, failed: {} };
+    try {
+        await reapDueKinds(outcome, storage, policy, recording, now, orgUserId);
+    } finally {
+        // Once for all kinds, also for those removed before a later one failed.
+        if (outcome.reaped.some((kind) => kind !== "remoteOriginal"))
+            await notifyItemChanged(recording.id);
+        if (outcome.reaped.includes("screenshots"))
+            await replanItemExports(recording.userId, recording.id);
+    }
+    // Each kind's marker was stamped with its deletion, whichever policy
+    // reaped it: the markers describe the recording.
+    return outcome;
+}
+
+async function reapDueKinds(
+    { reaped, skipped, failed }: ReapOutcome,
+    storage: StorageProvider,
+    policy: RetentionPolicy,
+    recording: ReapCandidate,
+    now: Date,
+    orgUserId: string | null,
+): Promise<void> {
     const governor: RetentionGovernor = policy.isOrg
         ? { isOrg: true, orgUserId: policy.userId }
         : { isOrg: false, orgUserId };
-    const reaped: RetentionKind[] = [];
-    const skipped: Partial<Record<RetentionKind, string>> = {};
-    const failed: Partial<Record<RetentionKind, unknown>> = {};
     let audioPresent: boolean | undefined;
 
     const hasLocalAudio = async () => {
@@ -75,6 +98,22 @@ export async function reapRecording(
         }
         return audioPresent;
     };
+
+    if (isDue(recording.startTime, policy.transcriptDays, now)) {
+        try {
+            const count = await reapScreenshotsForRecording(
+                recording.id,
+                recording.userId,
+                governor,
+                now,
+            );
+            if (count) {
+                reaped.push("screenshots");
+            }
+        } catch (error) {
+            failed.screenshots = error;
+        }
+    }
 
     if (
         isDue(recording.startTime, policy.remoteOriginalDays, now) &&
@@ -168,22 +207,4 @@ export async function reapRecording(
             skipped.summary = "no summary to remove";
         }
     }
-
-    // Each kind's marker was stamped with its deletion, whichever policy
-    // reaped it: the markers describe the recording.
-    return { reaped, skipped, failed };
-}
-
-/**
- * Drop the markers for kinds whose data is present again. Call this from
- * the paths that legitimately restore data -- a re-run transcription, a
- * regenerated summary, a re-downloaded blob -- so the sweep's bookkeeping
- * never outlives the condition it describes.
- */
-export async function unmarkReaped(
-    userId: string,
-    recordingId: string,
-    kinds: readonly RetentionKind[],
-): Promise<void> {
-    await clearReapedMarkers(recordingId, userId, kinds);
 }

@@ -94,7 +94,6 @@ const {
 } = vi.hoisted(() => ({
     ref: { current: null as Record<PropertyKey, unknown> | null },
     mode: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: "org@example.com",
@@ -187,13 +186,13 @@ vi.mock("@/lib/ai/enhancement-provider", () => ({
     enhancementChatModel: vi.fn(),
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => {},
 }));
 vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: async () => {},
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: async () => {},
 }));
@@ -220,7 +219,6 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
         await database?.dispose();
     }, 60000);
     beforeEach(async () => {
-        mode.IS_HOSTED = false;
         mode.SELF_HOST_MODE = "shared";
         actor.id = "owner";
         arrivalPause.run = null;
@@ -888,7 +886,7 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
             status: "resolved",
             profile: { settings },
         });
-        provider.mockResolvedValue({ kind: "credential", credential: {} });
+        provider.mockResolvedValue({ credential: {} });
         await agendaSuggestionsProvider("receiver", plan.id);
         expect(profile).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -1318,7 +1316,7 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
             status: "resolved",
             profile: { settings },
         });
-        provider.mockResolvedValue({ kind: "credential", credential: {} });
+        provider.mockResolvedValue({ credential: {} });
         await agendaSuggestionsProvider("receiver", plan.id);
         expect(profile).toHaveBeenLastCalledWith(
             expect.objectContaining({
@@ -1375,12 +1373,10 @@ describe.skipIf(!url)("agenda person shares (PostgreSQL)", () => {
     });
 
     it.each([
-        "hosted",
         "local",
         "organization",
     ])("returns 404 for %s person sharing", async (variant) => {
         const plan = await create();
-        if (variant === "hosted") mode.IS_HOSTED = true;
         if (variant === "local") mode.SELF_HOST_MODE = "local";
         await expect(
             inviteToItem(

@@ -84,12 +84,16 @@ vi.mock("@/lib/rate-limit", () => ({
     consumeRateLimitBucket: async () => ({}),
 }));
 
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 
 vi.mock("@/lib/notifications/bark", () => ({
     sendNewRecordingBarkNotification: vi.fn().mockResolvedValue(true),
@@ -105,11 +109,6 @@ vi.mock("@/lib/transcription/transcribe-recording", () => ({
 
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 
 import { GET as devInfoGET } from "@/app/api/dev/plaud/info/route";
@@ -141,7 +140,6 @@ import {
     persistRefreshedPlaudTokens,
 } from "@/lib/plaud/persist-connection";
 import { PLAUD_USER_AGENT } from "@/lib/plaud/servers";
-import { captureServerException } from "@/lib/posthog-server";
 import { getPlaudConnection } from "@/lib/settings/plaud-connection";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 
@@ -776,6 +774,7 @@ describe("POST /api/plaud/auth/verify stores refresh tokens", () => {
         );
         expect(response.status).toBe(200);
         const row = connectionInsert(values);
+        expect(row.connectMethod).toBe("email");
         expect(row.accessExpiresAt).toEqual(new Date(expires * 1000));
         if (refreshable) {
             const end = (row.sessionExpiresAt as Date).getTime();
@@ -863,7 +862,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
                 accessToken: ut,
                 refreshToken: rt,
                 apiBase: API_BASE,
-                source: "connector",
             }),
         );
         expect(res.status).toBe(200);
@@ -896,7 +894,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
                 accessToken: makeUserToken(nowSec() + 30 * DAY),
                 refreshToken: "",
                 apiBase: API_BASE,
-                source: "connector",
             }),
         );
         expect(res.status).toBe(200);
@@ -928,7 +925,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
                 accessToken: makeUserToken(nowSec() + DAY),
                 refreshToken,
                 apiBase: API_BASE,
-                source: "connector",
             }),
         );
         expect(res.status).toBe(200);
@@ -949,7 +945,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
                 accessToken: makeJwt({ exp: nowSec() + DAY }),
                 refreshToken: makeRefreshToken(nowSec() + 20 * DAY),
                 apiBase: API_BASE,
-                source: "connector",
             }),
         );
         expect(res.status).toBe(200);
@@ -971,7 +966,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
                     exp: nowSec() + 20 * DAY,
                 }),
                 apiBase: API_BASE,
-                source: "connector",
             }),
         );
         expect(res.status).toBe(200);
@@ -995,7 +989,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
                 accessToken: makeUserToken(nowSec() + DAY),
                 refreshToken: makeJwt({ sub: "user-sub", exp }),
                 apiBase: API_BASE,
-                source: "connector",
             }),
         );
         expect(res.status).toBe(200);
@@ -1014,7 +1007,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
             connectTokenRequest({
                 accessToken: makeUserToken(nowSec() + 5 * HOUR - 30),
                 apiBase: API_BASE,
-                source: "paste",
             }),
         );
         expect(res.status).toBe(200);
@@ -1030,7 +1022,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
             connectTokenRequest({
                 accessToken: makeUserToken(nowSec() + DAY - 30),
                 apiBase: API_BASE,
-                source: "connector",
             }),
         );
         expect(res.status).toBe(200);
@@ -1052,7 +1043,6 @@ describe("POST /api/plaud/auth/connect-token refresh tokens", () => {
                 accessToken: makeUserToken(nowSec() + 200 * DAY),
                 refreshToken,
                 apiBase: API_BASE,
-                source: "paste",
             }),
         );
         expect(res.status).toBe(200);
@@ -1343,34 +1333,13 @@ describe("createPlaudClient refresh", () => {
             (console.warn as Mock).mock.calls,
             (console.error as Mock).mock.calls,
         ]);
-        const captured = JSON.stringify(
-            (captureServerException as Mock).mock.calls.map(
-                ([error, context]) => [
-                    error instanceof Error
-                        ? { message: error.message, cause: error.cause }
-                        : error,
-                    context,
-                ],
-            ),
-        );
         for (const secret of secrets) {
             expect(logged).not.toContain(secret);
-            expect(captured).not.toContain(secret);
         }
 
         expect(console.error).toHaveBeenCalledWith(
             "[plaud] failed to store refreshed tokens",
         );
-        expect(captureServerException).toHaveBeenCalledTimes(1);
-        const [error, context] = (captureServerException as Mock).mock.calls[0];
-        expect(error).toBeInstanceOf(Error);
-        expect((error as Error).message).toBe("plaud_refresh_persist_failed");
-        expect((error as Error).cause).toBeUndefined();
-        expect(context).toEqual({
-            source: "plaud",
-            distinctId: USER_ID,
-            reason: "refresh_persist_failed",
-        });
     });
 });
 
@@ -1448,7 +1417,7 @@ describe("refresh persistence against a stored row", () => {
                 }),
                 apiBase: API_BASE,
                 plaudEmail: null,
-                method: "connector",
+                connectMethod: null,
             });
             return jsonResponse({
                 status: 0,
@@ -1764,7 +1733,7 @@ describe("sync invalidation against a stored row", () => {
                     }),
                     apiBase: API_BASE,
                     plaudEmail: null,
-                    method: "connector",
+                    connectMethod: null,
                 });
                 return rejectedRefresh();
             },
@@ -3172,8 +3141,52 @@ it.each([
         invalidatedAt: null,
         sessionExpiresAt: expected,
         updatedAt: row.updatedAt,
+        previousSignIn: expect.objectContaining({ method: null }),
     });
     expect(db.update).not.toHaveBeenCalled();
+});
+
+it.each([
+    ["email", "https://api-euc1.plaud.ai", "email", "eu", undefined],
+    [
+        "token",
+        "https://api-test.plaud.ai",
+        "token",
+        "custom",
+        "https://api-test.plaud.ai",
+    ],
+    ["unknown", "https://api.plaud.ai", null, "global", undefined],
+])("reports the last sign-in for reconnecting: %s on %s", async (stored, storedBase, method, server, apiBase) => {
+    const exp = nowSec() + DAY;
+    authedSession();
+    installConnectionStore({
+        ...storedConnectionRow({
+            accessToken: makeUserToken(exp),
+            refreshToken: makeRefreshToken(exp),
+            accessExpiresAt: null,
+            sessionExpiresAt: null,
+        }),
+        plaudEmail: "jitka@example.com",
+        connectMethod: stored,
+        apiBase: storedBase,
+    });
+
+    const response = await connectionGET(
+        new Request("http://localhost/api/plaud/connection"),
+    );
+    const body = await response.json();
+    expect(body).toMatchObject({
+        plaudEmail: "jitka@example.com",
+        connectMethod: method,
+        server,
+    });
+    expect(body.apiBase).toBe(apiBase);
+    expect((await getPlaudConnection(USER_ID))?.previousSignIn).toEqual({
+        method,
+        email: "jitka@example.com",
+        server,
+        ...(apiBase && { apiBase }),
+    });
 });
 
 // ── Dashboard banner predicate ──────────────────────────────────────────────

@@ -9,8 +9,8 @@ import {
     type RetentionPolicy,
 } from "@/db/queries/retention";
 import { getOrgUserId } from "@/lib/org/config";
-import { captureServerException } from "@/lib/posthog-server";
-import { createStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
+import type { StorageProvider } from "@/lib/storage/types";
 import { reapRecording } from "./reap";
 import { reapMail } from "./reap-mail";
 
@@ -32,7 +32,7 @@ let started = false;
 let running = false;
 
 async function sweepUser(
-    storage: ReturnType<typeof createStorageProvider>,
+    storage: StorageProvider,
     policy: RetentionPolicy,
     orgUserId: string | null,
 ): Promise<void> {
@@ -52,6 +52,7 @@ async function sweepUser(
         remoteOriginal: 0,
         audio: 0,
         transcript: 0,
+        screenshots: 0,
         summary: 0,
     };
     let failures = 0;
@@ -89,10 +90,11 @@ async function sweepUser(
         totals.remoteOriginal +
         totals.audio +
         totals.transcript +
+        totals.screenshots +
         totals.summary;
     if (removed > 0 || failures > 0) {
         console.log(
-            `[retention] user ${policy.userId}: removed ${totals.remoteOriginal} remote original(s), ${totals.audio} local audio, ${totals.transcript} transcript(s), ${totals.summary} summary(ies)` +
+            `[retention] user ${policy.userId}: removed ${totals.remoteOriginal} remote original(s), ${totals.audio} local audio, ${totals.transcript} transcript(s), ${totals.screenshots} screenshot set(s), ${totals.summary} summary(ies)` +
                 (failures > 0 ? `; ${failures} failed, will retry` : ""),
         );
     }
@@ -147,10 +149,6 @@ async function sweepMail(orgUserId: string | null): Promise<void> {
                 `[retention] mail sweep failed for user ${policy.userId}:`,
                 error,
             );
-            captureServerException(error, {
-                source: "retention-worker",
-                userId: policy.userId,
-            });
         }
     }
 }
@@ -168,12 +166,11 @@ async function tick(): Promise<void> {
         // Its own failure leaves the recordings' sweep to run.
         await sweepMail(orgUserId).catch((error: unknown) => {
             console.error("[retention] mail sweep failed:", error);
-            captureServerException(error, { source: "retention-worker" });
         });
         const policies = await listArmedRetentionPolicies(MAX_USERS_PER_TICK);
         if (policies.length === 0) return;
 
-        const storage = createStorageProvider();
+        const storage = createMediaStorage();
         for (const policy of policies) {
             try {
                 await sweepUser(storage, policy, orgUserId);
@@ -182,24 +179,19 @@ async function tick(): Promise<void> {
                     `[retention] sweep failed for user ${policy.userId}:`,
                     error,
                 );
-                captureServerException(error, {
-                    source: "retention-worker",
-                    userId: policy.userId,
-                });
             }
         }
     } catch (error) {
         console.error("[retention] tick failed:", error);
-        captureServerException(error, { source: "retention-worker" });
     } finally {
         running = false;
     }
 }
 
 /**
- * Start the retention sweep. Runs on hosted and self-host alike, and
- * no-ops for every user who has not explicitly selected something to
- * delete (see `listArmedRetentionPolicies`). Safe to call more than once.
+ * Start the retention sweep. It no-ops for every user who has not explicitly
+ * selected something to delete (see `listArmedRetentionPolicies`). Safe to
+ * call more than once.
  */
 export function startRetentionWorker(): void {
     if (started) return;

@@ -1,22 +1,15 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { logSessionDeleted } from "./auth/session-log";
 import { runInAuthRequest } from "./authz/login-grant";
 import { sessionAccess } from "./authz/session-access";
 import { env } from "./env";
-import { closeCycleForUser } from "./hosted/billing/cycle-close";
 import { localeFromAcceptLanguage, normalizeLocale } from "./i18n/config";
 import { isIdpAuthorization } from "./identity/factory";
-import {
-    sendEmailChangeConfirm,
-    sendPasswordResetEmail,
-    sendVerifyEmail,
-} from "./notifications/email";
-import { isSmtpConfigured } from "./smtp";
+import { sendPasswordResetEmail } from "./notifications/email";
 import {
     afterSsoSession,
     guardSsoSession,
@@ -34,22 +27,6 @@ import {
 import { SSO_PROVIDER_ID, SSO_UNAVAILABLE_ERROR } from "./sso/constants";
 import { boundedSsoProvider, withSsoDeadline } from "./sso/discovery";
 
-const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
-
-/**
- * Email verification is enforced only on the hosted instance (and only
- * when SMTP is actually configured there -- no delivery channel for the
- * link otherwise). Self-host instances never enforce verification, even
- * when they configure SMTP for notification emails: `IS_HOSTED` is the
- * rollout boundary from `scripts/billing-backfill.ts`, which grandfathers
- * every pre-launch row to `emailVerified=true` -- that's a one-shot ops
- * script run once against the hosted DB at launch, not something
- * self-host operators ever run. Gating on `isSmtpConfigured()` alone
- * would flip verification on for any self-host deployment that has SMTP
- * configured and immediately lock out its existing unverified accounts.
- */
-const verificationActive = env.IS_HOSTED && isSmtpConfigured();
-
 function authEmailLocale(user: object, request?: Request) {
     const configuredLocale =
         "uiLocale" in user && typeof user.uiLocale === "string"
@@ -64,20 +41,11 @@ function authEmailLocale(user: object, request?: Request) {
 }
 
 /**
- * Public alias for `verificationActive`, for callers outside this module
- * (e.g. the register page/form) that need to know whether sign-up leaves
- * the user unauthenticated pending email verification. Single source of
- * truth -- don't re-derive the `IS_HOSTED && isSmtpConfigured()` condition
- * elsewhere.
- */
-export const emailVerificationRequired = verificationActive;
-
-/**
  * With single sign-on the identity provider is the only way in: passwords,
  * sign-up and local email changes are off, and an SSO login attaches to an
  * existing account only when the provider vouches for the email
- * (`email_verified`). Riffado's own `emailVerified` is not required, since
- * self-host never verifies addresses.
+ * (`email_verified`). The account's own `emailVerified` is not required,
+ * since this app never verifies addresses.
  */
 const ssoEnabled = isSsoEnabled();
 
@@ -217,7 +185,6 @@ function createAuthInstance(includeProvider: boolean) {
         },
         emailAndPassword: {
             enabled: !ssoEnabled,
-            requireEmailVerification: verificationActive,
             disableSignUp: env.DISABLE_REGISTRATION,
             sendResetPassword: async ({ user, url }, request) => {
                 const locale = authEmailLocale(user, request);
@@ -225,20 +192,6 @@ function createAuthInstance(includeProvider: boolean) {
             },
             resetPasswordTokenExpiresIn: 60 * 60,
             revokeSessionsOnPasswordReset: true,
-        },
-        emailVerification: {
-            sendVerificationEmail: async ({ user, url }, request) => {
-                if (!verificationActive) return;
-                await sendVerifyEmail({
-                    email: user.email,
-                    verificationUrl: url,
-                    expiresInSeconds: EMAIL_VERIFICATION_TTL_SECONDS,
-                    locale: authEmailLocale(user, request),
-                });
-            },
-            sendOnSignUp: verificationActive,
-            autoSignInAfterVerification: true,
-            expiresIn: EMAIL_VERIFICATION_TTL_SECONDS,
         },
         user: {
             additionalFields: {
@@ -248,33 +201,7 @@ function createAuthInstance(includeProvider: boolean) {
                     input: false,
                 },
             },
-            changeEmail: {
-                enabled: !ssoEnabled,
-                sendChangeEmailConfirmation: async (
-                    { user, newEmail, url },
-                    request,
-                ) => {
-                    if (!verificationActive) return;
-                    await sendEmailChangeConfirm({
-                        sendTo: user.email,
-                        newEmail,
-                        confirmUrl: url,
-                        expiresInSeconds: EMAIL_VERIFICATION_TTL_SECONDS,
-                        locale: authEmailLocale(user, request),
-                    });
-                },
-            },
         },
-        /**
-         * On hosted instances with billing enabled, every new user starts on
-         * a 14-day Pro trial (`plan='hosted_pro'`, `planTransitionUntil = now
-         * + BILLING_TRIAL_DAYS`). After the trial elapses without payment,
-         * the billing worker demotes them and starts the deletion grace
-         * countdown.
-         *
-         * Self-host (`!IS_HOSTED`) leaves `plan` NULL. The hosted-billing
-         * code paths are gated on a non-null plan everywhere.
-         */
         databaseHooks: {
             ...(ssoEnabled
                 ? {
@@ -296,27 +223,6 @@ function createAuthInstance(includeProvider: boolean) {
                 create: {
                     // The image column satisfies Better Auth's schema; profile images stay unrecorded.
                     before: async () => ({ data: { image: null } }),
-                    after: async (user) => {
-                        if (!env.IS_HOSTED || !env.BILLING_ENABLED) return;
-                        const trialMs =
-                            env.BILLING_TRIAL_DAYS * 24 * 60 * 60 * 1000;
-                        await db
-                            .update(schema.users)
-                            .set({
-                                plan: "hosted_pro",
-                                planTransitionUntil: new Date(
-                                    Date.now() + trialMs,
-                                ),
-                                updatedAt: new Date(),
-                            })
-                            .where(eq(schema.users.id, user.id));
-                        // Grant the Pro Mynah budget synchronously instead of
-                        // waiting for the billing worker's next tick (up to
-                        // TICK_MS after signup) -- otherwise a user who tries
-                        // hosted transcription immediately after signing up hits
-                        // the schema default of 0 remaining seconds.
-                        await closeCycleForUser(user.id);
-                    },
                 },
                 update: {
                     before: async () => ({ data: { image: null } }),

@@ -28,6 +28,7 @@ import {
     DELETE as handler21DELETE,
     PATCH as handler21PATCH,
 } from "@/app/api/recordings/[id]/route";
+import { DELETE as deleteScreenshot } from "@/app/api/recordings/[id]/screenshots/[screenshotId]/route";
 import { PUT as handler22PUT } from "@/app/api/recordings/[id]/speakers/route";
 import {
     POST as addSummaryRemark,
@@ -40,6 +41,7 @@ import {
 } from "@/app/api/recordings/[id]/summary/route";
 import { DELETE as handler24DELETE } from "@/app/api/recordings/[id]/tasks/[taskId]/match/route";
 import { POST as handler25POST } from "@/app/api/recordings/[id]/tasks/accept/route";
+import { PUT as answerEarlierTaskRoute } from "@/app/api/recordings/[id]/tasks/answer/route";
 import { POST as handler26POST } from "@/app/api/recordings/[id]/tasks/merge/route";
 import { POST as handler27POST } from "@/app/api/recordings/[id]/tasks/route";
 import {
@@ -176,6 +178,11 @@ export const personWriteRoutes = [
         handler: handler21DELETE,
     },
     {
+        path: "recordings/[id]/screenshots/[screenshotId]/route.ts",
+        method: "DELETE",
+        handler: deleteScreenshot,
+    },
+    {
         path: "recordings/[id]/speakers/route.ts",
         method: "PUT",
         handler: handler22PUT,
@@ -224,6 +231,11 @@ export const personWriteRoutes = [
         path: "recordings/[id]/tasks/route.ts",
         method: "POST",
         handler: handler27POST,
+    },
+    {
+        path: "recordings/[id]/tasks/answer/route.ts",
+        method: "PUT",
+        handler: answerEarlierTaskRoute,
     },
     {
         path: "recordings/[id]/tasks/skip/route.ts",

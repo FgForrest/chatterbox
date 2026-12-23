@@ -58,13 +58,56 @@ For each new person with a warning, edit the list, confirm the person, or choose
 
 ## Vocabulary
 
-**Vocabulary** lists the kinds of things and relations you created yourself, beyond the built-in ones. Keep, rename, merge or delete them here. In the Organization, the organization account decides here on relations members suggested.
+**Vocabulary** is where you create your own kinds of things and relations, beyond the built-in ones, and rename, merge or delete them.
+
+- **Add a kind of thing** creates a kind such as *Supplier*. You can then choose it in **Add thing**.
+- **Add a relation** creates a relation such as *mentors*. Name it as it reads between its two sides, then choose who or what it is about, what it relates to (a person, a kind of thing or a text), and whether it holds many values or one at a time. The form shows how it will read. Later you can change only the name. The relation is then offered in **Add a fact** on the page of the person or thing it is about. A curator's fact on an Organization person or thing is the Organization's, so only built-in and Organization relations are offered there.
+
+What you create here is yours alone. When you share a recording that uses it, the Organization gets its own copy. Learn can propose new things of your kinds, but it proposes facts only with some built-in relations and the Organization's. Facts with your own relations you add yourself.
+
+Organization curators switch between **Organization vocabulary**, which everyone in the Organization can use, and **Your vocabulary**. Kinds and relations marked **From a share** came with a member's recording or mail: keep, rename, merge or delete them.
+
+When you merge one relation into another, each fact moved keeps the old relation's name as its **Original wording**; facts the other relation cannot hold are deleted, as the confirmation warns.
 
 ## Review
 
 ![What waits for review](images/almanac-review.png)
 
-**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
+**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews and the facts to check below. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
+
+**Facts to check** lists facts whose source changed after someone confirmed them: the recording was transcribed again and other words stand there now, or another person was named as the speaker. Such a fact is not shown or used anywhere until you decide. A fact that another recording still supports, or that someone entered by hand, stays as it is and does not appear here.
+
+Each fact shows the words it was confirmed from, the words there now, and a link that opens the recording at that time.
+
+- **Keep** accepts the current words as the fact's source, and the fact is shown again. It is offered only while something is said there and, for what people say about themselves, while the speaker is a person in the fact.
+- **Drop** removes that source, and the fact with it when no other source is left.
+
+When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings in a separate list, which the badge does not count.
+
+### Your own records the Organization has too
+
+Once the Organization has the same person or thing as you, your own record is merged into the Organization's by itself, within a few minutes. The same means a person with the same primary email, or a thing with the same name and type. Your nicknames, facts and transcript links move to the Organization's record. Your facts stay private, and your notes or description become your private notes there. This cannot be undone.
+
+**Perhaps the same in the Organization** under **Review** lists your own records whose name only looks like one the Organization has: an inflected form, a nickname or a typo. Only you see this list, and the badge does not count it.
+
+- **Merge** does the same as above, and your name for the record stays as your nickname for it.
+- **Not the same** keeps both records and does not offer the pair again. A personal backup holds this decision in `knowledge/duplicate-dismissals.json`; no importer restores it yet.
+
+People named by one word and your own people with an email are not listed, and neither are things of different types. You can merge a record yourself from its page with **Merge into…**; two things must have the same type.
+
+## Care: agent proposals
+
+A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait.
+
+Each proposal lists its changes by kind, with the agent's reason and what the change does to the Organization's facts. **Show the facts** lists them with the recordings and mail they come from, as far as you can open those. Every change starts selected; clear the ones you do not want, then choose **Apply selected** or **Decline selected**. Deleting a relation deletes its facts, members' facts included, so applying it asks first.
+
+A change is checked again when you apply it. If what it is about, or the Organization's facts a deletion would take, changed since the proposal, or the change no longer fits the Almanac (a name was taken meanwhile), it is not applied and says why. Merging relations loses nothing: every account's facts move to the relation merged into and keep the old name as an earlier wording. Members' private facts are never counted or shown. Decided changes stay as history, which the agent reads too.
+
+Merging people or things does what **Merge…** below does, for up to ten records at once, and cannot be undone. Where the records disagree on something that has one value, the change names it, and **Show the facts** marks the one that stays. Tasks assigned to merged people move as well, and with them the access to tasks assigned directly, so apply it only for records of the same person.
+
+Rejecting a thing is for what should not be in the Almanac at all, such as a misheard word. It deletes the thing with all facts, notes, nicknames and corrections about it, members' included, so applying it asks first. Chatterbox then remembers its name: Learn does not suggest it for the Organization again, and sharing a recording or mail does not add it. Things members keep for themselves stay, and what a shared item says about a rejected thing stays private.
+
+**Almanac → Care → Rejected things** lists them. **Allow again** lets Learn and sharing bring one back; it does not restore what was deleted. Renaming one of the Organization's things to that name by hand allows it too; an agent cannot propose such a name.
 
 ## Care: possible duplicates
 
@@ -82,15 +125,15 @@ Scans check the newest 2,000 live records per kind and their closest matches. Du
 
 ## Care: other problems
 
-The **Care** badge counts open duplicate pairs, conflicting facts, corrections pointing two ways and thin records. Scans are cached for up to five minutes and checked against changes to the Organization Almanac. Other problem scans check at most 2,000 newest records of each kind, 32,000 current facts and 16,000 heard-as forms. Problems outside these bounds may be absent. Thin detection checks a bounded sample and skips records with more than 64 uses.
+The **Care** badge counts open duplicate pairs, conflicting facts, corrections pointing two ways, thin records and changes agents proposed. Scans are cached for up to five minutes and checked against changes to the Organization Almanac. Other problem scans check at most 2,000 newest records of each kind, 32,000 current facts and 16,000 heard-as forms. Problems outside these bounds may be absent. Thin detection checks a bounded sample and skips records with more than 64 uses.
 
 - **Conflicting facts** finds two current values of a relation that allows one value. Choose **Keep** next to the correct value. The others move to history with their evidence. **Dismiss** remembers this exact problem for the Organization.
 - **Corrections pointing two ways** finds a heard-as form targeting different Organization records. Keep the correct target to remove corrections to the others, or dismiss.
 - **Thin records** have exactly one item mention, no facts in either direction and no use or edit in 120 days. **Delete** keeps the record if deletion could touch private knowledge or another source. Records with private dependencies, assigned tasks or merge history are excluded; **Keep** dismisses the problem. Missing e-mail is never a problem type.
 
-A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares.
+A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals, rejected things and agent proposals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares. Proposals come back as history; a change nobody decided before the backup comes back as not applied.
 
-Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8 JSON, including `archive` and `idMap`. For larger archives, split `duplicates` and `problems` into subsets, each wrapped as a version 1 archive with `provenance: "not-included"`, and send them sequentially. Include only the ID mappings needed by each subset. A single decision at the schema limits fits within this bound. Each request commits independently; retries are idempotent, and response counts apply to that request. A 413 response commits nothing: split that subset and retry.
+Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8 JSON, including `archive` and `idMap`. For larger archives, split `duplicates`, `problems`, `rejectedThings` and `proposals` into subsets, each wrapped as a version 1 archive with `provenance: "not-included"`, and send them sequentially. Include only the ID mappings needed by each subset. A single decision at the schema limits fits within this bound. Each request commits independently; retries are idempotent, and response counts apply to that request. A 413 response commits nothing: split that subset and retry.
 
 ## Folder knowledge
 

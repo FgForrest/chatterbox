@@ -20,6 +20,10 @@ import { TaskRow } from "@/components/tasks/task-row";
 import type { TaskListItem, TaskView } from "@/lib/tasks/tasks";
 import { createTestPlayback } from "@/tests/helpers/playback";
 
+vi.mock("next/navigation", () => ({
+    useRouter: () => ({ prefetch: vi.fn() }),
+}));
+
 const task: TaskView = {
     id: "task",
     recordingId: "recording",

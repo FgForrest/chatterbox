@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { startWork } from "@/lib/work-in-progress";
 
 const running = new Set<string>();
 const listeners = new Set<() => void>();
@@ -23,9 +24,11 @@ export function useBrowserTranscribing(recordingId: string) {
 export function startBrowserTranscription(recordingId: string) {
     if (running.has(recordingId)) return null;
     running.add(recordingId);
+    const endWork = startWork();
     for (const listener of listeners) listener();
     return () => {
         running.delete(recordingId);
+        endWork();
         for (const listener of listeners) listener();
     };
 }

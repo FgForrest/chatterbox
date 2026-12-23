@@ -63,7 +63,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "meeting-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         GOOGLE_CLIENT_ID: "test",
         GOOGLE_CLIENT_SECRET: "test",
         APP_URL: "https://example.com",
@@ -111,14 +110,18 @@ const principal = vi.hoisted(() => ({ userId: "owner" }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: principal.userId } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({
         deleteFile: async () => undefined,
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: async () => undefined }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => undefined,
 }));
 vi.mock("@/lib/notifications/person-share", () => ({

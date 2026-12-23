@@ -1,72 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { resolveTemplate } from "@/lib/ai/prompt-templates";
 import {
-    isValidSummaryPromptConfig,
     normalizeSummaryPromptConfig,
     SUMMARY_TEMPLATE_KIND,
 } from "@/lib/ai/summary-presets";
 
 // Regression coverage for #199: custom summary prompts were unreachable in
-// the UI, and the one path that could write them (`PUT /api/settings/user`)
-// accepted any shape and silently wiped `customPrompts` on every preset
-// change. These tests cover the shape validator added to close that gap and
-// that custom prompts saved in that legacy shape survive the move to
-// editable templates.
-describe("isValidSummaryPromptConfig", () => {
-    it("accepts a well-formed config with no custom prompts", () => {
-        expect(
-            isValidSummaryPromptConfig({
-                selectedPrompt: "general",
-                customPrompts: [],
-            }),
-        ).toBe(true);
-    });
-
-    it("accepts a well-formed config with custom prompts", () => {
-        expect(
-            isValidSummaryPromptConfig({
-                selectedPrompt: "custom-1",
-                customPrompts: [
-                    {
-                        id: "custom-1",
-                        name: "Recording Type Detector",
-                        prompt: "Detect the type... {transcription}",
-                        createdAt: "2026-01-01T00:00:00.000Z",
-                    },
-                ],
-            }),
-        ).toBe(true);
-    });
-
-    it("rejects a missing selectedPrompt", () => {
-        expect(isValidSummaryPromptConfig({ customPrompts: [] })).toBe(false);
-    });
-
-    it("rejects a non-array customPrompts", () => {
-        expect(
-            isValidSummaryPromptConfig({
-                selectedPrompt: "general",
-                customPrompts: "not-an-array",
-            }),
-        ).toBe(false);
-    });
-
-    it("rejects a custom prompt entry missing required fields", () => {
-        expect(
-            isValidSummaryPromptConfig({
-                selectedPrompt: "custom-1",
-                customPrompts: [{ id: "custom-1", name: "Missing prompt" }],
-            }),
-        ).toBe(false);
-    });
-
-    it("rejects primitives and null", () => {
-        expect(isValidSummaryPromptConfig(null)).toBe(false);
-        expect(isValidSummaryPromptConfig("general")).toBe(false);
-        expect(isValidSummaryPromptConfig(42)).toBe(false);
-    });
-});
-
+// the UI, and a preset change silently wiped them. Prompts saved in that
+// legacy shape must still be read.
 describe("legacy custom prompts after the move to templates", () => {
     const legacy = {
         selectedPrompt: "custom-1",

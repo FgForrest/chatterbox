@@ -6,10 +6,8 @@ const mocks = vi.hoisted(() => ({
     getSession: vi.fn(),
     isSealed: vi.fn(),
     complete: vi.fn(),
-    enqueue: vi.fn(),
-    setJob: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: vi.fn(async () => ({
         authn: { user: { id: "owner" }, apiKeyId: "key" },
@@ -21,12 +19,7 @@ vi.mock("@/lib/folders/folders", () => ({
 vi.mock("@/lib/recording-sessions/store", () => ({
     getRecordingSessionForUser: mocks.getSession,
     isSealedRecordingSession: mocks.isSealed,
-    listRecordingSessionChunks: vi.fn(async () => [{ index: 0 }]),
     markRecordingSessionCompleting: mocks.complete,
-    setRecordingSessionJob: mocks.setJob,
-}));
-vi.mock("@/lib/recording-sessions/finalize-job", () => ({
-    enqueueRecordingSessionFinalize: mocks.enqueue,
 }));
 vi.mock("@/lib/recording-sessions/serialize", () => ({
     serializeRecordingSession: (session: unknown) => session,
@@ -73,12 +66,20 @@ beforeEach(() => {
             scope: "personal",
         }),
     );
-    mocks.complete.mockImplementation(async (input) => ({
-        id: "session",
-        status: "completing",
-        folderId: input.folderId === undefined ? "start" : input.folderId,
-    }));
-    mocks.enqueue.mockResolvedValue({ job: { id: "job" } });
+    mocks.complete.mockImplementation(async (input) => {
+        if (input.folderError) throw input.folderError.error;
+        return {
+            kind: "fresh",
+            chunks: [],
+            session: {
+                id: "session",
+                jobId: "job",
+                status: "completing",
+                folderId:
+                    input.folderId === undefined ? "start" : input.folderId,
+            },
+        };
+    });
 });
 
 describe("complete session folder override", () => {
@@ -98,10 +99,6 @@ describe("complete session folder override", () => {
             }),
         );
         expect((await response.json()).folderId).toBe(folderId);
-        expect(mocks.complete.mock.invocationCallOrder[0]).toBeLessThan(
-            mocks.enqueue.mock.invocationCallOrder[0],
-        );
-        expect(mocks.setJob).toHaveBeenCalledWith("session", "owner", "job");
     });
 
     it("stores the canonical source when a shared attachment is selected", async () => {
@@ -150,8 +147,11 @@ describe("complete session folder override", () => {
             code: "INVALID_INPUT",
             details: { field: "folderId" },
         });
-        expect(mocks.complete).not.toHaveBeenCalled();
-        expect(mocks.enqueue).not.toHaveBeenCalled();
+        expect(mocks.complete).toHaveBeenCalledWith(
+            expect.objectContaining({
+                folderError: { error: expect.any(AppError) },
+            }),
+        );
     });
 
     it("completes a sealed session when its offline folder choice was revoked", async () => {
@@ -166,7 +166,6 @@ describe("complete session folder override", () => {
         const response = await complete({ folderId: "unavailable" });
         expect(response.status).toBe(202);
         expect((await response.json()).folderId).toBeNull();
-        expect(mocks.enqueue).toHaveBeenCalled();
     });
 
     it.each([
@@ -198,7 +197,11 @@ describe("complete session folder override", () => {
         expect(await response.json()).toMatchObject({
             details: { field: "folderId" },
         });
-        expect(mocks.complete).not.toHaveBeenCalled();
+        expect(mocks.complete).toHaveBeenCalledWith(
+            expect.objectContaining({
+                folderError: { error: expect.any(AppError) },
+            }),
+        );
     });
 
     it("cannot change a foreign session", async () => {
@@ -225,10 +228,14 @@ describe("complete session folder override", () => {
             status: "completing",
             folderId: "changed",
         });
+        mocks.complete.mockResolvedValueOnce({
+            kind: "replay",
+            session: { folderId: "changed" },
+            chunks: [],
+        });
         const response = await complete({ folderId: "deleted" });
         expect(response.status).toBe(200);
         expect(mocks.assertFolder).not.toHaveBeenCalled();
-        expect(mocks.complete).not.toHaveBeenCalled();
-        expect(mocks.enqueue).not.toHaveBeenCalled();
+        expect((await response.json()).folderId).toBe("changed");
     });
 });

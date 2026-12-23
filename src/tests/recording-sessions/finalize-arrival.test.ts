@@ -22,9 +22,6 @@ vi.mock("@/lib/encryption/fields", () => ({
 vi.mock("@/lib/env", () => ({
     env: { DEFAULT_STORAGE_TYPE: "local" },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("@/lib/folders/folders", () => ({
     assertCategorizableFolder: vi.fn(async () => ({
         folderId: "folder-1",
@@ -95,6 +92,7 @@ describe("recording-session finalization arrival", () => {
     it("marks the finalized recording as a pipeline arrival", async () => {
         const recordedAt = new Date("2026-10-15T08:00:00.000Z");
 
+        const publishRecorderInTx = vi.fn();
         await saveUploadedAudioFile({
             userId: "user-session",
             fileId: "meeting-client-recording",
@@ -104,6 +102,7 @@ describe("recording-session finalization arrival", () => {
             storage,
             recordedAt,
             folderId: "folder-1",
+            publishRecorderInTx,
         });
 
         expect(insertAudioItem).toHaveBeenCalledWith(
@@ -142,6 +141,14 @@ describe("recording-session finalization arrival", () => {
             canCurate: false,
             lockOrganizationTree: false,
         });
+        expect(publishRecorderInTx).toHaveBeenCalledWith(tx, {
+            recordingId: "session-recording",
+            userId: "user-session",
+            durationMs: 30_000,
+        });
+        expect(requestArrivalInTx.mock.invocationCallOrder[0]).toBeLessThan(
+            publishRecorderInTx.mock.invocationCallOrder[0],
+        );
     });
 
     it("files later when a deferred session folder becomes unusable", async () => {
@@ -208,8 +215,6 @@ describe("recording-session finalization arrival", () => {
             extension: ".m4a",
             buffer: Buffer.from("audio"),
             storage,
-            sourceExtension: ".mkv",
-            convertedFromVideo: true,
             folderId: "folder-1",
             deferredFolderFallback: {
                 kind: "video extraction job",

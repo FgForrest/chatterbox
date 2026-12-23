@@ -124,9 +124,8 @@ async function ensureOrgCredential(
     }
 }
 
-/** Retire per-user Public roots on self-host. Idempotent; safe in every process. */
+/** Retire per-user Public roots. Idempotent; safe in every process. */
 export async function retireLegacyPublicFolders(): Promise<number> {
-    if (env.IS_HOSTED) return 0;
     return db.transaction(async (tx) => {
         await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext('riffado:legacy-public'))`,

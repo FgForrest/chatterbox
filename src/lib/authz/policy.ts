@@ -5,7 +5,6 @@ import {
     IMPLICATIONS,
     type Implication,
     isGrant,
-    type McpPermission,
 } from "@/lib/authz/catalog";
 import type { ActorContext } from "@/lib/authz/model";
 
@@ -107,14 +106,6 @@ export function mayManageAccess(
     actor: Pick<ActorContext, "capabilities">,
 ): boolean {
     return hasCapability(actor, "access.manage");
-}
-
-/** Whether an MCP caller holds `permission`. */
-export function hasMcpPermission(
-    actor: Pick<ActorContext, "clientPermissions">,
-    permission: McpPermission,
-): boolean {
-    return actor.clientPermissions.has(permission);
 }
 
 /** Capabilities in catalog order, for storage and display. */

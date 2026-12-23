@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { claimDueJobs } from "@/db/queries/async-jobs";
 import { queryRoomRecorders } from "@/db/queries/recorder-rooms";
 import {
     endRecordingSessionLease,
@@ -11,14 +12,18 @@ import {
     chatterItems,
     recorderOfflineKeys,
     recordingCaptureKeys,
+    recordingScreenshots,
     recordingSessions,
     recordings,
+    storageDeletions,
     userAccessStates,
     users,
 } from "@/db/schema";
 import { encrypt } from "@/lib/encryption";
 import { encryptText } from "@/lib/encryption/fields";
 import { recorderRoomKeyFor } from "@/lib/meetings/room-key";
+import { RECORDING_SESSION_FINALIZE_JOB_KIND } from "@/lib/recording-sessions/finalize-job";
+import { markRecordingSessionCompleted } from "@/lib/recording-sessions/finalize-publication";
 import {
     getOrCreateRecorderOfflineKey,
     type SealedCapture,
@@ -30,10 +35,8 @@ import {
     expireRecordingCaptureKeys,
     getRecordingCaptureKey,
     markRecordingSessionAborted,
-    markRecordingSessionCompleted,
     markRecordingSessionCompleting,
     replaceRecordingSession,
-    retireRecordingCaptureKey,
 } from "@/lib/recording-sessions/store";
 import vector from "@/tests/fixtures/recorder-sealed-vectors.json";
 import {
@@ -501,6 +504,28 @@ describe.skipIf(!url)(
             );
         });
 
+        async function stageScreenshot(sessionId: string) {
+            const storageKey = `fixture/screenshots/${sessionId}`;
+            const [shot] = await database.db
+                .insert(recordingScreenshots)
+                .values({
+                    userId: owner,
+                    sessionId,
+                    clientShotId: randomUUID(),
+                    storageKey,
+                    state: "staged",
+                    width: 4,
+                    height: 3,
+                    mimeType: "image/jpeg",
+                    capturedAt: new Date(),
+                    byteSize: 24,
+                    offsetMs: 2000,
+                    contentDigest: "fixture",
+                })
+                .returning();
+            return shot;
+        }
+
         it("recovers sealed bytes after key material expiry, with the same descriptor and a stable replacement", async () => {
             const request = input(owner, vector.clientRecordingId);
             const { session } = await createSealedRecordingSession(
@@ -577,9 +602,22 @@ describe.skipIf(!url)(
                     })
                 )?.toString("base64url"),
             ).toBe(vector.derivedKey);
+            const staged = await stageScreenshot(replacement.id);
             expect(await replaceRecordingSession(recover)).toMatchObject({
                 session: { id: replacement.id },
             });
+            expect(
+                await database.db
+                    .select()
+                    .from(recordingScreenshots)
+                    .where(eq(recordingScreenshots.id, staged.id)),
+            ).toMatchObject([{ id: staged.id, state: "staged" }]);
+            expect(
+                await database.db
+                    .select()
+                    .from(storageDeletions)
+                    .where(eq(storageDeletions.storageKey, staged.storageKey)),
+            ).toEqual([]);
             expect(
                 await createSealedRecordingSession(request, descriptor),
             ).toMatchObject({ session: { id: replacement.id } });
@@ -743,7 +781,8 @@ describe.skipIf(!url)(
                 status: "open",
                 liveRoomKey: "test-room",
             });
-            for (const id of [original.id, replacement.id]) {
+            const staged = await stageScreenshot(replacement.id);
+            for (const id of [original.id, replacement.id, original.id]) {
                 expect(
                     await discardSealedRecordingCapture({
                         ...scope,
@@ -751,6 +790,24 @@ describe.skipIf(!url)(
                     }),
                 ).toEqual({ sessionId: replacement.id, purge: true });
             }
+            expect(
+                await database.db
+                    .select()
+                    .from(recordingScreenshots)
+                    .where(eq(recordingScreenshots.id, staged.id)),
+            ).toEqual([]);
+            expect(
+                await database.db
+                    .select()
+                    .from(storageDeletions)
+                    .where(eq(storageDeletions.storageKey, staged.storageKey)),
+            ).toMatchObject([
+                {
+                    ownerId: owner,
+                    state: "delete",
+                    reason: "session-discarded",
+                },
+            ]);
             expect(await readLease(replacement.id, owner)).toMatchObject({
                 status: "aborted",
                 terminalCode: "user_discard",
@@ -778,8 +835,9 @@ describe.skipIf(!url)(
                 discard,
                 descriptor,
             );
-            await markRecordingSessionCompleting({
+            const ready = await markRecordingSessionCompleting({
                 sessionId: completed.id,
+                apiKeyId: completed.apiKeyId,
                 userId: owner,
                 expectedChunkCount: 0,
                 endedAt: new Date(),
@@ -798,7 +856,7 @@ describe.skipIf(!url)(
                 id: recordingId,
                 userId: owner,
                 deviceSn: "test-recorder",
-                plaudFileId: recordingId,
+                plaudFileId: `meeting-${completed.clientRecordingId}`,
                 duration: 1,
                 endTime: new Date(),
                 filesize: 1,
@@ -807,24 +865,39 @@ describe.skipIf(!url)(
                 storagePath: "test.ogg",
                 plaudVersion: "1",
             });
-            expect(
-                await markRecordingSessionCompleted(
-                    completed.id,
-                    owner,
-                    recordingId,
-                ),
-            ).toBe(true);
+            const claimed = await claimDueJobs(
+                RECORDING_SESSION_FINALIZE_JOB_KIND,
+                100,
+            );
+            const job = claimed.find(
+                (candidate) => candidate.id === ready.session.jobId,
+            );
+            if (!job) throw new Error("Missing test finalize claim");
+            await markRecordingSessionCompleted(
+                {
+                    session: ready.session,
+                    jobId: job.id,
+                    claimToken: job.claimToken,
+                    signal: new AbortController().signal,
+                },
+                recordingId,
+            );
             await markRecordingSessionAborted(
                 discarded.id,
                 owner,
                 "user_discard",
                 null,
+                discarded.apiKeyId ?? undefined,
             );
-            await retireRecordingCaptureKey({
-                userId: owner,
-                captureKeyId: discarded.captureKeyId,
-                sessionId: discarded.id,
-            });
+            expect(
+                await database.db
+                    .select({
+                        status: recordingCaptureKeys.status,
+                        encryptedKey: recordingCaptureKeys.encryptedKey,
+                    })
+                    .from(recordingCaptureKeys)
+                    .where(eq(recordingCaptureKeys.id, discarded.captureKeyId)),
+            ).toEqual([{ status: "discarded", encryptedKey: null }]);
             for (const session of [completed, discarded]) {
                 await database.db
                     .update(recordingCaptureKeys)

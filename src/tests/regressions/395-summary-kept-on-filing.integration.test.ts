@@ -79,7 +79,6 @@ const modelHooks = vi.hoisted(() => ({ beforeReply: vi.fn(), reply: vi.fn() }));
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ORG_ACCOUNT_PASSWORD: "test-password",
@@ -103,10 +102,6 @@ vi.mock("@/lib/auth-server", () => ({
         };
     },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
@@ -127,7 +122,6 @@ import {
     enqueueJob,
     prepareClaimedPipelineJob,
 } from "@/db/queries/async-jobs";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import {
     LEARN_CORRECT_JOB_KIND,
     LEARN_CORRECT_TIMEOUT_MS,
@@ -170,6 +164,7 @@ import {
     upsertEnhancement,
     upsertTranscription,
 } from "@/lib/transcription/persist";
+import { acceptCorrection } from "@/tests/helpers/knowledge";
 
 vi.mock("openai", () => ({
     OpenAI: class {

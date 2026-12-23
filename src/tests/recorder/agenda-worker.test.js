@@ -112,6 +112,11 @@ const h = vi.hoisted(() => {
             getContexts: vi.fn(async () => []),
             openOptionsPage: vi.fn(async () => {}),
             onMessage: event("message"),
+            onConnect: {
+                addListener: (fn) => {
+                    listeners.connect = [...(listeners.connect ?? []), fn];
+                },
+            },
             onMessageExternal: event("external"),
             onInstalled: event("installed"),
             onStartup: event("startup"),
@@ -1260,6 +1265,114 @@ describe("banner selection regressions", () => {
 });
 
 describe("0.9 agenda toolbar and session linking", () => {
+    it("sends what waited in a panel that is gone, and only then", async () => {
+        h.local.serverDefaults.agendas = true;
+        await arm();
+        h.request.mockImplementation(async () => ({
+            json: async () => ({ id: "p1", version: 2 }),
+        }));
+        const port = {
+            name: "agenda-panel",
+            sender: {
+                id: "test",
+                url: "chrome-extension://test/agenda/agenda.html?tab=7",
+            },
+            onMessage: {
+                addListener: (fn) => {
+                    port.post = fn;
+                },
+            },
+            onDisconnect: {
+                addListener: (fn) => {
+                    port.close ??= fn;
+                },
+            },
+        };
+        for (const connect of h.listeners.connect) connect(port);
+        const edit = (id) => ({
+            type: "edit-agenda",
+            tabId: 7,
+            agendaId: "agenda-own",
+            edit: {
+                path: `/points/${id}`,
+                body: { version: 1, discussed: true },
+            },
+            expectedAgendaId: null,
+        });
+        port.post({ waitingEdits: [edit("p1"), edit("p2")] });
+        port.post({ waitingEdits: [edit("p2")] });
+        await settle();
+        const saved = () =>
+            h.request.mock.calls
+                .filter(([, , init]) => init?.method === "PATCH")
+                .map(([, path, init]) => [path, init.body]);
+        expect(saved()).toEqual([]);
+        port.close();
+        await vi.waitFor(() =>
+            expect(saved()).toEqual([
+                [
+                    "/api/v1/recorder/agendas/agenda-own/points/p2",
+                    JSON.stringify(edit("p2").edit.body),
+                ],
+            ]),
+        );
+        // Without a recording the edit chooses no agenda.
+        expect(JSON.stringify(h.session)).not.toContain("agenda-own");
+    });
+    it("links an edit that waited only while the recording has the agenda it had at the tick", async () => {
+        h.local.serverDefaults.agendas = true;
+        h.local.serverDefaults.sessionAgenda = true;
+        h.local.agendaBanner = false;
+        h.local.autoModeAcknowledgedAt = "now";
+        await start();
+        const agendas = {
+            "agenda-own": { own: true },
+            "agenda-shared": { own: false },
+        };
+        h.request.mockImplementation(async (_settings, path) => {
+            const id = path.split("/").at(-1);
+            return {
+                json: async () => ({
+                    id,
+                    title: id,
+                    permissions: { edit: true },
+                    ...agendas[id],
+                }),
+            };
+        });
+        const send = (type, agendaId, fields) =>
+            message(
+                { type, tabId: 7, agendaId, sessionId: "session-1", ...fields },
+                {
+                    id: "test",
+                    url: "chrome-extension://test/agenda/agenda.html?tab=7",
+                },
+            );
+        const tick = (fields) =>
+            send("edit-agenda", "agenda-own", {
+                edit: {
+                    path: "/points/p1",
+                    body: { version: 1, discussed: true },
+                },
+                ...fields,
+            });
+        const linked = () => h.session.recordingState.agendaId;
+        await send("select-agenda", "agenda-shared");
+        expect(await tick({ expectedAgendaId: null })).toMatchObject({
+            ok: true,
+            saved: { id: "p1" },
+        });
+        expect(linked()).toBe("agenda-shared");
+        expect(
+            await tick({
+                expectedAgendaId: "agenda-shared",
+                connection: { serverUrl: "https://other.example.com" },
+            }),
+        ).toMatchObject({ ok: false });
+        expect(linked()).toBe("agenda-shared");
+        await tick({ expectedAgendaId: "agenda-shared" });
+        expect(linked()).toBe("agenda-own");
+    });
     it.each([
         "panel",
         "fallback",

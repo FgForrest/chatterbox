@@ -42,7 +42,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as "shared" | "local",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -69,10 +68,6 @@ vi.mock("better-auth", async (importOriginal) => {
 });
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 
 import { accessManagementAvailable, listAccess } from "@/lib/access/service";
 import { auth } from "@/lib/auth";
@@ -159,6 +154,40 @@ describeWithDatabase("AUTHZ_MODE=local (PostgreSQL)", () => {
             fetchSpy.mockRestore();
             clock.mockRestore();
         }
+    });
+
+    it("refuses to promise a verification mail or a change of address, as it sends neither mail", async () => {
+        const post = (path: string, body: object, cookie = "") =>
+            auth.handler(
+                new Request(`${mockEnv.APP_URL}/api/auth${path}`, {
+                    method: "POST",
+                    headers: {
+                        "content-type": "application/json",
+                        origin: mockEnv.APP_URL,
+                        cookie,
+                    },
+                    body: JSON.stringify(body),
+                }),
+            );
+        const signIn = await post("/sign-in/email", {
+            email: mockEnv.ORG_ACCOUNT_EMAIL,
+            password: mockEnv.ORG_ACCOUNT_PASSWORD,
+        });
+        const cookie = signIn.headers
+            .getSetCookie()
+            .map((value) => value.split(";")[0])
+            .join("; ");
+
+        const verification = await post("/send-verification-email", {
+            email: "ann@example.test",
+        });
+        expect(verification.status).toBe(400);
+        const change = await post(
+            "/change-email",
+            { newEmail: "new@example.test" },
+            cookie,
+        );
+        expect(change.status).toBe(400);
     });
 
     it("lets every signed-in account use the application, and nothing more", async () => {

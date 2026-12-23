@@ -16,16 +16,11 @@ import type * as VideoExtractionJobModule from "@/lib/uploads/video-extraction-j
 const { mockEnv, storageDir } = vi.hoisted(() => ({
     mockEnv: {
         VIDEO_UPLOAD_MAX_BYTES: 1024,
-        ADMIN_HOSTNAME: undefined as string | undefined,
     },
     storageDir: { path: "" },
 }));
 
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: vi.fn(async () => ({ user: { id: "user-1" } })),
 }));
@@ -34,12 +29,6 @@ vi.mock("@/lib/meetings/access", () => ({
 }));
 vi.mock("@/lib/org/config", () => ({
     assertNotOrgAccount: async () => {},
-}));
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: async () => false,
-}));
-vi.mock("@/lib/hosted/billing/storage-cap", () => ({
-    enforceStorageCap: vi.fn(async () => ({ allowed: true })),
 }));
 vi.mock("@/lib/encryption/fields", () => ({
     encryptText: (value: string) => `enc:${value}`,
@@ -80,14 +69,12 @@ vi.mock("@/lib/uploads/save-uploaded-audio", () => ({
 }));
 vi.mock("@/lib/storage/factory", async () => {
     return {
-        createUserStorageProvider: async () =>
-            new LocalStorage(storageDir.path),
+        createMediaStorage: () => new LocalStorage(storageDir.path),
     };
 });
 
 import { GET, POST } from "@/app/api/recordings/upload/route";
 import { listJobsForUser } from "@/db/queries/async-jobs";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import { requireMeetingAccess } from "@/lib/meetings/access";
 import { saveUploadedAudio } from "@/lib/uploads/save-uploaded-audio";
 import { enqueueVideoExtractionJob } from "@/lib/uploads/video-extraction-job";
@@ -97,7 +84,6 @@ interface UploadOptions {
     type?: string;
     /** What the client claims; defaults to the real body length. */
     declaredSize?: number;
-    host?: string;
     folderId?: string;
 }
 
@@ -124,7 +110,7 @@ function trackedBody(bytes: Uint8Array) {
 function uploadRequest(bytes: Uint8Array, options: UploadOptions) {
     const { stream, tracker } = trackedBody(bytes);
     const headers: Record<string, string> = {
-        host: options.host ?? "app.example.test",
+        host: "app.example.test",
         "x-upload-filename": encodeURIComponent(options.filename),
         "x-upload-size": String(options.declaredSize ?? bytes.length),
     };
@@ -157,7 +143,6 @@ const video = new Uint8Array(600).map((_, index) => index % 251);
 beforeEach(async () => {
     storageDir.path = await mkdtemp(path.join(tmpdir(), "riffado-upload-"));
     mockEnv.VIDEO_UPLOAD_MAX_BYTES = 1024;
-    mockEnv.ADMIN_HOSTNAME = undefined;
     vi.mocked(listJobsForUser).mockResolvedValue([]);
     vi.mocked(enqueueVideoExtractionJob).mockReset();
     vi.mocked(enqueueVideoExtractionJob).mockResolvedValue({
@@ -165,7 +150,6 @@ beforeEach(async () => {
         job: { id: "job-1" },
     } as Awaited<ReturnType<typeof enqueueVideoExtractionJob>>);
     vi.mocked(saveUploadedAudio).mockClear();
-    vi.mocked(enforceStorageCap).mockClear();
 });
 
 afterEach(async () => {
@@ -202,10 +186,6 @@ describe("POST /api/recordings/upload", () => {
                 userId: "user-1",
             }),
         );
-        expect(enforceStorageCap).toHaveBeenCalledWith({
-            userId: "user-1",
-            additionalBytes: video.length,
-        });
     });
 
     it("refuses a video over the configured limit without reading it", async () => {
@@ -361,20 +341,6 @@ describe("POST /api/recordings/upload", () => {
         const response = await POST(request);
 
         expect(response.status).toBe(411);
-    });
-
-    it("keeps the admin-host gate the proxy no longer applies", async () => {
-        mockEnv.ADMIN_HOSTNAME = "admin.example.test";
-        const { request, tracker } = uploadRequest(video, {
-            filename: "meeting.mp4",
-            type: "video/mp4",
-            host: "admin.example.test",
-        });
-
-        const response = await POST(request);
-
-        expect(response.status).toBe(404);
-        expect(tracker.read).toBe(false);
     });
 });
 

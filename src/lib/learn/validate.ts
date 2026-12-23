@@ -36,10 +36,9 @@
  *   and what refers to one the Almanac has refers to that record.
  *
  * Two defaults (the design's fixed rule, never the model's confidence):
- * pre-ticked are a `correct` of a non-person a person confirmed before
- * (heard alike, same provider and language) that writes exactly that
- * entity's name, and a known fact mentioned again whose speaker, if it
- * depends on one, is answered; everything else is unticked. A fact about
+ * pre-ticked are the person who made the recording, and a known fact
+ * mentioned again whose speaker, if it depends on one, is answered;
+ * everything else is unticked. A fact about
  * an unanswered speaker depends on that speaker's answer, so a speaker is
  * never named by a fact of the same run (no circular evidence).
  */
@@ -60,6 +59,11 @@ import {
 } from "@/lib/knowledge/speaker-label-rules";
 import { stemmingLanguage } from "@/lib/knowledge/stemming";
 import { deniedTopicOf } from "@/lib/knowledge/vocabulary-core";
+import {
+    ANY_TARGET,
+    correctionFingerprint,
+    normalizeText,
+} from "@/lib/learn/fingerprint";
 import type { LanguageReviewCandidate } from "@/lib/learn/language";
 import {
     heardIsFirstNameOnly,
@@ -93,7 +97,6 @@ import {
 } from "@/lib/learn/validate-new-records";
 import { appendSpeakerGuesses } from "@/lib/learn/validate-speaker-guesses";
 import { parseClock } from "@/lib/topics/timeline";
-import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
 export const MAX_NEW_FACTS = 10;
@@ -126,7 +129,6 @@ export interface LearnRunFrame {
     transcriptKey?: string;
     turns: readonly TranscriptTurn[];
     language: string | null;
-    provider: string | null;
     /** The people and entities in the run's scopes, with their nicknames. */
     people: ReadonlyMap<string, { name: string; aliases?: readonly string[] }>;
     entities: ReadonlyMap<
@@ -157,8 +159,6 @@ export interface LearnRunFrame {
     inferredLanguage?: string | null;
     /** Label/person pairs explicitly rejected on this transcript. */
     rejectedSpeakers?: readonly { label: string; personId: string }[];
-    /** `heardAsKey` of every heard-as form a person confirmed. */
-    confirmedHeardAs: ReadonlySet<string>;
     /** Current facts in the run's own scope: `factKey` -> fact id. */
     knownFacts: ReadonlyMap<string, string>;
     /**
@@ -183,6 +183,8 @@ export interface LearnRunFrame {
      * rejected on any, as `fingerprintKey` gives them.
      */
     dismissed: ReadonlySet<string>;
+    /** Names of things a curator rejected in the run's scope. */
+    rejectedThings?: readonly string[];
     /** How a fingerprint is stored (a keyed HMAC); as is by default. */
     fingerprintKey?: (fingerprint: string) => string;
     /** How a literal object is keyed (`objectKeyOf`); plain by default. */
@@ -291,21 +293,6 @@ export function currentFactKey(
     return JSON.stringify(["current", subjectKey, relationKey]);
 }
 
-/** How a heard-as form is compared: its words, case and form aside. */
-export function heardAsKey(
-    target: Target,
-    heard: string,
-    language: string | null,
-    provider: string | null,
-): string {
-    return JSON.stringify([
-        "personId" in target ? target.personId : target.entityId,
-        normalizeText(heard),
-        transcriptionLanguageKey(language),
-        provider ?? "",
-    ]);
-}
-
 /** A fact's identity in a scope: subject, relation, object. */
 export function factKey(
     subject: string,
@@ -313,10 +300,6 @@ export function factKey(
     object: string,
 ): string {
     return JSON.stringify([subject, relationKey, object]);
-}
-
-function normalizeText(text: string): string {
-    return text.trim().normalize("NFC").toLowerCase();
 }
 
 /**
@@ -1075,20 +1058,26 @@ function chooseCorrections(
         }
         const replacement =
             correction.kind === "link" ? null : (correction.replacement ?? "");
-        const fingerprint = JSON.stringify([
-            "correction",
+        const fingerprint = correctionFingerprint(
             correction.kind,
             keyOf(correction.target),
-            normalizeText(correction.heard),
-            replacement === null ? null : normalizeText(replacement),
-        ]);
+            correction.heard,
+            replacement,
+        );
         const group =
             "newRef" in correction.target
                 ? JSON.stringify([fingerprint, correction.target.newRef])
                 : fingerprint;
         const held = groups.get(group);
+        // An automatic one undone dismisses the rewrite whatever it names.
+        const rewrite = correctionFingerprint(
+            correction.kind,
+            ANY_TARGET,
+            correction.heard,
+            replacement,
+        );
         // Dismissed words stay free for another correction.
-        if (!held && dismissed(fingerprint)) continue;
+        if (!held && (dismissed(fingerprint) || dismissed(rewrite))) continue;
         const kept = validCorrection(correction);
         if (!kept) continue;
         if (!held && groups.size >= MAX_CORRECTION_ITEMS) {
@@ -1100,30 +1089,10 @@ function chooseCorrections(
             held.payload.anchors.push(kept);
             continue;
         }
-        const target = correction.target;
-        const entity =
-            "entityId" in target
-                ? frame.entities.get(target.entityId)
-                : undefined;
         const item: CorrectionCandidate = {
             kind: "correction",
             fingerprint,
-            // Confirmed before, and writing exactly the entity's name:
-            // nothing else a model says may be applied by default.
-            preTicked:
-                correction.kind === "correct" &&
-                entity !== undefined &&
-                "entityId" in target &&
-                replacement !== null &&
-                normalizeText(replacement) === normalizeText(entity.name) &&
-                frame.confirmedHeardAs.has(
-                    heardAsKey(
-                        target,
-                        correction.heard,
-                        frame.language,
-                        frame.provider,
-                    ),
-                ),
+            preTicked: false,
             payload: {
                 kind: correction.kind,
                 heard: correction.heard,

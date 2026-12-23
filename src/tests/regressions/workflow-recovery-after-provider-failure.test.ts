@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import { POST } from "@/app/api/recordings/[id]/transcribe/route";
 import { PUT } from "@/app/api/settings/ai/providers/[id]/route";
+import { db as appDb } from "@/db";
 import {
     claimDueJobs,
     completeJob,
@@ -32,9 +33,8 @@ import { setDefaultProvider } from "@/lib/ai/default-provider";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
-import { requestProviderRecovery } from "@/lib/pipeline/provider-recovery";
+import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
 import { sweepAutomaticTranscriptionRetries } from "@/lib/pipeline/sweep";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import type { PipelinePhases } from "@/lib/pipeline/types";
 import {
     createOrganizationProvider,
@@ -44,6 +44,7 @@ import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { enqueueTranscriptionJob } from "@/lib/transcription/transcription-job";
 import { transcriptionJobHandler } from "@/lib/transcription/transcription-job-handler";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { localActor } from "@/tests/helpers/session-actor";
 import { insertRecordings } from "@/tests/integration/items";
 import {
@@ -73,7 +74,6 @@ const { dbProxy, dbRef, mockEnv, transcribe } = vi.hoisted(() => {
         ),
         transcribe: vi.fn(),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "test-password",
@@ -87,10 +87,6 @@ const { dbProxy, dbRef, mockEnv, transcribe } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/encryption", () => ({ decrypt: (value: string) => value }));
 vi.mock("@/lib/encryption/fields", () => ({
     decryptJsonField: (value: unknown) => value,
@@ -157,7 +153,7 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
     }, 30_000);
     beforeEach(async () => {
         vi.clearAllMocks();
-        mockEnv.IS_HOSTED = false;
+        mockEnv.SELF_HOST_MODE = "shared";
         await db().delete(users);
         await db()
             .insert(users)
@@ -782,8 +778,12 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
         });
         expect(await active("pipeline.advance")).toHaveLength(2);
         await clearDrivers();
-        mockEnv.IS_HOSTED = true;
-        expect(await requestProviderRecovery("organization")).toBe(0);
+        mockEnv.SELF_HOST_MODE = "local";
+        expect(
+            await appDb.transaction((tx) =>
+                requestProviderRecoveryInTx(tx, "organization"),
+            ),
+        ).toBe(0);
         expect(await active("pipeline.advance")).toHaveLength(0);
     });
 
@@ -810,7 +810,11 @@ suite("workflow recovery after provider failure (PostgreSQL)", () => {
                 .map((row) => row.userId)
                 .sort(),
         ).toEqual(["member", "other"]);
-        expect(await requestProviderRecovery("member")).toBe(20);
+        expect(
+            await appDb.transaction((tx) =>
+                requestProviderRecoveryInTx(tx, "member"),
+            ),
+        ).toBe(20);
         expect(await active("pipeline.advance")).toHaveLength(20);
     });
 

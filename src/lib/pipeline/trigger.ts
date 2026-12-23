@@ -1,9 +1,8 @@
-import { db } from "@/db";
+import type { db } from "@/db";
 import { enqueueJobInTx } from "@/db/queries/async-jobs";
 import { notifyFolderReceiversInTx } from "@/db/queries/item-shares";
 import { incrementProcessingRequestInTx } from "@/db/queries/pipeline";
 import { wakePendingPipelineAdvanceInTx } from "@/db/queries/pipeline-jobs";
-import { nudge } from "@/lib/jobs/nudge";
 import { pipelineDriver } from "@/lib/pipeline/driver";
 import type { PipelineView } from "@/lib/pipeline/types";
 import { recordingJobSubject } from "@/lib/sharing/view";
@@ -27,7 +26,6 @@ export type PipelineAdvanceReason =
     | "task-review"
     | "share-gate"
     | "transcription-failed"
-    | "summary-step-failed"
     | "transcription-retry"
     | "process-again"
     | "summary-input-changed";
@@ -99,13 +97,4 @@ export async function requestAdvanceForViewInTx(
         await wakePendingPipelineAdvanceInTx(tx, input.userId, subjectId);
     }
     return { requestedGeneration, enqueued };
-}
-
-/** Request a pipeline advance atomically, then wake the local worker. */
-export async function requestAdvance(
-    input: RequestAdvanceInput,
-): Promise<RequestAdvanceResult | null> {
-    const result = await db.transaction((tx) => requestAdvanceInTx(tx, input));
-    if (result) nudge();
-    return result;
 }

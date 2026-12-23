@@ -21,7 +21,9 @@ import type { ErrorCode } from "@/lib/errors";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
 import {
     agendaTextBase64,
+    agendaTextBytes,
     createAgendaTextDoc,
+    materializeAgendaText,
 } from "@/lib/meetings/text-model";
 import { at, detail, point, row, task } from "./ui-fixtures";
 
@@ -281,7 +283,12 @@ describe.each([
                     .getByRole("progressbar", { name: "Discussed 1 of 3" })
                     .getAttribute("aria-valuenow"),
             ).toBe("33");
-            expect(screen.getByText("0 tasks changed")).toBeTruthy();
+            expect(screen.queryByText(/tasks? changed$/)).toBeNull();
+            expect(
+                screen
+                    .getByText("0 changed during the meeting")
+                    .closest("footer"),
+            ).toBeTruthy();
         }
     });
     it("groups invitees first, other assignees next and unassigned last; shows taskless invitees", async () => {
@@ -326,7 +333,7 @@ describe.each([
                 }),
             ],
         });
-        if (name)
+        if (name && variant !== "live")
             expect(
                 screen.getByText(`Changed by ${name} at ${time}`),
             ).toBeTruthy();
@@ -588,9 +595,10 @@ it("offers the live checklist and append, then restores structural controls afte
         "checked",
         true,
     );
-    expect(screen.getAllByRole("textbox", { name: "Point note" })).toHaveLength(
-        2,
-    );
+    expect(screen.queryByRole("textbox", { name: "Point note" })).toBeNull();
+    expect(
+        screen.getAllByRole("button", { name: /^Add a note to / }),
+    ).toHaveLength(2);
     expect(screen.getAllByRole("checkbox", { name: "Done" })).toHaveLength(3);
     expect(
         screen.getAllByRole("button", { name: "Meeting note" }),
@@ -651,7 +659,9 @@ it("keeps the owner's direct-task audience label and only the status control whi
     });
     render(<AgendaBody id="agenda" initial={server} userId="owner" />);
 
-    expect(screen.getByText("You and Dana Nováková")).toBeTruthy();
+    expect(
+        screen.getByRole("img", { name: "You and Dana Nováková" }),
+    ).toBeTruthy();
     expect(screen.queryByText("From Owner Example")).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Done" })).toHaveProperty(
         "disabled",
@@ -1029,4 +1039,183 @@ it("does not complete tasks in live mode without agenda editing permission", () 
         true,
     );
     expect(screen.queryByRole("img", { name: "Open" })).toBeNull();
+});
+
+it("keeps a live task on one line and edits its meeting note behind the pencil", async () => {
+    server = detail({
+        state: "live",
+        liveStartedAt: at,
+        tasks: [
+            task("Follow up", null, {
+                agendaOrigin: "older",
+                statusChangedAt: at,
+                dueDate: "2026-11-20",
+            }),
+            task("Later", null),
+        ],
+    });
+    render(<AgendaBody id="agenda" initial={server} userId="owner" />);
+    for (const label of ["Older", "Changed during the meeting", "No date"])
+        expect(screen.queryByText(label)).toBeNull();
+    const row = screen.getByText("Follow up").closest("li");
+    expect(
+        row?.querySelector(".task-row-pills, .task-row-hover-actions"),
+    ).toBeNull();
+    const [pencil, other] = screen.getAllByRole("button", {
+        name: "Meeting note",
+    });
+    expect(row?.contains(pencil)).toBe(true);
+    expect(
+        screen.queryByRole("textbox", { name: "Meeting note for Follow up" }),
+    ).toBeNull();
+    fireEvent.click(pencil);
+    const editor = screen.getByRole("textbox", {
+        name: "Meeting note for Follow up",
+    });
+    expect(document.activeElement).toBe(editor);
+    expect(pencil.classList.contains("invisible")).toBe(true);
+    fireEvent.change(editor, { target: { value: "Ask\nthe vendor" } });
+    expect(editor).toHaveProperty("value", "Ask the vendor");
+    await act(async () => fireEvent.keyDown(editor, { key: "Enter" }));
+    expect(document.activeElement).not.toBe(editor);
+    expect(fetchMock).toHaveBeenCalledWith(
+        "/api/meetings/agenda/tasks/Follow%20up",
+        expect.objectContaining({
+            method: "PATCH",
+            body: JSON.stringify({ note: "Ask the vendor" }),
+        }),
+    );
+
+    fireEvent.click(other);
+    const empty = screen.getByRole("textbox", {
+        name: "Meeting note for Later",
+    });
+    await act(async () => empty.blur());
+    expect(
+        screen.queryByRole("textbox", { name: "Meeting note for Later" }),
+    ).toBeNull();
+    expect(other.classList.contains("invisible")).toBe(false);
+    expect(
+        fetchMock.mock.calls.filter(([url]) =>
+            String(url).endsWith("/tasks/Later"),
+        ),
+    ).toHaveLength(0);
+});
+
+it("saves a collaborative live task note and leaves no editor open when the meeting ends", async () => {
+    server = detail({
+        state: "live",
+        liveStartedAt: at,
+        textProtocol: 1,
+        tasks: [task("Follow up", null)],
+    });
+    const note = createAgendaTextDoc("");
+    let version = 0;
+    const state = (vector?: string) => ({
+        field: "task:Follow up:note",
+        update: agendaTextBase64(
+            vector
+                ? Y.encodeStateAsUpdate(note, agendaTextBytes(vector))
+                : Y.encodeStateAsUpdate(note),
+        ),
+        stateVector: agendaTextBase64(Y.encodeStateVector(note)),
+        version,
+    });
+    const agendaRequest = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url.includes("/text?")) return Response.json(state());
+        if (url.endsWith("/text")) {
+            const body = JSON.parse(String(init?.body));
+            Y.applyUpdate(note, agendaTextBytes(body.update));
+            version++;
+            return Response.json(state(body.stateVector));
+        }
+        return agendaRequest?.(url, init);
+    });
+    render(<AgendaBody id="agenda" initial={server} userId="owner" />);
+    fireEvent.click(screen.getByRole("button", { name: "Meeting note" }));
+    const editor = screen.getByRole("textbox", {
+        name: "Meeting note for Follow up",
+    });
+    expect(document.activeElement).toBe(editor);
+    await waitFor(() => expect(editor).toHaveProperty("readOnly", false));
+    fireEvent.input(editor, { target: { value: "Ask the vendor" } });
+    await act(async () => fireEvent.keyDown(editor, { key: "Enter" }));
+    await waitFor(() =>
+        expect(materializeAgendaText(note, false)).toBe("Ask the vendor"),
+    );
+    expect(
+        fetchMock.mock.calls.filter(([url]) =>
+            String(url).includes("/tasks/Follow%20up"),
+        ),
+    ).toHaveLength(0);
+    await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: "End meeting" })),
+    );
+    expect(await screen.findByText("Agenda without recording")).toBeTruthy();
+    expect(
+        screen.queryByRole("textbox", { name: "Meeting note for Follow up" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    note.destroy();
+});
+
+it("shows a live meeting note to viewers as text without a pencil", () => {
+    server = detail({
+        state: "live",
+        liveStartedAt: at,
+        permissions: { view: true, edit: false, manage: false },
+        tasks: [task("Follow up", null, { agendaNote: "Meeting update" })],
+    });
+    render(<AgendaBody id="agenda" initial={server} userId="viewer" />);
+    expect(screen.getByText("Meeting update")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Meeting note" })).toBeNull();
+    expect(
+        screen.queryByRole("textbox", { name: "Meeting note for Follow up" }),
+    ).toBeNull();
+});
+
+it("names the meeting in the live bar only while its header is scrolled away", () => {
+    let report: IntersectionObserverCallback = () => {};
+    const observe = vi.fn();
+    vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+            constructor(callback: IntersectionObserverCallback) {
+                report = callback;
+            }
+            observe = observe;
+            disconnect() {}
+        },
+    );
+    server = detail({ state: "live", liveStartedAt: at });
+    render(<AgendaBody id="agenda" initial={server} userId="owner" />);
+    const progress = screen.getByRole("progressbar", {
+        name: /^Discussed \d+ of \d+$/,
+    });
+    const bar = progress.closest(".sticky");
+    expect(bar?.textContent).not.toContain("Acme planning");
+    expect(observe).toHaveBeenCalledOnce();
+    const scroll = (isIntersecting: boolean, top: number) =>
+        act(() =>
+            report(
+                [
+                    {
+                        isIntersecting,
+                        boundingClientRect: { top },
+                    } as IntersectionObserverEntry,
+                ],
+                {} as IntersectionObserver,
+            ),
+        );
+    scroll(false, 900);
+    expect(bar?.textContent).not.toContain("Acme planning");
+    scroll(false, -40);
+    expect(bar?.textContent).toContain("Acme planning");
+    expect(
+        screen.getByRole("progressbar", { name: /^Discussed \d+ of \d+$/ }),
+    ).toBe(progress);
+    scroll(true, 10);
+    expect(bar?.textContent).not.toContain("Acme planning");
 });

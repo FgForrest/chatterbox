@@ -401,11 +401,13 @@ async function capture() {
     `));
     await livePopup.bodyShot("popup-recording");
     await livePopup.click("#stop");
+    // Without the agenda when the dialog offers both, otherwise the plain stop.
+    const stopNow = ".stop-dialog-actions button:not(:first-child, .stop-dialog-keep)";
     const needsChoice = await waitFor("stop response", async () => {
-        if (await livePopup.visible(".stop-agenda-choice button:last-child")) return "choice";
+        if (await livePopup.visible(stopNow)) return "choice";
         if (await livePopup.visible("#view-finalizing, #view-completed")) return "saving";
     });
-    if (needsChoice === "choice") await livePopup.click(".stop-agenda-choice button:last-child");
+    if (needsChoice === "choice") await livePopup.click(stopNow);
     await waitFor("saved recording", () => livePopup.visible("#view-completed"), 45_000);
     await livePopup.evaluate('Promise.all(document.querySelector("#completion-check").getAnimations({ subtree: true }).map(animation => animation.finished))');
     await livePopup.bodyShot("uploaded");

@@ -8,9 +8,8 @@ import { OpenAI } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false, WHISPER_REQUEST_TIMEOUT_MS: 3_600_000 },
+    env: { WHISPER_REQUEST_TIMEOUT_MS: 3_600_000 },
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { providerFetch } from "@/lib/ai/provider-fetch";
 import { elevenLabsTranscribe } from "@/lib/transcription/elevenlabs-transcribe";

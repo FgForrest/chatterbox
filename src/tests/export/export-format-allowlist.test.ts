@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 // No corrections: transcripts export as they are.
 // The route says whether automatic Learn is offered here.
 vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvanceInTx: vi.fn().mockResolvedValue(null),
-    requestAdvance: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@/lib/settings/organization", () => ({
@@ -19,10 +18,6 @@ vi.mock("@/lib/knowledge/availability", () => ({
 
 vi.mock("@/lib/learn/llm-input", () => ({
     confirmedOverlays: vi.fn(async () => new Map()),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 vi.mock("@/lib/profiles/legacy-settings", () => ({
     readLegacySettingsFromProfiles: vi.fn(async () => ({})),

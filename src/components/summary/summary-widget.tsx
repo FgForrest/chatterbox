@@ -61,6 +61,7 @@ import {
     type SummaryVersion,
     useTranscriptionSummary,
 } from "@/hooks/use-transcription-summary";
+import type { WorkflowSection } from "@/hooks/use-workflow-section";
 import type { SpeakerAttributions } from "@/lib/knowledge/speaker-references";
 import {
     inferSummarySpeakerNumberOffset,
@@ -71,6 +72,7 @@ import {
     isWorkflowWidgetLineVisible,
     type WorkflowWidgetState,
 } from "@/lib/pipeline/workflow-widgets";
+import type { RecordingScreenshot } from "@/lib/recordings/screenshot-metadata";
 import type { RecordingView } from "@/lib/sharing/view";
 import { describeMultiPass } from "@/lib/summary/multi-pass";
 import { formatElapsed } from "@/lib/summary/progress-stream";
@@ -91,7 +93,9 @@ interface SummaryWidgetProps {
     sourceLabel?: string;
     speakerAttributions?: SpeakerAttributions;
     speakerLabels?: readonly string[];
+    screenshots?: readonly RecordingScreenshot[];
     widget?: WorkflowWidgetState;
+    section: WorkflowSection;
     taskWidget?: WorkflowWidgetState;
     workflowVisible: boolean;
     profileName?: string;
@@ -120,7 +124,9 @@ export function SummaryWidget({
     sourceLabel,
     speakerAttributions = {},
     speakerLabels = [],
+    screenshots,
     widget,
+    section,
     taskWidget,
     workflowVisible,
     profileName,
@@ -155,8 +161,6 @@ export function SummaryWidget({
         isSummarizing,
         summaryProgress,
         summaryElapsedMs,
-        summaryExpanded,
-        setSummaryExpanded,
         summaryProfileId = "",
         setSummaryProfileId,
         summaryProfileOptions = [],
@@ -182,7 +186,6 @@ export function SummaryWidget({
         setRemarksOpen(false);
         setConfirmRun(null);
     }, [contextKey]);
-    const [workflowExpanded, setWorkflowExpanded] = useState(false);
     const [profileEditing, setProfileEditing] = useState(false);
     const previousRefreshKey = useRef(refreshKey);
     useEffect(() => {
@@ -198,17 +201,25 @@ export function SummaryWidget({
     const working = isSummarizing || (pipelineWorking && !hasSummary);
     const showingProgress = working && !hasSummary;
     const summaryReadFailed = summaryReadStatus === "error";
-    const summaryOpen =
-        summaryReadFailed ||
-        (workflowVisible
-            ? !(widget?.collapsed ?? false) || workflowExpanded
-            : summaryExpanded);
+    const summaryScreenshots = useMemo(
+        () =>
+            kind === "audio" && summaryLoaded && screenshots?.length
+                ? {
+                      recordingId: itemId,
+                      view,
+                      attached: screenshots,
+                  }
+                : undefined,
+        [itemId, kind, screenshots, summaryLoaded, view],
+    );
+    // Without a summary there is nothing to fold, except to the run line of a finished step.
+    const sectionOpen = section.open || (!hasSummary && !widget?.collapsed);
+    const summaryOpen = summaryReadFailed || sectionOpen;
     const summaryLine =
         !summaryReadFailed &&
         isWorkflowWidgetLineVisible({
             workflowVisible,
-            collapsed: widget?.collapsed ?? false,
-            expanded: workflowExpanded,
+            open: sectionOpen,
             working: showingProgress,
             frame: widget?.frame ?? "inline",
         });
@@ -398,7 +409,6 @@ export function SummaryWidget({
     const taskReview = taskWidget?.visible !== false && (
         <TaskReviewLink
             state={taskState}
-            itemKind={kind}
             speakers={taskSpeakers}
             organizationOnly={view === "org"}
             frame={taskWidget?.frame ?? "dialog"}
@@ -431,14 +441,10 @@ export function SummaryWidget({
             <WorkflowWidgetLine
                 {...lineProps}
                 working={showingProgress}
-                expanded={showingProgress ? undefined : false}
-                onExpand={
-                    showingProgress
-                        ? undefined
-                        : () => setWorkflowExpanded(true)
-                }
-                expandLabel={showingProgress ? undefined : i18n("View summary")}
-                onOpen={() => setWorkflowExpanded(true)}
+                expanded={false}
+                onExpand={() => section.setOpen(true)}
+                expandLabel={i18n("View summary")}
+                onOpen={() => section.setOpen(true)}
             />
         );
     }
@@ -617,6 +623,7 @@ export function SummaryWidget({
                         <Markdown
                             speakerAttributions={speakerAttributions}
                             speakerNumberOffset={summarySpeakerNumberOffset}
+                            screenshots={summaryScreenshots}
                         >
                             {summaryData.summary ?? ""}
                         </Markdown>
@@ -641,6 +648,7 @@ export function SummaryWidget({
                                             speakerNumberOffset={
                                                 summarySpeakerNumberOffset
                                             }
+                                            screenshots={summaryScreenshots}
                                         >
                                             {point}
                                         </Markdown>
@@ -924,8 +932,7 @@ export function SummaryWidget({
                     ) {
                         runSummary();
                     }
-                    if (workflowVisible) setWorkflowExpanded(next);
-                    else setSummaryExpanded(next);
+                    section.setOpen(next);
                 }}
                 title={i18n("Summary")}
                 helpLink={
@@ -933,10 +940,7 @@ export function SummaryWidget({
                 }
                 onCollapse={
                     hasSummary && !editing
-                        ? () => {
-                              if (workflowVisible) setWorkflowExpanded(false);
-                              else setSummaryExpanded(!summaryExpanded);
-                          }
+                        ? () => section.setOpen(!sectionOpen)
                         : undefined
                 }
                 collapseLabel={i18n("Collapse summary")}
@@ -1055,7 +1059,6 @@ export function SummaryWidget({
                     {!editing && (
                         <RecordingTasks
                             state={taskState}
-                            itemKind={kind}
                             speakers={taskSpeakers}
                             organizationOnly={view === "org"}
                             fallback={actionItemFallback}

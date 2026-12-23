@@ -40,6 +40,7 @@ import {
     restrictedFolderMembers,
     transcriptCorrections,
     transcriptions,
+    transcriptSpeakers,
     userSettings,
     users,
 } from "@/db/schema";
@@ -101,7 +102,6 @@ vi.mock("next-intl/server", async (importOriginal) => ({
 vi.mock("@/db", () => ({ db: mocks.db, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ORG_ACCOUNT_PASSWORD: "test-password",
@@ -119,16 +119,13 @@ vi.mock("@/lib/auth-server", () => ({
     requireAuth: mocks.session,
     getSessionActor: async () => null,
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/audio/server-waveform", () => ({
     generateServerWaveform: mocks.waveform,
 }));
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: mocks.storage,
+    createMediaStorage: mocks.storage,
+    createPlainStorage: mocks.storage,
 }));
 vi.mock("@/components/dashboard/workstation", () => ({
     Workstation: () => null,
@@ -804,6 +801,9 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             preferredSource: "riffado",
             cutAt: null,
             transcriptReapedAt: timestamp.toISOString(),
+            screenshots: [],
+            screenshotsVersion: expect.any(String),
+            canDeleteScreenshots: true,
         });
         expect(loadOverlays).not.toHaveBeenCalled();
     });
@@ -818,6 +818,9 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             preferredSource: "riffado",
             cutAt: null,
             transcriptReapedAt: null,
+            screenshots: [],
+            screenshotsVersion: expect.any(String),
+            canDeleteScreenshots: true,
         });
     });
 
@@ -1049,6 +1052,47 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
         }
     });
 
+    it.each([
+        "private",
+        "org",
+    ] as const)("moves the %s speaker version when one of the speakers is renamed", async (view) => {
+        if (view === "org") await fileInOrganization();
+        const db = database.db;
+        const userId = view === "org" ? "org" : "owner";
+        await db.insert(people).values(
+            ["speaker", "somebody-else"].map((personId) => ({
+                id: personId,
+                userId,
+                displayName: encryptText(personId),
+                updatedAt: timestamp,
+            })),
+        );
+        await db.insert(transcriptSpeakers).values({
+            userId: "owner",
+            transcriptionId: "riffado",
+            label: "S1",
+            personId: "speaker",
+            source: "user",
+            status: "confirmed",
+            updatedAt: timestamp,
+        });
+        const version = async () =>
+            (await readProjection(view)).versions.speakers.riffado;
+        const rename = (personId: string) =>
+            db
+                .update(people)
+                .set({
+                    displayName: encryptText("New name"),
+                    updatedAt: new Date(timestamp.getTime() + 60_000),
+                })
+                .where(eq(people.id, personId));
+        const before = await version();
+        await rename("somebody-else");
+        expect(await version()).toBe(before);
+        await rename("speaker");
+        expect(await version()).not.toBe(before);
+    });
+
     it("agrees with each dashboard row when alternate is the only stored transcript", async () => {
         await database.db
             .delete(transcriptions)
@@ -1135,7 +1179,7 @@ describe.skipIf(!url)("per-recording transcript and waveform reads", () => {
             );
         const started = Promise.withResolvers<void>();
         const generated = Promise.withResolvers<number[]>();
-        mocks.storage.mockResolvedValue({
+        mocks.storage.mockReturnValue({
             downloadFile: async () => Buffer.from("audio"),
         });
         mocks.waveform.mockImplementation(() => {

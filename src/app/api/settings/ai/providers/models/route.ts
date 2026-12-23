@@ -21,7 +21,6 @@ import { providerFetch } from "@/lib/ai/provider-fetch";
 import { findPreset } from "@/lib/ai/provider-presets";
 import { validateAiBaseUrl } from "@/lib/ai/validate-base-url";
 import { requireApiSession } from "@/lib/auth-server";
-import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 
 interface ModelOption {
@@ -53,7 +52,6 @@ export const POST = apiHandler(async (request: Request) => {
 
     const provider = typeof body?.provider === "string" ? body.provider : "";
     const apiKey = typeof body?.apiKey === "string" ? body.apiKey : "";
-    const baseUrl = typeof body?.baseUrl === "string" ? body.baseUrl : "";
 
     if (!provider || !apiKey) {
         throw new AppError(
@@ -63,25 +61,20 @@ export const POST = apiHandler(async (request: Request) => {
         );
     }
 
-    const urlCheck = await validateAiBaseUrl(body?.baseUrl, {
-        isHosted: env.IS_HOSTED,
-    });
+    const requested = body?.baseUrl;
+    const blank =
+        requested == null ||
+        (typeof requested === "string" && !requested.trim());
+    const baseUrl = blank ? findPreset(provider)?.baseUrl : requested;
+    const urlCheck = await validateAiBaseUrl(baseUrl, provider);
     if (!urlCheck.ok) {
         throw new AppError(ErrorCode.INVALID_INPUT, urlCheck.message, 400, {
             field: "baseUrl",
         });
     }
 
-    const preset = findPreset(provider);
-    const effectiveBaseUrl = baseUrl.trim()
-        ? baseUrl
-        : preset?.baseUrl || "https://api.openai.com/v1";
-
-    if (provider === "OpenRouter") {
-        const models = await fetchOpenRouterAudioModels(
-            effectiveBaseUrl,
-            apiKey,
-        );
+    if (provider === "OpenRouter" && typeof baseUrl === "string") {
+        const models = await fetchOpenRouterAudioModels(baseUrl, apiKey);
         return NextResponse.json({ models });
     }
 

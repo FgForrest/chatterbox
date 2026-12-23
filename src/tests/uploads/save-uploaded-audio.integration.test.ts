@@ -55,7 +55,6 @@ vi.mock("@/lib/env", () => ({
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "uploaded-audio-test-secret",
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ORG_ACCOUNT_EMAIL: undefined,
@@ -68,9 +67,6 @@ vi.mock("@/lib/audio/ingest-waveform", () => ({
 }));
 vi.mock("@/lib/uploads/audio-duration", () => ({
     readAudioDurationMs: vi.fn().mockResolvedValue(60_000),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
     enqueueStorageReconciliationJob: vi
@@ -173,8 +169,6 @@ describeWithDatabase("uploaded audio filing gate (PostgreSQL)", () => {
             extension: ".mp3",
             buffer: Buffer.from("audio"),
             storage,
-            sourceExtension: ".mp3",
-            convertedFromVideo: false,
             folderId,
         });
         const [processing] = await db()
@@ -204,8 +198,6 @@ describeWithDatabase("uploaded audio filing gate (PostgreSQL)", () => {
             extension: ".mp3",
             buffer: Buffer.from("audio"),
             storage,
-            sourceExtension: ".mp3",
-            convertedFromVideo: false,
         });
         await pipelineAdvanceJobHandler.run({
             jobId: "plain-upload-arrival",
@@ -255,8 +247,6 @@ describeWithDatabase("uploaded audio filing gate (PostgreSQL)", () => {
                 uploadFile: vi.fn().mockResolvedValue("stored"),
                 deleteFile: vi.fn(),
             } as never,
-            sourceExtension: ".mp3",
-            convertedFromVideo: false,
             agendaId: meeting.id,
         });
         expect(

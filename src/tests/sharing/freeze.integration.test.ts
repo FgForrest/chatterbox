@@ -77,7 +77,6 @@ const { dbProxy, dbRef, mockEnv, provider } = vi.hoisted(() => {
             },
         },
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test" as string | undefined,
             ORG_ACCOUNT_PASSWORD: "organization-password" as string | undefined,
@@ -92,10 +91,6 @@ const { dbProxy, dbRef, mockEnv, provider } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -108,11 +103,15 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn().mockResolvedValue(undefined),
     removeRecordingSidecar: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-bytes")),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/transcription/elevenlabs-transcribe", () => ({
     // No Almanac names: these runs are about what a share freezes.
     elevenLabsTakesKeyterms: () => false,
@@ -488,8 +487,9 @@ describeWithDatabase(
 
         it("lets an organization account's run that outlives the withdrawal write nothing", async () => {
             await share();
-            provider.during = () =>
-                unshareRecording(OWNER, REC, { withdraw: true });
+            provider.during = async () => {
+                await unshareRecording(OWNER, REC, { withdraw: true });
+            };
 
             const error = await runJob(orgUserId, "org", "manual").then(
                 () => null,

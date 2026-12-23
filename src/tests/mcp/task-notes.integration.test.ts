@@ -46,7 +46,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             APP_URL: "https://chatterbox.example.com",
             ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -61,10 +60,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/mcp/rate-limit", () => ({
     allowMcpScan: vi.fn().mockResolvedValue(true),
 }));
@@ -75,7 +70,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn(),
     exportRecordingSidecarsIfEnabled: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
@@ -84,7 +79,7 @@ import { buildMcpServer } from "@/lib/mcp/registry";
 import type { McpRole } from "@/lib/mcp/roles";
 import { TASK_TOOLS } from "@/lib/mcp/tools/tasks";
 import { ensureOrgAccount } from "@/lib/org/account";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     insertPerson,
     insertRecording,
@@ -218,7 +213,7 @@ describeWithDatabase("MCP task notes (PostgreSQL)", () => {
         for (const session of sessions.splice(0)) await session.close();
         await db().delete(recordingTasks);
         await db().delete(mcpAccessLog);
-        vi.mocked(notifyIfShared).mockClear();
+        vi.mocked(notifyItemChanged).mockClear();
         taskId = await insertTask(db(), {
             recordingId: "shared",
             userId: "author",
@@ -256,7 +251,7 @@ describeWithDatabase("MCP task notes (PostgreSQL)", () => {
             note_by: { id: "author" },
             version: 2,
         });
-        expect(vi.mocked(notifyIfShared)).toHaveBeenCalledWith(
+        expect(vi.mocked(notifyItemChanged)).toHaveBeenCalledWith(
             "shared",
             undefined,
         );
@@ -536,11 +531,7 @@ describeWithDatabase("MCP task notes (PostgreSQL)", () => {
         });
     });
 
-    it.each([
-        false,
-        true,
-    ])("writes own-task notes without Organization scope (hosted=%s)", async (hosted) => {
-        mockEnv.IS_HOSTED = hosted;
+    it("writes own-task notes without Organization scope", async () => {
         mockEnv.SELF_HOST_MODE = "local";
         try {
             const client = await connect(
@@ -570,7 +561,6 @@ describeWithDatabase("MCP task notes (PostgreSQL)", () => {
                 note_by: { id: "author" },
             });
         } finally {
-            mockEnv.IS_HOSTED = false;
             mockEnv.SELF_HOST_MODE = "shared";
         }
     });

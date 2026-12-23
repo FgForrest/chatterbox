@@ -1,20 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prunes, posthog } = vi.hoisted(() => ({
+const { prunes } = vi.hoisted(() => ({
     prunes: {
         holdOverdueMeetings: vi.fn(),
         pruneRecorderRoomPresence: vi.fn(),
-        pruneAdminAuditLog: vi.fn(),
         pruneFinishedJobs: vi.fn(),
         pruneExpiredSessions: vi.fn(),
         pruneExpiredVerifications: vi.fn(),
-        pruneCompletedStripeWebhookEvents: vi.fn(),
         pruneExpiredRateLimitBuckets: vi.fn(),
         pruneMcpAccessLog: vi.fn(),
         pruneMailDeliveryLog: vi.fn(),
         pruneSettledWebhookDeliveries: vi.fn(),
     },
-    posthog: { captureServerException: vi.fn() },
 }));
 
 vi.mock("@/db/queries/recorder-rooms", () => ({
@@ -27,18 +24,12 @@ vi.mock("@/db/queries/meetings", () => ({
 vi.mock("@/db/queries/storage-snapshots", () => ({
     writeStorageSnapshots: vi.fn().mockResolvedValue(0),
 }));
-vi.mock("@/db/queries/admin", () => ({
-    pruneAdminAuditLog: prunes.pruneAdminAuditLog,
-}));
 vi.mock("@/db/queries/async-jobs", () => ({
     pruneFinishedJobs: prunes.pruneFinishedJobs,
 }));
 vi.mock("@/db/queries/auth-sessions", () => ({
     pruneExpiredSessions: prunes.pruneExpiredSessions,
     pruneExpiredVerifications: prunes.pruneExpiredVerifications,
-}));
-vi.mock("@/db/queries/billing", () => ({
-    pruneCompletedStripeWebhookEvents: prunes.pruneCompletedStripeWebhookEvents,
 }));
 vi.mock("@/db/queries/mail", () => ({
     MAIL_DELIVERY_LOG_RETENTION_DAYS: 30,
@@ -54,7 +45,6 @@ vi.mock("@/db/queries/webhook-deliveries", () => ({
     pruneSettledWebhookDeliveries: prunes.pruneSettledWebhookDeliveries,
 }));
 vi.mock("@/lib/env", () => ({ env: { MCP_AUDIT_RETENTION_DAYS: 30 } }));
-vi.mock("@/lib/posthog-server", () => posthog);
 
 import { writeStorageSnapshots } from "@/db/queries/storage-snapshots";
 import { pruneInBatches, runHousekeeping } from "@/lib/jobs/housekeeping";
@@ -105,6 +95,10 @@ describe("runHousekeeping", () => {
             .mockImplementation(() => {});
 
         const pruned = await runHousekeeping(limits);
+        expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
+            "[housekeeping] pruning async_jobs failed:",
+            expect.any(Error),
+        );
         errorSpy.mockRestore();
 
         expect(pruned).toEqual({
@@ -112,10 +106,8 @@ describe("runHousekeeping", () => {
             recorder_room_presence: 0,
             webhook_deliveries: 0,
             api_rate_limit_buckets: 0,
-            stripe_webhook_events: 0,
             sessions: 4,
             verifications: 0,
-            admin_audit_log: 0,
             mcp_access_log: 0,
             mail_delivery_log: 0,
         });
@@ -126,10 +118,6 @@ describe("runHousekeeping", () => {
         expect(writeStorageSnapshots).toHaveBeenCalledTimes(1);
         expect(prunes.pruneMcpAccessLog).toHaveBeenCalledWith(30, 10);
         expect(prunes.pruneMailDeliveryLog).toHaveBeenCalledWith(30, 10);
-        expect(posthog.captureServerException).toHaveBeenCalledWith(
-            expect.any(Error),
-            expect.objectContaining({ table: "async_jobs" }),
-        );
     });
     it("reports a snapshot failure after finishing all independent prunes", async () => {
         vi.mocked(writeStorageSnapshots).mockRejectedValueOnce(
@@ -141,12 +129,12 @@ describe("runHousekeeping", () => {
         await expect(runHousekeeping(limits)).rejects.toThrow(
             "snapshot failed",
         );
+        expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
+            "[housekeeping] storage snapshot failed:",
+            expect.any(Error),
+        );
         errorSpy.mockRestore();
         for (const prune of Object.values(prunes))
             expect(prune).toHaveBeenCalledTimes(1);
-        expect(posthog.captureServerException).toHaveBeenCalledWith(
-            expect.any(Error),
-            expect.objectContaining({ table: "storage_daily_snapshots" }),
-        );
     });
 });

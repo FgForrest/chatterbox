@@ -62,6 +62,7 @@ const h = vi.hoisted(() => {
         documentElement: {},
         querySelectorAll: () => [],
         getElementById: node,
+        querySelector: node,
         createElement: () => ({
             ...node(`created-${Math.random()}`),
             dataset: {},
@@ -346,7 +347,10 @@ describe("agenda options capability", () => {
         h.local.dataUseAcknowledgedAt = "now";
         h.local.serverUrl = "https://example.com";
         h.local.encryptedApiKey = { ciphertext: "test" };
-        h.local.serverDefaults = defaults;
+        h.local.serverDefaults = defaults && {
+            autoRecordPlatforms: [],
+            ...defaults,
+        };
         h.local.agendaReminders = false;
         h.local.agendaBanner = true;
         chrome.storage.onChanged.addListener.mock.calls[0][0](
@@ -372,7 +376,7 @@ describe("Calendar notification options", () => {
         [{ agendas: true, nextMeeting: true }, false],
         [{ agendas: false, nextMeeting: false }, true],
     ])("shows notification controls for either capability: %j", async (defaults, hidden) => {
-        h.local.serverDefaults = defaults;
+        h.local.serverDefaults = { autoRecordPlatforms: [], ...defaults };
         h.local.meetingNotifications = false;
         h.local.meetingLeadMinutes = 5;
         chrome.storage.onChanged.addListener.mock.calls[0][0](
@@ -386,7 +390,7 @@ describe("Calendar notification options", () => {
         });
     });
     it("defaults to meeting start and saves the lead and notification switch on a released agenda server", async () => {
-        h.local.serverDefaults = { agendas: true };
+        h.local.serverDefaults = { autoRecordPlatforms: [], agendas: true };
         delete h.local.meetingLeadMinutes;
         delete h.local.meetingNotifications;
         h.local.agendaReminders = false;

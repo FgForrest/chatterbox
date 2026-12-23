@@ -1,7 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { deploymentProductName } from "@/lib/deployment-brand";
-import { env } from "@/lib/env";
-import { deniedOnAdminHost } from "@/lib/hosted/hostname-gate";
+import { productName } from "@/lib/brand";
 import { readBoundedJson } from "@/lib/http/bounded-json";
 import { defaultLocale } from "@/lib/i18n/config";
 import { recordMcpAccess } from "@/lib/mcp/audit";
@@ -35,17 +33,13 @@ type Admission =
 type GenuineToken = Exclude<McpTokenCheck, { kind: "invalid" }>;
 
 const REFUSAL_MESSAGES: Partial<Record<Refusal, string>> = {
-    "no-account": `Sign in to ${deploymentProductName(defaultLocale)} once first`,
-    "no-roles": `This token carries no ${deploymentProductName(defaultLocale)} MCP permission`,
-    "no-access": `Your access to ${deploymentProductName(defaultLocale)} has been withdrawn`,
+    "no-account": `Sign in to ${productName(defaultLocale)} once first`,
+    "no-roles": `This token carries no ${productName(defaultLocale)} MCP permission`,
+    "no-access": `Your access to ${productName(defaultLocale)} has been withdrawn`,
 };
 
 function notFound(): Response {
     return new Response(null, { status: 404 });
-}
-
-function unavailable(request: Request): boolean {
-    return !isMcpEnabled() || deniedOnAdminHost(request, env.ADMIN_HOSTNAME);
 }
 
 function forbidden(reason: Refusal): Response {
@@ -100,15 +94,15 @@ async function admit(
 /**
  * Chatterbox's external MCP server: stateless Streamable HTTP with JSON
  * responses, for a Keycloak token issued to `MCP_AUDIENCE`. 404 while MCP is
- * off or on the admin host, 401 (pointing at the resource metadata) for a
- * missing or rejected token, 403 for a genuine token that names no caller,
- * carries no MCP permission, whose client the entrance refuses, whose
- * person lost access, or that calls a tool its permissions do not cover
- * (`insufficient_scope`), 503 while the realm cannot be reached or the
- * person's access cannot be verified, 400 for a JSON-RPC batch.
+ * off, 401 (pointing at the resource metadata) for a missing or rejected
+ * token, 403 for a genuine token that names no caller, carries no MCP
+ * permission, whose client the entrance refuses, whose person lost access, or
+ * that calls a tool its permissions do not cover (`insufficient_scope`), 503
+ * while the realm cannot be reached or the person's access cannot be
+ * verified, 400 for a JSON-RPC batch.
  */
 export async function POST(request: Request): Promise<Response> {
-    if (unavailable(request)) return notFound();
+    if (!isMcpEnabled()) return notFound();
 
     const token = bearerToken(request);
     if (!token) return unauthorized();
@@ -167,7 +161,12 @@ export async function POST(request: Request): Promise<Response> {
         return insufficientScope(tool.anyOf);
     }
 
-    const server = buildMcpServer(ALL_TOOLS, resolved.caller, ip);
+    const server = buildMcpServer(
+        ALL_TOOLS,
+        resolved.caller,
+        ip,
+        request.signal,
+    );
     const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
@@ -182,8 +181,8 @@ export async function POST(request: Request): Promise<Response> {
     }
 }
 
-function methodNotAllowed(request: Request): Response {
-    if (unavailable(request)) return notFound();
+function methodNotAllowed(): Response {
+    if (!isMcpEnabled()) return notFound();
     return Response.json(
         {
             jsonrpc: "2.0",

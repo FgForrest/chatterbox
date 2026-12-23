@@ -8,6 +8,7 @@ import {
     it,
     vi,
 } from "vitest";
+import { claimDueJobs } from "@/db/queries/async-jobs";
 import {
     agendaPoints,
     agendaSuggestions,
@@ -31,6 +32,8 @@ import {
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { restoreMeetings } from "@/lib/meetings/restore";
+import { RECORDING_SESSION_FINALIZE_JOB_KIND } from "@/lib/recording-sessions/finalize-job";
+import { markRecordingSessionCompleted } from "@/lib/recording-sessions/finalize-publication";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -65,7 +68,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "meeting-test",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
         GOOGLE_CLIENT_ID: "test",
         GOOGLE_CLIENT_SECRET: "test",
         APP_URL: "https://example.com",
@@ -113,14 +115,18 @@ const principal = vi.hoisted(() => ({ userId: "owner" }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: principal.userId } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => ({
         deleteFile: async () => undefined,
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: async () => undefined }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => undefined,
 }));
 vi.mock("@/lib/notifications/person-share", () => ({
@@ -135,21 +141,18 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
         authn: { user: { id: principal.userId }, apiKeyId: "key" },
     }),
 }));
-vi.mock("@/lib/recording-sessions/finalize-job", () => ({
-    enqueueRecordingSessionFinalize: async () => ({ job: { id: "job" } }),
-}));
 
 import { GET as readMeeting } from "@/app/api/meetings/[id]/route";
 import { DELETE as deleteRecording } from "@/app/api/recordings/[id]/route";
 import { POST as completeSession } from "@/app/api/v1/recording-sessions/[id]/complete/route";
 import { GET as meetingLink } from "@/app/meetings/[id]/route";
 import { db } from "@/db";
-import { markRecordingDeleted } from "@/db/items";
 import { folderKnowledgeContext } from "@/db/queries/folder-knowledge";
 import {
     isItemReceived,
     receivedItemCondition,
 } from "@/db/queries/item-shares";
+import { deleteRecordingAgendaInTx } from "@/db/queries/meeting-lifecycle";
 import { holdOverdueMeetings } from "@/db/queries/meetings";
 import { readItemContent } from "@/lib/content/read-item-content";
 import { collectArchivedMeetings } from "@/lib/export/meetings";
@@ -182,10 +185,8 @@ import {
 } from "@/lib/meetings/service";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-context";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import {
     createRecordingSession,
-    markRecordingSessionCompleted,
     markRecordingSessionCompleting,
 } from "@/lib/recording-sessions/store";
 import { searchApp } from "@/lib/search/app-search";
@@ -197,6 +198,7 @@ import {
 import { restoreArchivedItemShares } from "@/lib/sharing/restore-shares";
 import { taskViewerById } from "@/lib/tasks/access";
 import { mergeTaskIntoTask, updateTask } from "@/lib/tasks/tasks";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 const databaseUrl = getTestDatabaseUrl();
 const suite = databaseUrl ? describe : describe.skip;
@@ -989,7 +991,7 @@ suite("meeting planning server (PostgreSQL)", () => {
             name: "Recorder",
             keyHash: "hash",
             keyPrefix: "test",
-            scopes: ["record"],
+            scopes: ["recordings:write"],
         });
         const { session } = await createRecordingSession({
             userId: "other",
@@ -1004,6 +1006,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         const input = {
             sessionId: session.id,
             userId: "other",
+            apiKeyId: "key",
             endedAt: new Date(start.getTime() + 3600000),
             stopReason: "user",
             expectedChunkCount: 0,
@@ -1013,7 +1016,7 @@ suite("meeting planning server (PostgreSQL)", () => {
             ...input,
             agendaId: meeting.id,
         });
-        expect(completing?.metadata).toEqual({
+        expect(completing.session.metadata).toEqual({
             channelLayout: ["system"],
             agendaId: meeting.id,
             agendaOutcome: { attached: true },
@@ -1066,7 +1069,7 @@ suite("meeting planning server (PostgreSQL)", () => {
             name: "Recorder",
             keyHash: "hash",
             keyPrefix: "test",
-            scopes: ["record"],
+            scopes: ["recordings:write"],
         });
         const { session } = await createRecordingSession({
             userId: "other",
@@ -1081,6 +1084,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         await markRecordingSessionCompleting({
             sessionId: session.id,
             userId: "other",
+            apiKeyId: "key",
             endedAt: new Date(start.getTime() + 3600000),
             stopReason: "user",
             expectedChunkCount: 0,
@@ -1122,7 +1126,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         await addPoint("owner", meeting.id, { text: "Discussion" });
         await recording("rec", "owner-folder");
         await attachAgenda("owner", meeting.id, "rec");
-        await markRecordingDeleted(db, {
+        await deleteRecordingAgendaInTx(db, {
             id: "rec",
             userId: "stranger",
             at: new Date(),
@@ -1130,7 +1134,7 @@ suite("meeting planning server (PostgreSQL)", () => {
         expect(
             (await requireMeetingAccess("owner", meeting.id)).agenda.id,
         ).toBe(meeting.id);
-        await markRecordingDeleted(db, {
+        await deleteRecordingAgendaInTx(db, {
             id: "rec",
             userId: "owner",
             at: new Date(),
@@ -1749,7 +1753,7 @@ suite("meeting planning server (PostgreSQL)", () => {
                 name: "Recorder",
                 keyHash: "hash",
                 keyPrefix: "test",
-                scopes: ["record"],
+                scopes: ["recordings:write"],
             })
             .onConflictDoNothing();
         const { session } = await createRecordingSession({
@@ -1911,7 +1915,21 @@ suite("meeting planning server (PostgreSQL)", () => {
             (await requireMeetingAccess("owner", candidate.id)).agenda
                 .recordingItemId,
         ).toBe(agendaId === null ? null : "finalized");
-        await markRecordingSessionCompleted(session.id, "owner", "finalized");
+        const jobs = await claimDueJobs(
+            RECORDING_SESSION_FINALIZE_JOB_KIND,
+            100,
+        );
+        const job = jobs.find((candidate) => candidate.id === body.job_id);
+        if (!job) throw new Error("Missing test finalize claim");
+        await markRecordingSessionCompleted(
+            {
+                session,
+                jobId: job.id,
+                claimToken: job.claimToken,
+                signal: new AbortController().signal,
+            },
+            "finalized",
+        );
         await db.transaction((tx) =>
             requestArrivalInTx(tx, {
                 userId: "owner",

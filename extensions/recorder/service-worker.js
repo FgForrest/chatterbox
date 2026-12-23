@@ -51,11 +51,14 @@ import {
     searchRecorderFolders,
     sha256Hex,
     uploadChunk,
+    uploadScreenshot,
     listRecorderFolders,
     listRecordingSessions,
     setSessionAgenda,
 } from "./lib/api.js";
 import {
+    clearPublishedAudio,
+    screenshotBytes,
     listChunkIndices,
     readChunk,
     readLocalMeta,
@@ -96,8 +99,11 @@ import {
     ALARMS,
     CHANNEL_LAYOUT_MIXED,
     CHANNEL_LAYOUT_SPLIT,
+    MEETING_ACTIVE_WINDOW_MS,
     MESSAGES,
     SESSION_MIME_TYPE,
+    SOURCE_ENDED_STOP_MS,
+    SOURCE_SPEECH_DB,
     STORAGE_KEYS,
     STATE,
 } from "./lib/constants.js";
@@ -125,11 +131,21 @@ import {
 import { queuePairing } from "./lib/pairing-request.js";
 import { pickerWindowBounds } from "./lib/picker-window.js";
 import { activeSetupFlow, resumeTypedSetupAfterLogin } from "./lib/setup-flow.js";
+import { hasStopConfirm, openStopConfirm, stopConfirmClosed } from "./lib/stop-confirm.js";
+import { currentScreenshotDocument, openScreenshotHost, takeScreenshotFrame, visibleScreenshotTab } from "./lib/screenshot-capture.js";
+import { SCREENSHOT_ID, SCREENSHOT_UNDO_MS } from "./lib/screenshot-capability.js";
+import { editScreenshot, freezeScreenshots, listScreenshots, purgeScreenshots, saveScreenshotUpload, screenshotBody } from "./lib/screenshot-store.js";
+import {
+    canLeaveScreenshotsOut, finalScreenshotReceipt, missingScreenshots, nextScreenshotRetry, screenshotEndpointMissing, screenshotHoldOf,
+    screenshotManifestDigest, screenshotRefusal, screenshotRetryAt, screenshotTrouble, shotUploadState,
+} from "./lib/screenshot-upload.js";
+import { screenshotHoldText, screenshotOutcomeText } from "./lib/pending-recordings.js";
 import { detectMeetingPlatform, platformById } from "./lib/platforms.js";
 import {
     connectionNotice,
     isConnectionError,
     observeConnection,
+    reportConnection,
     readServerConnection,
     sameConnection,
     serverUnavailable,
@@ -152,7 +168,7 @@ import {
     START_REQUEST_TTL_MS,
 } from "./lib/start-request.js";
 
-import { NEXT_REFRESH, NEXT_START, NEXT_END, NEXT_BADGE, NEXT_NOTICE, meetingRoom, cachedNextMeeting, clearNextMeeting, notificationMeeting, notifyNextMeeting, refreshNextMeeting, scheduleNextMeeting, updateNextMeetingBadge } from "./lib/next-meeting.js";
+import { NEXT_REFRESH, NEXT_START, NEXT_END, NEXT_BADGE, NEXT_NOTICE, meetingRoom, cachedNextMeeting, clearNextMeeting, notificationMeeting, notifyNextMeeting, refreshNextMeeting, isRecordingNow, scheduleNextMeeting, updateNextMeetingBadge } from "./lib/next-meeting.js";
 
 import { clearJoinedMeeting, joinedMeeting, joinMeeting, publishJoinedMeeting, MEETING_END_PREFIX, reconcileJoinedMeetings } from "./lib/join-meeting.js";
 
@@ -200,6 +216,11 @@ function openAgendaPanel(context = {}, agendaIds = []) {
 
 chrome.runtime.onConnect?.addListener((port) => {
     if (port.name !== "agenda-panel" || port.sender?.id !== chrome.runtime.id || port.sender.url?.split("?")[0] !== chrome.runtime.getURL("agenda/agenda.html")) return;
+    let waitingEdits = [];
+    port.onMessage.addListener((message) => { waitingEdits = message.waitingEdits; });
+    port.onDisconnect.addListener(() => {
+        for (const edit of waitingEdits) void handleAgendaMessage(edit, port.sender).catch(() => {});
+    });
     const id = Number(new URL(port.sender.url).searchParams.get("tab"));
     if (!Number.isInteger(id) || !new URL(port.sender.url).searchParams.has("tab")) return;
     void setAgendaPanelOpen(id, true).catch(() => {});
@@ -284,6 +305,7 @@ const promptIcon = createPromptIconBlink(agendaRoutesLoaded, clearPromptBlinkCop
     restoreBadge: restorePromptBadge,
 });
 const COMPLETION_PREFIX = "completed:";
+const SOURCE_ENDED_NOTICE = "source-ended:";
 const COMPLETION_DISPLAY_MS = 3500;
 const CONNECTION_ALARM = "recorder-connection-probe";
 const METADATA_DRAIN_MS = 10_000;
@@ -352,7 +374,7 @@ async function connectionHasWaiters() {
 
 async function hasPendingCaptureForPairing() {
     const settings = await getSettings();
-    return (await listPendingCaptures({ includeCleanup: true })).some(({ meta }) => meta && capturePairingMatches(meta, settings));
+    return (await listPendingCaptures({ includeCleanup: true })).some(({ meta }) => meta && !meta.audioPublished && capturePairingMatches(meta, settings));
 }
 
 async function needsConnectionProbe() {
@@ -501,6 +523,8 @@ const IDLE_STATE = Object.freeze({
     stopped: false,
     captureStopping: false,
     captureMode: null,
+    screenshotEligible: false,
+    screenshots: null,
     captureWindowId: null,
     pickerRequestId: null,
     captureRefusal: null,
@@ -524,6 +548,8 @@ const IDLE_STATE = Object.freeze({
     micWarning: null,
     withoutMicrophone: false,
     levels: { micDb: -100, systemDb: -100 },
+    sourceHeardAt: null,
+    sourceEndedAt: null,
 });
 
 /** @returns {Promise<RecordingState>} */
@@ -564,6 +590,12 @@ async function writeState(patch, owner, matches, canWrite) {
     if (owner && !matches(current, owner)) return;
     if (typeof patch === "function") patch = patch(current);
     const next = { ...current, ...patch };
+    if (!sameCapture(current, next)) {
+        invalidateScreenshot(current.captureId);
+        if (!Object.hasOwn(patch, "screenshotEligible")) next.screenshotEligible = false;
+        if (!Object.hasOwn(patch, "screenshots")) next.screenshots = null;
+    }
+    if (next.captureStopping || next.stopped) next.screenshotEligible = false;
     const title = patch.agendaTitle && next.agendaId && captureIdOf(next)
         ? { [captureAgendaTitleKey(captureIdOf(next))]: { agendaId: next.agendaId, title: patch.agendaTitle } }
         : {};
@@ -578,10 +610,11 @@ async function writeState(patch, owner, matches, canWrite) {
     chrome.runtime.sendMessage({ type: "state", state: next }).catch(() => {});
     await updateRecordingBadge(next);
     if ("reconcilePending" in patch && patch.reconcilePending) void ensureConnectionAlarm().catch(() => {});
-    if (["state", "tabId", "stopped"].some((key) => key in patch)) void updateNextMeetingBadge().catch(() => {});
+    if (["state", "tabId", "stopped"].some((key) => key in patch)) void updateOtherTabBadges().catch(() => {});
     const bannerFields = [
         "state", "tabId", "startedAt", "stopped", "folderId", "folderLabel", "folderScope",
         "recordingFolderOverride", "startFolderNotice", "error", "agendaId", "uploadNotice", "connecting", "captureStopping",
+        "sourceEndedAt", "screenshotEligible", "screenshots",
     ];
     if (Object.keys(patch).some((key) => bannerFields.includes(key))) {
         // State writes must bypass bannerUpdates so capture never waits for a queued agenda lookup.
@@ -595,6 +628,7 @@ async function resetState(owner, matches = sameCapture, { cachedOnly = false } =
     const clear = stateUpdates.catch(() => {}).then(async () => {
         const previous = await getState();
         if (owner && !matches(previous, owner)) return null;
+        invalidateScreenshot(previous.captureId);
         await chrome.storage.session.remove(STATE_KEY);
         if (previous.tabId != null) disconnectMeetingLevels(previous.tabId);
         chrome.runtime.sendMessage({ type: "state", state: { ...IDLE_STATE } }).catch(() => {});
@@ -603,7 +637,7 @@ async function resetState(owner, matches = sameCapture, { cachedOnly = false } =
     stateUpdates = clear;
     const previous = await clear;
     if (!previous) return;
-    await updateNextMeetingBadge().catch(() => {});
+    await updateOtherTabBadges().catch(() => {});
     const { tabId } = previous;
     if (tabId != null) {
         const tabUnclaimed = async () => (await getState()).tabId !== tabId;
@@ -617,11 +651,20 @@ async function resetState(owner, matches = sameCapture, { cachedOnly = false } =
     }
 }
 
+// The popup keeps showing what happened to the pictures; the tab must offer the next meeting in the same room.
+async function releaseStoppedTab(state) {
+    const { tabId } = state;
+    if (tabId == null || !(await setState({ tabId: null }, state, sameUploadAttempt))) return;
+    await queueTabBadge(tabId, () => EMPTY_BADGE, async () => (await getState()).tabId !== tabId);
+    await safe(chrome.action.setTitle({ tabId, title: DEFAULT_TITLE }));
+    await reevaluateTab(tabId);
+}
+
 async function updateRecordingBadge(state) {
     const { tabId } = state;
     if (tabId == null) return;
     if (hasRecordingBadge(state)) {
-        const badge = queueTabBadge(tabId, () => RECORDING_BADGE);
+        const badge = queueTabBadge(tabId, () => recordingBadge(state));
         void promptIcon.stop(tabId, true);
         await badge;
         return;
@@ -637,10 +680,17 @@ function hasRecordingBadge(state) {
     return state?.state === STATE.recording || state?.state === STATE.finalizing;
 }
 
+function recordingBadge(state) {
+    return screenshotBadge && screenshotBadge.captureId === state.captureId ? { ...RECORDING_BADGE, text: "+1" } : RECORDING_BADGE;
+}
+
 function queueTabBadge(tabId, getBadge, isCurrent = () => true) {
     const update = (tabBadgeUpdates.get(tabId) ?? Promise.resolve()).then(async () => {
         if (!(await isCurrent())) return;
-        const badge = await getBadge();
+        let badge = await getBadge();
+        const state = await getState();
+        // Another meeting's REC? or an empty badge must not hide that a recording runs.
+        if (badge && state.tabId !== tabId && isRecordingNow(state)) badge = RECORDING_BADGE;
         if (!badge || !(await isCurrent())) return;
         await safe(chrome.action.setBadgeText({ tabId, text: badge.text }));
         if (badge.color && await isCurrent()) {
@@ -653,10 +703,20 @@ function queueTabBadge(tabId, getBadge, isCurrent = () => true) {
     });
 }
 
+async function updateOtherTabBadges() {
+    await updateNextMeetingBadge();
+    if (isRecordingNow(await getState())) return;
+    // REC covered the REC? of other meeting tabs.
+    await Promise.all(Object.keys(await getArmed()).map(Number)
+        .map((tabId) => restorePromptBadge(tabId, () => !promptIcon.isBlinking(tabId))));
+}
+
 function restorePromptBadge(tabId, isCurrent) {
     return queueTabBadge(tabId, async () => {
         const [state, armed] = await Promise.all([getState(), getArmed()]);
-        if (state.tabId === tabId && hasRecordingBadge(state)) return RECORDING_BADGE;
+        if (state.tabId === tabId && hasRecordingBadge(state)) {
+            return recordingBadge(state);
+        }
         if (armed[tabId]) return ARMED_BADGE;
     }, isCurrent);
 }
@@ -743,11 +803,13 @@ async function openDesktopRecorder(input) {
 }
 
 chrome.windows.onRemoved.addListener((windowId) => {
+    invalidateScreenshotWindow(windowId);
     void chrome.storage.session.get(START_REQUEST_KEY).then(async (stored) => {
         if (stored[START_REQUEST_KEY]?.windowId === windowId)
             await chrome.storage.session.remove(START_REQUEST_KEY);
     }).catch((error) => console.warn("[recorder] request window cleanup:", error));
     void handleDesktopWindowClosed(windowId);
+    void stopConfirmClosed(windowId).catch(() => {});
 });
 
 async function handleDesktopWindowClosed(windowId) {
@@ -756,6 +818,7 @@ async function handleDesktopWindowClosed(windowId) {
     if (!captureIdOf(state) && state.state === STATE.awaitingPicker) {
         await resetState();
     } else if (isLiveCapture(state)) {
+        if (state.sourceEndedAt) await clearSourceEnded(state);
         await queueCaptureStop(state, "stream-ended", true);
         void pumpUploads().catch(() => {});
     }
@@ -965,6 +1028,8 @@ async function startCapturedRecording({
     const agendaExplicit = supportsAgendas(settings) && selection?.serverUrl === settings.serverUrl && selection.connectionId === settings.connectionId && selection.explicit === true;
     const { popupFolder, startFolderNotice: pickerFolderNotice } = await getState();
     const { recipient, legacySupported } = startPath;
+    const screenshotLimits = recipient && captureMode === "tab" && settings.serverDefaults?.screenshots === 1
+        ? startPath.screenshots ?? null : null;
     const protocol = recipient ? 2 : 1;
     const selectedFolder = popupFolder ?? (selectedAgenda ? agendaFolder(selectedAgenda) : {});
     const disconnected = await serverUnavailable(settings);
@@ -1021,16 +1086,18 @@ async function startCapturedRecording({
         autoStarted: auto, withoutMicrophone,
     };
     const storageWarning = recipient ? await lowCaptureStorage() : false;
-    const { captureId } = await withPairingBinding(async () => {
+    const capture = await withPairingBinding(async () => {
         const latest = await getSettings();
         if (!sameConnection(settings, latest) ||
             (recipient && latest.serverDefaults?.accountId !== recipient.accountId)) throw new Error(t("connectFirst"));
         return createCapture({
             ...folder, platformHint: source.platformHint, clientRecordingId, startedAt,
             serverUrl: settings.serverUrl, pairing: pairingFor(settings), protocol,
+            ...(screenshotLimits && latest.serverDefaults?.screenshots === 1 ? { screenshotLimits } : {}),
             ...(recipient ? { createIntent: sealedIntent, liveAgendaId, bufferedOffline: disconnected } : {}),
         });
     });
+    const { captureId, screenshotLimits: frozenScreenshotLimits } = capture;
     const owner = { captureId };
     const pending = await getState();
     if (startCancelled || pending.state !== STATE.awaitingPicker ||
@@ -1041,6 +1108,7 @@ async function startCapturedRecording({
     await setState({
         ...source, captureId, bufferId: captureId, sessionId: null, startPath: null, connecting, protocol,
         storedParts: 0, bufferedBytes: 0, bufferedOffline: disconnected, localStorageWarning: storageWarning,
+        sourceHeardAt: null, sourceEndedAt: null,
     });
     if (startCancelled) {
         const current = await getState();
@@ -1054,6 +1122,7 @@ async function startCapturedRecording({
             await setState({
                 ...folder, ...source, state: STATE.recording, sessionId: null, startedAt,
                 agendaTitle: selectedAgenda?.title ?? null, chunkCount: 0, uploaded: [],
+                ...(frozenScreenshotLimits ? { screenshots: screenshotProjection(capture, []) } : {}),
             }, owner);
         } else {
             session = await withCapture(captureId, async () => {
@@ -1138,6 +1207,7 @@ async function startCapturedRecording({
                 ...(recipient ? { recipient } : { captureKey: session.encryption.key }),
                 maxSessionBytes: maxSessionBytes ?? undefined,
                 captureMode,
+                ...(frozenScreenshotLimits ? { screenshotLimits: frozenScreenshotLimits } : {}),
                 channelMode: settings.channelMode,
                 streamId,
                 microphoneId: settings.microphoneId,
@@ -1224,7 +1294,18 @@ function isLiveCapture(state) {
 }
 
 const stopRequests = new Map();
+const stopDecisions = new Map();
 const STOP_AGENDA_TIMEOUT_MS = 1500;
+
+function holdStopDecision(captureId) {
+    stopDecisions.set(captureId, (stopDecisions.get(captureId) ?? 0) + 1);
+    invalidateScreenshot(captureId, "screenshotStopPending");
+    return () => {
+        const remaining = stopDecisions.get(captureId) - 1;
+        if (remaining) stopDecisions.set(captureId, remaining);
+        else stopDecisions.delete(captureId);
+    };
+}
 
 const roomRecorderLookup = createRoomRecorderLookup({
     authFor: recorderAuth,
@@ -1283,15 +1364,66 @@ async function stopFromControl(message, expected) {
         return queueCaptureStop(state, reason, false, message);
     }
     if (state.captureStopping || stopRequests.has(captureId)) return { ok: true };
-    if (!state.agendaId || (state.protocol !== 2 && !state.agendaExplicit)) return queueCaptureStop(state, reason);
+    const meetingActive = message.askConfirm === true || meetingStillRunning(state);
+    const ask = meetingActive ? { ok: true, meetingActive: true } : null;
+    if (!state.agendaId || (state.protocol !== 2 && !state.agendaExplicit)) return ask ?? queueCaptureStop(state, reason);
 
     const untouched = await untouchedStopAgenda(state).catch(() => false);
     const current = await getState();
     if (!sameCapture(current, state) || !isLiveCapture(current) || current.captureStopping || stopRequests.has(captureId)) return { ok: true };
     if (untouched && current.agendaId === state.agendaId) {
-        return { ok: true, agendaChoice: true, agendaId: state.agendaId };
+        return { ...ask, ok: true, agendaChoice: true, agendaId: state.agendaId };
     }
-    return queueCaptureStop(current, reason);
+    return ask ?? queueCaptureStop(current, reason);
+}
+
+/** Whether the other side was heard within MEETING_ACTIVE_WINDOW_MS, so a stop asks first. */
+function meetingStillRunning(state) {
+    return canStreamMeetingLevels(state) && !state.sourceEndedAt && Number.isFinite(state.sourceHeardAt) &&
+        Date.now() - state.sourceHeardAt <= MEETING_ACTIVE_WINDOW_MS;
+}
+
+/** Whether Chrome's Stop sharing leaves the microphone recording instead of ending the capture. */
+function keepsMicrophoneAfterSourceEnded(state) {
+    return state.captureMode === "desktop" && !state.withoutMicrophone && !state.micWarning &&
+        meetingStillRunning(state);
+}
+
+function showCaptureWindow(state) {
+    if (state.captureWindowId == null) return;
+    return chrome.windows.update(state.captureWindowId, { state: "normal", focused: true }).catch(() => {});
+}
+
+async function noteSourceEnded(state) {
+    const stillLive = (current, owner) => sameCapture(current, owner) && isLiveCapture(current) && !current.captureStopping;
+    if (!(await setState({ sourceEndedAt: Date.now() }, state, stillLive))) return;
+    await chrome.alarms.create(ALARMS.sourceEnded, { delayInMinutes: SOURCE_ENDED_STOP_MS / 60_000 });
+    await showCaptureWindow(state);
+    await notify(t("sourceEndedTitle"), t("sourceEndedBody"), {
+        id: `${SOURCE_ENDED_NOTICE}${captureIdOf(state)}`,
+        requireInteraction: true,
+    });
+    const current = await getState();
+    if (!current.sourceEndedAt || !stillLive(current, state)) await clearSourceEnded(state);
+}
+
+async function clearSourceEnded(state) {
+    await chrome.alarms.clear(ALARMS.sourceEnded);
+    await safe(chrome.notifications.clear(`${SOURCE_ENDED_NOTICE}${captureIdOf(state)}`));
+}
+
+async function stopFromInvocation(state) {
+    const captureId = captureIdOf(state);
+    const release = holdStopDecision(captureId);
+    try {
+        if (meetingStillRunning(state) || await hasStopConfirm(captureId)) {
+            await openStopConfirm(captureId);
+            return { ok: true };
+        }
+        return await stopRecording("user", { captureId });
+    } finally {
+        release();
+    }
 }
 
 async function untouchedStopAgenda(state) {
@@ -1314,6 +1446,7 @@ function queueCaptureStop(state, reason, hostClosed = false, choice = null) {
             ? pending.work.catch(() => {}).then(() => queueCaptureStop(state, reason, true))
             : pending.work;
     }
+    invalidateScreenshot(captureId, "screenshotStopPending");
     if (!choice) captureLeases.end(captureId);
     const stopped = withCapture(captureId, async () => {
         const current = await getState();
@@ -1331,7 +1464,7 @@ function queueCaptureStop(state, reason, hostClosed = false, choice = null) {
         stopRequests.delete(captureId);
         void healStoppedUpload().catch(() => {});
     });
-    stopRequests.set(captureId, { work: stopped, withoutAgenda: choice?.agenda === "none" });
+    stopRequests.set(captureId, { work: stopped, requestedAt: new Date().toISOString(), withoutAgenda: choice?.agenda === "none" });
     return stopped;
 }
 
@@ -1343,12 +1476,16 @@ function messageCaptureHost(state, type) {
 }
 
 async function requestCaptureStop(state, reason) {
+    invalidateScreenshot(state.captureId, "screenshotStopPending");
     if (state.captureStopping) return { ok: true };
     if (state.tabId != null) await chrome.alarms.clear(`${ALARMS.quietPrefix}${state.tabId}`);
+    if (state.sourceEndedAt) await clearSourceEnded(state);
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
     if (state.captureId) {
-        await writeCaptureStop(captureId, { stopReason: reason, stopRequestedAt: new Date().toISOString() });
+        await writeCaptureStop(captureId, {
+            stopReason: reason, stopRequestedAt: stopRequests.get(captureId)?.requestedAt ?? new Date().toISOString(),
+        });
     }
     if (!(await setState({ stopReason: reason, captureStopping: true }, state))) return { ok: true };
     if (state.state === STATE.awaitingPicker) {
@@ -1647,6 +1784,341 @@ let pumpRequested = false;
 let uploadSlot = Promise.resolve();
 let sealedChunkUpload;
 
+let pictureUpload;
+let pictureConfigRefresh;
+const publishedScreenshotCleanup = new Set();
+const SCREENSHOT_STORE_READ_MS = 1000;
+const SCREENSHOT_FILE_MS = 10000;
+const SCREENSHOT_CONFIG_RETRY_MS = 5 * 60000;
+const SCREENSHOT_HOLD_CHECK_MS = 15 * 60000;
+
+function cancelScreenshotUpload(captureId) {
+    if (pictureUpload && pictureUpload.captureId === captureId) pictureUpload.controller.abort();
+}
+
+function pictureConfig(settings) {
+    if (sameConnection(pictureConfigRefresh, settings)) return pictureConfigRefresh.work;
+    const refresh = {
+        ...settings,
+        work: refreshServerConfig({ expectedPairing: settings, observe: false }).then(
+            stored => ({ stored, reached: stored }),
+            error => ({ stored: false, reached: error?.kind === "server" }),
+        ).finally(() => {
+            if (pictureConfigRefresh === refresh) pictureConfigRefresh = null;
+        }),
+    };
+    pictureConfigRefresh = refresh;
+    return refresh.work;
+}
+
+function screenshotRetryFor(meta) {
+    return meta.screenshotRetry?.sessionId === meta.serverSessionId ? meta.screenshotRetry : null;
+}
+
+function screenshotUploadAt(meta, row) {
+    const upload = shotUploadState(meta, row);
+    if (upload?.status === "staged") return Infinity;
+    return Math.max(meta.stoppedAt ? 0 : Date.parse(row.capturedAt) + SCREENSHOT_UNDO_MS, screenshotRetryAt(meta, upload));
+}
+
+function launchScreenshotUpload(meta, settings, auth) {
+    if (pictureUpload || !meta.serverSessionId || meta.completeIntent || meta.screenshotManifest ||
+        !screenshotCapabilityCurrent(meta, settings)) return;
+    const { captureId, serverSessionId: sessionId } = meta;
+    const lane = { captureId, sessionId, controller: new AbortController() };
+    pictureUpload = lane;
+    void (async () => {
+        let changed = false;
+        try {
+            changed = await uploadNextScreenshot(meta, settings, auth, lane);
+        } catch {
+            if (meta.stoppedAt && !lane.controller.signal.aborted) await scheduleRetryAt(Date.now() + 5000);
+        } finally {
+            if (pictureUpload === lane) pictureUpload = null;
+        }
+        if (changed || lane.shotId) {
+            const state = await getState();
+            if (state.captureId === captureId && state.sessionId === sessionId) {
+                await refreshScreenshotState(state).catch(() => {});
+            }
+        }
+        if (changed) void reconcileBufferedRecordings().catch(() => {});
+    })().catch(() => {});
+}
+
+async function uploadNextScreenshot(meta, settings, auth, lane) {
+    const { signal } = lane.controller;
+    const { captureId, serverSessionId: sessionId, screenshotLimits: limits } = meta;
+    const liveAttempt = async () => {
+        const [current, latest] = await Promise.all([readLocalMeta(captureId), getSettings()]);
+        return !signal.aborted && !captureDiscards.has(captureId) && current?.serverSessionId === sessionId &&
+            !current.cleanupPending && !current.discardRequested && !current.audioPublished && !current.completeIntent &&
+            !current.screenshotManifest && sameConnection(auth, latest) &&
+            screenshotCapabilityCurrent(current, latest);
+    };
+    const now = Date.now();
+    const retry = screenshotRetryFor(meta);
+    const rows = await readScreenshotStore(() => listScreenshots(captureId, limits, { ifAvailable: true }));
+    if (!rows) {
+        if (meta.stoppedAt) await scheduleRetryAt(now + 1000);
+        return false;
+    }
+    if (meta.stoppedAt && !meta.retainedScreenshotIds) return false;
+    const candidates = rows.filter(row => !row.deleted && !meta.screenshotSkip?.ids.includes(row.id) &&
+        (!meta.retainedScreenshotIds || meta.retainedScreenshotIds.includes(row.id)));
+    const shot = !(retry?.at > now) && candidates.find(row => screenshotUploadAt(meta, row) <= now);
+    if (!shot) {
+        if (!meta.stoppedAt) {
+            const expired = rows.filter(row => row.deleted?.undoUntil <= now);
+            const currentRows = expired.length
+                ? await purgeScreenshots(captureId, limits, expired.map(row => row.id), { expired: true }) : rows;
+            const state = await getState();
+            if (state.captureId === captureId && state.sessionId === sessionId && !state.stopped) {
+                await refreshScreenshotState(state, { rows: currentRows });
+            }
+        }
+        return false;
+    }
+    const round = meta.screenshotRepair?.sessionId === sessionId && meta.screenshotRepair.ids.includes(shot.id)
+        ? meta.screenshotRepair.round : undefined;
+    const save = async upload => {
+        const saved = await readScreenshotStore(() =>
+            saveScreenshotUpload(captureId, limits, shot.id, upload, liveAttempt), SCREENSHOT_FILE_MS);
+        // Without the saved state this picture stays due and would keep the lane from other captures.
+        if (saved === null) {
+            await updateCapture(captureId, { screenshotRetry: { sessionId, at: Date.now() + 60000 } }, liveAttempt);
+        }
+        return saved;
+    };
+    const failed = async outcome => {
+        const upload = { sessionId, round, ...nextScreenshotRetry(shotUploadState(meta, shot), outcome) };
+        return (await liveAttempt()) && (await save(upload)) && upload;
+    };
+    const body = await readScreenshotStore(() => screenshotBody(captureId, shot), SCREENSHOT_FILE_MS);
+    let reason = body ? null : "screenshotUnreadable";
+    if (!(await liveAttempt())) return false;
+    const fresh = await readScreenshotStore(() => listScreenshots(captureId, limits, { ifAvailable: true }));
+    if (!fresh?.some(row => row.id === shot.id && !row.deleted) || signal.aborted) {
+        if (meta.stoppedAt) await scheduleRetryAt(Date.now() + 1000);
+        return false;
+    }
+    try {
+        if (!reason) {
+            lane.shotId = shot.id;
+            void getState().then(state => {
+                if (state.captureId === captureId && state.sessionId === sessionId) return refreshScreenshotState(state, { rows: fresh });
+            }).catch(() => {});
+            await uploadScreenshot(auth, sessionId, shot, body, signal);
+        }
+    } catch (error) {
+        if (!(await liveAttempt())) return false;
+        const endpointMissing = screenshotEndpointMissing(error);
+        let remote;
+        if (!endpointMissing && (error?.status === 409 || error?.httpStatus === 409)) {
+            remote = await getSession(auth, sessionId, AbortSignal.any([signal, AbortSignal.timeout(4000)]), { observe: false }).catch(() => null);
+            if (remote && remote.status !== "open") {
+                if (!(await liveAttempt())) return false;
+                const state = await getState();
+                if (state.captureId === captureId && state.sessionId === sessionId) {
+                    const completing = remote.status === "completed" || remote.status === "completing";
+                    await setUploadState(null, completing && state.stopped ? {
+                        state: STATE.finalizing, serverCompleting: true, jobId: remote.job_id ?? null, ...newFinalizationAttempt(),
+                    } : { reconcilePending: true }, state);
+                }
+                await ensureUploadRetryAlarm();
+                return true;
+            }
+        }
+        reason = remote?.status === "open" ? "screenshotConflict" : endpointMissing ? null : screenshotRefusal(error);
+        let reached = error?.kind === "server";
+        if (!reason && (endpointMissing || !reached)) {
+            const config = await pictureConfig(settings);
+            if (!(await liveAttempt())) return false;
+            reached ||= config.reached;
+        }
+        if (!reason) {
+            const retryAfterMs = Math.min(8.64e15 - Date.now(), Math.max(0, error?.retryAfterSeconds ?? 0) * 1000);
+            const upload = await failed({ reached, retryAfterMs });
+            if (!upload) return false;
+            const sharedBackoff = retryAfterMs || !reached || endpointMissing;
+            const next = await updateCapture(captureId, {
+                screenshotRetry: sharedBackoff ? { sessionId, at: upload.at } : null,
+            }, liveAttempt);
+            if (next?.stoppedAt) await scheduleRetryAt(upload.at);
+            return Boolean(next) && !sharedBackoff;
+        }
+    }
+    if (reason) return Boolean(await failed({ reason, reached: true }));
+    if (!(await liveAttempt()) || !(await save({ sessionId, round, status: "staged" }))) return false;
+    if (retry) await updateCapture(captureId, { screenshotRetry: null }, liveAttempt);
+    return true;
+}
+
+async function chooseScreenshots(meta, state, auth) {
+    if (!hasScreenshotLimits(meta) || meta.completeIntent) return {};
+    const { captureId, screenshotLimits: limits } = meta;
+    const snapshot = await readScreenshotStore(async signal => {
+        const frozen = meta.retainedScreenshotIds ?? await beginScreenshotFreeze(meta);
+        const rows = frozen && !signal.aborted ? await listScreenshots(captureId, limits, { ifAvailable: true }) : null;
+        return { frozen, rows };
+    });
+    const latest = await readLocalMeta(captureId);
+    if (!latest || latest.discardRequested || captureDiscards.has(captureId)) return { wait: true };
+    const currentSettings = await getSettings();
+    if (!sameConnection(auth, currentSettings)) return { wait: true };
+    const rows = snapshot?.rows;
+    const frozen = snapshot?.frozen ?? latest.retainedScreenshotIds;
+    const enabled = screenshotCapabilityCurrent(latest, currentSettings);
+    const { ids, unsent } = sortKeptScreenshots(latest, frozen ?? [], rows ?? [], enabled);
+    const skip = latest.screenshotSkip;
+    const waiting = unsent.filter(({ id }) => !skip?.ids.includes(id));
+    if (waiting.length || (!frozen && !skip?.unlisted)) {
+        await holdForScreenshots({ ...latest, retainedScreenshotIds: frozen }, state, {
+            auth, enabled, rows, waiting, settings: currentSettings,
+        });
+        return { wait: true };
+    }
+    // Only the server knows whether it has a picture that cannot be read here: offer it, and the answer narrows the list.
+    const unread = enabled ? unsent.filter(({ row }) => !row).map(({ id }) => id) : [];
+    const offered = [...ids, ...unread].filter(id => !skip?.missing.includes(id));
+    const omitted = {};
+    const left = ids.length + unsent.length - offered.length;
+    if (left) omitted.screenshotSkipped = left;
+    if (!frozen && state.screenshots?.kept) omitted.screenshotUnverified = state.screenshots.kept;
+    return {
+        ids: offered,
+        manifest: offered.length
+            ? { sessionId: state.sessionId, ids: offered, digest: await screenshotManifestDigest(offered) } : null,
+        outcome: left || !frozen ? { omitted, unverified: !frozen } : null,
+    };
+}
+
+function sortKeptScreenshots(meta, kept, rows, enabled) {
+    const stored = new Map(rows.map(row => [row.id, row]));
+    const ids = [];
+    const unsent = [];
+    for (const id of kept) {
+        const row = stored.get(id);
+        if (row?.deleted) continue;
+        if (enabled && row && shotUploadState(meta, row)?.status === "staged") ids.push(id);
+        else unsent.push({ id, row });
+    }
+    return { ids, unsent };
+}
+
+// The recording and its pictures are one whole: without Complete nothing is published, and only the person may leave a picture out.
+async function holdForScreenshots(meta, state, { auth, enabled, rows, waiting, settings }) {
+    const { captureId } = meta;
+    const now = Date.now();
+    const previous = meta.screenshotHold;
+    const reasons = new Set();
+    let due = now + SCREENSHOT_HOLD_CHECK_MS;
+    let configAt = previous?.configAt ?? 0;
+    const unread = waiting.some(({ row }) => !row) || !meta.retainedScreenshotIds;
+    const unreadSince = unread ? previous?.unreadSince ?? now : null;
+    if (unread) {
+        const lasted = now - unreadSince;
+        if (lasted >= 60000) reasons.add("screenshotUnreadable");
+        due = now + Math.min(SCREENSHOT_HOLD_CHECK_MS, Math.max(1000, lasted));
+    }
+    for (const { row } of waiting) {
+        if (!row) continue;
+        const reason = enabled ? screenshotTrouble(meta, row) : "screenshotDisabled";
+        if (reason) reasons.add(reason);
+        if (enabled) due = Math.min(due, Math.max(screenshotUploadAt(meta, row), screenshotRetryFor(meta)?.at ?? 0));
+    }
+    if (!enabled) {
+        if (configAt <= now) {
+            configAt = now + SCREENSHOT_CONFIG_RETRY_MS;
+            void pictureConfig(settings).then(({ stored }) => stored && reconcileBufferedRecordings()).catch(() => {});
+        }
+        due = Math.min(due, configAt);
+    }
+    const hold = {
+        configAt, unreadSince, reasons: [...reasons], ids: waiting.map(({ id }) => id),
+        count: meta.retainedScreenshotIds ? waiting.length : state.screenshots?.kept ?? 0,
+    };
+    const announce = hold.reasons.length > 0 && !meta.screenshotHoldAnnounced;
+    if (JSON.stringify(hold) !== JSON.stringify(previous)) {
+        await updateCapture(captureId, { screenshotHold: hold, ...(announce ? { screenshotHoldAnnounced: true } : {}) });
+        void publishPendingChange();
+        if (announce) void notify(t("screenshotsHeldTitle"), `${screenshotHoldText(hold)} ${t("screenshotsHeldHelp")}`);
+    }
+    const held = { ...meta, screenshotHold: hold };
+    if (hold.reasons.length) void releaseStoppedTab(state).catch(() => {});
+    if (due <= now) launchScreenshotUpload(held, settings, auth);
+    await scheduleRetryAt(Math.max(due, now + 1000));
+    if (rows) void refreshScreenshotState(state, { rows }).catch(() => {});
+    else {
+        void setState({
+            screenshots: { ...screenshotProjection(held, []), ...state.screenshots, waiting: screenshotHoldOf(held) },
+        }, state, sameUploadAttempt).catch(() => {});
+    }
+}
+
+async function repairScreenshotCompletion(captureId, body, error, settings) {
+    if (!body?.screenshots) return false;
+    let disabled = error?.code === "SCREENSHOT_CONFIG_DISABLED";
+    if (screenshotEndpointMissing(error)) {
+        const config = await pictureConfig(settings);
+        if (!config.stored) return false;
+        const latest = await getSettings();
+        disabled = sameConnection(settings, latest) && latest.serverDefaults?.screenshots !== 1;
+        if (!disabled) return false;
+    } else if (!disabled && !(error?.status === 422 && error.code === "SCREENSHOTS_MISSING")) {
+        return false;
+    }
+    const ids = disabled ? null : missingScreenshots(error, body.screenshots) ?? body.screenshots;
+    await updateCapture(captureId, current => {
+        const { serverSessionId: sessionId, screenshotSkip: skip } = current;
+        const round = (current.screenshotRepair?.sessionId === sessionId ? current.screenshotRepair.round : 0) + 1;
+        const failedAt = Date.now();
+        const at = failedAt + Math.min(SCREENSHOT_HOLD_CHECK_MS, 1000 * 2 ** Math.min(round, 10));
+        return {
+            completeIntent: null, completeDispatched: false, screenshotManifest: null,
+            screenshotRetry: !disabled && round > 1 ? { sessionId, at } : null, nextRetryAt: null, retryAttempt: 0,
+            ...(disabled ? {} : { screenshotRepair: { sessionId, ids, round, failedAt } }),
+            ...(!disabled && skip ? {
+                screenshotSkip: { ...skip, missing: [...new Set([...skip.missing, ...ids.filter(id => skip.ids.includes(id))])] },
+            } : {}),
+        };
+    });
+    return true;
+}
+
+async function recordScreenshotPublication(meta, remote) {
+    const receipt = finalScreenshotReceipt(remote, meta.screenshotManifest);
+    const omitted = { ...meta.screenshotOutcome?.omitted };
+    if (meta.screenshotManifest && !receipt) omitted.screenshotUnverified =
+        (omitted.screenshotUnverified ?? 0) + meta.screenshotManifest.ids.length;
+    const outcome = receipt || Object.keys(omitted).length ? {
+        omitted, attached: receipt?.attached ?? 0, dropped: receipt?.dropped ?? 0,
+        unverified: Boolean(meta.screenshotOutcome?.unverified || (meta.screenshotManifest && !receipt)),
+    } : null;
+    const saved = await updateCapture(meta.captureId, {
+        audioPublished: remote.recording_id, screenshotOutcome: outcome, completeIntent: null,
+        publishedScreenshotIds: receipt ? meta.screenshotManifest.ids : [],
+    });
+    if (saved) finishScreenshotPublication(saved);
+    return outcome;
+}
+
+function finishScreenshotPublication(meta) {
+    const captureId = meta.captureId;
+    if (!Array.isArray(meta.publishedScreenshotIds) || publishedScreenshotCleanup.has(captureId)) return;
+    publishedScreenshotCleanup.add(captureId);
+    void (async () => {
+        await clearPublishedAudio(captureId);
+        const rows = await purgeScreenshots(captureId, meta.screenshotLimits, meta.publishedScreenshotIds, { ifAvailable: true });
+        if (!rows) return scheduleRetryAt(Date.now() + 30000);
+        if (!rows.length && !meta.screenshotOutcome?.unverified && !Object.keys(meta.screenshotOutcome?.omitted ?? {}).length) await removeCapture(captureId);
+        else {
+            await updateCapture(captureId, { publishedScreenshotIds: null });
+            await publishPendingChange();
+        }
+    })().catch(() => scheduleRetryAt(Date.now() + 30000)).finally(() => publishedScreenshotCleanup.delete(captureId));
+}
+
 function useUploadSlot(run) {
     const work = uploadSlot.catch(() => {}).then(run);
     uploadSlot = work;
@@ -1697,7 +2169,7 @@ async function pumpUploadsOnce(view = null) {
     let sealedUpload;
     try {
         for (;;) {
-            const state = await getUploadState(view);
+            let state = await getUploadState(view);
             owner = state;
             const bufferId = captureIdOf(state);
             if (state.protocol === 2 && bufferId && sealedUpload?.captureId !== bufferId) {
@@ -1715,6 +2187,10 @@ async function pumpUploadsOnce(view = null) {
             const settings = await getSettings();
             const meta = await readLocalMeta(bufferId);
             if (!meta || meta.cleanupPending || meta.discardRequested || meta.refusal?.field === "folderId") break;
+            if (hasScreenshotLimits(meta) && state.state === STATE.error && state.stopped) {
+                state = await setUploadState(view, { state: STATE.recording, error: null }, state);
+                if (!state) return;
+            }
             const cutoff = meta.completeIntent ? meta.completeIntent.truncatedAtChunk : meta.truncatedAtChunk ?? state.truncatedAtChunk;
             const chunkCount = meta.completeIntent?.chunkCount ?? meta.chunkCount ?? state.chunkCount;
             const auth = await captureAuth(bufferId, meta, settings);
@@ -1750,6 +2226,9 @@ async function pumpUploadsOnce(view = null) {
                         recoverablePrefix: receivedPrefix || null,
                         error: `Encrypted buffer is missing chunk ${receivedPrefix}`,
                     }, state);
+                }
+                if (!state.stopped && state.screenshots?.nextUploadAt != null && state.screenshots.nextUploadAt <= Date.now()) {
+                    launchScreenshotUpload(meta, settings, auth);
                 }
                 break;
             }
@@ -1888,10 +2367,22 @@ function completeMayHaveDispatched(meta) {
 }
 
 async function dispatchComplete(captureId, auth, sessionId, body) {
-    const meta = await updateCapture(captureId, (current) =>
-        current.completeDispatched || current.discardRequested ? null : { completeDispatched: true },
+    const meta = await updateCapture(captureId, async (current) => {
+        if (current.completeDispatched || current.discardRequested) return null;
+        if (hasScreenshotLimits(current) && serverSessionFor(current, captureId) !== sessionId) return null;
+        if (body.screenshots) {
+            const settings = await getSettings();
+            if (!sameConnection(auth, settings) || !capturePairingMatches(current, settings)) throw new Error(t("connectFirst"));
+            if (!screenshotCapabilityCurrent(current, settings)) {
+                throw Object.assign(new Error(t("screenshotDisabled")), { code: "SCREENSHOT_CONFIG_DISABLED" });
+            }
+        }
+        return { completeDispatched: true };
+    },
     () => !captureDiscards.has(captureId));
-    if (!meta || meta.discardRequested || captureDiscards.has(captureId)) return null;
+    if (!meta || meta.discardRequested || captureDiscards.has(captureId) ||
+        (hasScreenshotLimits(meta) && serverSessionFor(meta, captureId) !== sessionId)) return null;
+    cancelScreenshotUpload(captureId);
     return completeSession(auth, sessionId, body);
 }
 
@@ -1923,15 +2414,27 @@ async function finalizeAfterMetadata(state, truncatedAtChunk, view) {
     return withCapture(captureIdOf(state), () => finalizeOnce(state, truncatedAtChunk, view));
 }
 
+async function prepareCompletion(captureId, meta, state) {
+    try {
+        const settings = await getSettings();
+        const auth = await captureAuth(captureId, meta, settings);
+        return { settings, auth, selection: await chooseScreenshots(meta, state, auth) };
+    } catch (error) {
+        return { error };
+    }
+}
+
 async function finalizeOnce(state, truncatedAtChunk, view) {
     const ready = await getUploadState(view);
     if (!sameUploadAttempt(ready, state) || isPollingFinalization(ready) || ready.blocked) return;
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
     const meta = await readLocalMeta(captureId);
-    if (!meta || meta.cleanupPending || meta.discardRequested || meta.refusal?.field === "folderId" ||
+    if (!meta || meta.audioPublished || meta.cleanupPending || meta.discardRequested || meta.refusal?.field === "folderId" ||
         (!truncatedAtChunk && captureHasGap(meta))) return;
 
+    const prepared = await prepareCompletion(captureId, meta, ready);
+    if (prepared.selection?.wait) return;
     const attempt = await setUploadState(view, { state: STATE.finalizing, ...newFinalizationAttempt() }, ready);
     if (!attempt) return;
     const ownsAttempt = async () => {
@@ -1940,12 +2443,13 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
             !captureDiscards.has(captureId);
     };
     try {
-        const settings = await getSettings();
-        const auth = await captureAuth(captureId, meta, settings);
+        if (prepared.error) throw prepared.error;
+        const { settings, auth, selection } = prepared;
         const snapshot = await updateCapture(captureId, (current) => {
             const metadata = { ...ready, ...current };
             const override = canOverrideRecordingFolder(metadata, settings);
             const stoppedAt = current.stoppedAt ?? current.stopRequestedAt ?? attempt.finalizingAt;
+            if (current.completeIntent?.screenshots && current.completeDispatched) return null;
             if (!override && metadata.recordingFolderOverride === true &&
                 (metadata.folderId ?? null) !== startRecordingFolder(metadata).folderId) {
                 return { stoppedAt, blocked: true, refusal: { field: "folderId" } };
@@ -1957,7 +2461,11 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
             }
             return {
                 stoppedAt,
+                ...(hasScreenshotLimits(meta) ? {
+                    screenshotManifest: selection.manifest ?? null, screenshotOutcome: selection.outcome ?? null,
+                } : {}),
                 completeIntent: {
+                    ...(selection.ids?.length ? { screenshots: selection.ids } : {}),
                     chunkCount: metadata.chunkCount,
                     ...(truncatedAtChunk ? { truncatedAtChunk } : {}),
                     endedAt: stoppedAt,
@@ -1977,9 +2485,44 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
         const body = snapshot.completeIntent;
         let result;
         try {
+            if (hasScreenshotLimits(meta) && (meta.completeDispatched || meta.screenshotHold)) {
+                const remote = await getSession(auth, state.sessionId);
+                if (!meta.completeDispatched && ["aborted", "failed"].includes(remote.status)) {
+                    await updateCapture(captureId, { completeIntent: null });
+                    await setUploadState(view, {
+                        state: STATE.recording, finalizingAt: null, finalizationAttempt: null, reconcilePending: true,
+                    }, attempt);
+                    void reconcileBufferedRecordings().catch(() => {});
+                    await ensureUploadRetryAlarm();
+                    return;
+                }
+                if (remote.status !== "open") {
+                    await reconcileServerSessionOnce(attempt, auth, view, remote);
+                    return;
+                }
+            }
             result = await dispatchComplete(captureId, auth, state.sessionId, body);
         } catch (error) {
             if (!(await ownsAttempt())) return;
+            if (await repairScreenshotCompletion(captureId, body, error, settings)) {
+                await setUploadState(view, { state: STATE.recording, finalizingAt: null, finalizationAttempt: null }, attempt);
+                if (view) void reconcileBufferedRecordings().catch(() => {});
+                else void pumpUploads().catch(() => {});
+                await ensureUploadRetryAlarm();
+                return;
+            }
+            if (body.screenshots && screenshotEndpointMissing(error)) {
+                await scheduleUploadRetry(captureId, error);
+                return;
+            }
+            if (body.screenshots && error?.status === 409) {
+                const remote = await getSession(auth, state.sessionId);
+                if (remote.status !== "open") {
+                    await reconcileServerSessionOnce(attempt, auth, view, remote);
+                    return;
+                }
+            }
+            if (body.screenshots) await reportConnection(auth, error);
             if (error?.status === 422 && error?.field === "chunkCount") {
                 const remote = await getSession(auth, state.sessionId);
                 const received = remote.received_chunks;
@@ -2003,6 +2546,7 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
             jobId: result.job_id ?? null,
             serverCompleting: result.status === "completing" || result.status === "completed",
             agendaUnavailable,
+            ...(hasScreenshotLimits(meta) && attempt.screenshots ? { screenshots: { ...attempt.screenshots, waiting: null } } : {}),
         }, attempt);
 
         if (polling) {
@@ -2011,7 +2555,7 @@ async function finalizeOnce(state, truncatedAtChunk, view) {
                 await scheduleUploadRetry(captureId);
                 return;
             }
-            await pollFinalizationOnce(polling, auth, view);
+            await pollFinalizationOnce(polling, auth, view, body.screenshots && result.status === "completed" ? result : undefined);
         }
     } catch (error) {
         if (!(await ownsAttempt())) return;
@@ -2119,7 +2663,8 @@ async function reconcileServerSessionOnce(owner, auth, view, knownRemote) {
     const sessionId = owner.sessionId;
     let remote = knownRemote ?? await getSession(auth, sessionId);
     let state = await getUploadState(view);
-    if (!sameUploadAttempt(state, owner) || state.state === STATE.completed) return;
+    if (!sameUploadAttempt(state, owner) || state.state === STATE.completed ||
+        !sameConnection(auth, await getSettings())) return;
     if (remote.status === "completing" || remote.status === "completed") {
         const captureId = captureIdOf(state);
         captureLeases.end(captureId);
@@ -2128,7 +2673,10 @@ async function reconcileServerSessionOnce(owner, auth, view, knownRemote) {
         if (meta && (meta.cleanupPending || (!meta.completeIntent?.truncatedAtChunk && !meta.truncatedAtChunk &&
             (!Number.isInteger(meta.highestCommittedIndex) || captureHasGap(meta)) && await checkStoppedBuffer(view, state, meta, await listChunkIndices(captureId, true),
                 [...(remote.received_chunks ?? []), ...(state.uploaded ?? [])]) === null))) return;
-        if (meta?.completeIntent) {
+        if (meta?.completeIntent && hasScreenshotLimits(meta) &&
+            (meta.screenshotManifest || remote.job_id || remote.status === "completed")) {
+            await updateCapture(captureId, { completeIntent: null });
+        } else if (meta?.completeIntent) {
             const result = await dispatchComplete(captureId, auth, sessionId, meta.completeIntent);
             if (!result) return;
             if (completeAcknowledged(result)) {
@@ -2162,8 +2710,11 @@ async function reconcileServerSessionOnce(owner, auth, view, knownRemote) {
         const recordingUrl = url.href;
         const folderFilingDeferred = state.protocol === 2 && Boolean(state.folderId) && remote.folder_id === null;
         const captureId = captureIdOf(state);
-        if ((await readLocalMeta(captureId))?.discardRequested || captureDiscards.has(captureId)) return;
-        const removed = await safe(removeCapture(captureId).then(() => true));
+        const meta = await readLocalMeta(captureId);
+        if (meta?.discardRequested || captureDiscards.has(captureId)) return;
+        const withScreenshots = hasScreenshotLimits(meta);
+        const screenshotOutcome = withScreenshots ? await recordScreenshotPublication(meta, remote) : null;
+        const removed = withScreenshots || await safe(removeCapture(captureId).then(() => true));
         if (!removed) await ensureUploadRetryAlarm();
         const displayed = await setUploadState(view, {
             state: STATE.completed,
@@ -2171,28 +2722,40 @@ async function reconcileServerSessionOnce(owner, auth, view, knownRemote) {
             recordingUrl,
             folderFilingDeferred,
             partial: Boolean(remote.truncated_at_chunk),
+            ...(withScreenshots && (state.screenshots || screenshotOutcome)
+                ? { screenshots: { ...state.screenshots, waiting: null, outcome: screenshotOutcome } } : {}),
         }, state);
+        const leftOut = screenshotOutcomeText(screenshotOutcome);
         const completionBody = remote.truncated_at_chunk ? t("partialRecordingSent") : t("recordingSentBody");
         await notify(
             t("recordingSent"),
             [completionBody, state.agendaUnavailable && t("agendaUnavailable"),
-                folderFilingDeferred && t("folderFilingDeferred", state.folderLabel || t("savedFolder"))]
+                folderFilingDeferred && t("folderFilingDeferred", state.folderLabel || t("savedFolder")),
+                leftOut]
                 .filter(Boolean).join("\n"),
             { id: `${COMPLETION_PREFIX}${encodeURIComponent(recordingUrl)}` },
         );
         if (view || !displayed) return;
-        await new Promise((resolve) => setTimeout(resolve, COMPLETION_DISPLAY_MS));
-        const shown = await getState();
-        if (shown.state !== STATE.completed || !sameUploadAttempt(shown, state)) return;
-        await resetState(state, sameUploadAttempt);
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        if ((await getState()).state === STATE.idle) {
-            await navigateToRecording(auth.serverUrl, recordingUrl, state.tabId).catch(() => {});
-        }
+        const showRecording = async () => {
+            await new Promise((resolve) => setTimeout(resolve, COMPLETION_DISPLAY_MS));
+            const shown = await getState();
+            if (shown.state !== STATE.completed || !sameUploadAttempt(shown, state)) return;
+            if (leftOut) await releaseStoppedTab(state);
+            else await resetState(state, sameUploadAttempt);
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            const current = await getState();
+            if (current.state === STATE.idle || (leftOut && sameUploadAttempt(current, state))) {
+                await navigateToRecording(auth.serverUrl, recordingUrl, state.tabId).catch(() => {});
+            }
+        };
+        if (withScreenshots) void showRecording().catch(() => {});
+        else await showRecording();
         return;
     }
     if (remote.status === "failed" || remote.status === "aborted") {
-        await updateCapture(captureIdOf(state), { blocked: true });
+        await updateCapture(captureIdOf(state), {
+            blocked: true, ...(remote.terminal_code === "finalize_receipt_conflict" ? { receiptConflict: true } : {}),
+        });
         await setUploadState(view, {
             state: STATE.error,
             blocked: true,
@@ -2461,11 +3024,13 @@ async function handleAgendaMessageNow(message, sender, requestedState = null) {
             (edit.path !== "/text" && !/^\/(?:points|tasks)\/[^/?#]+$/.test(edit.path)) ||
             !edit.body || typeof edit.body !== "object")
             throw new Error(t("agendaFailed"));
-        saveDraft = () => saveAgendaEdit(message.agendaId, edit.path, edit.body);
+        if (message.connection && !sameConnection(settings, message.connection)) throw new Error(t("agendaFailed"));
+        saveDraft = () => saveAgendaEdit(message.agendaId, edit.path, edit.body, message.connection && settings);
         const state = await getState();
-        const canLink = state.agendaId
+        const chosenSince = message.expectedAgendaId !== undefined && message.expectedAgendaId !== (state.agendaId ?? null);
+        const canLink = !chosenSince && (state.agendaId
             ? state.agendaId !== message.agendaId && !state.agendaOwn
-            : !state.agendaExplicit;
+            : !state.agendaExplicit);
         if (!canLink || !wasQueuedDuringCapture(requestedState, state) ||
             !controlMatchesCapture(state, message) || message.tabId !== state.tabId) return { ok: true, saveDraft };
     }
@@ -2599,6 +3164,14 @@ chrome.notifications.onClicked.addListener(async (notificationId) => {
     if (notificationId.startsWith(AGENDA_ALARM_PREFIX)) {
         void openAgendaPanel({}, [notificationId.slice(AGENDA_ALARM_PREFIX.length)]).catch(() => {});
         void chrome.notifications.clear(notificationId);
+        return;
+    }
+    if (notificationId.startsWith(SOURCE_ENDED_NOTICE)) {
+        await safe(chrome.notifications.clear(notificationId));
+        const state = await getState();
+        if (state.sourceEndedAt && captureIdOf(state) === notificationId.slice(SOURCE_ENDED_NOTICE.length)) {
+            await showCaptureWindow(state);
+        }
         return;
     }
     if (notificationId.startsWith(COMPLETION_PREFIX)) {
@@ -2860,6 +3433,7 @@ async function renderMeetingBanner(tabId, cachedOnly, isCurrent) {
             await sendMeetingBanner(tabId, { view: "hidden" });
         } else await sendMeetingBanner(tabId, { view,
             connection: connectionNotice(connection, { recording, sealed: state.protocol === 2, stopped: state.stopped, starting: state.startConnectionError || state.connecting }),
+            ...(state.screenshotEligible ? { screenshotControls: await screenshotShortcut() } : {}),
             state: {
             state: state.state,
             sessionId: state.sessionId,
@@ -2867,9 +3441,14 @@ async function renderMeetingBanner(tabId, cachedOnly, isCurrent) {
             startedAt: state.startedAt,
             stopped: state.stopped,
             captureStopping: state.captureStopping,
+            captureMode: state.captureMode,
+            screenshotEligible: state.screenshotEligible === true,
+            ...(state.screenshots?.limits ? { screenshots: { limits: state.screenshots.limits } } : {}),
+            screenshotCount: state.screenshots?.kept ?? 0,
             connecting: state.connecting,
             offline: recording && disconnected,
             uploadNotice: state.uploadNotice,
+            sourceEnded: Boolean(state.sourceEndedAt),
             folderId: state.folderId,
             folderLabel: state.folderLabel,
             folderScope: state.folderScope ?? null,
@@ -3186,6 +3765,7 @@ async function reevaluateAllTabs() {
 }
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+    if ("url" in changeInfo || "status" in changeInfo) invalidateScreenshotTab(tabId);
     if (changeInfo.status === "loading") void noteTabLoaded(tabId).catch(() => {});
     if (changeInfo.url || changeInfo.status === "loading") {
         roomRecorderLookup.invalidate(tabId);
@@ -3215,6 +3795,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
         const state = await getState();
         if (
             state.state === STATE.recording &&
+            !state.stopped &&
             state.tabId === tabId &&
             state.autoStarted
         ) {
@@ -3229,6 +3810,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+    invalidateScreenshotTab(tabId);
     roomRecorderLookup.invalidate(tabId);
     disconnectMeetingLevels(tabId);
     stopPromptIcon(tabId);
@@ -3261,6 +3843,17 @@ chrome.action.onUserSettingsChanged?.addListener((changes) => {
 // defaults, without waiting for the next navigation.
 chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    const defaults = changes.serverDefaults;
+    const screenshotsChanged = (defaults?.oldValue?.screenshots === 1) !== (defaults?.newValue?.screenshots === 1);
+    const accountChanged = defaults?.newValue?.accountId !== defaults?.oldValue?.accountId;
+    if (changes.encryptedApiKey || changes.serverUrl || changes.dataUseAcknowledgedAt ||
+        accountChanged || (screenshotsChanged && defaults.newValue?.screenshots !== 1)) {
+        invalidateScreenshot();
+        pictureUpload?.controller.abort();
+    }
+    if (screenshotsChanged || accountChanged) {
+        void getState().then(state => refreshScreenshotState(state, { checkHost: true })).catch(() => {});
+    }
     if (roomPairingChanged(changes)) roomRecorderLookup.invalidatePairing();
     if (changes.platformModes || changes.serverDefaults || changes.encryptedApiKey || changes.dataUseAcknowledgedAt
         || changes.micReminderDismissed || changes.nudgeEnabled || changes.noticeText || changes.autoModeAcknowledgedAt
@@ -3281,9 +3874,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
             else await refreshNextMeeting();
         }).catch(() => {});
     }
-    if (changes.encryptedApiKey?.newValue ||
-        changes.serverDefaults?.newValue?.accountId !== changes.serverDefaults?.oldValue?.accountId ||
-        (changes.serverDefaults?.newValue?.offlineRecording && !changes.serverDefaults?.oldValue?.offlineRecording)) {
+    if (changes.encryptedApiKey?.newValue || accountChanged || screenshotsChanged ||
+        (defaults?.newValue?.offlineRecording && !defaults?.oldValue?.offlineRecording)) {
         void reconcileBufferedRecordings().catch(() => {});
     }
     if (changes.dataUseAcknowledgedAt?.newValue) {
@@ -3301,7 +3893,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 async function startFromInvocation(tab, startPath, startedFrom) {
     const state = await getState();
     if ((state.state === STATE.recording || isLiveCapture(state)) && !state.stopped && state.tabId === tab.id) {
-        await stopRecording("user", { captureId: captureIdOf(state) });
+        await stopFromInvocation(state);
         return;
     }
     if (
@@ -3401,18 +3993,26 @@ chrome.action.onClicked.addListener((tab) => {
     void handleToolbarClick(tab, startPath).catch(() => {});
 });
 
-chrome.commands.onCommand.addListener(async (command) => {
+chrome.commands.onCommand.addListener(async (command, tab) => {
+    if (command === "take-screenshot") {
+        const response = await screenshotReply(() => takeScreenshot({}, null, tab ?? {}));
+        if (!response.ok && response.code !== "screenshotUnavailable") {
+            await notify(t("commandTakeScreenshot"), response.error);
+        }
+        return;
+    }
     if (command !== "toggle-recording") return;
+    invalidateScreenshot(undefined, "screenshotStopPending");
     const startPath = getSettings().then(recordingStartPath).catch(() => null);
     const state = await getState();
     if (isLiveCapture(state)) {
-        await stopRecording("user", { captureId: captureIdOf(state) });
+        await stopFromInvocation(state);
         return;
     }
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) return;
-    await noteCaptureInvocation(tab.id, "shortcut").catch(() => {});
-    await startFromInvocation(tab, startPath, "shortcut");
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!active) return;
+    await noteCaptureInvocation(active.id, "shortcut").catch(() => {});
+    await startFromInvocation(active, startPath, "shortcut");
 });
 
 // ---- Alarms: auto-stop and config refresh --------------------------------
@@ -3457,11 +4057,19 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
         await refreshServerConfig().catch(() => {});
         return;
     }
+    if (alarm.name === ALARMS.sourceEnded) {
+        const state = await getState();
+        if (!state.sourceEndedAt || !isLiveCapture(state) || state.captureStopping) return;
+        if (!(await stopRecording("stream-ended", { captureId: captureIdOf(state) })).ok) return;
+        await notify(t("recordingStopped"), t("sourceEndedStopped"));
+        return;
+    }
     if (alarm.name.startsWith(ALARMS.quietPrefix)) {
         const tabId = Number.parseInt(alarm.name.slice(ALARMS.quietPrefix.length), 10);
         const state = await getState();
         if (
             state.state !== STATE.recording ||
+            state.stopped ||
             state.tabId !== tabId ||
             !state.autoStarted
         ) {
@@ -3630,8 +4238,464 @@ function isExtensionPage(url, path) {
     }
 }
 
+const SCREENSHOT_COMMANDS = new Set([
+    "take-screenshot", "open-screenshots", "get-screenshot-previews", "get-screenshot-preview",
+    "delete-screenshot", "restore-screenshot", "retry-screenshots", "complete-without-screenshots", "discard-local-screenshots",
+    "open-screenshot-shortcuts",
+]);
+const SCREENSHOT_ERROR_CODES = new Set([
+    "screenshotBusy", "screenshotImageLimit", "screenshotLimit", "screenshotNeedsInvoke",
+    "screenshotStopPending", "screenshotStorageLow", "screenshotTryAgain", "screenshotUnavailable",
+    "screenshotUndoExpired", "screenshotWrongTab", "unrecognizedSender",
+]);
+let screenshotRequest;
+let screenshotBadge;
+const screenshotFreezes = new Map();
+const screenshotPanelOpenings = new Map();
+
+function invalidateScreenshot(captureId, code = "screenshotTryAgain") {
+    if (screenshotRequest && (!captureId || !screenshotRequest.captureId || screenshotRequest.captureId === captureId)) {
+        screenshotRequest.controller.abort(new Error(code));
+    }
+}
+
+function invalidateScreenshotTab(tabId) {
+    if (screenshotRequest && !screenshotRequest.verified && (screenshotRequest.tabId == null || screenshotRequest.tabId === tabId)) {
+        invalidateScreenshot(undefined, "screenshotWrongTab");
+    }
+}
+
+function invalidateScreenshotWindow(windowId) {
+    if (screenshotRequest && !screenshotRequest.verified && (screenshotRequest.windowId == null || screenshotRequest.windowId === windowId)) {
+        invalidateScreenshot(undefined, "screenshotWrongTab");
+    }
+}
+
+chrome.tabs.onActivated?.addListener(({ windowId }) => invalidateScreenshotWindow(windowId));
+chrome.tabs.onReplaced?.addListener((added, removed) => { invalidateScreenshotTab(removed); invalidateScreenshotTab(added); });
+chrome.tabs.onAttached?.addListener((tabId, { newWindowId }) => { invalidateScreenshotTab(tabId); invalidateScreenshotWindow(newWindowId); });
+chrome.tabs.onDetached?.addListener((tabId, { oldWindowId }) => { invalidateScreenshotTab(tabId); invalidateScreenshotWindow(oldWindowId); });
+
+async function validScreenshotHost(sender) {
+    const url = chrome.runtime.getURL(OFFSCREEN_URL);
+    if (sender.id !== chrome.runtime.id || sender.tab || sender.url !== url) return false;
+    const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"], documentUrls: [url] });
+    return contexts.some(context => context.documentUrl === url &&
+        (!sender.documentId || context.documentId === sender.documentId));
+}
+
+function screenshotPillSender(sender) {
+    return sender.id === chrome.runtime.id && sender.frameId === 0 &&
+        Number.isInteger(sender.tab?.id) && Boolean(sender.documentId) &&
+        (!sender.documentLifecycle || sender.documentLifecycle === "active") && isPromptMeeting(sender.url);
+}
+
+function screenshotPage(sender, path) {
+    return sender.id === chrome.runtime.id && (sender.frameId == null || sender.frameId === 0) &&
+        (!sender.documentLifecycle || sender.documentLifecycle === "active") && isExtensionPage(sender.url, path);
+}
+
+async function screenshotPanelTab(sender) {
+    const binding = new URL(sender.url).searchParams.get("tab");
+    if (binding === null) {
+        const key = agendaPanelKey();
+        return (await chrome.storage.session.get(key))[key]?.tabId;
+    }
+    return /^\d+$/.test(binding) ? Number(binding) : null;
+}
+
+chrome.runtime.onConnect?.addListener(port => {
+    const prefix = "recorder-inline-stop:";
+    if (!port.name.startsWith(prefix)) return;
+    const captureId = port.name.slice(prefix.length);
+    const { sender } = port;
+    if (!SCREENSHOT_ID.test(captureId) || !sender ||
+        !(screenshotPillSender(sender) || [POPUP_URL, "agenda/agenda.html"].some(path => screenshotPage(sender, path)))) return;
+    port.onDisconnect.addListener(holdStopDecision(captureId));
+});
+
+function checkStopControl(message, sender, work) {
+    const { captureId } = message;
+    if (message.type !== "stop-recording" || !SCREENSHOT_ID.test(captureId) ||
+        !(screenshotPillSender(sender) || [POPUP_URL, "agenda/agenda.html", "confirm/confirm.html"]
+            .some(path => screenshotPage(sender, path)))) return work();
+    const release = holdStopDecision(captureId);
+    return work().finally(release);
+}
+
+async function validScreenshotPill(sender, state) {
+    return screenshotPillSender(sender) && state.tabId === sender.tab.id &&
+        Boolean(state.meetingTarget && sameMeetingTarget(state.meetingTarget, sender.url)) &&
+        await validMeetingBannerSender(sender, state);
+}
+
+async function consumeScreenshotScroll(state, sender) {
+    await screenshotPanelOpenings.get(state.tabId);
+    const tabId = await screenshotPanelTab(sender);
+    if (tabId !== state.tabId) return null;
+    const binding = new URL(sender.url).searchParams.has("tab") ? tabId : undefined;
+    const key = `screenshot-scroll:${agendaPanelKey(binding)}`;
+    const scroll = (await chrome.storage.session.get(key))[key];
+    if (!scroll) return null;
+    await chrome.storage.session.remove(key);
+    return scroll.captureId === state.captureId && scroll.tabId === tabId && Date.now() - scroll.at < 10000
+        ? { captureId: scroll.captureId } : null;
+}
+
+async function screenshotShortcut() {
+    const commands = await chrome.commands.getAll().catch(() => []);
+    const shortcut = commands.find(command => command.name === "take-screenshot")?.shortcut ?? "";
+    return { shortcut, shortcutsUrl: "chrome://extensions/shortcuts" };
+}
+
+async function screenshotReply(work, fallback = "screenshotTryAgain") {
+    try {
+        return await work();
+    } catch (error) {
+        const code = error?.name === "QuotaExceededError" ? "screenshotStorageLow" :
+            SCREENSHOT_ERROR_CODES.has(error?.message) ? error.message : fallback;
+        if (code === "screenshotNeedsInvoke") {
+            const { shortcut } = await screenshotShortcut();
+            return { ok: false, code, error: shortcut ? t(code, shortcut) : t("screenshotNeedsShortcut") };
+        }
+        return { ok: false, code, error: t(code) };
+    }
+}
+
+function hasScreenshotLimits(meta) {
+    return meta?.protocol === 2 && Boolean(meta.screenshotLimits);
+}
+
+function screenshotCapabilityCurrent(meta, settings) {
+    return hasScreenshotLimits(meta) && Boolean(meta.pairing) &&
+        settings.serverDefaults?.screenshots === 1 && capturePairingMatches(meta, settings);
+}
+
+async function screenshotReady(state, meta, settings) {
+    if (!state.captureId || state.captureMode !== "tab" || !isLiveCapture(state) ||
+        state.sourceEndedAt || meta?.stoppedAt || meta?.stopRequestedAt ||
+        !settings.hasApiKey || !settings.dataUseAcknowledgedAt ||
+        !screenshotCapabilityCurrent(meta, settings)) throw new Error("screenshotUnavailable");
+    const captureId = state.captureId;
+    // Checked on both sides of the await: a Stop decision can end or begin while the confirmation is read.
+    if (state.captureStopping || stopRequests.has(captureId) || stopDecisions.has(captureId) ||
+        await hasStopConfirm(captureId) || stopDecisions.has(captureId)) {
+        throw new Error("screenshotStopPending");
+    }
+}
+
+function screenshotProjection(meta, rows) {
+    const frozen = meta.retainedScreenshotIds;
+    const kept = rows.filter(row => !row.deleted && (!frozen || frozen.includes(row.id)));
+    const tiles = frozen ? kept : rows.filter(row => !row.deleted || row.deleted.undoUntil > Date.now());
+    const retryAt = screenshotRetryFor(meta)?.at ?? 0;
+    const nextUploadAt = Math.min(
+        ...kept.map(row => Math.max(screenshotUploadAt(meta, row), retryAt)),
+        ...rows.filter(row => Number.isFinite(row.deleted?.undoUntil)).map(row => row.deleted.undoUntil),
+    );
+    return {
+        kept: kept.length, limits: meta.screenshotLimits,
+        waiting: screenshotHoldOf(meta),
+        outcome: meta.screenshotOutcome ?? null,
+        nextUploadAt: Number.isFinite(nextUploadAt) ? nextUploadAt : null,
+        tiles: tiles.map(row => ({
+            id: row.id, offsetMs: row.offsetMs, capturedAt: row.capturedAt,
+            undoUntil: row.deleted?.undoUntil ?? null, generation: row.deleted?.generation ?? null,
+            upload: pictureUpload?.captureId === meta.captureId && !pictureUpload.controller.signal.aborted && pictureUpload.sessionId === meta.serverSessionId &&
+                pictureUpload.shotId === row.id ? "sending" : shotUploadState(meta, row)?.status ?? "local",
+            reason: shotUploadState(meta, row)?.reason ?? null,
+        })),
+    };
+}
+
+async function readScreenshotStore(work, limitMs = SCREENSHOT_STORE_READ_MS) {
+    const controller = new AbortController();
+    let timer;
+    try {
+        return await Promise.race([
+            work(controller.signal),
+            new Promise(resolve => {
+                timer = setTimeout(() => {
+                    controller.abort();
+                    resolve(null);
+                }, limitMs);
+            }),
+        ]);
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function refreshScreenshotState(state, { hostLive, rows, checkHost = false } = {}) {
+    if (!state.captureId) return;
+    const meta = await readLocalMeta(state.captureId);
+    if (!hasScreenshotLimits(meta)) return;
+    if (checkHost && isLiveCapture(state) && !state.screenshotEligible && screenshotCapabilityCurrent(meta, await getSettings())) {
+        const host = await messageCaptureHost(state, "ping").catch(() => null);
+        if (host?.captureId === state.captureId && host.recording === true) hostLive = true;
+    }
+    rows ??= await readScreenshotStore(() => listScreenshots(meta.captureId, meta.screenshotLimits, { ifAvailable: true }));
+    if (rows && hostLive === true) {
+        void screenshotHostQuery(meta.captureId, "sync", { rows: rows.map(({ id, deleted }) => ({ id, deleted })) });
+    }
+    const enabled = screenshotCapabilityCurrent(meta, await getSettings());
+    await setState(current => ({
+        screenshotEligible: (hostLive ?? current.screenshotEligible) === true && enabled && !meta.stoppedAt && !meta.stopRequestedAt,
+        ...(rows ? { screenshots: screenshotProjection(meta, rows) } : {}),
+    }), state, sameCapture, async () => enabled === screenshotCapabilityCurrent(meta, await getSettings()));
+}
+
+function beginScreenshotFreeze(meta) {
+    if (!hasScreenshotLimits(meta) || !meta.stoppedAt || meta.audioPublished || meta.screenshotSweepComplete) return null;
+    const captureId = meta.captureId;
+    if (!screenshotFreezes.has(captureId)) {
+        const work = freezeScreenshots(captureId, meta)
+            .catch(() => null).finally(() => screenshotFreezes.delete(captureId));
+        screenshotFreezes.set(captureId, work);
+    }
+    return screenshotFreezes.get(captureId);
+}
+
+async function takeScreenshot(message, sender, commandTab) {
+    if (screenshotRequest) throw new Error("screenshotBusy");
+    const controller = new AbortController();
+    const { signal } = controller;
+    const request = { controller, captureId: message.captureId };
+    screenshotRequest = request;
+    let host;
+    try {
+        const state = await getState();
+        const captureId = state.captureId;
+        if (!captureId || (!commandTab && (captureId !== message.captureId || message.gesture !== true))) {
+            throw new Error("screenshotUnavailable");
+        }
+        request.captureId = captureId;
+        request.tabId = state.tabId;
+        const pill = sender && screenshotPillSender(sender);
+        let windowId;
+        if (commandTab) {
+            if (commandTab.id !== state.tabId || !Number.isInteger(commandTab.windowId)) throw new Error("screenshotWrongTab");
+            windowId = commandTab.windowId;
+        } else if (pill) {
+            if (!(await validScreenshotPill(sender, state))) throw new Error("unrecognizedSender");
+            windowId = sender.tab.windowId;
+        } else if (screenshotPage(sender, POPUP_URL)) {
+            if (message.tabId !== state.tabId) throw new Error("screenshotWrongTab");
+        } else {
+            if (!screenshotPage(sender, "agenda/agenda.html")) throw new Error("unrecognizedSender");
+            if (await screenshotPanelTab(sender) !== state.tabId) throw new Error("screenshotWrongTab");
+        }
+        const check = async () => {
+            signal.throwIfAborted();
+            const [current, meta, settings] = await Promise.all([getState(), readLocalMeta(captureId), getSettings()]);
+            if (current.captureId !== captureId || current.tabId !== state.tabId) throw new Error("screenshotUnavailable");
+            await screenshotReady(current, meta, settings);
+            signal.throwIfAborted();
+            return meta;
+        };
+        const meta = await check();
+        const tab = await visibleScreenshotTab(state.tabId, windowId);
+        request.windowId = tab.windowId;
+        if (pill && (sender.url !== tab.url || !sameMeetingTarget(state.meetingTarget, tab.url))) {
+            throw new Error("unrecognizedSender");
+        }
+        const validate = async () => {
+            const current = await visibleScreenshotTab(tab.id, tab.windowId);
+            if (current.url !== tab.url) throw new Error("screenshotWrongTab");
+            await check();
+        };
+        host = await openScreenshotHost(captureId, "take", controller);
+        await host.send("admit");
+        await validate();
+        const picture = await takeScreenshotFrame({
+            captureId, tab, senderDocumentId: pill ? sender.documentId : undefined, host, validate, signal,
+        });
+        signal.throwIfAborted();
+        request.verified = true;
+        const { capturedAt, mounted } = picture;
+        const saving = host.send("frame", picture, 10000);
+        picture.frame = null;
+        const result = await saving;
+        const rows = await listScreenshots(captureId, meta.screenshotLimits);
+        const saved = rows.find(row => !row.deleted && row.id === result.shot?.id &&
+            row.hash === result.shot.hash && row.capturedAt === capturedAt);
+        if (result.type !== "screenshot-ready" || !saved) throw new Error("screenshotTryAgain");
+        if (!mounted && !signal.aborted) showScreenshotBadge(state);
+        await refreshScreenshotState(state, { rows });
+        void pumpUploads().catch(() => {});
+        const count = rows.filter(row => !row.deleted).length;
+        if (mounted && !pill) void chrome.tabs.sendMessage(tab.id, {
+            type: "meeting-screenshot-saved", captureId, offsetMs: saved.offsetMs, count,
+        }, { frameId: 0 }).catch(() => {});
+        return { ok: true, id: saved.id, offsetMs: saved.offsetMs, count };
+    } finally {
+        host?.close();
+        if (screenshotRequest === request) screenshotRequest = null;
+    }
+}
+
+function showScreenshotBadge(state) {
+    const badge = { captureId: state.captureId };
+    screenshotBadge = badge;
+    void updateRecordingBadge(state);
+    setTimeout(() => {
+        if (screenshotBadge !== badge) return;
+        screenshotBadge = null;
+        void getState().then(current => {
+            if (current.captureId === state.captureId) return updateRecordingBadge(current);
+        }).catch(() => {});
+    }, 1500);
+}
+
+async function handleScreenshotCommand(message, sender, pill, opened) {
+    if (typeof message.captureId !== "string" || !SCREENSHOT_ID.test(message.captureId)) throw new Error("unrecognizedSender");
+    const popup = screenshotPage(sender, POPUP_URL);
+    const panel = screenshotPage(sender, "agenda/agenda.html");
+    const options = screenshotPage(sender, "options/options.html") &&
+        ["discard-local-screenshots", "complete-without-screenshots", "retry-screenshots"].includes(message.type);
+    if (!(popup || panel || options || (pill && ["take-screenshot", "open-screenshots", "open-screenshot-shortcuts"].includes(message.type)))) {
+        throw new Error("unrecognizedSender");
+    }
+    if (message.type === "take-screenshot") return takeScreenshot(message, sender);
+    const state = await getState();
+    const { captureId } = message;
+    if (!options && state.captureId !== captureId) throw new Error("screenshotUnavailable");
+    const meta = await readLocalMeta(captureId);
+    if (!hasScreenshotLimits(meta) || meta.discardRequested || meta.cleanupPending) throw new Error("screenshotUnavailable");
+    const settings = await getSettings();
+    if (message.type !== "discard-local-screenshots" && (!settings.dataUseAcknowledgedAt || !settings.hasApiKey ||
+        !capturePairingMatches(meta, settings))) throw new Error("unrecognizedSender");
+    if (message.type === "open-screenshot-shortcuts") {
+        if (!pill || !state.screenshotEligible || message.gesture !== true || !(await validScreenshotPill(sender, state))) {
+            throw new Error("unrecognizedSender");
+        }
+        await chrome.tabs.create({ url: (await screenshotShortcut()).shortcutsUrl });
+        return { ok: true };
+    }
+    if (message.type === "open-screenshots") {
+        if (!state.screenshotEligible) throw new Error("screenshotUnavailable");
+        await screenshotReady(state, meta, settings);
+        if (message.gesture !== true) throw new Error("unrecognizedSender");
+        const tab = await chrome.tabs.get(state.tabId).catch(() => null);
+        if (!tab || (pill && tab.windowId !== sender.tab.windowId)) throw new Error("screenshotWrongTab");
+        if (pill && (!(await validScreenshotPill(sender, state)) || sender.url !== tab.url ||
+            !(await currentScreenshotDocument(tab, sender.documentId)))) throw new Error("unrecognizedSender");
+        if (popup && message.tabId !== state.tabId) throw new Error("screenshotWrongTab");
+        const key = await (opened ?? openAgendaPanel({ tabId: tab.id }));
+        if ((await getState()).captureId !== captureId) throw new Error("screenshotUnavailable");
+        await chrome.storage.session.set({ [`screenshot-scroll:${key}`]: { captureId, tabId: tab.id, at: Date.now() } });
+        void chrome.runtime.sendMessage({ type: "scroll-to-screenshots", captureId, tabId: tab.id }).catch(() => {});
+        return { ok: true };
+    }
+    if (message.type === "discard-local-screenshots") {
+        if (!meta.audioPublished) throw new Error("screenshotUnavailable");
+        await removeCapture(captureId);
+        if (state.captureId === captureId) {
+            if (state.state === STATE.completed) await resetState(state);
+            else await setState({ screenshots: null }, state);
+        }
+        return { ok: true };
+    }
+    if (message.type === "retry-screenshots" || message.type === "complete-without-screenshots") {
+        const skipping = message.type === "complete-without-screenshots";
+        const shown = message.ids;
+        if (skipping && !(Array.isArray(shown) && shown.every(id => typeof id === "string" && SCREENSHOT_ID.test(id)))) {
+            throw new Error("unrecognizedSender");
+        }
+        const rows = skipping
+            ? await readScreenshotStore(() => listScreenshots(captureId, meta.screenshotLimits, { ifAvailable: true })) : null;
+        let accepted = false;
+        await updateCapture(captureId, current => {
+            if (!screenshotHoldOf(current) || (skipping && !canLeaveScreenshotsOut(current.screenshotHold))) return null;
+            accepted = true;
+            const unblocked = { blocked: false, nextRetryAt: null, retryAttempt: 0 };
+            if (!skipping) return {
+                ...unblocked, screenshotRetryRequestedAt: Date.now(), screenshotRetry: null,
+                screenshotHold: { ...current.screenshotHold, reasons: [], configAt: 0 },
+            };
+            const { screenshotSkip: skip, retainedScreenshotIds: kept } = current;
+            const { unsent } = sortKeptScreenshots(current, kept ?? [], rows ?? [], screenshotCapabilityCurrent(current, settings));
+            const left = unsent.map(({ id }) => id).filter(id => shown.includes(id));
+            return { ...unblocked, screenshotSkip: {
+                ids: [...new Set([...(skip?.ids ?? []), ...left])], missing: skip?.missing ?? [], unlisted: !kept,
+            } };
+        });
+        if (!accepted) throw new Error("screenshotUnavailable");
+        if (skipping) cancelScreenshotUpload(captureId);
+        const panel = await getState();
+        if (captureIdOf(panel) === captureId && panel.blocked) {
+            await setUploadState(null, { state: STATE.recording, blocked: false, error: null, uploadNotice: null, reconcilePending: true }, panel);
+        }
+        void publishPendingChange();
+        void reconcileBufferedRecordings().catch(() => {});
+        return { ok: true };
+    }
+    if (message.type === "delete-screenshot" || message.type === "restore-screenshot") {
+        if (typeof message.id !== "string" || !SCREENSHOT_ID.test(message.id)) throw new Error("unrecognizedSender");
+        const live = async () => {
+            const current = await getState();
+            return current.captureId === captureId && isLiveCapture(current) && !current.captureStopping && !stopRequests.has(captureId);
+        };
+        const rows = await editScreenshot(captureId, meta.screenshotLimits, message.id, message.generation,
+            message.type === "restore-screenshot", live);
+        void screenshotHostQuery(captureId, "sync", { rows: rows.map(({ id, deleted }) => ({ id, deleted })) });
+        await refreshScreenshotState(state, { rows });
+        void pumpUploads().catch(() => {});
+        return { ok: true };
+    }
+
+    const rows = await listScreenshots(captureId, meta.screenshotLimits);
+    const eligible = rows.filter(row => !row.deleted || row.deleted.undoUntil > Date.now());
+    const large = message.type === "get-screenshot-preview";
+    const offset = Number.isSafeInteger(message.offset) && message.offset >= 0 ? message.offset : 0;
+    const ids = (large ? eligible.filter(row => row.id === message.id) : eligible.slice(offset, offset + 8)).map(row => row.id);
+    const asked = !meta.stoppedAt && ids.length > 0;
+    const result = asked ? await screenshotHostQuery(captureId, large ? "large" : "small", { ids }) : null;
+    const [latest, latestSettings] = await Promise.all([getState(), getSettings()]);
+    if (latest.captureId !== captureId || !sameConnection(settings, latestSettings) ||
+        !latestSettings.dataUseAcknowledgedAt || !capturePairingMatches(meta, latestSettings)) throw new Error("screenshotUnavailable");
+    // Ids missing from the reply may be asked for again; null says that there is no preview.
+    return {
+        ok: true, previews: (asked && !result ? [] : ids).map(id => ({
+            id, dataUrl: !latest.stopped && !latest.captureStopping ? result?.previews?.find(preview => preview.id === id)?.dataUrl ?? null : null,
+        })),
+        ...(large ? {} : { nextOffset: offset + ids.length < eligible.length ? offset + ids.length : null }),
+    };
+}
+
+async function screenshotHostQuery(captureId, type, fields) {
+    let host;
+    try {
+        host = await openScreenshotHost(captureId, type, new AbortController());
+        return await host.send(type, fields);
+    } catch {
+        return null;
+    } finally {
+        host?.close();
+    }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || message.target === "offscreen") return false;
+    if (SCREENSHOT_COMMANDS.has(message.type)) {
+        const pill = screenshotPillSender(sender);
+        const openerTab = pill ? sender.tab.id : screenshotPage(sender, POPUP_URL) ? message.tabId : null;
+        const opened = message.type === "open-screenshots" && Number.isInteger(openerTab) && message.gesture === true
+            ? openAgendaPanel({ tabId: openerTab, selection: agendaTabs.get(openerTab) }) : null;
+        void opened?.catch(() => {});
+        const result = screenshotReply(() => handleScreenshotCommand(message, sender, pill, opened),
+            message.type === "take-screenshot" ? "screenshotTryAgain" : "screenshotActionFailed");
+        if (opened) {
+            screenshotPanelOpenings.set(openerTab, result);
+            void result.finally(() => {
+                if (screenshotPanelOpenings.get(openerTab) === result) screenshotPanelOpenings.delete(openerTab);
+            });
+        }
+        result.then(sendResponse);
+        return true;
+    }
     if (message.type === "join-meeting") {
         if (sender.id !== chrome.runtime.id || ![POPUP_URL, "agenda/agenda.html"].some((path) => sender.url?.split("?")[0] === chrome.runtime.getURL(path))) {
             sendResponse({ ok: false, error: t("unrecognizedSender") }); return false;
@@ -3690,7 +4754,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         !sender.url?.startsWith(chrome.runtime.getURL("")) &&
         ["get-folders", "set-recording-folder", "stop-recording"].includes(message.type);
     if (MEETING_BANNER_MESSAGES.has(message.type) || meetingControl) {
-        handleMeetingBannerMessage(message, sender).then(sendResponse).catch((error) =>
+        checkStopControl(message, sender, () => handleMeetingBannerMessage(message, sender)).then(sendResponse).catch((error) =>
             sendResponse({ ok: false, error: error?.message ?? String(error) }),
         );
         return true;
@@ -3750,7 +4814,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case "get-state":
             resumeCaptureOnWake().catch(() => {})
                 .then(getState)
-                .then((state) => sendResponse({ state }));
+                .then(async (state) => {
+                    const screenshotControls = state.screenshots && sender.id === chrome.runtime.id &&
+                        [POPUP_URL, "agenda/agenda.html"].some(path => isExtensionPage(sender.url, path))
+                        ? await screenshotShortcut() : null;
+                    const screenshotScroll = message.screenshotScroll === true && screenshotPage(sender, "agenda/agenda.html")
+                        ? await consumeScreenshotScroll(state, sender) : null;
+                    sendResponse({ state, ...(screenshotControls ? { screenshotControls } : {}),
+                        ...(screenshotScroll ? { screenshotScroll } : {}) });
+                });
             return true;
 
         case "get-folders":
@@ -3804,7 +4876,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return true;
 
         case "stop-recording":
-            stopFromControl(message, message.captureId || message.sessionId ? { ...message, tabId: undefined } : null)
+            checkStopControl(message, sender, () =>
+                stopFromControl(message, message.captureId || message.sessionId ? { ...message, tabId: undefined } : null))
                 .then(sendResponse)
                 .catch((error) =>
                     sendResponse({ ok: false, error: error?.message ?? String(error) }),
@@ -3838,6 +4911,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             }
             getState().then(async (state) => {
                 if (state.protocol === 2 && state.stopped && message.captureId === captureIdOf(state)) {
+                    await chrome.storage.session.set({ [captureSetAsideKey(message.captureId)]: true });
                     await setState(IDLE_STATE, state);
                     void reconcileBufferedRecordings().catch(() => {});
                 }
@@ -3955,6 +5029,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case "recording-stopped":
         case "mic-unavailable":
         case "stream-ended":
+        case "source-resumed":
         case "capture-error":
             void handleCaptureEvent(message, sender).catch(() => {});
             return false;
@@ -3979,7 +5054,10 @@ async function handleCaptureEvent(message, sender) {
         case "levels":
             if (!canStreamMeetingLevels(state)) return;
             publishMeetingLevels({ ...state, levels: { micDb: message.micDb, systemDb: message.systemDb } }, message);
-            await setState({ levels: { micDb: message.micDb, systemDb: message.systemDb } }, state);
+            await setState({
+                levels: { micDb: message.micDb, systemDb: message.systemDb },
+                ...(message.systemDb > SOURCE_SPEECH_DB ? { sourceHeardAt: Date.now() } : {}),
+            }, state);
             return;
         case "chunk-ready": {
             if (Number.isSafeInteger(message.index) && message.index >= 0) {
@@ -3997,6 +5075,8 @@ async function handleCaptureEvent(message, sender) {
             break;
         }
         case "recording-started":
+            if (state.captureMode === "tab" && hasScreenshotLimits(await readLocalMeta(captureId)) &&
+                await validScreenshotHost(sender)) await refreshScreenshotState(state, { hostLive: true });
             if (state.protocol === 2 && !starting) void reconcileBufferedRecordings().catch(() => {});
             return;
         case "recording-stopped":
@@ -4006,7 +5086,13 @@ async function handleCaptureEvent(message, sender) {
             await handleMicrophoneFailure(message);
             return;
         case "stream-ended":
-            await stopRecording("stream-ended", { captureId });
+            if (keepsMicrophoneAfterSourceEnded(state)) await noteSourceEnded(state);
+            else await stopRecording("stream-ended", { captureId });
+            return;
+        case "source-resumed":
+            if (!state.sourceEndedAt) return;
+            await setState({ sourceEndedAt: null }, state);
+            await clearSourceEnded(state);
             return;
         case "capture-error":
             await withCapture(captureId, async () => {
@@ -4028,7 +5114,11 @@ async function handleCaptureEvent(message, sender) {
 
 async function handleMicrophoneFailure(message) {
     const state = await getState();
-    if (!messageMatchesCapture(state, message) || state.state !== STATE.recording) return;
+    if (!messageMatchesCapture(state, message) || state.state !== STATE.recording || state.stopped) return;
+    if (state.sourceEndedAt) {
+        await stopRecording("stream-ended", { captureId: captureIdOf(state) });
+        return;
+    }
     const warning = t("micUnavailableBody", microphoneError(message.errorName));
     await setState({ micWarning: warning }, state);
     await notify(t("micUnavailable"), warning, {
@@ -4040,6 +5130,7 @@ async function handleMicrophoneFailure(message) {
 async function handleRecordingStopped(message, owner) {
     owner ??= await getState();
     captureLeases.end(captureIdOf(owner));
+    invalidateScreenshot(owner.captureId, "screenshotStopPending");
     await withCapture(captureIdOf(owner), () => recordCaptureStopped(message, owner));
     await (owner.captureId && !starting ? reconcileBufferedRecordings() : pumpUploads());
 }
@@ -4047,6 +5138,7 @@ async function handleRecordingStopped(message, owner) {
 async function recordCaptureStopped(message, owner) {
     const state = await getState();
     if (!sameCapture(state, owner) || state.stopped) return;
+    if (state.sourceEndedAt) await clearSourceEnded(state);
     void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     const meta = await markStopped(captureId, {
@@ -4064,8 +5156,14 @@ async function recordCaptureStopped(message, owner) {
     });
     if (state.captureMode !== "desktop") await closeOffscreen();
     if (!meta) return;
+    beginScreenshotFreeze(meta);
     if (!meta.chunkCount && !meta.refusal) {
-        await cleanEmptyCapture(state);
+        if (await keepScreenshotBufferWithoutAudio(meta)) {
+            await setState({
+                state: STATE.error, stopped: true, captureStopping: false, blocked: true,
+                chunkCount: 0, error: t("nothingRecordedBody"),
+            }, state);
+        } else await cleanEmptyCapture(state);
         if (state.captureMode === "desktop" && state.captureWindowId != null) {
             await chrome.windows.remove(state.captureWindowId).catch(() => {});
         }
@@ -4084,9 +5182,14 @@ async function recordCaptureStopped(message, owner) {
         ...(state.blocked ? { state: STATE.error, error: state.error ?? state.uploadNotice, uploadNotice: null } : {}),
         recoverablePrefix: state.recoverablePrefix ?? (prefix > 0 && prefix < meta.chunkCount ? prefix : null),
     }, state);
-    if (state.captureMode === "desktop" && state.captureWindowId != null) {
-        await chrome.windows.update(state.captureWindowId, { state: "normal", focused: true }).catch(() => {});
-    }
+    if (state.captureMode === "desktop") await showCaptureWindow(state);
+}
+
+async function keepScreenshotBufferWithoutAudio(meta) {
+    if (!hasScreenshotLimits(meta) || !(await screenshotBytes(meta.captureId).catch(() => 0))) return false;
+    await updateCapture(meta.captureId, { blocked: true });
+    await publishPendingChange();
+    return true;
 }
 
 async function cleanEmptyCapture(state) {
@@ -4114,6 +5217,7 @@ async function sealMissingHost(owner, reason = "browser-closed", { report = true
     void noteTabCaptureStopped(state.tabId).catch(() => {});
     const captureId = captureIdOf(state);
     captureLeases.end(captureId);
+    invalidateScreenshot(captureId, "screenshotStopPending");
     const previous = await readLocalMeta(captureId);
     const stopReason = previous?.stopReason ?? reason;
     const meta = await markStopped(captureId, { stopReason, uploaded: state.uploaded }).catch(() => null);
@@ -4124,15 +5228,18 @@ async function sealMissingHost(owner, reason = "browser-closed", { report = true
         }, state);
         return;
     }
+    const photoOnly = !meta.chunkCount && !meta.refusal && await keepScreenshotBufferWithoutAudio(meta);
     await setState({
         stopped: true, captureStopping: false, connecting: false, captureWindowId: null,
+        ...(photoOnly ? { blocked: true, error: t("nothingRecordedBody") } : {}),
         stopReason: meta.stopReason, chunkCount: meta.chunkCount,
         state: meta.chunkCount ? STATE.recording : STATE.error,
     }, state);
+    beginScreenshotFreeze(meta);
     if (report && !previous?.stoppedAt) {
         await notify(t("recordingStopped"), t(meta.chunkCount ? "meetingPromptStopped" : "nothingRecordedBody"));
     }
-    if (!meta.chunkCount && !meta.refusal) await cleanEmptyCapture(state);
+    if (!meta.chunkCount && !meta.refusal && !photoOnly) await cleanEmptyCapture(state);
 }
 
 let captureWake;
@@ -4152,7 +5259,12 @@ async function reconcileCaptureHost() {
         if (!meta?.captureId) return;
         const host = await messageCaptureHost(state, "ping").catch(() => null);
         if (host?.captureId === captureId) {
-            if (!state.captureStopping && !meta.stopRequestedAt) return;
+            if (!state.captureStopping && !meta.stopRequestedAt) {
+                if (hasScreenshotLimits(meta) && host.recording === true && !Object.hasOwn(state.screenshots ?? {}, "nextUploadAt")) {
+                    void refreshScreenshotState(state, { hostLive: true }).catch(() => {});
+                }
+                return;
+            }
             captureLeases.end(captureId);
             await setState({ captureStopping: true, stopReason: meta.stopReason ?? state.stopReason }, state);
             const response = await messageCaptureHost(state, "stop").catch(() => null);
@@ -4224,7 +5336,7 @@ async function retryUploadOnce(captureId) {
     if (isLiveCapture(state)) throw new Error(t("retryBufferCaptureLive"));
     const settings = await getSettings();
     const meta = await readLocalMeta(captureId);
-    if (meta?.cleanupPending) throw new Error(t("recoveryUnavailable"));
+    if (meta?.cleanupPending || meta?.audioPublished) throw new Error(t("recoveryUnavailable"));
     if (meta?.refusal?.field === "folderId") throw new Error(folderRefusalMessage(meta));
     if (meta?.discardRequested && completeMayHaveDispatched(meta)) throw new Error(t("discardUnconfirmed"));
     const auth = await captureAuth(captureId, meta, settings, { forLookup: true });
@@ -4252,11 +5364,12 @@ async function retryUploadOnce(captureId) {
         return;
     }
     if (remote.status === "aborted" || remote.status === "failed") {
-        remote = await recoverCaptureSession(auth, sessionId, meta, settings);
+        remote = await recoverCaptureSession(auth, sessionId, meta, settings, remote);
         await attachSession(captureId, remote.id);
     }
     if (remote.status !== "open") throw new Error("Recording cannot be retried");
     if (!sameUploadAttempt(await getState(), state)) throw new Error(t("retryBufferBusy"));
+    const withScreenshots = hasScreenshotLimits(meta);
     await setUploadState(null, {
         bufferId: captureIdOf(state),
         sessionId: remote.id ?? sessionId,
@@ -4264,7 +5377,8 @@ async function retryUploadOnce(captureId) {
         blocked: false,
         reconcilePending: false,
         recoverablePrefix: null,
-        state: STATE.error,
+        state: withScreenshots ? STATE.recording : STATE.error,
+        ...(withScreenshots ? { stopped: true } : {}),
         jobId: null,
         serverCompleting: false,
         error: null,
@@ -4328,7 +5442,7 @@ async function resetSealedRetry(captureId, state, settings) {
 async function retryBufferOnce(bufferId) {
     await assertBufferRetryAllowed(bufferId);
     const meta = await readLocalMeta(bufferId);
-    if (!meta || meta.cleanupPending) throw new Error(t("recoveryUnavailable"));
+    if (!meta || meta.cleanupPending || meta.audioPublished) throw new Error(t("recoveryUnavailable"));
     if (meta.refusal?.field === "folderId") throw new Error(folderRefusalMessage(meta));
     if (meta.discardRequested && completeMayHaveDispatched(meta)) throw new Error(t("discardUnconfirmed"));
     const settings = await getSettings();
@@ -4348,7 +5462,7 @@ async function retryBufferOnce(bufferId) {
         await confirmCapturePairing(bufferId, meta, settings);
         await assertBufferRetryAllowed(bufferId);
         if (remote.status === "aborted" || remote.status === "failed") {
-            remote = await recoverCaptureSession(auth, sessionId, meta, settings);
+            remote = await recoverCaptureSession(auth, sessionId, meta, settings, remote);
             await attachSession(bufferId, remote.id);
         }
         const serverSessionId = remote.id ?? sessionId;
@@ -4442,7 +5556,9 @@ function confirmCapturePairing(captureId, meta, settings) {
     return updateCapture(captureId, { pairing: { ...pairing, accountId: meta.pairing?.accountId ?? pairing.accountId } });
 }
 
-async function recoverCaptureSession(auth, sessionId, meta, settings) {
+async function recoverCaptureSession(auth, sessionId, meta, settings, previous) {
+    if (meta.receiptConflict || previous?.terminal_code === "finalize_receipt_conflict") throw new Error(t("screenshotReceiptConflict"));
+    cancelScreenshotUpload(meta.captureId);
     const session = await recoverSession(auth, sessionId);
     if (meta.protocol === 2 && (session.encryption?.protocol !== 2 ||
         !meta.sealing?.kid || session.encryption.kid !== meta.sealing.kid)) {
@@ -4488,7 +5604,9 @@ async function reconcileCaptureCleanupOnce(captureId) {
     let meta = await readLocalMeta(captureId);
     const settings = await getSettings();
     if (!meta?.cleanupPending) return;
-    if ((await listChunkIndices(captureId)).length) meta = await retainCaptureCleanup(captureId);
+    if ((await listChunkIndices(captureId)).length || await screenshotBytes(captureId).catch(() => 0)) {
+        meta = await retainCaptureCleanup(captureId);
+    }
     if (!meta) return;
     if (!settings.dataUseAcknowledgedAt || !settings.hasApiKey || !capturePairingMatches(meta, settings)) return;
     if (settings.serverDefaults?.offlineRecording !== true || await serverUnavailable(settings)) {
@@ -4523,6 +5641,7 @@ function discardCapture(captureId) {
     const work = Promise.resolve().then(async () => {
         const meta = await readLocalMeta(captureId);
         const current = await getState();
+        if (meta?.audioPublished) throw new Error(t("discardAlreadySaved"));
         const owner = { captureId };
         const ownsPanel = sameCapture(current, owner);
         if (ownsPanel && current.state === STATE.completed) throw new Error(t("discardAlreadySaved"));
@@ -4547,6 +5666,8 @@ function discardCapture(captureId) {
         await publishPendingChange();
     }).finally(() => captureDiscards.delete(captureId));
     captureDiscards.set(captureId, work);
+    invalidateScreenshot(captureId);
+    cancelScreenshotUpload(captureId);
     if (sealedChunkUpload?.captureId === captureId) sealedChunkUpload.controller.abort();
     captureLeases.end(captureId);
     return work;
@@ -4616,9 +5737,18 @@ async function cleanFailedStart(captureId, auth) {
     await resetState({ captureId });
 }
 
+function captureSetAsideKey(captureId) {
+    return `recorder-capture-set-aside:${captureId}`;
+}
+
+async function isCaptureSetAside(captureId) {
+    const key = captureSetAsideKey(captureId);
+    return (await chrome.storage.session.get(key))[key] === true;
+}
+
 async function removeCapture(captureId) {
     await deleteCapture(captureId);
-    await chrome.storage.session.remove(captureAgendaTitleKey(captureId));
+    await chrome.storage.session.remove([captureAgendaTitleKey(captureId), captureSetAsideKey(captureId)]);
     await publishPendingChange();
 }
 
@@ -4689,6 +5819,8 @@ function recordingFolderState(meta) {
 async function bufferedUploadState(captureId, meta, session) {
     const stored = await listChunkIndices(captureId, true);
     if (!stored.length && !(session.received_chunks?.length)) return null;
+    const rows = hasScreenshotLimits(meta)
+        ? await readScreenshotStore(() => listScreenshots(captureId, meta.screenshotLimits, { ifAvailable: true })) : null;
     return {
         ...IDLE_STATE,
         ...recordingFolderState(meta),
@@ -4706,6 +5838,7 @@ async function bufferedUploadState(captureId, meta, session) {
         stopped: true,
         stopReason: meta.stopReason ?? "browser-closed",
         uploaded: session.received_chunks ?? [],
+        ...(rows ? { screenshots: screenshotProjection(meta, rows) } : {}),
     };
 }
 
@@ -4782,19 +5915,26 @@ function reconcileBufferedRecordings() {
 
 async function reconcileBufferedRecordingsOnce() {
     const settings = await getSettings();
-    if (!settings.dataUseAcknowledgedAt || !settings.serverUrl || !settings.hasApiKey) return;
     const captures = await listPendingCaptures({ includeCleanup: true });
+    if (!settings.dataUseAcknowledgedAt || !settings.serverUrl || !settings.hasApiKey) {
+        for (const { meta } of captures) if (meta?.audioPublished) finishScreenshotPublication(meta);
+        return;
+    }
     const initial = await getState();
     const pending = [];
     for (const capture of captures) {
         const { id, meta } = capture;
-        if (meta?.cleanupPending) reconcileCaptureCleanup(id);
+        if (meta?.audioPublished) finishScreenshotPublication(meta);
+        else if (meta?.cleanupPending) reconcileCaptureCleanup(id);
         else if (meta?.protocol === 2 && meta.stoppedAt && !meta.refusal && !hasRecordedChunks(meta) &&
             !(captureIdOf(initial) === id && isLiveCapture(initial)) && !(await listChunkIndices(id, true)).length) {
-            await discardCapture(id);
+            if (!(await keepScreenshotBufferWithoutAudio(meta))) await discardCapture(id);
         } else pending.push(capture);
     }
-    if (starting || (initial.state === STATE.awaitingPicker && !captureIdOf(initial))) return;
+    if (starting || (initial.state === STATE.awaitingPicker && !captureIdOf(initial))) {
+        if (pending.length) await ensureUploadRetryAlarm();
+        return;
+    }
     if (!pending.length) {
         if (isPollingFinalization(initial) && !initial.reconcilePending) await resumeUploadWork();
         else await healStoppedUpload();
@@ -4811,7 +5951,11 @@ async function reconcileBufferedRecordingsOnce() {
     }
 
     for (const { id, meta } of pending) {
-        if (starting || bufferTransitionCount) break;
+        if (starting || bufferTransitionCount) {
+            await ensureUploadRetryAlarm();
+            break;
+        }
+        if (!meta) await ensureUploadRetryAlarm(15);
         if (!meta || (meta.discardRequested && completeMayHaveDispatched(meta)) || !capturePairingMatches(meta, settings)) continue;
         const current = await getState();
         const ownsPanel = captureIdOf(current) === id;
@@ -4883,13 +6027,15 @@ async function reconcileLiveUpload(captureId, meta, state, settings) {
         const auth = await captureAuth(captureId, meta, settings);
         let session = await getSession(auth, state.sessionId);
         if (session.status === "aborted" || session.status === "failed") {
-            session = await recoverCaptureSession(auth, session.id, meta, settings);
+            session = await recoverCaptureSession(auth, session.id, meta, settings, session);
             await attachSession(captureId, session.id);
         }
         if (session.status !== "open") return;
         const current = await getState();
         if (!sameUploadAttempt(current, state)) return;
-        if (!(await setUploadState(null, { sessionId: session.id, uploaded: session.received_chunks ?? [], reconcilePending: false }, state))) return;
+        const attached = await setUploadState(null, { sessionId: session.id, uploaded: session.received_chunks ?? [], reconcilePending: false }, state);
+        if (!attached) return;
+        if (hasScreenshotLimits(meta) && session.id !== state.sessionId) void refreshScreenshotState(attached).catch(() => {});
         void pumpUploads().catch(() => {});
     } catch (error) {
         if (meta.protocol === 2 && error.kind === "server" && error.status < 500 && error.status !== 429) {
@@ -4904,11 +6050,16 @@ async function reconcileLiveUpload(captureId, meta, state, settings) {
 }
 
 function canShowBufferedUpload(panel, upload) {
+    // A notice about left-out screenshots gives way only to a recording that waits for a decision.
+    const replaceableNotice = upload.completionFolderRefused && panel.state === STATE.completed &&
+        panel.tabId === null && Boolean(panel.screenshots?.outcome);
     return !starting && !isLiveCapture(panel) &&
-        (panel.state === STATE.idle || sameCapture(panel, upload));
+        (panel.state === STATE.idle || replaceableNotice || sameCapture(panel, upload));
 }
 
-function claimBufferedUpload(panel, upload) {
+// Read after the caller read `panel`: a dismissal in between then either shows here or fails the panel comparison.
+async function claimBufferedUpload(panel, upload) {
+    if (!upload.completionFolderRefused && !sameCapture(panel, upload) && await isCaptureSetAside(captureIdOf(upload))) return null;
     return setState(upload, panel, (current, expected) => sameUploadAttempt(current, expected) &&
         !captureDiscards.has(captureIdOf(upload)) && canShowBufferedUpload(current, upload));
 }
@@ -4919,7 +6070,7 @@ function hasRecordedChunks(meta) {
 
 async function prepareBufferedUpload(captureId, settings) {
     let meta = await readLocalMeta(captureId);
-    if (!meta || meta.cleanupPending || meta.refusal?.field === "folderId" ||
+    if (!meta || meta.audioPublished || meta.cleanupPending || meta.refusal?.field === "folderId" ||
         (meta.discardRequested && completeMayHaveDispatched(meta)) ||
         !capturePairingMatches(meta, settings)) return null;
     let sessionId = serverSessionFor(meta, captureId);
@@ -4930,6 +6081,11 @@ async function prepareBufferedUpload(captureId, settings) {
             if (captureIdOf(current) === captureId && isLiveCapture(current)) return null;
             const stored = await listChunkIndices(captureId, true);
             const empty = !stored.length && !hasRecordedChunks(meta);
+            if (empty && await keepScreenshotBufferWithoutAudio(meta)) {
+                const stopped = await markStopped(captureId, { stopReason: "browser-closed" });
+                beginScreenshotFreeze(stopped);
+                return null;
+            }
             if (meta.protocol === 2 && empty && (meta.createIntent || meta.serverSessionId === null)) {
                 await discardCapture(captureId);
                 return null;
@@ -4944,6 +6100,7 @@ async function prepareBufferedUpload(captureId, settings) {
             }
             if (stored.length && meta.captureId) await notify(t("recordingStopped"), t("meetingPromptStopped"));
         }
+        beginScreenshotFreeze(meta);
         if (meta.discardRequested) {
             await cleanFailedStart(captureId, auth);
             return null;
@@ -4968,7 +6125,7 @@ async function prepareBufferedUpload(captureId, settings) {
             };
         }
         if (session.status === "aborted" || session.status === "failed") {
-            session = await recoverCaptureSession(auth, sessionId, meta, settings);
+            session = await recoverCaptureSession(auth, sessionId, meta, settings, session);
             await attachSession(captureId, session.id);
         }
         if (session.status !== "open") return null;
@@ -4993,6 +6150,7 @@ chrome.permissions.onAdded.addListener((permissions) => {
 });
 
 chrome.permissions.onRemoved.addListener((permissions) => {
+    invalidateScreenshot();
     if (meetingPromptPermissionChanged(permissions)) void reconcileMeetingPromptAndTabs().catch((error) => console.warn("[recorder] meeting prompt removal:", error));
     void unregisterPairingScripts().catch((error) =>
         console.warn("[recorder] relay removal failed:", error),

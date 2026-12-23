@@ -41,7 +41,7 @@ vi.mock("@/db/queries/trim-state", () => ({
 vi.mock("@/lib/learn/correction-liveness", () => ({
     readSummaryCorrectionBlocker: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile: mocks.resolveItemProfile,
     loadSelectedProfileRevision: vi.fn(),
@@ -94,10 +94,6 @@ vi.mock("@/lib/pipeline/state", () => ({
 }));
 vi.mock("@/lib/recordings/erase", () => ({
     allowManualArtifactGeneration: vi.fn().mockResolvedValue(true),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),

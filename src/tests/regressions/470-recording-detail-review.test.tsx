@@ -159,7 +159,7 @@ function serve(
     readContent?: () => Response | Promise<Response>,
 ) {
     let current = initial;
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
         if (url.includes("processing=1"))
             return Response.json({ processing: current });
         const marker = current.recordingMarkers?.cutAt ?? null;
@@ -189,6 +189,7 @@ function serve(
             tasks: [],
             proposals: [],
             updates: [],
+            matches: [],
         });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -234,7 +235,6 @@ function dashboard(recording: Recording, shared = recording.view === "org") {
                     autoSyncEnabled: false,
                 }}
                 plaudNeedsReconnect={false}
-                isHosted={false}
                 exportProviders={{
                     filesystem: false,
                     googleDrive: false,
@@ -811,6 +811,39 @@ it("refreshes row actions once for a same-title transcription and once for a cut
     app.receiveRow({ ...transcribed, cutAt });
     expect(scissors().disabled).toBe(false);
     expect(mocks.router.refresh).toHaveBeenCalledTimes(2);
+});
+
+it("lets an owner erase only the screenshots when the recording has no transcript", async () => {
+    const remote = serve(projection({ transcript: false }));
+    dashboard({ ...row, hasTranscript: false, hasScreenshots: true });
+    fireEvent.keyDown(
+        screen.getByRole("button", { name: "Erase recording artifacts" }),
+        { key: "Enter" },
+    );
+    const menuItem = await screen.findByRole("menuitem", {
+        name: "Erase screenshots",
+    });
+    expect(menuItem.hasAttribute("data-disabled")).toBe(false);
+    fireEvent.click(menuItem);
+    const dialog = await screen.findByRole("dialog", {
+        name: "Erase screenshots for this recording?",
+    });
+    expect(
+        within(dialog).getByText(
+            "This removes every screenshot attached to the recording.",
+        ),
+    ).toBeTruthy();
+    fireEvent.click(
+        within(dialog).getByRole("button", { name: "Erase screenshots" }),
+    );
+    // A transcript that appears or is still being made stays.
+    await waitFor(() =>
+        expect(
+            remote.fetchMock.mock.calls
+                .filter(([url]) => url.endsWith("/erase"))
+                .map(([, init]) => JSON.parse(String(init?.body))),
+        ).toEqual([{ scope: "screenshots" }]),
+    );
 });
 
 it("keeps the manual Transcribe action and skips a dashboard refresh for an alternate-only item", async () => {

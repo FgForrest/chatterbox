@@ -4,13 +4,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-const { record, capture } = vi.hoisted(() => ({
-    record: vi.fn(),
-    capture: vi.fn(),
-}));
+const { record } = vi.hoisted(() => ({ record: vi.fn() }));
 
 vi.mock("@/lib/mcp/audit", () => ({ recordMcpAccess: record }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: capture }));
 
 import type { McpCaller } from "@/lib/mcp/caller";
 import { McpToolError, notFound } from "@/lib/mcp/errors";
@@ -141,6 +137,10 @@ async function connect(caller: McpCaller, tools: McpToolDef[] = TOOLS) {
     };
 }
 
+function curatorOnly(caller: McpCaller): boolean {
+    return caller.kind === "user" && caller.isCurator === true;
+}
+
 function textOf(result: CallToolResult): string {
     const [first] = result.content;
     return first?.type === "text" ? first.text : "";
@@ -152,6 +152,39 @@ describe("allowedTools", () => {
             allowedTools(TOOLS, userCaller(["tasks:read"])).map((t) => t.name),
         ).toEqual(["peek_tasks"]);
         expect(allowedTools(TOOLS, userCaller(["summaries:read"]))).toEqual([]);
+    });
+
+    it("keeps a tool for some callers only when it says so", () => {
+        const curated = { ...tasks, name: "curated", available: curatorOnly };
+        const curator = { ...userCaller(["tasks:read"]), isCurator: true };
+        expect(
+            allowedTools([curated], curator).map((tool) => tool.name),
+        ).toEqual(["curated"]);
+        expect(allowedTools([curated], userCaller(["tasks:read"]))).toEqual([]);
+    });
+});
+
+describe("a tool for some callers only", () => {
+    let session: Awaited<ReturnType<typeof connect>> | null = null;
+    afterEach(async () => {
+        await session?.close();
+        session = null;
+    });
+
+    it("is neither listed nor run for a caller it does not accept", async () => {
+        record.mockReset().mockResolvedValue(undefined);
+        runTasks.mockReset();
+        const curated = { ...tasks, name: "curated", available: curatorOnly };
+        session = await connect(userCaller(["tasks:read"]), [curated]);
+        await expect(session.client.listTools()).resolves.toEqual({
+            tools: [],
+        });
+        const result = (await session.client.callTool({
+            name: "curated",
+            arguments: {},
+        })) as CallToolResult;
+        expect(JSON.parse(textOf(result))).toEqual({ error: "Unknown tool" });
+        expect(runTasks).not.toHaveBeenCalled();
     });
 });
 
@@ -343,9 +376,8 @@ describe("buildMcpServer", () => {
             );
         }
         expect(record).toHaveBeenCalledTimes(2);
-        expect(logged).toHaveBeenCalled();
-        expect(capture).toHaveBeenCalledTimes(2);
-        expect(String(capture.mock.calls[1]?.[0])).not.toContain(
+        expect(logged).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(logged.mock.calls[1])).not.toContain(
             "secret detail",
         );
         logged.mockRestore();

@@ -48,7 +48,6 @@ const {
     }),
     ssoEnabled: vi.fn(),
     mockEnv: {
-        IS_HOSTED: false,
         DISABLE_REGISTRATION: false,
         OIDC_PROVIDER_NAME: "Acme",
     },
@@ -72,17 +71,14 @@ vi.mock("next-intl/server", () => ({
     getLocale: async () => "en",
 }));
 vi.mock("@/components/auth/auth-chrome", () => ({
-    SelfHostAuthChrome: ({ children }: PropsWithChildren) => children,
-    HostedAuthChrome: ({ children }: PropsWithChildren) => children,
+    AuthChrome: ({ children }: PropsWithChildren) => children,
 }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 beforeEach(() => {
     vi.clearAllMocks();
     getSession.mockResolvedValue(null);
     ssoEnabled.mockReturnValue(false);
-    mockEnv.IS_HOSTED = false;
     requestHeaders.delete(LOGIN_RETURN_PATH_HEADER);
     window.history.replaceState({}, "", "/");
     localStorage.clear();
@@ -134,12 +130,10 @@ async function signIn() {
 }
 
 describe.each([
-    { mode: "self-host password", hosted: false, sso: false },
-    { mode: "hosted password", hosted: true, sso: false },
-    { mode: "SSO", hosted: false, sso: true },
-])("cold deep links through $mode", ({ hosted, sso }) => {
+    { mode: "password", sso: false },
+    { mode: "SSO", sso: true },
+])("cold deep links through $mode", ({ sso }) => {
     beforeEach(() => {
-        mockEnv.IS_HOSTED = hosted;
         ssoEnabled.mockReturnValue(sso);
     });
 
@@ -160,9 +154,7 @@ describe.each([
         const destination = await signIn();
         expect(destination).toBe("/settings#notifications");
         window.history.replaceState({}, "", destination);
-        const { result } = renderHook(() =>
-            useSettingsNav(true, () => {}, hosted),
-        );
+        const { result } = renderHook(() => useSettingsNav(true, () => {}));
         expect(result.current.activeSection).toBe("notifications");
         expect(window.location.hash).toBe("#notifications");
         expect(localStorage.getItem("settings-last-section")).toBe(

@@ -128,16 +128,6 @@ export function buildRecordingStorageFilename(
     );
 }
 
-/** User-scoped storage key for a recording's audio file. */
-export function buildRecordingStoragePath(
-    userId: string,
-    title: string,
-    extension: string,
-    collisionIndex = 0,
-): string {
-    return `${userId}/${buildRecordingStorageFilename(title, extension, collisionIndex)}`;
-}
-
 /** Collision-free staging key used until a readable basename is reserved. */
 export function buildRecordingStagingPath(
     userId: string,

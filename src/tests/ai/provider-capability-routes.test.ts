@@ -21,12 +21,7 @@ vi.mock("@/lib/pipeline/provider-recovery", () => ({
 }));
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false },
-}));
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
+    env: {},
 }));
 
 vi.mock("@/lib/encryption", () => ({
@@ -54,15 +49,6 @@ vi.mock("@/lib/ai/set-default-transcription", () => ({
 vi.mock("@/lib/ai/default-provider", () => ({
     setDefaultProvider,
     loadDefaultProviderPointers,
-}));
-
-// Pulled in transitively by `included-provider`; both reach the DB.
-vi.mock("@/lib/entitlements", () => ({
-    getEntitlements: vi.fn().mockResolvedValue({ monthlyMynahSeconds: 0 }),
-}));
-
-vi.mock("@/lib/hosted/transcription/mynah", () => ({
-    isMynahConfigured: vi.fn().mockReturnValue(false),
 }));
 
 import { PUT as updateProvider } from "@/app/api/settings/ai/providers/[id]/route";
@@ -334,17 +320,6 @@ describe("enhancement-only providers cannot become the transcription default", (
             expect(db.transaction as Mock).not.toHaveBeenCalled();
         });
 
-        it("refuses the managed transcription entry", async () => {
-            // Not a credential row at all -- it holds no key that could
-            // reach a chat/completions endpoint.
-            const response = await setDefaultEnhancement(
-                jsonRequest({ providerId: "riffado-included" }, "PUT"),
-            );
-
-            expect(response.status).toBe(400);
-            expect(db.transaction as Mock).not.toHaveBeenCalled();
-        });
-
         it("404s on a provider belonging to someone else", async () => {
             queueSelect([]);
 
@@ -381,19 +356,12 @@ describe("PUT / DELETE /providers/default-learn", () => {
         vi.clearAllMocks();
     });
 
-    it("refuses a transcription-only provider and the managed entry", async () => {
+    it("refuses a transcription-only provider", async () => {
         queueSelect([{ id: "cred-1", provider: "ElevenLabs" }]);
         expect(
             (
                 await setDefaultLearn(
                     jsonRequest({ providerId: "cred-1" }, "PUT"),
-                )
-            ).status,
-        ).toBe(400);
-        expect(
-            (
-                await setDefaultLearn(
-                    jsonRequest({ providerId: "riffado-included" }, "PUT"),
                 )
             ).status,
         ).toBe(400);

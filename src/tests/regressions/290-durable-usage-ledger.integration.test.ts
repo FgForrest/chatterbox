@@ -89,7 +89,6 @@ vi.mock("@/lib/recordings/erase", () => ({
 }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "org@example.test",
         ORG_ACCOUNT_PASSWORD: "test-password",
@@ -102,10 +101,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
     },
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/profiles/resolve-manual", () => ({
     resolveManualItemProfile: vi.fn(async () => resolvedAudioProfile()),
@@ -221,6 +216,42 @@ describe.skipIf(!url)("durable usage ledger (PostgreSQL)", () => {
             outcome: "succeeded",
             costUsd: "0.250000000",
         });
+    });
+
+    it("counts recorded minutes by where the audio came from", async () => {
+        await database.db.delete(chatterItems);
+        const at = new Date();
+        const stored = (
+            deviceSn: string,
+            plaudFileId: string,
+            minutes: number,
+        ) => ({
+            id: `audio-${minutes}`,
+            userId: "owner",
+            deviceSn,
+            plaudFileId,
+            filename: "Example recording",
+            duration: minutes * 60_000,
+            startTime: at,
+            endTime: at,
+            filesize: 10,
+            fileMd5: "a".repeat(32),
+            storageType: "local",
+            storagePath: `audio-${minutes}.opus`,
+            plaudVersion: "1",
+        });
+        await insertRecordings(database.db, [
+            stored("local", "meeting-first", 1),
+            stored("recorder", "meeting-second", 2),
+            stored("recorder", "uploaded-third", 4),
+            stored("local", "fourth", 8),
+            stored("recorder", "fifth", 16),
+        ]);
+        const data = await loadStatistics("owner", "mine", "UTC");
+        expect(total(data, "meeting")).toBe(3);
+        expect(total(data, "upload")).toBe(12);
+        expect(total(data, "plaud")).toBe(16);
+        expect(total(data, "minutes")).toBe(31);
     });
 
     it.each([

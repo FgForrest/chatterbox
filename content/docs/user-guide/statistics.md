@@ -11,7 +11,7 @@ Open **Statistics** in the footer of any signed-in screen. The page starts with 
 - **Organization** includes items currently shared in Organization folders, Organization-owned Almanac entries, and requests paid by the Organization. The people ranking measures members' contributions to the Organization. An item filed in several Organization folders is counted once.
 - **Everyone** includes every account's items, including private items, as numbers only. The people ranking is visible to every signed-in member. This view never reveals item titles, mail headers, transcripts, summaries or task text.
 
-**Organization** and **Everyone** exist only on a shared self-hosted instance. **Organization** also needs an Organization account. Hosted deployments and local mode have **Mine** only. The Organization account is never a person in the ranking.
+**Organization** and **Everyone** exist only on an instance in shared mode. **Organization** also needs an Organization account. Local mode has **Mine** only. The Organization account is never a person in the ranking.
 
 ## Choosing a period
 

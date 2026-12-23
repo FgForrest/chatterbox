@@ -6,7 +6,7 @@ import {
     exportPlacementFolderIds,
     organizationForDeployment,
     recordingIdsVisibleInFolder,
-    relativeFolderPath,
+    relativeFolderChain,
 } from "@/lib/folders/hierarchy";
 import type { RecordingFolder } from "@/types/folder";
 
@@ -150,18 +150,18 @@ describe("folder hierarchy", () => {
 
     it("builds placement paths relative to the configured folder", () => {
         expect(
-            relativeFolderPath(
+            relativeFolderChain(
                 [privateRoot, meetings, weekly],
                 "meetings",
                 "weekly",
-            ),
+            )?.map((folder) => folder.name),
         ).toEqual(["Weekly"]);
         expect(
-            relativeFolderPath(
+            relativeFolderChain(
                 [privateRoot, meetings, weekly],
                 "meetings",
                 "meetings",
-            ),
+            )?.map((folder) => folder.name),
         ).toEqual([]);
     });
 
@@ -173,10 +173,7 @@ describe("folder hierarchy", () => {
                 { recordingId: "r1", folderId: "published" },
             ],
         };
-        const visible = organizationForDeployment(organization, {
-            isHosted: false,
-            selfHostMode: "local",
-        });
+        const visible = organizationForDeployment(organization, "local");
         expect(visible.folders.map((folder) => folder.id)).toEqual([
             "private",
             "meetings",
@@ -184,12 +181,9 @@ describe("folder hierarchy", () => {
         expect(visible.assignments).toEqual([
             { recordingId: "r1", folderId: "meetings" },
         ]);
-        expect(
-            organizationForDeployment(organization, {
-                isHosted: false,
-                selfHostMode: "shared",
-            }),
-        ).toBe(organization);
+        expect(organizationForDeployment(organization, "shared")).toBe(
+            organization,
+        );
     });
 
     it("applies exports from the selected folder and its ancestors only", () => {

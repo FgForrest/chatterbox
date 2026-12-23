@@ -42,12 +42,7 @@ vi.mock("@/lib/encryption", () => ({
 }));
 
 vi.mock("@/lib/env", () => ({
-    env: { IS_HOSTED: false },
-}));
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
+    env: {},
 }));
 
 vi.mock("@/lib/profiles/organization-providers", () => ({

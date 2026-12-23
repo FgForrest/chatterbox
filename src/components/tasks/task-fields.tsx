@@ -12,6 +12,7 @@ import { dateInTimeZone } from "@/lib/format-date";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import { splitTextLinks } from "@/lib/text/links";
 import { cn } from "@/lib/utils";
+import { fieldSavesItself, useWorkInProgress } from "@/lib/work-in-progress";
 
 /**
  * A task's text, edited in place: saved on blur or Enter, put back on
@@ -34,8 +35,10 @@ export function TaskTextInput({
     const [draft, setDraft] = useState(text);
     const input = useRef<HTMLTextAreaElement>(null);
     useEffect(() => setDraft(text), [text]);
+    useWorkInProgress(draft !== text);
     useLayoutEffect(() => {
         if (!input.current) return;
+        fieldSavesItself(input.current);
         input.current.rows = draft.split("\n").length;
         input.current.style.height = "auto";
         input.current.style.height = `${input.current.scrollHeight}px`;
@@ -106,6 +109,7 @@ export function DueDateField({
     phrase,
     overdue,
     disabled,
+    plain = false,
     onChange,
 }: {
     value: string | null;
@@ -113,6 +117,8 @@ export function DueDateField({
     /** Mark a past date (an open task's). */
     overdue: boolean;
     disabled: boolean;
+    /** Without the chip's border, for a one-line row. */
+    plain?: boolean;
     onChange: (value: string | null) => void;
 }) {
     const i18n = useExtracted();
@@ -134,7 +140,8 @@ export function DueDateField({
         <span className="inline-flex items-center gap-1 text-xs">
             <span
                 className={cn(
-                    "relative inline-flex items-center gap-1 rounded-md border px-2 py-1",
+                    "relative inline-flex items-center gap-1 rounded-md py-1",
+                    plain ? "px-1" : "border px-2",
                     disabled
                         ? "cursor-default"
                         : "cursor-pointer hover:bg-muted",

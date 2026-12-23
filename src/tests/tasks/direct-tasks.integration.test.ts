@@ -16,11 +16,11 @@ import { POST as postMerge } from "@/app/api/tasks/[taskId]/merge/route";
 import { PATCH as patchTask } from "@/app/api/tasks/[taskId]/route";
 import { PATCH as decideProposal } from "@/app/api/tasks/proposals/[proposalId]/route";
 import { GET as getTaskList, POST as postTask } from "@/app/api/tasks/route";
+import { deleteUser } from "@/db/queries/account-deletion";
 import {
     agendaSuggestionInputs,
     blockTaskEligibility,
 } from "@/db/queries/agenda-suggestions";
-import { deleteUser } from "@/db/queries/billing";
 import { listMeetingRows } from "@/db/queries/meetings";
 import {
     agendaPoints,
@@ -134,7 +134,6 @@ const { ref, proxy } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: proxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "local",
         ENCRYPTION_KEY:
@@ -166,7 +165,7 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn(),
     removeRecordingSidecar: vi.fn(),
 }));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSessionActor: async (request: Request) => {
@@ -182,7 +181,6 @@ vi.mock("@/lib/folder-exports/jobs", () => ({
 }));
 vi.mock("@/lib/org/events", () => ({ notifyOrgChange: vi.fn() }));
 vi.mock("@/lib/mcp/rate-limit", () => ({ allowMcpScan: async () => true }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const url = getTestDatabaseUrl();
 function viewer(userId: string): TaskViewer {
@@ -2691,6 +2689,7 @@ describe.skipIf(!url)("Direct tasks", () => {
                         ? { kind: "organization", orgUserId: userId }
                         : { kind: "personal", userId },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "test/archive.zip",
             });

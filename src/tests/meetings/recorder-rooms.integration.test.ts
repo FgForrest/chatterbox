@@ -51,7 +51,6 @@ vi.mock("@/lib/env", () => ({
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         BETTER_AUTH_SECRET: "recorder-room-tests",
         AUTHZ_MODE: "local",
-        IS_HOSTED: false,
     },
 }));
 vi.mock("@/lib/org/config", () => ({
@@ -91,9 +90,9 @@ vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: async () => {},
 }));
 vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn().mockResolvedValue(undefined),
     notifyPersonShareChanged: async () => {},
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("next/server", async (importOriginal) => ({
     ...(await importOriginal<typeof NextServer>()),
     after: () => {},

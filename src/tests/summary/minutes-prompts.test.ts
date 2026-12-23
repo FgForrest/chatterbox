@@ -12,7 +12,7 @@ import {
     SUMMARY_TASKS_MERGE_DIRECTIVE,
 } from "@/lib/tasks/directive";
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 describe("minutes prompt contracts", () => {
     it.each([

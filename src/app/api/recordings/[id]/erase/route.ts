@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
+import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import {
     eraseLearnResults,
     eraseLocalArtifact,
@@ -10,7 +12,7 @@ import {
     restoreAudioFromPlaud,
 } from "@/lib/recordings/erase";
 import { requireRecordingView } from "@/lib/sharing/access";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 
 type IdContext = { params: Promise<{ id: string }> };
 
@@ -18,6 +20,7 @@ const requestSchema = z.object({
     scope: z.enum([
         "audio",
         "transcript",
+        "screenshots",
         "summary",
         "learn",
         "plaud",
@@ -59,6 +62,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         });
     }
 
-    await notifyIfShared(id);
+    await refreshExistingRecordingSidecars(session.user.id, id);
+    await notifyItemChanged(id, readEventOrigin(request.headers));
     return NextResponse.json({ success: true, scope: parsed.data.scope });
 });

@@ -11,6 +11,7 @@ import {
 import { completeJob } from "@/db/queries/async-jobs";
 import {
     aiEnhancements,
+    almanacDuplicateDismissals,
     apiCredentials,
     asyncJobs,
     chatterItems,
@@ -40,9 +41,8 @@ import {
     encryptText,
 } from "@/lib/encryption/fields";
 import { addRecordingToFolder, unshareRecording } from "@/lib/folders/folders";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
-import { createEntity } from "@/lib/knowledge/entities";
-import { confirmFactFromRecording } from "@/lib/knowledge/facts";
+import { createEntity, entityNameHmac } from "@/lib/knowledge/entities";
+import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import {
     createPrivateType,
@@ -58,6 +58,10 @@ import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
 import { SUMMARY_JOB_KIND } from "@/lib/summary/summary-job";
 import { TOPICS_JOB_KIND } from "@/lib/topics/topics-job";
+import {
+    acceptCorrection,
+    confirmFactFromRecording,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -85,7 +89,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "organization@example.test",
             ORG_ACCOUNT_PASSWORD: "invented-password",
@@ -99,10 +102,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -1174,6 +1173,46 @@ describeWithDatabase("finished private Learn at share (PostgreSQL)", () => {
                     .where(eq(knowledgeAliases.personId, contactId))
             )[0]?.userId,
         ).toBe(OWNER);
+    });
+
+    it("keeps a standalone thing private whose name a curator rejected", async () => {
+        const entity = await createEntity(OWNER, {
+            typeKey: "project",
+            name: "Swift Hangar",
+        });
+        await db()
+            .insert(almanacDuplicateDismissals)
+            .values(
+                rejectionRow(
+                    orgUserId,
+                    orgUserId,
+                    entityNameHmac("Swift Hangar"),
+                    { name: "Swift Hangar", typeKey: "project" },
+                ),
+            );
+        const source = await run({ stats: { kept_new_record: 1 } });
+        await db()
+            .insert(learnReviewItems)
+            .values({
+                runId: source.id,
+                userId: OWNER,
+                kind: "new_record",
+                fingerprintHmac: "rejected-entity",
+                outcome: "applied",
+                decision: "accepted",
+                payload: encryptJsonField({
+                    kind: "entity",
+                    name: "Swift Hangar",
+                    typeKey: "project",
+                }),
+            });
+        await share();
+        const [row] = await db()
+            .select()
+            .from(knowledgeEntities)
+            .where(eq(knowledgeEntities.id, entity.id));
+        expect(row?.userId).toBe(OWNER);
+        expect(await orgRuns()).toHaveLength(1);
     });
 
     it("publishes standalone records from older runs and derives their stored outcome counts", async () => {

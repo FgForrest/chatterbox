@@ -11,7 +11,7 @@ const DISCOVERY_TIMEOUT_MS = 5_000;
 
 /**
  * Whether the external MCP server is on; off means 404. It needs an
- * audience and single sign-on, so hosted (which ignores SSO) keeps it off.
+ * audience and single sign-on.
  */
 export function isMcpEnabled(): boolean {
     return Boolean(env.MCP_AUDIENCE) && isSsoEnabled();

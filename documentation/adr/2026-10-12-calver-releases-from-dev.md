@@ -1,7 +1,7 @@
 ---
 title: Every push to main is a calendar-versioned release (YYYY.N); dev is the integration branch
 date: 2026-10-12
-updated: 2026-10-22 17:00
+updated: 2026-12-17 14:29
 status: accepted
 kind: process
 issues: []
@@ -67,8 +67,7 @@ chosen over an alternative.
   publish the release with generated notes plus `docker-compose.yml` and `env.example`. A re-run
   takes the same number; a re-run on an already released commit does nothing.
 - **The version is a build argument** (`APP_VERSION`, exposed as `NEXT_PUBLIC_APP_VERSION`) read by
-  `src/lib/version.ts`: footer, `/api/health` and bug reports. Images built from `dev` show
-  `dev-<commit>`.
+  `src/lib/version.ts`: footer and bug reports. Images built from `dev` show `dev-<commit>`.
 - **The release assets are the deploy surface** (`AGENTS.md`): `docker-compose.yml` and
   `env.example` as attached to a release, no longer an installer script.
 - **A PR title is a release-note line**, and a breaking change carries `!` with its migration note in

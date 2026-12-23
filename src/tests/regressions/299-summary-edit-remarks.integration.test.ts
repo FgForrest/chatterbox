@@ -74,7 +74,6 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: mocks.db, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "local",
         DATABASE_URL: "postgres://unused",
         ENCRYPTION_KEY:
@@ -104,15 +103,15 @@ vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: async () =>
         mocks.actor === mocks.org || mocks.actor === "curator",
 }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: async () => new ArchiveStorage(),
-}));
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = () => new ArchiveStorage();
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
-vi.mock("@/lib/sharing/notify", () => ({ notifyIfShared: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/export/document-sidecars", () => ({
     exportRecordingSidecarsIfEnabled: mocks.sidecars,
     removeRecordingSidecar: mocks.removeSidecar,
@@ -203,7 +202,6 @@ import {
 } from "@/lib/knowledge/speaker-references";
 import { refreshSummaryAfterCorrections } from "@/lib/learn/summary-refresh";
 import { planAdvance } from "@/lib/pipeline/plan";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import * as profilesModule from "@/lib/profiles/resolve";
 import * as manualProfilesModule from "@/lib/profiles/resolve-manual";
 import { buildSeedProfiles } from "@/lib/profiles/seed";
@@ -221,6 +219,7 @@ import {
     upsertTranscription,
 } from "@/lib/transcription/persist";
 import { storeBrowserTranscription } from "@/lib/transcription/transcribe-recording";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 
 function testProfile() {
     const profile = buildSeedProfiles(
@@ -1573,6 +1572,7 @@ withDatabase("#299 summary edits and remarks (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope: { kind: "personal", userId: "owner" },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "archive.zip",
             });
@@ -1617,6 +1617,7 @@ withDatabase("#299 summary edits and remarks (PostgreSQL)", () => {
             await buildAndUploadExportArchive({
                 scope: { kind: "organization", orgUserId: "org" },
                 sourceStorage: storage,
+                mailStorage: storage,
                 destinationStorage: storage,
                 storageKey: "org.zip",
             });

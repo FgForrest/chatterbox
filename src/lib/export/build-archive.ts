@@ -1,5 +1,4 @@
-import { once } from "node:events";
-import { PassThrough, type Readable, Transform } from "node:stream";
+import { PassThrough, Readable, Transform } from "node:stream";
 import { ZipArchive } from "archiver";
 import {
     and,
@@ -20,6 +19,11 @@ import {
     audioItemColumns,
     recordingItemJoin,
 } from "@/db/items";
+import {
+    type ArchivedScreenshot,
+    archiveScreenshotIsCurrent,
+    archiveScreenshotProjection,
+} from "@/db/queries/archive-screenshots";
 import {
     aiEnhancements,
     aiUsageEvents,
@@ -57,7 +61,7 @@ import {
 } from "@/db/schema";
 import { decryptBuffer } from "@/lib/encryption";
 import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
-import { env } from "@/lib/env";
+import { AppError, ErrorCode } from "@/lib/errors";
 import {
     type ArchiveScope,
     archivedItemCondition,
@@ -87,6 +91,7 @@ import {
     collectTrimProposals,
 } from "@/lib/export/trim-proposal";
 import { collectCareArchive } from "@/lib/knowledge/care-archive";
+import { readWordings } from "@/lib/knowledge/fact-wordings";
 import { orgOwnedCondition } from "@/lib/knowledge/org-people";
 import { readVocabularyProposalInbox } from "@/lib/knowledge/vocabulary";
 import { filterArchivedSpeakerCandidates } from "@/lib/learn/speaker-candidate-visibility";
@@ -99,6 +104,9 @@ import {
     parseProfileSettings,
     processingProfilePanelAutomation,
 } from "@/lib/profiles/settings";
+import { readStoredScreenshot } from "@/lib/recording-sessions/screenshot-storage";
+import { screenshotFilePath } from "@/lib/recordings/screenshot-metadata";
+import { awaitStorageOperation } from "@/lib/storage/abortable";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
     type ArchivedTaskUpdate,
@@ -143,6 +151,12 @@ interface ManifestRecording {
     };
     summary: { included: boolean; path: string | null };
     summaries: { included: boolean; path: string | null; count: number };
+    screenshots: {
+        included: boolean;
+        path: string | null;
+        count: number;
+        reason?: string;
+    };
     aiUsage?: { included: boolean; path: string | null; count: number };
     tasks?: { included: boolean; path: string | null; count: number };
     taskUpdates?: { included: boolean; path: string | null; count: number };
@@ -152,6 +166,28 @@ type ArchiveAudio = Pick<
     AudioItemRow,
     "id" | "userId" | "storagePath" | "fileMd5" | "filesize" | "audioReapedAt"
 >;
+
+type ScreenshotArchivePlan = {
+    entry: ManifestRecording;
+    userId: string;
+    folder: string;
+    screenshots: ArchivedScreenshot[];
+};
+
+function* screenshotChunks(image: Buffer) {
+    const chunkSize = 64 * 1024;
+    for (let offset = 0; offset < image.length; offset += chunkSize)
+        yield image.subarray(offset, offset + chunkSize);
+}
+
+type ScreenshotArchiveRow = {
+    ordinal: number;
+    offset_ms: number;
+    captured_at: string;
+    width: number;
+    height: number;
+    mime_type: ArchivedScreenshot["mimeType"];
+} & ({ file: string } | { file: null; reason: string });
 
 function liveArchiveRecordingCondition(scope: ArchiveScope) {
     return and(
@@ -194,6 +230,9 @@ const PUBLISHED_KNOWLEDGE_SIDECARS = new Set([
     "knowledge/people.json",
     "knowledge/vocabulary.json",
 ]);
+
+const REVISION_CHANGED_REASON =
+    "Screenshot is no longer available at the archived revision";
 
 const UNAVAILABLE_AUDIO = {
     included: false,
@@ -238,6 +277,8 @@ export async function buildAndUploadExportArchive(input: {
     scope: ArchiveScope;
     /** Where the recordings' audio is read from. */
     sourceStorage: StorageProvider;
+    /** Where raw mail messages and screenshots are read from: a byte-exact store, not the media store. */
+    mailStorage: StorageProvider;
     /** Where the finished archive is written. */
     destinationStorage: StorageProvider;
     storageKey: string;
@@ -255,6 +296,7 @@ export async function buildAndUploadExportArchive(input: {
     const {
         scope,
         sourceStorage,
+        mailStorage,
         destinationStorage,
         storageKey,
         signal,
@@ -267,7 +309,10 @@ export async function buildAndUploadExportArchive(input: {
 
     const userId = scopeUserId(scope);
     const publishedOnly = isPublishedArchive(scope);
-    const archive = new ZipArchive({ zlib: { level: 6 } });
+    const archive = new ZipArchive({
+        zlib: { level: 6 },
+        highWaterMark: 64 * 1024,
+    });
     const writerAbort = new AbortController();
     // Count bytes as they flow through rather than re-reading the
     // finished archive back out of storage just to learn its size. In the
@@ -285,12 +330,28 @@ export async function buildAndUploadExportArchive(input: {
         },
     });
     archive.pipe(passthrough);
-    passthrough.on("error", (error) => writerAbort.abort(error));
+    const activeAudioStreams = new Set<{
+        rawStream: Readable;
+        proxy: PassThrough;
+    }>();
 
-    // Surface archiver-level errors (e.g. a mid-stream audio read failure)
-    // on the passthrough so the upload promise below rejects instead of
-    // hanging forever waiting for a stream that will never finish.
-    archive.on("error", (err: Error) => passthrough.destroy(err));
+    const abortWriter = (error: unknown) => {
+        if (writerAbort.signal.aborted) return;
+        const reason =
+            error instanceof Error ? error : new Error("Export failed");
+        writerAbort.abort(reason);
+        archive.abort();
+        passthrough.destroy(reason);
+        for (const { rawStream, proxy } of activeAudioStreams) {
+            rawStream.destroy(reason);
+            proxy.destroy(reason);
+        }
+        activeAudioStreams.clear();
+    };
+    const onAbort = () => abortWriter(new Error("Export aborted"));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    passthrough.on("error", abortWriter);
+    archive.on("error", abortWriter);
     archive.on("warning", (err: Error) => {
         console.warn(
             `[export] archiver warning for user ${userId}`,
@@ -298,41 +359,154 @@ export async function buildAndUploadExportArchive(input: {
         );
     });
 
-    // Audio streams currently in flight, so an abort can actively tear
-    // them down instead of leaving them half-open. Without this, a
-    // proxy stream that archiver has stopped draining (post-abort)
-    // would never emit `end`/`close`/`error` on its own, and the
-    // per-entry `settled` promise it backs would never resolve --
-    // exactly the hang this `onAbort` handler exists to prevent.
-    const activeAudioStreams = new Set<{
-        rawStream: Readable;
-        proxy: PassThrough;
-    }>();
-
-    const onAbort = () => {
-        writerAbort.abort(new Error("Export aborted"));
-        archive.abort();
-        passthrough.destroy(new Error("Export aborted"));
-        for (const { rawStream, proxy } of activeAudioStreams) {
-            rawStream.destroy(new Error("Export aborted"));
-            proxy.destroy(new Error("Export aborted"));
-        }
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    function waitForWriter<T>(operation: () => Promise<T>): Promise<T> {
+        return awaitStorageOperation(writerAbort.signal, operation);
+    }
 
     let uploadPromise: Promise<string> | undefined;
     function startUpload() {
+        writerAbort.signal.throwIfAborted();
         uploadPromise = destinationStorage.uploadStream(
             storageKey,
             passthrough,
             "application/zip",
         );
-        uploadPromise.catch((error) => writerAbort.abort(error));
+        void uploadPromise.catch(abortWriter);
+    }
+
+    function appendAcknowledged(
+        name: string,
+        value: Buffer | Readable,
+        store = false,
+    ) {
+        const signal = writerAbort.signal;
+        signal.throwIfAborted();
+        return new Promise<void>((resolve, reject) => {
+            const cleanup = () => {
+                archive.off("entry", onEntry);
+                archive.off("warning", onWarning);
+                signal.removeEventListener("abort", onWriterAbort);
+            };
+            const onEntry = (entry: { name: string }) => {
+                if (entry.name !== name) return;
+                cleanup();
+                resolve();
+            };
+            const onWarning = (error: Error) => {
+                cleanup();
+                if (value instanceof Readable) value.destroy();
+                reject(error);
+            };
+            const onWriterAbort = () => {
+                cleanup();
+                if (value instanceof Readable) value.destroy();
+                reject(signal.reason);
+            };
+            archive.on("entry", onEntry);
+            archive.on("warning", onWarning);
+            signal.addEventListener("abort", onWriterAbort, { once: true });
+            try {
+                archive.append(value, { name, store });
+            } catch (error) {
+                cleanup();
+                if (value instanceof Readable) value.destroy();
+                reject(error);
+            }
+        });
+    }
+
+    async function appendScreenshots({
+        entry,
+        userId,
+        folder,
+        screenshots,
+    }: ScreenshotArchivePlan) {
+        const rows: ScreenshotArchiveRow[] = [];
+        const recording = {
+            id: entry.id,
+            userId,
+            duration: entry.duration,
+            cutAt: entry.cutAt ?? null,
+        };
+        let count = 0;
+        for (const shot of screenshots) {
+            writerAbort.signal.throwIfAborted();
+            const metadata = {
+                ordinal: shot.ordinal,
+                offset_ms: shot.offsetMs,
+                captured_at: new Date(shot.capturedAt).toISOString(),
+                width: shot.width,
+                height: shot.height,
+                mime_type: shot.mimeType,
+            };
+            if (!(await archiveScreenshotIsCurrent(scope, recording, shot))) {
+                rows.push({
+                    ...metadata,
+                    file: null,
+                    reason: REVISION_CHANGED_REASON,
+                });
+                continue;
+            }
+
+            let image: Buffer;
+            try {
+                image = await waitForWriter(() =>
+                    readStoredScreenshot(
+                        { ...shot, userId },
+                        writerAbort.signal,
+                        mailStorage,
+                    ),
+                );
+            } catch (error) {
+                writerAbort.signal.throwIfAborted();
+                rows.push({
+                    ...metadata,
+                    file: null,
+                    reason:
+                        error instanceof AppError &&
+                        error.code === ErrorCode.RECORDING_NOT_FOUND
+                            ? "Screenshot file not found"
+                            : "Screenshot could not be read",
+                });
+                continue;
+            }
+            if (!(await archiveScreenshotIsCurrent(scope, recording, shot))) {
+                rows.push({
+                    ...metadata,
+                    file: null,
+                    reason: REVISION_CHANGED_REASON,
+                });
+                continue;
+            }
+
+            const file = screenshotFilePath(shot);
+            await appendAcknowledged(
+                `${folder}/${file}`,
+                Readable.from(screenshotChunks(image), { objectMode: false }),
+                true,
+            );
+            rows.push({ ...metadata, file });
+            count++;
+            onProgress?.();
+        }
+        const path = `${folder}/screenshots.json`;
+        await appendAcknowledged(
+            path,
+            Buffer.from(JSON.stringify(rows, null, 2)),
+        );
+        entry.screenshots = {
+            included: true,
+            path,
+            count,
+            ...(count < rows.length
+                ? { reason: "Some screenshots could not be included" }
+                : {}),
+        };
     }
 
     async function appendEntry(name: string, value: Buffer) {
+        writerAbort.signal.throwIfAborted();
         if (publishedOnly) {
-            writerAbort.signal.throwIfAborted();
             if (
                 name.startsWith("knowledge/") &&
                 !PUBLISHED_KNOWLEDGE_SIDECARS.has(name)
@@ -343,11 +517,7 @@ export async function buildAndUploadExportArchive(input: {
                 );
                 return;
             }
-            const written = once(archive, "entry", {
-                signal: writerAbort.signal,
-            });
-            archive.append(value, { name });
-            await written;
+            await appendAcknowledged(name, value);
         } else {
             archive.append(value, { name });
         }
@@ -359,13 +529,19 @@ export async function buildAndUploadExportArchive(input: {
         storagePath: string,
         folder: string,
     ) {
-        const audioExists = await sourceStorage
-            .exists(storagePath)
-            .catch(() => false);
+        const audioExists = await waitForWriter(() =>
+            sourceStorage.exists(storagePath).catch(() => false),
+        );
         if (audioExists) {
             try {
-                const rawStream =
-                    await sourceStorage.downloadStream(storagePath);
+                const rawStream = await waitForWriter(async () => {
+                    const stream =
+                        await sourceStorage.downloadStream(storagePath);
+                    if (writerAbort.signal.aborted) stream.destroy();
+                    return stream;
+                });
+                if (writerAbort.signal.aborted) rawStream.destroy();
+                writerAbort.signal.throwIfAborted();
                 const audioPath = `${folder}/audio.${audioExtension(storagePath)}`;
 
                 // Proxy the raw storage stream through our own PassThrough
@@ -418,6 +594,7 @@ export async function buildAndUploadExportArchive(input: {
                 archive.append(proxy, { name: audioPath, store: true });
                 entry.audio = { included: true, path: audioPath };
             } catch (error) {
+                writerAbort.signal.throwIfAborted();
                 entry.audio = {
                     included: false,
                     path: null,
@@ -437,60 +614,8 @@ export async function buildAndUploadExportArchive(input: {
         }
     }
 
-    // Wait for every audio entry to actually settle (archiver finished
-    // draining it, or it errored and was gracefully truncated) before
-    // serializing the manifest, so `entry.audio` reflects reality
-    // instead of the optimistic guess made when the stream was appended.
-    //
-    // Raced against `signal` rather than awaited bare: if an abort
-    // fires while this is pending, `onAbort` destroys the in-flight
-    // audio streams above, but there's still a window where archiver
-    // itself has simply stopped draining a stream without formally
-    // ending it. Without this race, that would hang here forever
-    // instead of rejecting -- defeating the whole point of the worker's
-    // stall/max-duration guard, which needs this promise to actually
-    // settle to stop the job.
-    function waitForAudio() {
-        const waitSignal = publishedOnly ? writerAbort.signal : signal;
-        return new Promise<void>((resolve, reject) => {
-            let settled = false;
-            const onAbortWhileWaiting = () => {
-                if (settled) return;
-                settled = true;
-                reject(
-                    new Error(
-                        "Export aborted while waiting for audio entries to settle",
-                    ),
-                );
-            };
-            if (waitSignal?.aborted) {
-                onAbortWhileWaiting();
-                return;
-            }
-            waitSignal?.addEventListener("abort", onAbortWhileWaiting, {
-                once: true,
-            });
-            Promise.all(audioSettled.splice(0)).then(
-                () => {
-                    if (settled) return;
-                    settled = true;
-                    waitSignal?.removeEventListener(
-                        "abort",
-                        onAbortWhileWaiting,
-                    );
-                    resolve();
-                },
-                (err) => {
-                    if (settled) return;
-                    settled = true;
-                    waitSignal?.removeEventListener(
-                        "abort",
-                        onAbortWhileWaiting,
-                    );
-                    reject(err);
-                },
-            );
-        });
+    async function waitForAudio() {
+        await waitForWriter(() => Promise.all(audioSettled.splice(0)));
     }
 
     const plannedAudio: {
@@ -498,10 +623,12 @@ export async function buildAndUploadExportArchive(input: {
         recording: ArchiveAudio;
         folder: string;
     }[] = [];
+    const plannedScreenshots: ScreenshotArchivePlan[] = [];
     const collect = (executor: ArchiveExecutor) =>
         collectArchiveEntries(input, executor, {
             startUpload,
             appendEntry,
+            planScreenshots: (plan) => plannedScreenshots.push(plan),
             appendAudio: async (entry, recording, folder) => {
                 if (!publishedOnly) {
                     await appendAudio(entry, recording.storagePath, folder);
@@ -532,16 +659,16 @@ export async function buildAndUploadExportArchive(input: {
             }
             onProgress?.();
         }
+        for (const plan of plannedScreenshots) await appendScreenshots(plan);
         await appendEntry(
             "manifest.json",
             Buffer.from(stringifyArchiveJson(manifest, mask)),
         );
-        await archive.finalize();
-        await uploadPromise;
+        await waitForWriter(() => archive.finalize());
+        await waitForWriter(async () => uploadPromise);
         return { recordingCount: manifest.recordings.length, fileSize };
     } catch (error) {
-        onAbort();
-        await uploadPromise?.catch(() => {});
+        abortWriter(error);
         throw error;
     } finally {
         signal?.removeEventListener("abort", onAbort);
@@ -585,7 +712,7 @@ function archivedCalendarLink(
 async function collectArchiveEntries(
     {
         scope,
-        sourceStorage,
+        mailStorage,
         signal,
         onProgress,
     }: Parameters<typeof buildAndUploadExportArchive>[0],
@@ -593,6 +720,7 @@ async function collectArchiveEntries(
     writer: {
         startUpload: () => void;
         appendEntry: (name: string, value: Buffer) => Promise<void>;
+        planScreenshots: (plan: ScreenshotArchivePlan) => void;
         appendAudio: (
             entry: ManifestRecording,
             recording: ArchiveAudio,
@@ -608,6 +736,7 @@ async function collectArchiveEntries(
             ...audioItemColumns,
             ownerName: users.name,
             ownerEmail: users.email,
+            screenshots: archiveScreenshotProjection(),
         })
         .from(recordings)
         .innerJoin(chatterItems, recordingItemJoin)
@@ -850,15 +979,14 @@ async function collectArchiveEntries(
         ? new Map<string, ArchivedTaskUpdate[]>()
         : await taskUpdatesForArchive(scope, mailIds, archivedTaskIds);
 
-    const meet =
-        !publishedOnly && !env.IS_HOSTED
-            ? await collectMeetIdentityArchive(
-                  undefined,
-                  scope,
-                  recordingIds,
-                  userTranscriptions,
-              )
-            : null;
+    const meet = publishedOnly
+        ? null
+        : await collectMeetIdentityArchive(
+              undefined,
+              scope,
+              recordingIds,
+              userTranscriptions,
+          );
 
     writer.startUpload();
     const maskArchive = publishedOnly
@@ -941,7 +1069,7 @@ async function collectArchiveEntries(
             raw: { included: boolean; reason?: string };
         }[];
     } = {
-        version: "2.5",
+        version: "2.6",
         scope: scope.kind,
         ...(publishedOnly
             ? {
@@ -1008,11 +1136,20 @@ async function collectArchiveEntries(
             transcripts: { included: false, path: null, count: 0 },
             summary: { included: false, path: null },
             summaries: { included: false, path: null, count: 0 },
+            screenshots: { included: false, path: null, count: 0 },
             aiUsage: { included: false, path: null, count: 0 },
         };
 
         const { id, userId, storagePath, fileMd5, filesize, audioReapedAt } =
             recording;
+        if (recording.screenshots?.length) {
+            writer.planScreenshots({
+                entry,
+                userId,
+                folder,
+                screenshots: recording.screenshots,
+            });
+        }
         await writer.appendAudio(
             entry,
             { id, userId, storagePath, fileMd5, filesize, audioReapedAt },
@@ -1288,7 +1425,7 @@ async function collectArchiveEntries(
                 await writer.appendEntry(
                     `${directory}/message.eml`,
                     decryptBuffer(
-                        await sourceStorage.downloadFile(rawStoragePath),
+                        await mailStorage.downloadFile(rawStoragePath),
                     ),
                 );
                 raw = { included: true };
@@ -1558,11 +1695,11 @@ async function collectArchiveEntries(
         await appendJson(path, care);
         manifest.careDecisions = { path, provenance: "not-included" };
     }
-    if (scope.kind === "organization" && !publishedOnly) {
+    if (!publishedOnly) {
         const dismissals = await executor
             .select()
             .from(almanacDuplicateDismissals)
-            .where(eq(almanacDuplicateDismissals.userId, scope.orgUserId));
+            .where(eq(almanacDuplicateDismissals.userId, userId));
         if (dismissals.length > 0) {
             const path = "knowledge/duplicate-dismissals.json";
             await appendJson(path, dismissals);
@@ -2880,6 +3017,8 @@ interface ArchivedFacts {
         objectPersonId: string | null;
         objectEntityId: string | null;
         objectLiteral: string | null;
+        /** The names of relations since merged into this one that stated it. */
+        earlierWordings: string[];
         origin: string;
         replacedByFactId: string | null;
         createdAt: string;
@@ -2928,6 +3067,7 @@ async function collectFacts(
                 objectPersonId: knowledgeFacts.objectPersonId,
                 objectEntityId: knowledgeFacts.objectEntityId,
                 objectLiteral: knowledgeFacts.objectLiteral,
+                earlierWordings: knowledgeFacts.earlierWordings,
                 origin: knowledgeFacts.origin,
                 replacedByFactId: knowledgeFacts.replacedByFactId,
                 createdAt: knowledgeFacts.createdAt,
@@ -3036,6 +3176,7 @@ async function collectFacts(
             objectLiteral: row.objectLiteral
                 ? decryptText(row.objectLiteral)
                 : null,
+            earlierWordings: readWordings(row.earlierWordings),
             createdAt: row.createdAt.toISOString(),
         })),
         evidence: evidenceRows

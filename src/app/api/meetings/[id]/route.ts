@@ -1,3 +1,4 @@
+import { readEventOrigin } from "@/lib/events/origin";
 import { agendaSinceInput } from "@/lib/meetings/model";
 import { meetingRoute } from "@/lib/meetings/route";
 import {
@@ -16,8 +17,13 @@ export const GET = meetingRoute(async ({ userId, params, url }) =>
     ),
 );
 export const PATCH = meetingRoute(async ({ userId, params, request }) =>
-    patchMeeting(userId, params.id, await request.json()),
+    patchMeeting(
+        userId,
+        params.id,
+        await request.json(),
+        readEventOrigin(request.headers),
+    ),
 );
-export const DELETE = meetingRoute(async ({ userId, params }) =>
-    deleteMeeting(userId, params.id),
+export const DELETE = meetingRoute(async ({ userId, params, request }) =>
+    deleteMeeting(userId, params.id, readEventOrigin(request.headers)),
 );

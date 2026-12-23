@@ -4,15 +4,16 @@ import { stat } from "node:fs/promises";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import { insertAudioItem } from "@/db/items";
+import { canDeleteUncommittedRecorderAudio } from "@/db/queries/recorder-publication";
 import { generateFileWaveform } from "@/lib/audio/server-waveform";
 import { DEFAULT_BUCKETS } from "@/lib/audio/waveform";
 import { encryptText } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import { assertNotOrgAccount } from "@/lib/org/config";
 import { requestArrivalInTx } from "@/lib/pipeline/arrival";
 import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-context";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -24,7 +25,21 @@ import {
 } from "@/lib/uploads/save-uploaded-audio";
 import { getAudioMimeType } from "@/lib/utils";
 
-/** Save a recorder file using bounded streams for metadata and storage. */
+export class RecorderPublicationUncertainError extends AppError {
+    constructor() {
+        super(
+            ErrorCode.SERVICE_UNAVAILABLE,
+            "Recording publication could not be verified",
+            503,
+        );
+    }
+}
+
+/**
+ * Save a recorder file using bounded streams for metadata and storage.
+ * The recorder publication callback locks the session through commit so
+ * cleanup can verify the outcome before deleting uploaded audio.
+ */
 export async function saveUploadedAudioFile(input: {
     userId: string;
     sessionId?: string;
@@ -37,6 +52,10 @@ export async function saveUploadedAudioFile(input: {
     signal?: AbortSignal;
     folderId?: string | null;
     deferredFolderFallback?: DeferredFolderFallback;
+    publishRecorderInTx?: (
+        tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+        recording: { recordingId: string; userId: string; durationMs: number },
+    ) => Promise<void>;
 }): Promise<SavedUploadedAudio> {
     await assertNotOrgAccount(input.userId, {
         surface: "saveUploadedAudioFile",
@@ -90,6 +109,7 @@ export async function saveUploadedAudioFile(input: {
         createReadStream(input.filePath),
         getAudioMimeType(storageKey),
     );
+    let readyToCommit = false;
     try {
         await insertAudioItem(
             db,
@@ -114,8 +134,8 @@ export async function saveUploadedAudioFile(input: {
             {
                 pipeline: "arrival",
                 lockOrganizationTree: organizationContext.lockOrganizationTree,
-                initializeInTx: (tx, arrival) =>
-                    requestArrivalInTx(tx, {
+                initializeInTx: async (tx, arrival) => {
+                    const advance = await requestArrivalInTx(tx, {
                         ...arrival,
                         ...organizationContext,
                         folder,
@@ -124,10 +144,29 @@ export async function saveUploadedAudioFile(input: {
                         ),
                         profile: profileResolution?.profile ?? null,
                         manualOnly: profileResolution?.manualOnly ?? false,
-                    }),
+                    });
+                    await input.publishRecorderInTx?.(tx, {
+                        recordingId: arrival.itemId,
+                        userId: arrival.userId,
+                        durationMs,
+                    });
+                    readyToCommit = true;
+                    return advance;
+                },
             },
         );
     } catch (error) {
+        if (readyToCommit) {
+            if (!input.sessionId || !input.publishRecorderInTx) throw error;
+            const outcome = await canDeleteUncommittedRecorderAudio({
+                userId: input.userId,
+                sessionId: input.sessionId,
+                recordingId,
+            }).catch(() => "uncertain" as const);
+            if (outcome === "uncertain")
+                throw new RecorderPublicationUncertainError();
+            if (outcome === "published") throw error;
+        }
         await input.storage
             .deleteFile(storageKey)
             .catch((cleanupError) =>
@@ -138,17 +177,7 @@ export async function saveUploadedAudioFile(input: {
             );
         throw error;
     }
-    await captureServerEvent({
-        distinctId: input.userId,
-        event: "recording_uploaded",
-        properties: {
-            duration_ms: durationMs,
-            filesize_bytes: info.size,
-            extension: input.extension,
-            source_extension: ".webm",
-            converted_from_video: false,
-        },
-    });
+    await notifyLibraryChanged(input.userId);
     await enqueueStorageReconciliationJob({
         userId: input.userId,
         recordingId,

@@ -88,8 +88,8 @@ report unless asked to post it.
   migration plan.
 - **Injection and egress.** Command injection, path traversal (local
   storage), XSS (mail HTML must stay sanitized), SSRF: outbound requests to
-  user-supplied URLs respect `WEBHOOKS_REQUIRE_PUBLIC_TARGETS` and DNS
-  pinning.
+  user-supplied URLs respect `WEBHOOKS_REQUIRE_PUBLIC_TARGETS` or
+  `AI_PROVIDER_ALLOWED_HOSTS`, and DNS pinning.
 - **Untrusted text reaching a model.** Transcripts and mail are data, not
   instructions; tools exposed to a model stay read-only unless the design
   says otherwise.
@@ -104,9 +104,9 @@ report unless asked to post it.
 - **Multi-process safety.** Background work claims rows in the database
   (`FOR UPDATE SKIP LOCKED`); in-memory flags are advisory only. Jobs are
   idempotent and retry-safe; one user's backlog cannot starve others.
-- **Both deployment modes.** Self-host (`IS_HOSTED` unset) is the default
-  path and must keep working; hosted-only branches degrade cleanly.
-  Mode checks read `env.IS_HOSTED`, not `process.env`.
+- **One deployment mode.** There is no hosted mode: `IS_HOSTED=true` only
+  stops the start (`.claude/rules/public-api.md`). New code behind it, or
+  another mode switch, is a finding.
 - **Deploy surface.** New env vars validated in `src/lib/env.ts`, listed in
   `.env.example`, passed through `docker-compose.yml`; renames keep the old
   name for a release. Compose structure changes are flagged, and the PR

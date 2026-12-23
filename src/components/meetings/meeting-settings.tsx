@@ -5,7 +5,6 @@ import { useExtracted } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTimeZone } from "use-intl/react";
 import { useConfirm } from "@/components/confirm-dialog";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -15,6 +14,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
+import { useProductName } from "@/hooks/use-product-name";
 import { dateTimeInput, dateTimeInputIso } from "@/lib/i18n/time-zone";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
 import type { Recording } from "@/types/recording";

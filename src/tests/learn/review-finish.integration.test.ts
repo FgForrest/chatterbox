@@ -59,7 +59,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -73,19 +72,19 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn().mockReturnValue({
         deleteFile: vi.fn().mockResolvedValue(undefined),
-    }),
-}));
+    });
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/auth-server", async () => {
     const { AppError, ErrorCode } =
         await vi.importActual<typeof import("@/lib/errors")>("@/lib/errors");
@@ -122,6 +121,7 @@ import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { pendingReviewCount } from "@/lib/learn/pending";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { insertRecordings } from "@/tests/integration/items";
 
@@ -270,6 +270,7 @@ describeWithDatabase("finishing a Learn review (PostgreSQL)", () => {
         user = OWNER,
         view?: "org",
         versions?: Record<string, number>,
+        quick = false,
     ) => {
         const shown =
             versions ??
@@ -292,7 +293,17 @@ describeWithDatabase("finishing a Learn review (PostgreSQL)", () => {
                         "content-type": "application/json",
                         "x-test-user": user,
                     },
-                    body: JSON.stringify({ versions: shown }),
+                    body: JSON.stringify({
+                        versions: shown,
+                        ...(quick
+                            ? {
+                                  quick,
+                                  runId: (
+                                      await db().select().from(learnRuns)
+                                  )[0]?.id,
+                              }
+                            : {}),
+                    }),
                 },
             ),
             { params: Promise.resolve({ id: REC }) },
@@ -870,6 +881,181 @@ describeWithDatabase("finishing a Learn review (PostgreSQL)", () => {
                 (fact) => fact.userId === OWNER,
             ),
         ).toEqual([]);
+    });
+
+    describe("a fact the Almanac holds, about a speaker nobody had named", () => {
+        const speaker = (
+            personId: string | null,
+            decision: "accepted" | "rejected" | null = null,
+            choice: object | null = null,
+        ) => ({
+            kind: "speaker" as const,
+            payload: {
+                label: "speaker_1",
+                personId,
+                evidenceMs: [5000],
+                reason: "x",
+            },
+            decision,
+            choice,
+        });
+        const known = (orion: string) => ({
+            ...leads({ speakerLabel: "speaker_1" }, orion, null),
+            decision: null,
+        });
+        const held = async (scope: string, orion: string, personId: string) =>
+            confirmManualFact(scope, {
+                subject: { personId },
+                relationKey: "leads",
+                object: { entityId: orion },
+            });
+        const factItem = async () =>
+            (await db().select().from(learnReviewItems)).find(
+                (item) => item.kind === "fact" || item.kind === "known_fact",
+            );
+        const waiting = async () =>
+            (await loadPrivateItemProcessing(OWNER, REC))?.learnFindingsWaiting;
+
+        it("is not counted, says for whom it is known, and is linked without a tick", async () => {
+            const { jan, orion } = await janAndOrion();
+            const factId = await held(OWNER, orion, jan);
+            await readyRun([speaker(jan, "accepted"), known(orion)]);
+            const shown = (await review()).items as unknown as {
+                kind: string;
+                knownTo?: unknown;
+            }[];
+            expect(shown.find((item) => item.kind === "fact")?.knownTo).toEqual(
+                [jan],
+            );
+            expect(await waiting()).toBe(1);
+
+            expect((await finish()).body).toMatchObject({
+                applied: 2,
+                skipped: [],
+            });
+            expect(await db().select().from(knowledgeFacts)).toHaveLength(1);
+            expect(
+                await db().select().from(knowledgeFactEvidence),
+            ).toMatchObject([
+                { factId, speakerLabel: "speaker_1", status: "supported" },
+            ]);
+            expect(await factItem()).toMatchObject({
+                kind: "known_fact",
+                outcome: "applied",
+            });
+            expect(await db().select().from(learnDismissals)).toEqual([]);
+        });
+
+        it("is asked about when the reviewer names someone else, and a rejection is kept", async () => {
+            const { jan, orion } = await janAndOrion();
+            await held(OWNER, orion, jan);
+            const eva = (
+                await createPerson({ userId: OWNER, displayName: "Eva" })
+            ).id;
+            await readyRun([
+                speaker(jan, "accepted", { personId: eva }),
+                known(orion),
+            ]);
+            expect(await waiting()).toBe(2);
+            await finish();
+            expect(await factItem()).toMatchObject({
+                kind: "fact",
+                outcome: "rejected",
+            });
+            expect(await db().select().from(knowledgeFactEvidence)).toEqual([]);
+            expect(await db().select().from(learnDismissals)).toHaveLength(1);
+        });
+
+        it("is no rejection when its speaker stays unnamed", async () => {
+            const { jan, orion } = await janAndOrion();
+            await held(OWNER, orion, jan);
+            await readyRun([speaker(jan, "rejected"), known(orion)]);
+            await finish();
+            expect(await factItem()).toMatchObject({ outcome: "not_now" });
+            // The speaker's own.
+            expect(await db().select().from(learnDismissals)).toHaveLength(1);
+        });
+
+        it("is not offered on a private recording when only the Organization holds it", async () => {
+            const jan = (
+                await createPerson({ userId: orgUserId, displayName: "Jan" })
+            ).id;
+            const orion = (
+                await createEntity(orgUserId, {
+                    typeKey: "project",
+                    name: "Orion",
+                })
+            ).id;
+            await held(orgUserId, orion, jan);
+            await readyRun([speaker(jan, "accepted"), known(orion)]);
+            expect(await waiting()).toBe(1);
+            await finish();
+            expect(await factItem()).toMatchObject({
+                outcome: "known_elsewhere",
+            });
+            expect(await db().select().from(knowledgeFacts)).toHaveLength(1);
+        });
+
+        it("is not asked about when another review confirmed it since the run", async () => {
+            const { jan, orion } = await janAndOrion();
+            await readyRun([
+                {
+                    ...leads({ personId: jan }, orion, null),
+                    dependsOnLabel: null,
+                    decision: null,
+                },
+            ]);
+            expect(await waiting()).toBe(1);
+            const factId = await held(OWNER, orion, jan);
+            expect(await waiting()).toBe(0);
+            // Opening it finishes it: nothing is left to ask.
+            expect(await review()).toMatchObject({
+                run: { status: "finished" },
+            });
+            expect(
+                await db().select().from(knowledgeFactEvidence),
+            ).toMatchObject([{ factId }]);
+            expect(await waiting()).toBe(0);
+        });
+
+        it.each([
+            "a rejected fact",
+            "a speaker being answered",
+        ])("leaves a review with %s to the reviewer", async (kind) => {
+            const { jan, orion } = await janAndOrion();
+            const optional = speaker(null, "accepted", { personId: jan });
+            await readyRun([
+                {
+                    ...leads({ personId: jan }, orion, null),
+                    dependsOnLabel: null,
+                    decision: kind === "a rejected fact" ? "rejected" : null,
+                },
+                ...(kind === "a rejected fact"
+                    ? []
+                    : [
+                          {
+                              ...optional,
+                              payload: {
+                                  ...optional.payload,
+                                  unmentioned: true,
+                              },
+                          },
+                      ]),
+            ]);
+            await held(OWNER, orion, jan);
+            expect(await review()).toMatchObject({ run: { status: "ready" } });
+        });
+
+        it("is linked by a quick finish too, with no rejection", async () => {
+            const { jan, orion } = await janAndOrion();
+            const factId = await held(OWNER, orion, jan);
+            await readyRun([speaker(jan, "accepted"), known(orion)]);
+            await finish(OWNER, undefined, undefined, true);
+            expect(
+                await db().select().from(knowledgeFactEvidence),
+            ).toMatchObject([{ factId }]);
+            expect(await db().select().from(learnDismissals)).toEqual([]);
+        });
     });
 
     it("finishes only with every item's version, as shown", async () => {

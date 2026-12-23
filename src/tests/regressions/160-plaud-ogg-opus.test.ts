@@ -45,18 +45,6 @@ vi.mock("@/db", () => ({
     },
 }));
 
-vi.mock("@/lib/entitlements", () => ({
-    isHostedLockedOut: vi.fn().mockResolvedValue(false),
-}));
-
-vi.mock("@/lib/hosted/billing/storage-cap", () => ({
-    enforceStorageCap: vi.fn().mockResolvedValue({
-        allowed: true,
-        currentBytes: 0,
-        limitBytes: null,
-    }),
-}));
-
 vi.mock("@/lib/plaud/client-factory", () => ({
     createPlaudClient: vi.fn(),
 }));
@@ -82,11 +70,12 @@ vi.mock("@/lib/pipeline/trigger", () => ({
 }));
 
 vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn().mockResolvedValue({
+    createMediaStorage: vi.fn().mockReturnValue({
         uploadFile: vi.fn().mockResolvedValue(undefined),
         downloadFile: vi.fn().mockResolvedValue(Buffer.from("audio-data")),
         deleteFile: vi.fn().mockResolvedValue(undefined),
     }),
+    createPlainStorage: vi.fn().mockReturnValue({}),
 }));
 
 vi.mock("@/lib/notifications/bark", () => ({
@@ -105,15 +94,10 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
-
 import { db } from "@/db";
 import { sniffAudio } from "@/lib/audio/sniff";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
 import { buildAudioFile } from "@/lib/transcription/audio-file";
 import { chatTranscribe } from "@/lib/transcription/chat-transcribe";
@@ -172,9 +156,7 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
         });
 
         async function storageMock() {
-            const storage = (await createUserStorageProvider(
-                mockUserId,
-            )) as unknown as {
+            const storage = createMediaStorage() as unknown as {
                 uploadFile: Mock;
                 deleteFile: Mock;
             };

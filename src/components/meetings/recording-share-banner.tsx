@@ -41,7 +41,8 @@ export function RecordingShareBanner({
         if (!enabled) return;
         void load().catch(() => {});
         return subscribeEvents((event) => {
-            if (event.type === "share") void load().catch(() => {});
+            if (event.type === "share" || event.type === "resync")
+                void load().catch(() => {});
         });
     }, [enabled, load]);
     if (!enabled || !privacy.ready || privacy.dismissed || !people.length)

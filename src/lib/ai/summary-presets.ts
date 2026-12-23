@@ -1,7 +1,5 @@
 import type { AppLocale } from "@/lib/i18n/config";
 import {
-    defaultTemplateConfig,
-    isValidTemplateConfig,
     normalizeTemplateConfig,
     type TemplateConfiguration,
     type TemplateKind,
@@ -12,13 +10,6 @@ export type SummaryPreset =
     | "meeting-notes"
     | "key-points"
     | "action-items";
-
-export interface SummaryPromptConfig {
-    id: SummaryPreset;
-    name: string;
-    description: string;
-    prompt: string;
-}
 
 /** App-owned skeleton and localized editable parts of a summary prompt. */
 export interface SummaryPromptParts {
@@ -219,34 +210,20 @@ Odpovězte jediným objektem JSON a ničím jiným. Nevkládejte jej do bloku k�
 /** Summary templates are the shared prompt-template model. */
 export type SummaryPromptConfiguration = TemplateConfiguration;
 
-export const SUMMARY_PRESETS: Record<SummaryPreset, SummaryPromptConfig> = {
+export const SUMMARY_PRESETS: Record<SummaryPreset, { prompt: string }> = {
     general: {
-        id: "general",
-        name: "General Summary",
-        description: "Concise summary of any audio transcription",
         prompt: assembleSummaryPrompt(SUMMARY_PROMPT_PARTS.general, "en"),
     },
     "meeting-notes": {
-        id: "meeting-notes",
-        name: "Meeting Notes",
-        description:
-            "Structured meeting summary with attendees, decisions, and action items",
         prompt: assembleSummaryPrompt(
             SUMMARY_PROMPT_PARTS["meeting-notes"],
             "en",
         ),
     },
     "key-points": {
-        id: "key-points",
-        name: "Key Points",
-        description: "Extract the key points as a bullet list",
         prompt: assembleSummaryPrompt(SUMMARY_PROMPT_PARTS["key-points"], "en"),
     },
     "action-items": {
-        id: "action-items",
-        name: "Action Items",
-        description:
-            "Extract all action items, tasks, and follow-ups mentioned",
         prompt: assembleSummaryPrompt(
             SUMMARY_PROMPT_PARTS["action-items"],
             "en",
@@ -273,10 +250,6 @@ export const SUMMARY_TEMPLATE_KIND: TemplateKind<SummaryPreset> = {
     presets: SUMMARY_PRESETS,
     fallbackId: "general",
 };
-
-export function getDefaultSummaryPromptConfig(): SummaryPromptConfiguration {
-    return defaultTemplateConfig(SUMMARY_TEMPLATE_KIND);
-}
 
 /** Read a stored (decrypted) `summaryPrompt` value; see normalizeTemplateConfig. */
 export function normalizeSummaryPromptConfig(
@@ -458,8 +431,3 @@ export const SUMMARY_SPEAKER_DIRECTIVE = `SPEAKER REFERENCES:
 - Never infer, guess, or invent a speaker's name, identity, or role from context. Do not replace an anonymous speaker label even when the identity seems obvious.
 - Whenever referring to transcript label speaker_N, write exactly [Speaker N](#speaker-N), using the same number. Apply this in summary, keyPoints, and actionItems.
 - Preserve these Markdown references exactly during rewriting or merging. They are stable placeholders that the app resolves only after the user confirms an attribution.`;
-
-/** Validate an untrusted `summaryPrompt` payload; see isValidTemplateConfig. */
-export function isValidSummaryPromptConfig(value: unknown): boolean {
-    return isValidTemplateConfig(value, SUMMARY_TEMPLATE_KIND);
-}

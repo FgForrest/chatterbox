@@ -32,7 +32,7 @@ import { encryptJsonField } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { nudge } from "@/lib/jobs/nudge";
-import { JobDeferredError } from "@/lib/jobs/retryable";
+import { isRetryableError, JobDeferredError } from "@/lib/jobs/retryable";
 import { InvalidJobPayloadError, type JobHandler } from "@/lib/jobs/types";
 import { correctionOverlay, modelInput } from "@/lib/learn/llm-input";
 import { jsonIn } from "@/lib/learn/output";
@@ -335,10 +335,7 @@ export const trimJobHandler: JobHandler<TrimPayload> = {
                     : "provider_unavailable",
             );
         }
-        if (
-            resolved.kind !== "credential" ||
-            !resolved.credential.defaultModel?.trim()
-        )
+        if (!resolved.credential.defaultModel?.trim())
             return skip("provider_unavailable");
         const rate = await consumeRateLimitBucket(`auto-trim:user:${userId}`, {
             limit: env.AUTO_SUMMARY_RATE_LIMIT_PER_HOUR,
@@ -423,9 +420,7 @@ export const trimJobHandler: JobHandler<TrimPayload> = {
                 return skip("context_limit");
             throw new StepFailedError(
                 "TRIM_PROVIDER_FAILED",
-                !(error instanceof OpenAI.APIError) ||
-                    error.status === 429 ||
-                    (error.status ?? 500) >= 500,
+                isRetryableError(error),
             );
         }
         if (

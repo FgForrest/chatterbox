@@ -4,12 +4,9 @@ import type { apiCredentials } from "@/db/schema";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordChatCompletionUsage: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
 }));
 vi.mock("@/lib/profiles/providers", () => ({
     resolveStepProvider: vi.fn(),
@@ -147,7 +144,6 @@ describe("summary provider call reservations", () => {
             updatedAt: new Date(),
         } satisfies typeof apiCredentials.$inferSelect;
         vi.mocked(resolveStepProvider).mockResolvedValueOnce({
-            kind: "credential",
             credential,
             payerUserId: "org-user",
             reserveCall,

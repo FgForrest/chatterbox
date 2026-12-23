@@ -63,7 +63,6 @@ const { dbProxy, dbRef, mockEnv, authzState, session } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as const,
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password" as string | undefined,
@@ -110,9 +109,9 @@ vi.mock("@/lib/authz/access-state", () => ({
             : { ok: false, reason: "not-granted" },
     ),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
+vi.mock("@/lib/events/personal", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/events/personal")>()),
+    notifyLibraryChanged: vi.fn(),
 }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
@@ -146,6 +145,7 @@ import * as contentVersions from "@/db/queries/item-content-versions";
 import { deleteMailContent } from "@/db/queries/mail-retention";
 import { completeProcessingGenerationInTx } from "@/db/queries/pipeline";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import {
     assertCategorizableFolder,
     ensureRootFolders,
@@ -162,7 +162,6 @@ import {
     cancelIntendedPlacement,
     confirmIntendedPlacements,
     executeIntendedShares,
-    executeIntendedSharesWithOutcome,
     recordIntendedPlacementInTx,
 } from "@/lib/pipeline/share-intent";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
@@ -1383,18 +1382,22 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
         await insertAudio(itemId);
         await recordIntent(itemId);
 
-        expect(await executeIntendedShares(ALICE, itemId)).toEqual([
+        expect((await executeIntendedShares(ALICE, itemId)).problems).toEqual([
             { kind: "no_transcript" },
         ]);
         expect(await assignments(itemId)).toEqual([]);
         expect(await intents(itemId)).toEqual([orgFolderId]);
 
         await insertTranscript(itemId);
-        expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);
+        expect((await executeIntendedShares(ALICE, itemId)).problems).toEqual(
+            [],
+        );
         expect(await assignments(itemId)).toEqual([orgFolderId]);
         expect(await intents(itemId)).toEqual([]);
 
-        expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);
+        expect((await executeIntendedShares(ALICE, itemId)).problems).toEqual(
+            [],
+        );
         expect(await assignments(itemId)).toEqual([orgFolderId]);
     });
 
@@ -1411,7 +1414,7 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
             await makeManualOnly(itemId);
 
             await expect(
-                executeIntendedSharesWithOutcome(ALICE, itemId),
+                executeIntendedShares(ALICE, itemId),
             ).resolves.toMatchObject({
                 shared: false,
                 remaining: true,
@@ -1423,7 +1426,7 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
                 confirmIntendedPlacements(ALICE, itemId),
             ).resolves.toBe(1);
             await expect(
-                executeIntendedSharesWithOutcome(ALICE, itemId),
+                executeIntendedShares(ALICE, itemId),
             ).resolves.toMatchObject({
                 shared: true,
                 remaining: false,
@@ -1450,7 +1453,7 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
         );
 
         await expect(
-            executeIntendedSharesWithOutcome(ALICE, itemId),
+            executeIntendedShares(ALICE, itemId),
         ).resolves.toMatchObject({
             shared: false,
             remaining: true,
@@ -1627,7 +1630,7 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
         await recordIntent(targetItemId);
         await expect(
             executeIntendedShares(ALICE, targetItemId),
-        ).resolves.toEqual([]);
+        ).resolves.toMatchObject({ problems: [] });
         const [task] = await db()
             .insert(recordingTasks)
             .values({
@@ -1656,7 +1659,7 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
 
         await expect(
             executeIntendedShares(ALICE, sourceItemId),
-        ).resolves.toEqual([]);
+        ).resolves.toMatchObject({ problems: [] });
         const [routed] = await db()
             .select({
                 state: taskUpdateProposals.state,
@@ -1682,7 +1685,9 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
             })
             .returning({ id: recordingTasks.id });
 
-        expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);
+        expect((await executeIntendedShares(ALICE, itemId)).problems).toEqual(
+            [],
+        );
         expect(await assignments(itemId)).toEqual([orgFolderId]);
         expect(await intents(itemId)).toEqual([]);
 
@@ -1690,11 +1695,15 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
             .update(recordingTasks)
             .set({ status: "open" })
             .where(eq(recordingTasks.id, proposal?.id ?? ""));
-        expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);
+        expect((await executeIntendedShares(ALICE, itemId)).problems).toEqual(
+            [],
+        );
         expect(await assignments(itemId)).toEqual([orgFolderId]);
         expect(await intents(itemId)).toEqual([]);
 
-        expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);
+        expect((await executeIntendedShares(ALICE, itemId)).problems).toEqual(
+            [],
+        );
         expect(await assignments(itemId)).toEqual([orgFolderId]);
     });
 
@@ -1702,10 +1711,13 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
         const itemId = "cancelled-audio-intent";
         await insertAudio(itemId);
         await recordIntent(itemId);
-        await cancelIntendedPlacement(ALICE, itemId, orgFolderId);
+        await cancelIntendedPlacement(ALICE, itemId, orgFolderId, "tab-a");
+        expect(notifyLibraryChanged).toHaveBeenLastCalledWith(ALICE, "tab-a");
         await insertTranscript(itemId);
 
-        expect(await executeIntendedShares(ALICE, itemId)).toEqual([]);
+        expect((await executeIntendedShares(ALICE, itemId)).problems).toEqual(
+            [],
+        );
         expect(await assignments(itemId)).toEqual([]);
         expect(await intents(itemId)).toEqual([]);
         const [processing] = await db()
@@ -1762,12 +1774,10 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
             itemId,
             orgFolderId,
         );
-        let sharing:
-            | ReturnType<typeof executeIntendedSharesWithOutcome>
-            | undefined;
+        let sharing: ReturnType<typeof executeIntendedShares> | undefined;
         try {
             await expect.poll(waiting).toBe(1);
-            sharing = executeIntendedSharesWithOutcome(ALICE, itemId);
+            sharing = executeIntendedShares(ALICE, itemId);
             await expect.poll(waiting).toBe(2);
             releaseTreeLock();
             await Promise.all([blocker, cancellation]);
@@ -1796,7 +1806,7 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
 
         try {
             await expect(
-                executeIntendedSharesWithOutcome(ALICE, itemId),
+                executeIntendedShares(ALICE, itemId),
             ).resolves.toMatchObject({
                 shared: false,
                 remaining: true,
@@ -1817,7 +1827,7 @@ describeWithDatabase("intended Organization placements (PostgreSQL)", () => {
         authzState.holderMayUse = false;
 
         await expect(
-            executeIntendedSharesWithOutcome(ALICE, itemId),
+            executeIntendedShares(ALICE, itemId),
         ).resolves.toMatchObject({ shared: false, remaining: true });
         expect(await assignments(itemId)).toEqual([]);
         expect(await intents(itemId)).toEqual([orgFolderId]);

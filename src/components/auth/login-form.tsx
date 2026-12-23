@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted } from "next-intl";
-import posthog from "posthog-js";
 import { useState } from "react";
 import { toast } from "sonner";
 import { MetalButton } from "@/components/metal-button";
@@ -68,12 +67,6 @@ export function LoginForm({
                               i18n("Invalid email or password"),
                 );
                 return;
-            }
-
-            if (posthog.__loaded && result.data?.user) {
-                // Distinct id only -- see posthog-identify.tsx for why.
-                posthog.identify(result.data.user.id);
-                posthog.capture("user_signed_in");
             }
 
             toast.success(i18n("Logged in successfully"));

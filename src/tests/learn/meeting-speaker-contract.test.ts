@@ -13,13 +13,12 @@ import { mergeMeetingTerms } from "@/lib/transcription/meeting-terms";
 import { validateLearnProposals } from "@/tests/helpers/learn-proposals";
 
 vi.mock("@/db", () => ({ db: {} }));
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 const frame: LearnRunFrame = {
     revision: 0,
     currentRevision: 0,
     language: "cs",
-    provider: null,
     turns: [0, 1, 2].map((i) => ({
         speaker: `speaker_${i}`,
         startMs: i * 5000,
@@ -30,7 +29,6 @@ const frame: LearnRunFrame = {
     entities: new Map(),
     relations: new Map(),
     answeredLabels: new Map(),
-    confirmedHeardAs: new Set(),
     knownFacts: new Map(),
     dismissed: new Set(),
     speakerCandidates: [

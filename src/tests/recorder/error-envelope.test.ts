@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { GET as recorderConfig } from "@/app/api/v1/recorder/config/route";
 import { POST as createRecordingSession } from "@/app/api/v1/recording-sessions/route";
 import { authenticateRequest } from "@/lib/auth-request";
-import { AppError, ErrorCode, errorResponse } from "@/lib/errors";
+import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 
 vi.mock("@/lib/env", () => ({ env: {} }));
@@ -11,12 +11,7 @@ vi.mock("@/lib/auth-request", () => ({
     authenticateRequest: vi.fn(),
     requireApiScope: vi.fn(),
 }));
-vi.mock("@/lib/entitlements", () => ({ isHostedLockedOut: vi.fn() }));
 vi.mock("@/lib/org/config", () => ({ assertNotOrgAccount: vi.fn() }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 vi.mock("@/lib/rate-limit", () => ({
     consumeRateLimitBucket: vi.fn(),
     getClientIp: () => "127.0.0.1",
@@ -82,10 +77,14 @@ it.each(
     });
 });
 
-it("keeps the error message and code in direct error responses", async () => {
-    const response = errorResponse(
-        new AppError(ErrorCode.NOT_FOUND, "Recording session not found", 404),
-    );
+it("keeps the error message and code of a thrown error", async () => {
+    const response = await apiHandler(() => {
+        throw new AppError(
+            ErrorCode.NOT_FOUND,
+            "Recording session not found",
+            404,
+        );
+    })(new Request("http://localhost/api/v1/recording-sessions/missing"));
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({
         error: "Recording session not found",

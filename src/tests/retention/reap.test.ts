@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const deleteTranscriptsForRecording = vi.fn();
 const deleteSummaryForRecording = vi.fn();
 const reapAudioForRecording = vi.fn();
-const clearReapedMarkers = vi.fn();
+const reapScreenshotsForRecording = vi.fn();
 const claimRemoteOriginalReap = vi.fn();
 const releaseRemoteOriginalReapClaim = vi.fn();
 const movePlaudRecordingToTrash = vi.fn();
@@ -15,7 +15,8 @@ vi.mock("@/db/queries/retention", () => ({
         deleteSummaryForRecording(...args),
     reapAudioForRecording: (...args: unknown[]) =>
         reapAudioForRecording(...args),
-    clearReapedMarkers: (...args: unknown[]) => clearReapedMarkers(...args),
+    reapScreenshotsForRecording: (...args: unknown[]) =>
+        reapScreenshotsForRecording(...args),
     claimRemoteOriginalReap: (...args: unknown[]) =>
         claimRemoteOriginalReap(...args),
     releaseRemoteOriginalReapClaim: (...args: unknown[]) =>
@@ -25,9 +26,14 @@ vi.mock("@/lib/recordings/erase", () => ({
     movePlaudRecordingToTrash: (...args: unknown[]) =>
         movePlaudRecordingToTrash(...args),
 }));
+vi.mock("@/lib/sharing/notify", () => ({
+    notifyItemChanged: vi.fn(),
+    replanItemExports: vi.fn(),
+}));
 
 import type { ReapCandidate, RetentionPolicy } from "@/db/queries/retention";
-import { reapRecording, unmarkReaped } from "@/lib/retention/reap";
+import { reapRecording } from "@/lib/retention/reap";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import type { StorageProvider } from "@/lib/storage/types";
 
 const NOW = new Date("2026-09-13T12:00:00.000Z");
@@ -74,6 +80,7 @@ describe("reapRecording", () => {
         vi.clearAllMocks();
         deleteTranscriptsForRecording.mockResolvedValue(0);
         deleteSummaryForRecording.mockResolvedValue(0);
+        reapScreenshotsForRecording.mockResolvedValue(0);
         // Whether the policy still governs the recording, and the markers,
         // are tested against a real database
         // (`org-retention.integration.test.ts`); here the deletion runs.
@@ -89,7 +96,6 @@ describe("reapRecording", () => {
                 return true;
             },
         );
-        clearReapedMarkers.mockResolvedValue(undefined);
         claimRemoteOriginalReap.mockResolvedValue(true);
         releaseRemoteOriginalReapClaim.mockResolvedValue(undefined);
         movePlaudRecordingToTrash.mockResolvedValue(undefined);
@@ -199,6 +205,7 @@ describe("reapRecording", () => {
         expect(result.reaped).toEqual([]);
         expect(result.skipped.audio).toBe("no longer governed by this policy");
         expect(s.deleteFile).not.toHaveBeenCalled();
+        expect(notifyItemChanged).not.toHaveBeenCalled();
     });
 
     it("stamps transcript and summary when rows were actually removed", async () => {
@@ -231,6 +238,7 @@ describe("reapRecording", () => {
     it("reaps every selected kind in one pass", async () => {
         deleteTranscriptsForRecording.mockResolvedValue(1);
         deleteSummaryForRecording.mockResolvedValue(1);
+        reapScreenshotsForRecording.mockResolvedValue(1);
         const s = storage();
 
         const result = await reapRecording(
@@ -240,7 +248,26 @@ describe("reapRecording", () => {
             NOW,
         );
 
-        expect(result.reaped).toEqual(["audio", "transcript", "summary"]);
+        expect(result.reaped).toEqual([
+            "screenshots",
+            "audio",
+            "transcript",
+            "summary",
+        ]);
+        expect(vi.mocked(notifyItemChanged).mock.calls).toEqual([["rec-1"]]);
+    });
+
+    it("announces what went although a later kind failed", async () => {
+        deleteTranscriptsForRecording.mockRejectedValue(new Error("database"));
+        await expect(
+            reapRecording(
+                storage().provider,
+                policy({ audioDays: 30, transcriptDays: 30 }),
+                candidate(),
+                NOW,
+            ),
+        ).rejects.toThrow("database");
+        expect(vi.mocked(notifyItemChanged).mock.calls).toEqual([["rec-1"]]);
     });
 
     it("applies each kind's retention period independently", async () => {
@@ -357,16 +384,5 @@ describe("reapRecording", () => {
         expect(result.failed.remoteOriginal).toBe(remoteError);
         expect(result.reaped).toEqual(["transcript"]);
         expect(deleteTranscriptsForRecording).toHaveBeenCalled();
-    });
-});
-
-describe("unmarkReaped", () => {
-    beforeEach(() => vi.clearAllMocks());
-
-    it("clears the markers for data that came back", async () => {
-        await unmarkReaped("user-1", "rec-1", ["transcript"]);
-        expect(clearReapedMarkers).toHaveBeenCalledWith("rec-1", "user-1", [
-            "transcript",
-        ]);
     });
 });

@@ -70,7 +70,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -85,10 +84,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
@@ -117,7 +112,6 @@ import { gatherFacts } from "@/lib/pipeline/facts";
 import { planAdvance } from "@/lib/pipeline/plan";
 import { recordIntendedPlacementInTx } from "@/lib/pipeline/share-intent";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
-import { requestAdvance } from "@/lib/pipeline/trigger";
 import { resolveDefaultProfile } from "@/lib/profiles/resolve";
 import { updateProfile } from "@/lib/profiles/store";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
@@ -128,6 +122,7 @@ import * as autoSummary from "@/lib/summary/auto-summary";
 import * as topicsQueue from "@/lib/topics/topics-job";
 import { enqueueTopicsJob } from "@/lib/topics/topics-job";
 import { upsertTranscription } from "@/lib/transcription/persist";
+import { requestAdvance } from "@/tests/helpers/pipeline";
 import { insertRecordings } from "@/tests/integration/items";
 import { seedExistingPersonalProfiles } from "@/tests/integration/profile-fixtures";
 
@@ -542,18 +537,7 @@ describeWithDatabase("automatic Learn holds (PostgreSQL)", () => {
         expect(await kinds()).toEqual([]);
     });
 
-    it("refuses hosted Learn, follows the Organization profile while shared, and defers rate-limited work", async () => {
-        mockEnv.IS_HOSTED = true;
-        await expect(
-            startAutomaticLearn({
-                userId: OWNER,
-                itemId: REC,
-                source: "riffado",
-                timed: true,
-            }),
-        ).resolves.toEqual({ status: "skipped", reason: "hosted" });
-        mockEnv.IS_HOSTED = false;
-
+    it("follows the Organization profile while shared, and defers rate-limited work", async () => {
         const [org] = await db()
             .select({ id: users.id })
             .from(users)

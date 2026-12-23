@@ -1,5 +1,3 @@
-import type { ContentSegment } from "@/lib/content/types";
-
 function validAt(value: Date | null | undefined): Date | null {
     return value && Number.isFinite(value.getTime()) ? value : null;
 }
@@ -13,17 +11,6 @@ export function plausibleQuotedStatementTime(
     return parsed && parsed.getTime() <= itemOccurredAt.getTime()
         ? parsed
         : itemOccurredAt;
-}
-
-/** The statement time of evidence in one content segment. */
-export function statementTimeForSegment(
-    itemOccurredAt: Date,
-    segment: ContentSegment | null | undefined,
-): Date {
-    if (segment?.role !== "quoted" && segment?.role !== "quoted_signature") {
-        return itemOccurredAt;
-    }
-    return plausibleQuotedStatementTime(itemOccurredAt, segment.at);
 }
 
 /** Whether a statement may supersede the current value of one task field. */

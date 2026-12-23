@@ -45,6 +45,9 @@ let loading = false;
 let reloadPending = false;
 let rematchPending = false;
 let saving = false;
+const edits = [];
+let edition = 0;
+let confirmed;
 let generation = 0;
 let settings;
 let controls;
@@ -58,6 +61,8 @@ let draftLost = false;
 const bindings = new Map();
 const fieldNodes = new Map();
 const openNotes = new Set();
+const rows = new Map();
+const shownText = new WeakMap();
 let panelPort;
 let closed = false;
 let portRetry;
@@ -186,6 +191,7 @@ function connectPanel() {
     panelPort.onDisconnect.addListener(() => {
         if (!closed) portRetry = setTimeout(connectPanel, 1000);
     });
+    if (edits.length) reportWaitingEdits();
 }
 connectPanel();
 
@@ -199,11 +205,15 @@ function clearStream() {
 function destroyBinding(binding) {
     const pending = binding.hasPendingChanges();
     void binding.destroy()?.then((saved) => {
-        if (saved || !pending || closed) return;
-        draftLost = true;
-        el("status").textContent = t("agendaDraftLost");
-        el("agenda-error").hidden = false;
+        if (!saved && pending) showDraftLost();
     });
+}
+
+function showDraftLost() {
+    if (closed) return;
+    draftLost = true;
+    el("status").textContent = t("agendaDraftLost");
+    el("agenda-error").hidden = false;
 }
 
 function hasPendingDraft() {
@@ -232,15 +242,26 @@ async function flushText() {
     ).every(Boolean);
 }
 
-async function saveEdit(id, path, body) {
-    if (!recording() || state.tabId !== context.tabId) return saveAgendaEdit(id, path, body);
-    const response = await chrome.runtime.sendMessage({
+function editMessage(id, path, body, sessionId, { connection, expectedAgendaId } = {}) {
+    return {
         type: "edit-agenda",
         agendaId: id,
-        sessionId: state.sessionId,
+        sessionId,
         tabId: context.tabId,
         edit: { path, body },
-    });
+        ...(connection && {
+            connection: { serverUrl: connection.serverUrl, connectionId: connection.connectionId },
+            expectedAgendaId,
+        }),
+    };
+}
+
+// `made` is the server and the recording at the moment of an edit that may have waited.
+async function saveEdit(id, path, body, made) {
+    const newRecording = made && made.sessionId !== state.sessionId;
+    if (!recording() || state.tabId !== context.tabId || newRecording)
+        return saveAgendaEdit(id, path, body, made?.connection);
+    const response = await chrome.runtime.sendMessage(editMessage(id, path, body, state.sessionId, made));
     if (!response?.ok) throw Object.assign(new Error(t("agendaFailed")), {
         kind: response?.kind,
         status: response?.status,
@@ -332,6 +353,8 @@ function updateRecordingState(next) {
     renderRecording();
 }
 function afterStop() {
+    // A notice about left-out screenshots outlives its recording and belongs to no tab.
+    if (state.state === "completed" && state.tabId === null && state.screenshots?.outcome) return false;
     return Boolean(
         state.stopped || ["finalizing", "completed"].includes(state.state),
     );
@@ -350,43 +373,119 @@ function editable() {
     );
 }
 
-async function mutate(path, body, optimistic) {
-    if (saving || unavailable) return;
-    const scope = panelScope();
-    if (!(await flushText())) {
-        showError();
-        return;
-    }
-    const pointId = /^\/points\/([^/]+)$/.exec(path)?.[1];
-    if (pointId) {
-        const versions = ["text", "note"]
-            .map((key) =>
-                bindings
-                    .get(`point:${decodeURIComponent(pointId)}:${key}`)
-                    ?.materializedVersion(),
-            )
-            .filter((value) => value !== undefined);
-        if (versions.length) body.version = Math.max(body.version, ...versions);
-    }
-    saving = true;
-    const agendaId = detail.id;
-    const version = generation;
-    const previous = structuredClone(detail);
-    optimistic();
+function agendaItem(agenda, { kind, id }) {
+    const items = kind === "points"
+        ? agenda.points
+        : (agenda.taskGroups ?? []).flatMap((group) => group.tasks);
+    return items.find((item) => item.id === id);
+}
+
+function itemVersion(edit) {
+    const { version } = agendaItem(confirmed, edit);
+    if (edit.kind !== "points") return version;
+    const noted = ["text", "note"]
+        .map((key) => bindings.get(`point:${edit.id}:${key}`)?.materializedVersion())
+        .filter((value) => value !== undefined);
+    return Math.max(version, ...noted);
+}
+
+function editBody(edit) {
+    return { version: itemVersion(edit), ...edit.body };
+}
+
+function sameItem(one, other) {
+    return one.kind === other.kind && one.id === other.id;
+}
+
+function editItem(kind, id, body, change) {
+    const made = { connection: settings, sessionId: state.sessionId, expectedAgendaId: state.agendaId ?? null };
+    const edit = { kind, id, path: `/${kind}/${encodeURIComponent(id)}`, body, change, made };
+    const item = detail && agendaItem(detail, edit);
+    if (unavailable || !item) return;
+    if (!saving) confirmed = structuredClone(detail);
+    edits.push(edit);
+    edition += 1;
+    Object.assign(item, change);
     render();
+    reportWaitingEdits();
+    if (!saving) void saveEdits();
+}
+
+// Later edits of the same item go too: they built on the refused one.
+function dropEdit(edit, agendaId) {
+    edits.splice(0, edits.length, ...edits.filter((other) => !sameItem(other, edit)));
+    if (detail?.id !== agendaId) return;
+    detail = structuredClone(confirmed);
+    for (const other of edits) Object.assign(agendaItem(detail, other), other.change);
+    render();
+}
+
+async function sendEdit(edit, agendaId) {
     try {
-        el("status").textContent = "";
-        el("agenda-error").hidden = true;
-        await saveEdit(agendaId, path, body);
+        if (unavailable || !(await flushText())) throw new Error(t("agendaFailed"));
+        const saved = await saveEdit(agendaId, edit.path, editBody(edit), edit.made);
+        edits.shift();
+        const item = Object.assign(agendaItem(confirmed, edit), edit.change);
+        if (Number.isSafeInteger(saved?.version)) item.version = saved.version;
     } catch (error) {
-        if (version !== generation) return;
-        detail = previous;
-        showError(error);
-    } finally {
-        saving = false;
-        if (version === generation) await loadDetail(agendaId, false, scope);
-        else void restore();
+        dropEdit(edit, agendaId);
+        if (unavailable || isConnectionError(error) || detail?.id !== agendaId) showDraftLost();
+        else showError(error);
     }
+}
+
+// One by one: a second edit of an item needs the version the first one left.
+async function saveEdits() {
+    saving = true;
+    const scope = panelScope();
+    const version = generation;
+    const agendaId = detail.id;
+    draftLost = false;
+    el("status").textContent = "";
+    el("agenda-error").hidden = true;
+    try {
+        while (edits.length) {
+            await sendEdit(edits[0], agendaId);
+            reportWaitingEdits();
+        }
+    } finally {
+        edits.length = 0;
+        saving = false;
+    }
+    const moved = rematchPending || choosing || version !== generation || currentAgendaId() !== agendaId;
+    reloadPending = rematchPending = false;
+    if (moved) await restore();
+    else await loadDetail(agendaId, false, scope);
+}
+
+// Chrome closes a side panel without telling its page. The worker knows what waits and sends it when the
+// port breaks; an edit the server already has is refused there for its old version.
+function reportWaitingEdits() {
+    const first = edits.filter((edit, index) => edits.findIndex((other) => sameItem(other, edit)) === index);
+    const waitingEdits = first.map((edit) =>
+        editMessage(confirmed.id, edit.path, editBody(edit), edit.made.sessionId, edit.made));
+    try {
+        panelPort?.postMessage({ waitingEdits });
+    } catch {
+        // The port is being replaced; connectPanel() reports again.
+    }
+}
+
+function noteIcon() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [name, value] of Object.entries({
+        viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2",
+        "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+    })) svg.setAttribute(name, value);
+    for (const d of [
+        "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7",
+        "M18.4 2.6a1 1 0 0 1 3 3l-9 9a2 2 0 0 1-.85.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.85z",
+    ]) {
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("d", d);
+        svg.append(path);
+    }
+    return svg;
 }
 
 function statusIcon(status) {
@@ -440,33 +539,84 @@ function updateNote(note) {
     const focused = document.activeElement === note;
     note.hidden = !focused && !openNotes.has(note.dataset.field);
     preview.hidden = !note.hidden;
-    renderLinkedText(preview, note.value);
+    linkedText(preview, note.value);
     growNote(note);
 }
 
-function appendNote(row, meta, field, value, label, canEdit, legacySave) {
+// Unchanged text is left alone: a link being clicked must stay in place.
+function linkedText(node, value) {
+    if (shownText.get(node) !== value) {
+        renderLinkedText(node, value);
+        shownText.set(node, value);
+    }
+    return node;
+}
+
+// Touches only nodes that moved: a moved node loses its focus and a click in progress.
+function place(container, nodes) {
+    for (const child of [...container.children])
+        if (!nodes.includes(child)) child.remove();
+    nodes.forEach((node, index) => {
+        if (container.children[index] !== node)
+            container.insertBefore(node, container.children[index] ?? null);
+    });
+}
+
+// A row stays in the page between renders, otherwise the list blinks and loses its focus.
+function agendaRow(key, kind, toggle) {
+    const known = rows.get(key);
+    if (known?.kind === kind) return known;
+    const row = {
+        kind,
+        root: document.createElement("div"),
+        line: text("div", "", "row-line"),
+        content: text("span", ""),
+        meta: text("div", "", "row-meta"),
+    };
+    const label = text(kind === "check" ? "label" : "div", "", "check-row");
+    if (kind === "check") {
+        row.check = document.createElement("input");
+        row.check.type = "checkbox";
+        row.check.addEventListener("change", () => toggle(row.check.checked));
+        label.append(row.check);
+    } else label.append(kind === "bullet" ? text("span", "", "point-bullet") : statusIcon(kind));
+    label.append(row.content);
+    row.line.append(label, row.meta);
+    rows.set(key, row);
+    return row;
+}
+
+function finishRow(row, { link, nodes }) {
+    place(row.meta, [row.hint, link].filter(Boolean));
+    place(row.root, [row.line, ...nodes]);
+    if (nodes.includes(row.note)) updateNote(row.note);
+}
+
+function renderNote(row, field, value, label, canEdit, legacySave) {
     const previous = fieldNodes.get(field);
     if (!canEdit) {
         if (bindings.has(field)) value = previous.value;
-        if (value)
-            row.append(
-                renderLinkedText(text("p", "", "hint note-readonly"), value),
-            );
-        return;
+        if (!value) return { nodes: [] };
+        row.outline ??= text("p", "", "hint note-readonly");
+        return { nodes: [linkedText(row.outline, value)] };
     }
     if (
         !value &&
         !openNotes.has(field) &&
         !(previous && (previous.value || document.activeElement === previous))
     ) {
-        const link = button("agendaNoteLink", () => {
-            openNotes.add(field);
-            render();
-            fieldNodes.get(field)?.focus();
-        });
-        link.className = "link";
-        meta.append(link);
-        return;
+        if (!row.link) {
+            row.link = button("agendaNoteLink", () => {
+                openNotes.add(field);
+                render();
+                fieldNodes.get(field)?.focus();
+            });
+            row.link.className = "note-icon";
+            row.link.title = t("agendaNoteLink");
+            row.link.replaceChildren(noteIcon());
+        }
+        row.link.setAttribute("aria-label", t("agendaNoteFor", label));
+        return { link: row.link, nodes: [] };
     }
     const input = document.createElement("textarea");
     input.rows = 1;
@@ -509,100 +659,109 @@ function appendNote(row, meta, field, value, label, canEdit, legacySave) {
         );
         if (!bindings.has(field) && legacySave)
             note.addEventListener("change", () => {
+                // Removing a focused note fires this in the middle of render().
                 if (note.value !== (value ?? ""))
-                    legacySave(note.value.replace(/[\r\n]/gu, " "));
+                    queueMicrotask(() => legacySave(note.value.replace(/[\r\n]/gu, " ")));
             });
     }
-    const preview = text("p", "", "hint note-readonly note-editable");
-    preview.tabIndex = 0;
-    preview.setAttribute("role", "group");
-    preview.setAttribute("aria-label", t("agendaNoteFor", label));
-    function edit() {
-        openNotes.add(field);
-        note.hidden = false;
-        preview.hidden = true;
-        note.focus();
-        growNote(note);
+    row.note = note;
+    if (!row.preview) {
+        const preview = text("p", "", "hint note-readonly note-editable");
+        const edit = () => {
+            openNotes.add(field);
+            row.note.hidden = false;
+            preview.hidden = true;
+            row.note.focus();
+            growNote(row.note);
+        };
+        preview.tabIndex = 0;
+        preview.setAttribute("role", "group");
+        preview.addEventListener("click", (event) => {
+            if (!event.target.closest("a")) edit();
+        });
+        preview.addEventListener("keydown", (event) => {
+            if (event.target === preview && ["Enter", " "].includes(event.key)) {
+                event.preventDefault();
+                edit();
+            }
+        });
+        row.preview = preview;
     }
-    preview.addEventListener("click", (event) => {
-        if (!event.target.closest("a")) edit();
+    row.preview.setAttribute("aria-label", t("agendaNoteFor", label));
+    return { nodes: [note, row.preview] };
+}
+
+function clockTime(value) {
+    if (!value) return "";
+    return new Date(value).toLocaleTimeString(document.documentElement.lang || undefined, {
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
     });
-    preview.addEventListener("keydown", (event) => {
-        if (event.target === preview && ["Enter", " "].includes(event.key)) {
-            event.preventDefault();
-            edit();
-        }
-    });
-    row.append(note, preview);
-    updateNote(note);
+}
+
+function pointKind(point) {
+    if (editable()) return "check";
+    if (!afterStop()) return "bullet";
+    return point.discussedAt ? "discussed" : "open";
 }
 
 function renderPoint(point, depth = 0) {
-    const row = document.createElement("div");
-    row.className = `point${point.discussedAt ? " discussed" : ""}`;
-    row.style.marginInlineStart = `${depth * 26}px`;
-    const label = text(editable() ? "label" : "div", "", "check-row");
-    if (editable()) {
-        const check = document.createElement("input");
-        check.type = "checkbox";
-        check.checked = Boolean(point.discussedAt);
-        check.disabled = saving;
-        check.setAttribute("aria-label", t("agendaDiscussed"));
-        check.addEventListener(
-            "change",
-            () =>
-                void mutate(
-                    `/points/${encodeURIComponent(point.id)}`,
-                    { version: point.version, discussed: check.checked },
-                    () => {
-                        point.discussedAt = check.checked
-                            ? new Date().toISOString()
-                            : null;
-                    },
-                ),
-        );
-        label.append(check);
-    } else if (afterStop())
-        label.append(statusIcon(point.discussedAt ? "discussed" : "open"));
-    else label.append(text("span", "", "point-bullet"));
-    label.append(renderLinkedText(text("span", ""), point.text));
-    row.append(label);
-    const meta = text("div", "", "point-meta");
-    row.append(meta);
-    if (point.discussedAt && (editable() || afterStop()))
-        meta.append(
-            text(
-                "span",
-                t(
-                    "agendaDiscussedAt",
-                    new Date(point.discussedAt).toLocaleTimeString(
-                        document.documentElement.lang || undefined,
-                        { hour: "2-digit", minute: "2-digit" },
-                    ),
-                ),
-            ),
-        );
-    appendNote(
+    const row = agendaRow(`point:${point.id}`, pointKind(point), (checked) =>
+        editItem("points", point.id, { discussed: checked }, {
+            discussedAt: checked ? new Date().toISOString() : null,
+        }));
+    row.root.className = `point${point.discussedAt ? " discussed" : ""}`;
+    row.root.style.marginInlineStart = `${depth * 26}px`;
+    if (row.check) {
+        row.check.checked = Boolean(point.discussedAt);
+        row.check.setAttribute("aria-label", t("agendaDiscussed"));
+    }
+    linkedText(row.content, point.text);
+    if (["check", "discussed"].includes(row.kind)) {
+        const time = clockTime(point.discussedAt);
+        row.hint ??= text("span", "");
+        // The place of the time is kept, so that a tick cannot rewrap the text and move the rows below.
+        row.hint.className = `row-time${time ? "" : " unset"}`;
+        row.hint.textContent = time || "00:00";
+        row.hint.title = time && t("agendaDiscussedAt", time);
+    }
+    finishRow(row, renderNote(
         row,
-        meta,
         `point:${point.id}:note`,
         point.note,
         point.text,
-        editable() && !saving,
-        (value) =>
-            void mutate(
-                `/points/${encodeURIComponent(point.id)}`,
-                { version: point.version, note: value || null },
-                () => {
-                    point.note = value;
-                },
-            ),
-    );
-    el("points").append(row);
-    for (const child of detail.points.filter(
-        (entry) => entry.parentId === point.id,
-    ))
-        renderPoint(child, depth + 1);
+        editable(),
+        (value) => editItem("points", point.id, { note: value || null }, { note: value }),
+    ));
+    return [
+        row.root,
+        ...detail.points
+            .filter((entry) => entry.parentId === point.id)
+            .flatMap((child) => renderPoint(child, depth + 1)),
+    ];
+}
+
+function renderTask(task) {
+    const checkable = editable() && task.status !== "dropped";
+    const row = agendaRow(`task:${task.id}`, checkable ? "check" : task.status, (checked) => {
+        const status = checked ? "done" : "open";
+        editItem("tasks", task.id, { status }, { status });
+    });
+    row.root.className = `task ${task.status}`;
+    if (row.check) {
+        row.check.checked = task.status === "done";
+        row.check.disabled = !task.canClose;
+        row.check.setAttribute("aria-label", t("agendaDone"));
+    }
+    linkedText(row.content, task.text);
+    if (row.kind === "dropped") row.hint ??= text("span", t("agendaDropped"));
+    finishRow(row, renderNote(
+        row,
+        `task:${task.id}:note`,
+        task.agendaNote,
+        task.text,
+        editable() && settings?.serverDefaults?.agendaText === 1 && detail.textProtocol === 1,
+    ));
+    return row.root;
 }
 
 function render() {
@@ -629,7 +788,6 @@ function render() {
               active.selectionDirection,
           ]
         : null;
-    el("points").replaceChildren();
     const top = detail.points.filter((point) => !point.parentId);
     const done = top.filter((point) => point.discussedAt).length;
     el("point-count").textContent = t("agendaProgress", [
@@ -641,84 +799,30 @@ function render() {
     el("point-progress").setAttribute("aria-valuenow", String(percent));
     el("point-progress").setAttribute("aria-label", t("agendaPoints"));
     el("point-progress").firstElementChild.style.width = `${percent}%`;
-    for (const point of top) renderPoint(point);
+    place(el("points"), top.flatMap((point) => renderPoint(point)));
     el("task-section").hidden = afterStop();
     el("tasks").hidden = afterStop();
     el("after-hint").hidden = !afterStop();
-    el("tasks").replaceChildren();
     const tasks = (detail.taskGroups ?? []).flatMap((group) => group.tasks);
     el("task-count").textContent = t("agendaTaskProgress", [
         String(tasks.filter((task) => task.status === "done").length),
         String(tasks.length),
     ]);
-    for (const group of detail.taskGroups ?? []) {
-        el("tasks").append(
-            text(
-                "p",
-                (group.name || t("agendaUnassigned")) +
-                    (group.name && !group.invited
-                        ? ` · ${t("agendaNotInvited")}`
-                        : ""),
-                "group",
-            ),
-        );
-        if (!group.tasks.length)
-            el("tasks").append(text("p", t("agendaNoTasks"), "hint"));
-        for (const task of group.tasks) {
-            const row = text("div", "", `task ${task.status}`);
-            const label = text(
-                canEdit && task.status !== "dropped" ? "label" : "div",
-                "",
-                "check-row",
-            );
-            if (canEdit && task.status !== "dropped") {
-                const check = document.createElement("input");
-                check.type = "checkbox";
-                check.checked = task.status === "done";
-                check.disabled = saving || !task.canClose;
-                check.setAttribute("aria-label", t("agendaDone"));
-                check.addEventListener("change", () => {
-                    const status = check.checked ? "done" : "open";
-                    void mutate(
-                        `/tasks/${encodeURIComponent(task.id)}`,
-                        { version: task.version, status },
-                        () => {
-                            task.status = status;
-                        },
-                    );
-                });
-                label.append(check);
-            } else label.append(statusIcon(task.status));
-            label.append(renderLinkedText(text("span", ""), task.text));
-            row.append(label);
-            const meta = text("div", "", "task-meta");
-            meta.append(
-                text(
-                    "span",
-                    t(
-                        task.status === "done"
-                            ? "agendaDone"
-                            : task.status === "dropped"
-                              ? "agendaDropped"
-                              : "agendaOpen",
-                    ),
-                ),
-            );
-            row.append(meta);
-            appendNote(
-                row,
-                meta,
-                `task:${task.id}:note`,
-                task.agendaNote,
-                task.text,
-                canEdit &&
-                    !saving &&
-                    settings?.serverDefaults?.agendaText === 1 &&
-                    detail.textProtocol === 1,
-            );
-            el("tasks").append(row);
-        }
-    }
+    place(el("tasks"), (detail.taskGroups ?? []).flatMap((group) => [
+        text(
+            "p",
+            (group.name || t("agendaUnassigned")) +
+                (group.name && !group.invited
+                    ? ` · ${t("agendaNotInvited")}`
+                    : ""),
+            "group",
+        ),
+        ...(group.tasks.length
+            ? group.tasks.map(renderTask)
+            : [text("p", t("agendaNoTasks"), "hint")]),
+    ]));
+    for (const [key, row] of rows)
+        if (!el("agenda").contains(row.root)) rows.delete(key);
     for (const [field, node] of fieldNodes)
         if (!el("agenda").contains(node) && !bindings.get(field)?.hasPendingChanges()) {
             if (bindings.has(field)) destroyBinding(bindings.get(field));
@@ -832,6 +936,7 @@ async function flushRetainedText() {
 async function loadDetail(id, poll, scope) {
     if (unavailable) return;
     const version = ++generation;
+    const started = edition;
     const switching = detail?.id && detail.id !== id;
     if (switching && (!(await flushRetainedText()) || version !== generation)) return;
     try {
@@ -847,6 +952,8 @@ async function loadDetail(id, poll, scope) {
         const resumingText = textPaused;
         if (resumingText && !(await flushRetainedText())) return;
         if (!await currentPanelScope(scope) || version !== generation) return;
+        // It would undo an edit on the screen or show another agenda; saveEdits() loads again when it ends.
+        if (saving || started !== edition) return;
         reconciledAt = Date.now();
         if (switching) {
             clearLive();

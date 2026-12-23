@@ -1,10 +1,5 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
-
 vi.mock("@/lib/env", () => ({
     env: {
         ENCRYPTION_KEY:
@@ -62,6 +57,7 @@ vi.mock("@/lib/knowledge/meet-identities", () => ({
 const { refreshExistingRecordingSidecars } = vi.hoisted(() => ({
     refreshExistingRecordingSidecars: vi.fn(),
 }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars,
 }));

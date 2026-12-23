@@ -101,7 +101,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef, clientOptions } =
             driveRef: { current: null as unknown },
             clientOptions: [] as FetchDriveClientOptions[],
             mockEnv: {
-                IS_HOSTED: false,
                 SELF_HOST_MODE: "shared",
                 ORG_ACCOUNT_EMAIL: "org@example.test",
                 ORG_ACCOUNT_PASSWORD: "test-password",
@@ -127,18 +126,18 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, driveRef, clientOptions } =
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: sqlProxy }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
-vi.mock("@/lib/storage/factory", () => ({
-    createUserStorageProvider: vi.fn(async () => ({
+vi.mock("@/lib/storage/factory", () => {
+    const createStorage = vi.fn(() => ({
         downloadStream: vi.fn(async () =>
             Readable.from(Buffer.from("audio bytes!")),
         ),
-    })),
-}));
+    }));
+    return {
+        createMediaStorage: createStorage,
+        createPlainStorage: createStorage,
+    };
+});
 vi.mock("@/lib/integrations/google/drive-client", async (importOriginal) => ({
     ...(await importOriginal<typeof DriveClientModule>()),
     createDriveClient: (options: FetchDriveClientOptions) => {

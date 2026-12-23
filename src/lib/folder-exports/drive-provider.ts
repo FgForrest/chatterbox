@@ -45,6 +45,7 @@ const CONTENT_TYPES: Record<string, string> = {
     ".aac": "audio/aac",
     ".eml": "message/rfc822",
     ".flac": "audio/flac",
+    ".jpg": "image/jpeg",
     ".m4a": "audio/mp4",
     ".md": "text/markdown",
     ".mp3": "audio/mpeg",
@@ -54,6 +55,7 @@ const CONTENT_TYPES: Record<string, string> = {
     ".opus": "audio/ogg",
     ".wav": "audio/wav",
     ".webm": "audio/webm",
+    ".webp": "image/webp",
 };
 
 export function driveContentType(name: string, format: ExportFormat): string {

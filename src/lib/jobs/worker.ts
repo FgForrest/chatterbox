@@ -39,7 +39,6 @@ import {
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { getOrgUserId } from "@/lib/org/config";
 import { StepFailedError } from "@/lib/pipeline/outcome";
-import { captureServerException } from "@/lib/posthog-server";
 import { backoffDelayMs } from "./backoff";
 import { runHousekeeping } from "./housekeeping";
 import { setJobTicker } from "./nudge";
@@ -51,6 +50,7 @@ import {
     JobDeferredError,
     JobTimeoutError,
 } from "./retryable";
+import { runStorageDeletionSweep } from "./storage-deletion-sweep";
 import { afterTerminalJobFailure } from "./terminal-failure";
 import { JOB_HEARTBEAT_MS, JOB_STALE_MS } from "./timing";
 import type { JobHandler, JobProgress } from "./types";
@@ -66,6 +66,7 @@ import type { JobHandler, JobProgress } from "./types";
 const TICK_MS = 5_000;
 
 const HOUSEKEEPING_EVERY_MS = 60 * 60 * 1000;
+const STORAGE_DELETION_IDLE_MS = 60_000;
 const COMPLETION_RETRY_DELAYS_MS = [500, 2_000, 5_000];
 
 /** Default wait between attempts when a handler does not set its own. */
@@ -229,10 +230,6 @@ async function runJob(
                     `[job-worker] could not settle completed job ${job.id}:`,
                     error,
                 );
-                captureServerException(error, {
-                    source: `worker:settle:${job.kind}`,
-                    distinctId: job.userId,
-                });
             }
         }
     } catch (error) {
@@ -307,13 +304,6 @@ async function runJob(
                 `[job-worker] job ${job.id} (${job.kind}) failed permanently after ${outcome.attempts} attempt(s):`,
                 error,
             );
-            // Only the terminal failure is reported. A retried attempt is
-            // noise -- the job may well succeed on the next one.
-            captureServerException(error, {
-                source: `worker:job:${job.kind}`,
-                distinctId: job.userId,
-                attempts: outcome.attempts,
-            });
         } else {
             console.warn(
                 `[job-worker] job ${job.id} (${job.kind}) attempt ${outcome.attempts}/${job.maxAttempts} failed, retrying in ${Math.round(delayMs / 1000)}s: ${message}`,
@@ -372,6 +362,30 @@ function startHousekeeping(): void {
         });
 }
 
+let storageDeletion: Promise<void> | null = null;
+let nextStorageDeletionAt = 0;
+
+function startStorageDeletion(): void {
+    if (storageDeletion || Date.now() < nextStorageDeletionAt) return;
+    storageDeletion = runStorageDeletionSweep()
+        .then(({ deleted, more }) => {
+            nextStorageDeletionAt = more
+                ? 0
+                : Date.now() + STORAGE_DELETION_IDLE_MS;
+            if (deleted > 0)
+                console.log(
+                    `[job-worker] storage-deletion-sweep removed ${deleted} object(s)`,
+                );
+        })
+        .catch((error) => {
+            nextStorageDeletionAt = Date.now() + STORAGE_DELETION_IDLE_MS;
+            console.error("[job-worker] storage-deletion-sweep failed:", error);
+        })
+        .finally(() => {
+            storageDeletion = null;
+        });
+}
+
 /** Exported for testing. */
 export async function tick(): Promise<void> {
     if (ticking) return;
@@ -403,9 +417,9 @@ export async function tick(): Promise<void> {
         }
 
         startHousekeeping();
+        startStorageDeletion();
     } catch (error) {
         console.error("[job-worker] tick failed:", error);
-        captureServerException(error, { source: "worker:jobs" });
     } finally {
         ticking = false;
     }
@@ -413,8 +427,12 @@ export async function tick(): Promise<void> {
 
 /** Exported for testing: settle everything currently running. */
 export async function waitForIdle(): Promise<void> {
-    while (inFlight.size > 0 || housekeeping) {
-        await Promise.allSettled([...inFlight.values(), housekeeping]);
+    while (inFlight.size > 0 || housekeeping || storageDeletion) {
+        await Promise.allSettled([
+            ...inFlight.values(),
+            housekeeping,
+            storageDeletion,
+        ]);
     }
 }
 
@@ -469,10 +487,6 @@ let started = false;
 
 /**
  * Start the generic job worker. Safe to call more than once.
- *
- * Runs on hosted and self-host alike: unattended work that vanishes on
- * restart is worse for a self-hosted single container -- which is restarted
- * by hand, often -- than for a managed fleet.
  */
 export function startJobWorker(): void {
     if (started) return;
@@ -512,6 +526,8 @@ export function __resetJobWorkerForTests(): void {
     ticking = false;
     lastHousekeepingAt = 0;
     housekeeping = null;
+    storageDeletion = null;
+    nextStorageDeletionAt = 0;
     inFlight.clear();
     inFlightByKind.clear();
     claimsHeld.clear();

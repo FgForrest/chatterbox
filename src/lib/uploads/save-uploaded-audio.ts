@@ -6,13 +6,13 @@ import { generateIngestWaveform } from "@/lib/audio/ingest-waveform";
 import { encryptText } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { notifyLibraryChanged } from "@/lib/events/personal";
 import { assertCategorizableFolder } from "@/lib/folders/folders";
 import {
     requestArrivalInTx,
     resolveArrivalProfile,
 } from "@/lib/pipeline/arrival";
 import { resolveArrivalOrganizationContext } from "@/lib/pipeline/arrival-context";
-import { captureServerEvent } from "@/lib/posthog-server";
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
 import type { StorageProvider } from "@/lib/storage/types";
@@ -26,8 +26,6 @@ export interface SaveUploadedAudioInput {
     extension: string;
     buffer: Buffer;
     storage: StorageProvider;
-    sourceExtension: string;
-    convertedFromVideo: boolean;
     folderId?: string | null;
     agendaId?: string;
     /**
@@ -37,6 +35,8 @@ export interface SaveUploadedAudioInput {
      */
     recordedAt?: Date;
     deferredFolderFallback?: DeferredFolderFallback;
+    /** The tab that uploaded it. */
+    origin?: string;
 }
 
 export interface DeferredFolderFallback {
@@ -192,17 +192,7 @@ export async function saveUploadedAudio(
         throw dbError;
     }
 
-    await captureServerEvent({
-        distinctId: input.userId,
-        event: "recording_uploaded",
-        properties: {
-            duration_ms: durationMs,
-            filesize_bytes: input.buffer.length,
-            extension: input.extension,
-            source_extension: input.sourceExtension,
-            converted_from_video: input.convertedFromVideo,
-        },
-    });
+    await notifyLibraryChanged(input.userId, input.origin);
 
     try {
         await enqueueStorageReconciliationJob({

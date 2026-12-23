@@ -56,7 +56,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             AUTHZ_MODE: "local",
             ORG_ACCOUNT_EMAIL: "org@example.test",
@@ -75,14 +74,11 @@ vi.mock("@/lib/export/document-sidecars", () => ({
     refreshExistingRecordingSidecars: vi.fn(),
     exportRecordingSidecarsIfEnabled: vi.fn(),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/webhooks/emit", () => ({ emitEvent: vi.fn() }));
+vi.mock("@/lib/sharing/notify", () => ({ notifyItemChanged: vi.fn() }));
 
 import { encrypt } from "@/lib/encryption";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
@@ -103,6 +99,7 @@ import {
 import { ensureOrgAccount } from "@/lib/org/account";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { requireRecordingView } from "@/lib/sharing/access";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { type TaskViewer, taskViewer } from "@/lib/tasks/access";
 import { taskReviewsForArchive } from "@/lib/tasks/archive";
 import { taskFingerprint } from "@/lib/tasks/proposals";
@@ -836,12 +833,14 @@ const turns = [
             scopeUserId: actorUserId,
             view: "org",
         });
+        vi.mocked(notifyItemChanged).mockClear();
         await expect(runReadyJob(run.id, actorUserId)).resolves.toMatchObject({
             status: "finished",
         });
         expect((await loadReview(access)).run?.status).toBe("finished");
         expect(await db().select().from(knowledgeFactEvidence)).toHaveLength(1);
         expect(await held()).toBeNull();
+        expect(notifyItemChanged).toHaveBeenCalledExactlyOnceWith(ITEM);
     });
     it("lets a curator quick-finish Learn while leaving the owner's task proposals in review", async () => {
         const actorUserId = await share();

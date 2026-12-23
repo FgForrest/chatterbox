@@ -1,24 +1,14 @@
 ---
 paths:
-  - "src/components/landing/**"
-  - "src/components/marketing/**"
-  - "src/app/page.tsx"
-  - "src/app/for-professionals/**"
-  - "src/app/*legal*/**"
-  - "src/app/changelog/**"
-  - "src/app/rebrand/**"
-  - "src/app/updates/**"
-  - "src/lib/seo/**"
-  - "scripts/send-*-email.ts"
   - "README.md"
 ---
 
 # Marketing surfaces and positioning
 
-Marketing surfaces (landing page copy, FAQ, pricing, e-mails, README feature sections, any in-app
-marketing surface) follow product design, not the agent style rules in `AGENTS.md`. They do follow
-the positioning rules below. The landing page is shown only when `IS_HOSTED=true`
-(`src/app/page.tsx`).
+The app has no marketing pages and no analytics: `/` goes to the dashboard or to the sign-in page.
+What presents the product is the README (and any text about Chatterbox published elsewhere). Its
+feature sections follow product design, not the agent style rules in `AGENTS.md`, and the positioning
+rules below.
 
 ## Positioning rules
 
@@ -36,37 +26,30 @@ is the only device family supported today, marketing copy stays vendor-agnostic 
   removed for commercial-disparagement risk; do not reinstate without legal review).
 - A future Chatterbox-branded device is on the roadmap but **must not be announced** in any
   user-facing copy until product confirms.
-- **Write marketing copy for the non-technical user.** The hosted product exists for people who
-  don't want to think about infrastructure; that's the audience for landing, FAQ, pricing, e-mails,
-  and any in-app marketing surface. Name real vendors and outcomes ("OpenAI, Anthropic, Groq",
-  "your recordings, your transcripts"), not categories or implementation details
-  ("OpenAI-compatible providers", "S3-compatible object storage", "JWT bearer tokens"). Technical /
-  self-host readers parse plain-user language fine; the reverse isn't true.
-  Implementation-detail language belongs in `README.md`, docs, release notes, and code comments,
-  not marketing surfaces. Per-vendor escape hatches ("+ any OpenAI-compatible endpoint")
-  stay as tail clauses for the technical reader, never as the lead.
+- **Lead with what a person gets.** Name real vendors and outcomes ("OpenAI, Anthropic, Groq",
+  "your recordings, your transcripts") before categories and implementation details
+  ("OpenAI-compatible providers", "S3-compatible object storage"), which follow for the reader who
+  installs it.
 - **Never claim compliance we don't own.** HIPAA, SOC2, attorney-client privilege: the claim belongs
   to the user's AI provider and their self-host setup, not to Chatterbox.
 
 ## Audience slices
 
-- **Slice 1: voice recorder owners who want choice** (default path; hero, features, pricing, the-math
-  target these). Driver: own your transcripts, choose your AI, choose your storage, leave anytime.
-  Don't care where the code runs.
-- **Slice 2: privacy / compliance professionals** (`for-professionals.tsx`): lawyers, journalists,
-  consultants, researchers. Driver: sovereignty. Default to self-host + local AI (Whisper /
-  Ollama). Care about auditability (AGPL) and infrastructure control.
+- **Slice 1: voice recorder owners who want choice** (the default reader). Driver: own your
+  transcripts, choose your AI, choose your storage, leave anytime. Don't care where the code runs.
+- **Slice 2: privacy / compliance professionals**: lawyers, journalists, consultants, researchers.
+  Driver: sovereignty. Default to self-host + local AI (Whisper / Ollama). Care about auditability
+  (AGPL) and infrastructure control.
 
 ## Delivery tiers
 
 - **Self-host (free, forever)**: AGPL source, `docker compose up`. Shipped. Default for Slice 2.
-  `IS_HOSTED` unset or false.
-- **Hosted**: same codebase, `IS_HOSTED=true`, operated by upstream Riffado (`.claude/rules/hosted.md`).
+- There is no hosted tier. Upstream Riffado's hosted service is a different product.
 
 ## Marketing-vs-product gap
 
-Chatterbox has "marketing ahead of code" in some places. **Always cross-check landing / pricing /
-changelog claims against actual code before designing features that depend on them.** Known gaps:
+**Always cross-check a claim against actual code before repeating it or designing features that depend
+on it.** Known gaps:
 
 - Plaud sign-ins end after 30 days even with automatic renewal. Email-code sign-ins last 30 days.
   The current web app token (`pld_ut`) lasts 24 hours. Connector 0.2.4+ can renew it during the

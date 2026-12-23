@@ -1,3 +1,4 @@
+import type { learnRuns } from "@/db/schema";
 import type { ShareGateProblem } from "@/lib/sharing/share-gate";
 import type { PipelineWait, StepOutcome } from "./outcome";
 
@@ -168,10 +169,14 @@ export interface PipelineFacts {
     stepAvailability?: Partial<
         Record<SummaryStepName, "available" | "no_provider">
     >;
-    learnAvailability?: "available" | "hosted" | "no_provider";
+    learnAvailability?: "available" | "no_provider";
     learnRunOpen?: boolean;
     learnRunInFlight?: boolean;
     learnRunReadyForReview?: boolean;
+    latestLearnRun?: {
+        status: (typeof learnRuns.$inferSelect)["status"];
+        input?: ContentRevisionInput;
+    };
     learnCorrectionInFlight?: boolean;
     preferredLearnFinished?: boolean;
     plaudTasks?: {
@@ -194,6 +199,12 @@ export interface PipelineFacts {
         refreshRequested?: boolean;
         stale: boolean;
         staleFingerprint?: string;
+        /**
+         * The saved summary against the next revision of the own transcript:
+         * whether the automatic path may replace it, and whether its reading
+         * fingerprint goes stale.
+         */
+        afterNewTranscript?: { replaceable: boolean; stale: boolean };
         current?: boolean;
         jobActive: boolean;
         phaseJobActive?: boolean;

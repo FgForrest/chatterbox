@@ -11,7 +11,6 @@ vi.mock("@/lib/recordings/erase", () => ({
 vi.mock("@/lib/transcription/transcribe-recording", () => ({
     transcribeRecording: transcribe,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { parseTranscriptionJobPayload } from "@/lib/transcription/transcription-job";
 import { transcriptionJobHandler } from "@/lib/transcription/transcription-job-handler";

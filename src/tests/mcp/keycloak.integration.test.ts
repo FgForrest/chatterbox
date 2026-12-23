@@ -53,7 +53,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -83,10 +82,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -128,6 +123,7 @@ const KNOWLEDGE_TOOLS = [
     "find_knowledge",
     "get_entity",
     "get_facts",
+    "get_relation_facts",
     "list_mishearings",
 ];
 const RECORDING_TOOLS = [
@@ -135,7 +131,11 @@ const RECORDING_TOOLS = [
     "list_recordings",
     "list_attended_recordings",
 ];
-const TRANSCRIPT_TOOLS = ["get_transcript", "search_transcripts"];
+const TRANSCRIPT_TOOLS = [
+    "get_transcript",
+    "search_transcripts",
+    "get_screenshot",
+];
 const SUMMARY_TOOLS = ["get_summary", "search_summaries"];
 const TASK_READ_TOOLS = ["list_tasks", "search_tasks"];
 const TASK_TOOLS = [

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import {
     dashboardFolderOrganization,
     listDashboardReceivedShares,
@@ -61,6 +62,7 @@ export const POST = apiHandler(async (request: Request) => {
         restricted: body.restricted === true,
         audienceUserIds: body.audienceUserIds as string[] | undefined,
         canCurate: await actsForOrganization(actor),
+        origin: readEventOrigin(request.headers),
     });
     return NextResponse.json({ folder }, { status: 201 });
 });

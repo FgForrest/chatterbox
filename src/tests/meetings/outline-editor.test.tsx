@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { outlineMove } from "@/components/meetings/outline";
 import { OutlineEditor } from "@/components/meetings/outline-editor";
 import { translatedSourceMessage } from "@/lib/i18n/messages";
+import { unsavedWork } from "@/lib/work-in-progress";
 import { detail, point } from "./ui-fixtures";
 
 vi.mock("next-intl", () => ({
@@ -391,6 +392,9 @@ it("does not send a note for a pending point and respects composition on saved n
         pendingPaths: ["/points"],
     });
     expect(screen.queryByLabelText("Point note")).toBeNull();
+    expect(
+        screen.queryByRole("button", { name: /^Add a note to / }),
+    ).toBeNull();
     rerender(
         <OutlineEditor
             {...props}
@@ -399,8 +403,12 @@ it("does not send a note for a pending point and respects composition on saved n
             detail={detail({ points: [point("saved")] })}
         />,
     );
-    const note = screen.getByLabelText("Point note");
-    act(() => note.focus());
+    expect(screen.queryByRole("textbox", { name: "Point note" })).toBeNull();
+    fireEvent.click(
+        screen.getByRole("button", { name: "Add a note to saved" }),
+    );
+    const note = screen.getByRole("textbox", { name: "Point note" });
+    expect(document.activeElement).toBe(note);
     fireEvent.change(note, { target: { value: "Příští krok" } });
     fireEvent.keyDown(note, { key: "Enter", isComposing: true });
     expect(document.activeElement).toBe(note);
@@ -448,10 +456,12 @@ it("keeps a failed queued point without overwriting text typed during the reques
     await act(async () => finish(false));
     expect(input).toHaveProperty("value", "Still typing");
     expect(screen.getByText("Failed point")).toBeTruthy();
+    expect(unsavedWork()).toBe(true);
     await act(async () =>
         fireEvent.click(screen.getByRole("button", { name: "Try again" })),
     );
     expect(onAdd).toHaveBeenLastCalledWith("Failed point", null, 0);
+    expect(unsavedWork()).toBe(false);
 });
 
 it("saves text and indentation in one versioned patch when Tab leaves an edited point", async () => {
@@ -731,8 +741,13 @@ describe("linked outline fields", () => {
             expect(fireEvent.keyDown(add, { key: "Enter" })).toBe(false);
         });
         expect(props.onAdd).toHaveBeenCalledWith("First second third", null, 1);
-        const note = screen.getByLabelText<HTMLTextAreaElement>("Point note");
-        act(() => note.focus());
+        fireEvent.click(
+            screen.getByRole("button", { name: "Add a note to p" }),
+        );
+        const note = screen.getByRole<HTMLTextAreaElement>("textbox", {
+            name: "Point note",
+        });
+        expect(document.activeElement).toBe(note);
         height.mockReturnValue(128);
         fireEvent.change(note, { target: { value: "Note\r\nwith\nwraps" } });
         expect(note.value).toBe("Note with wraps");
@@ -745,5 +760,86 @@ describe("linked outline fields", () => {
             { note: "Note with wraps" },
         );
         expect(document.activeElement).not.toBe(note);
+    });
+});
+
+describe("live point notes behind the pencil", () => {
+    it("keeps the pencil's place while a note shows and closes an empty note", async () => {
+        const { props } = editor(
+            [point("Empty"), point("Noted", { position: 1, note: "Agreed" })],
+            { live: true, onPatch: vi.fn().mockResolvedValue(true) },
+        );
+        const empty = screen.getByRole("button", {
+            name: "Add a note to Empty",
+        });
+        const noted = screen.getByRole("button", {
+            name: "Add a note to Noted",
+        });
+        expect(empty.classList.contains("invisible")).toBe(false);
+        expect(noted.classList.contains("invisible")).toBe(true);
+        expect(
+            screen.getAllByRole("textbox", { name: "Point note" }),
+        ).toHaveLength(1);
+        fireEvent.click(empty);
+        const field = screen.getAllByRole("textbox", { name: "Point note" })[0];
+        expect(document.activeElement).toBe(field);
+        expect(empty.classList.contains("invisible")).toBe(true);
+        await act(async () => field.blur());
+        expect(
+            screen.getAllByRole("textbox", { name: "Point note" }),
+        ).toHaveLength(1);
+        expect(empty.classList.contains("invisible")).toBe(false);
+        expect(props.onPatch).not.toHaveBeenCalled();
+    });
+
+    it("forgets an opened note when the meeting ends, so a restart does not reopen it", async () => {
+        const onPatch = vi.fn().mockResolvedValue(true);
+        const { props, rerender } = editor([point("Root")], {
+            live: true,
+            onPatch,
+        });
+        fireEvent.click(
+            screen.getByRole("button", { name: "Add a note to Root" }),
+        );
+        const field = screen.getByRole("textbox", { name: "Point note" });
+        fireEvent.change(field, { target: { value: "Agreed" } });
+        await act(async () => field.blur());
+        expect(onPatch).toHaveBeenCalledWith(
+            expect.objectContaining({ id: "Root" }),
+            { note: "Agreed" },
+        );
+        rerender(<OutlineEditor {...props} live={false} />);
+        rerender(<OutlineEditor {...props} live />);
+        expect(document.activeElement).toBe(document.body);
+        expect(
+            screen.queryByRole("textbox", { name: "Point note" }),
+        ).toBeNull();
+        expect(
+            screen
+                .getByRole("button", { name: "Add a note to Root" })
+                .classList.contains("invisible"),
+        ).toBe(false);
+    });
+
+    it("offers no pencil to a viewer and no pencil outside the meeting", () => {
+        const { unmount } = editor([point("Root", { note: "Agreed" })], {
+            live: true,
+            detail: detail({
+                permissions: { view: true, edit: false, manage: false },
+                points: [point("Root", { note: "Agreed" }), point("Bare")],
+            }),
+        });
+        expect(
+            screen.queryByRole("button", { name: /^Add a note to / }),
+        ).toBeNull();
+        expect(screen.getByText("Agreed")).toBeTruthy();
+        unmount();
+        editor([point("Root")]);
+        expect(
+            screen.queryByRole("button", { name: /^Add a note to / }),
+        ).toBeNull();
+        expect(
+            screen.queryByRole("textbox", { name: "Point note" }),
+        ).toBeNull();
     });
 });

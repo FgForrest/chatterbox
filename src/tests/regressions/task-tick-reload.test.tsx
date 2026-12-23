@@ -6,13 +6,13 @@ import { orgEventEffect } from "@/components/dashboard/org-event-effect";
 import {
     acceptTaskReview,
     addRecordingTask,
+    answerEarlierTask,
     changeTask,
     fetchRecordingTasks,
     mergeProposalIntoTarget,
     mergeTaskIntoTarget,
     mergeTaskProposals,
     setTaskFollow,
-    tickTaskUpdate,
     undoTaskMatch,
 } from "@/components/tasks/task-api";
 import { useRecordingTasks } from "@/components/tasks/use-recording-tasks";
@@ -197,7 +197,12 @@ describe("task request origins", () => {
                     updates: [],
                     matches: [],
                 }),
-            () => tickTaskUpdate("recording-echo", "update", true, 1),
+            () =>
+                answerEarlierTask("recording-echo", {
+                    taskIds: ["task"],
+                    taskId: "task",
+                    answer: "done",
+                }),
             () => mergeTaskIntoTarget("one", "two"),
             () => mergeProposalIntoTarget("recording-echo", "one", "two"),
             () => undoTaskMatch("recording-echo", "task"),

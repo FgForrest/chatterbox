@@ -12,7 +12,6 @@ import {
     processingProfileRevisions,
     processingProfiles,
     recordings,
-    transcriptions,
 } from "@/db/schema";
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
@@ -20,6 +19,7 @@ import { ALL_ITEM_KINDS } from "@/lib/content/item-kinds";
 import { DEMO_SUMMARIES, isDemoRecordingId } from "@/lib/demo/fixtures";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { removeRecordingSidecar } from "@/lib/export/document-sidecars";
 import { appErrorFromJobFailure } from "@/lib/jobs/retryable";
 import { watchJob } from "@/lib/jobs/watch";
@@ -34,7 +34,7 @@ import {
     requireRecordingView,
 } from "@/lib/sharing/access";
 import { getJobVisibleTo } from "@/lib/sharing/jobs";
-import { notifyIfShared } from "@/lib/sharing/notify";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import {
     assertMayChange,
     contentWriterRefusal,
@@ -60,7 +60,7 @@ import {
     SUMMARY_TIMEOUT_MS,
 } from "@/lib/summary/summary-job";
 import { dropTasksWithoutSummaryInTx } from "@/lib/tasks/store";
-import { readPreferredTranscript } from "@/lib/transcription/read-source";
+import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
 
 type IdContext = { params: Promise<{ id: string }> };
 
@@ -680,41 +680,28 @@ async function summaryUsesOlderContent(
     if (source !== "mail" && source !== "riffado" && source !== "plaud") {
         return false;
     }
-    const [current] =
+    const current =
         source === "mail"
-            ? await db
-                  .select({
-                      id: mailContents.id,
-                      revision: mailContents.revision,
-                  })
-                  .from(mailContents)
-                  .where(
-                      and(
-                          eq(mailContents.itemId, itemId),
-                          eq(mailContents.userId, userId),
-                      ),
-                  )
-                  .limit(1)
-            : stored.editedAt
-              ? [await readPreferredTranscript(itemId, userId)]
-              : await db
-                    .select({
-                        id: transcriptions.id,
-                        revision: transcriptions.revision,
-                    })
-                    .from(transcriptions)
-                    .where(
-                        and(
-                            eq(transcriptions.recordingId, itemId),
-                            eq(transcriptions.userId, userId),
-                            eq(transcriptions.source, source),
-                        ),
-                    )
-                    .limit(1);
+            ? (
+                  await db
+                      .select({
+                          contentId: mailContents.id,
+                          contentRevision: mailContents.revision,
+                      })
+                      .from(mailContents)
+                      .where(
+                          and(
+                              eq(mailContents.itemId, itemId),
+                              eq(mailContents.userId, userId),
+                          ),
+                      )
+                      .limit(1)
+              )[0]
+            : await readPreferredTranscriptInput(itemId, userId);
     return (
-        current !== undefined &&
-        (inputs.contentId !== current.id ||
-            inputs.contentRevision !== current.revision)
+        current != null &&
+        (inputs.contentId !== current.contentId ||
+            inputs.contentRevision !== current.contentRevision)
     );
 }
 
@@ -748,6 +735,7 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         actorUserId: session.user.id,
         itemId: id,
         ...parsed.data,
+        origin: readEventOrigin(request.headers),
     });
     return NextResponse.json({
         success: true,
@@ -837,7 +825,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
     });
 
     await removeRecordingSidecar(ownerUserId, id, "summary", source);
-    await notifyIfShared(id);
+    await notifyItemChanged(id, readEventOrigin(request.headers));
 
     return NextResponse.json({ success: true });
 });

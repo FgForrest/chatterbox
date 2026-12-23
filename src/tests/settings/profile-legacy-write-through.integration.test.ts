@@ -61,7 +61,6 @@ const { authState, orgState } = vi.hoisted(() => ({
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         AUTHZ_MODE: "idp",
         ORG_ACCOUNT_EMAIL: undefined,
@@ -98,11 +97,6 @@ vi.mock("@/lib/org/config", () => ({
 }));
 vi.mock("@/lib/knowledge/availability", () => ({
     isAutoLearnOffered: async () => false,
-    isLearnDeploymentAvailable: () => true,
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
 }));
 
 import { GET, PUT } from "@/app/api/settings/user/route";

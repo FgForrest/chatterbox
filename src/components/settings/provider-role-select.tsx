@@ -62,24 +62,13 @@ function providerLabel(provider: PickerProvider): string {
 }
 
 function supports(provider: PickerProvider, purpose: Role): boolean {
-    if (purpose === "transcription") {
-        return (
-            provider.managed === true ||
-            !isEnhancementOnlyProvider(provider.provider)
-        );
-    }
-    return (
-        provider.managed !== true &&
-        !isTranscriptionOnlyProvider(provider.provider)
-    );
+    return purpose === "transcription"
+        ? !isEnhancementOnlyProvider(provider.provider)
+        : !isTranscriptionOnlyProvider(provider.provider);
 }
 
 function available(provider: PickerProvider, purpose: Role): boolean {
-    return (
-        supports(provider, purpose) &&
-        provider.disabledAt == null &&
-        provider.available !== false
-    );
+    return supports(provider, purpose) && provider.disabledAt == null;
 }
 
 interface ProviderResponse {
@@ -339,7 +328,6 @@ export function ProviderRoleSelect({ purpose }: { purpose: Role }) {
                                 <SelectItem
                                     key={provider.id}
                                     value={provider.id}
-                                    disabled={provider.available === false}
                                 >
                                     {providerLabel(provider)}
                                 </SelectItem>

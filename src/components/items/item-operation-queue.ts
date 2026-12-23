@@ -1,6 +1,7 @@
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { type RecordingView, withRecordingView } from "@/lib/sharing/view";
+import { startWork } from "@/lib/work-in-progress";
 
 type Projection = ItemProcessingPresentation;
 type Placement =
@@ -81,6 +82,7 @@ export class ItemOperationQueue {
     private projection: Projection | null = null;
     private detachedRead: DetachedRead | undefined;
     private disposed = false;
+    private endWork: (() => void) | undefined;
 
     constructor(
         private itemId: string,
@@ -263,6 +265,11 @@ export class ItemOperationQueue {
 
     private publish(pending: PendingOperation[]) {
         this.pending = pending;
+        if (pending.length > 0) this.endWork ??= startWork();
+        else {
+            this.endWork?.();
+            this.endWork = undefined;
+        }
         for (const listener of this.listeners) listener();
         if (!this.disposed && this.isIdle()) this.lifecycle.onIdle?.();
     }

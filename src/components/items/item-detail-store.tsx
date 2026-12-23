@@ -19,6 +19,7 @@ import {
 import type { RecordingPartLoader } from "@/components/items/recording-part-loader";
 import { useRecordingParts } from "@/components/items/use-recording-parts";
 import { onTasksChanged } from "@/components/tasks/task-api";
+import { subscribeEvents } from "@/lib/events/client";
 import {
     ITEM_PROCESSING_REVALIDATION_MS,
     invalidateItemProcessing,
@@ -31,6 +32,8 @@ import type { RecordingView } from "@/lib/sharing/view";
 import { preferredTranscript } from "@/lib/transcription/preferred-source";
 import type { Recording } from "@/types/recording";
 
+const PROGRESS_READ_MS = 300;
+
 type Projection = ItemProcessingPresentation;
 type ItemDetailStatus = "loading" | "ready" | "unavailable" | "error";
 
@@ -38,6 +41,7 @@ interface ProjectionState {
     itemId: string;
     sharedOnOpen: boolean;
     projection: Projection | null;
+    confirmed: boolean;
     status: ItemDetailStatus;
     failures: number;
 }
@@ -69,6 +73,10 @@ interface ItemDetailProviderProps {
 interface ItemDetail {
     itemId: string;
     projection: Projection | null;
+    /** The projection was answered since the detail opened, not remembered from an earlier one. */
+    confirmed: boolean;
+    /** The detail is on screen. A phone keeps it mounted behind the list. */
+    visible: boolean;
     data: Projection | null;
     status: ItemDetailStatus;
     access: Projection["access"];
@@ -166,6 +174,7 @@ export function ItemDetailProvider({
         itemId,
         sharedOnOpen: initialShared,
         projection: cached,
+        confirmed: false,
         status: cached ? "ready" : "loading",
         failures: 0,
     };
@@ -211,6 +220,7 @@ export function ItemDetailProvider({
                     ? {
                           ...current,
                           projection: next,
+                          confirmed: true,
                           status: "ready",
                           failures: 0,
                       }
@@ -418,7 +428,23 @@ export function ItemDetailProvider({
         };
         window.addEventListener("focus", onFocus);
         document.addEventListener("visibilitychange", onVisibility);
-        const unsubscribe = onItemProcessingInvalidated(itemId, invalidate);
+        const unsubscribe = onItemProcessingInvalidated(
+            itemId,
+            (at, content) => {
+                if (content === "screenshots") return;
+                if (content === "check") void refresh(true);
+                else invalidate(at);
+            },
+        );
+        let progressTimer: number | undefined;
+        const unsubscribeProgress = subscribeEvents((event) => {
+            if (event.type !== "processing" || event.recordingId !== itemId)
+                return;
+            progressTimer ??= window.setTimeout(() => {
+                progressTimer = undefined;
+                void refresh(true);
+            }, PROGRESS_READ_MS);
+        });
         const unsubscribeTasks = onTasksChanged(() => void refresh(true));
 
         return () => {
@@ -429,6 +455,8 @@ export function ItemDetailProvider({
             window.removeEventListener("focus", onFocus);
             document.removeEventListener("visibilitychange", onVisibility);
             unsubscribe();
+            unsubscribeProgress();
+            window.clearTimeout(progressTimer);
             unsubscribeTasks();
             disconnect();
         };
@@ -451,7 +479,8 @@ export function ItemDetailProvider({
             Promise.resolve(),
         [],
     );
-    const { projection, status, failures, sharedOnOpen } = currentState;
+    const { projection, confirmed, status, failures, sharedOnOpen } =
+        currentState;
     const workflowOnItem = useMemo(
         () => (projection ? deriveWorkflowStatus(projection, kind) : null),
         [projection, kind],
@@ -583,6 +612,8 @@ export function ItemDetailProvider({
         return {
             itemId,
             projection,
+            confirmed,
+            visible: detailVisible,
             data,
             status,
             access: projection?.access,
@@ -625,6 +656,8 @@ export function ItemDetailProvider({
                 ),
         };
     }, [
+        confirmed,
+        detailVisible,
         failures,
         itemId,
         kind,

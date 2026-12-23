@@ -10,13 +10,11 @@ import {
     Moon,
     RefreshCw,
     Settings,
-    Shield,
     Sun,
     WandSparkles,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useExtracted, useLocale } from "next-intl";
-import posthog from "posthog-js";
 import { useState } from "react";
 import { useHelp } from "@/components/help/help-provider";
 import { Button } from "@/components/ui/button";
@@ -35,7 +33,6 @@ import { formatCompactRelativeTime } from "@/lib/format-date";
 import { cn } from "@/lib/utils";
 
 interface UserMenuProps {
-    isAdmin: boolean;
     initialTheme: "light" | "dark" | "system";
     userEmail: string | null;
     onOpenSettings: () => void;
@@ -64,7 +61,6 @@ function emailInitial(email: string | null): string {
 }
 
 export function UserMenu({
-    isAdmin,
     initialTheme,
     userEmail,
     onOpenSettings,
@@ -116,7 +112,7 @@ export function UserMenu({
                             {userEmail || i18n("Signed in")}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                            {isAdmin ? i18n("Admin") : i18n("Signed in")}
+                            {i18n("Signed in")}
                         </p>
                     </div>
                 </div>
@@ -210,14 +206,6 @@ export function UserMenu({
                             </p>
                         </div>
                     )}
-                    {isAdmin && (
-                        <DropdownMenuItem onSelect={() => push("/admin")}>
-                            <Shield />
-                            <span className="flex-1">
-                                {i18n("Admin dashboard")}
-                            </span>
-                        </DropdownMenuItem>
-                    )}
                 </div>
 
                 <div className="border-t px-3 py-2">
@@ -264,10 +252,6 @@ export function UserMenu({
                     <DropdownMenuItem
                         variant="destructive"
                         onSelect={async () => {
-                            if (posthog.__loaded) {
-                                posthog.capture("user_signed_out");
-                                posthog.reset();
-                            }
                             await signOut();
                             push("/");
                             refresh();

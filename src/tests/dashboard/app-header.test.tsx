@@ -63,7 +63,7 @@ vi.mock("@/components/learn/review-events", () => ({
 vi.mock("@/components/tasks/use-pending-tasks", () => ({
     usePendingTasks: () => mocks.pendingTasks,
 }));
-vi.mock("@/components/product-name-provider", () => ({
+vi.mock("@/hooks/use-product-name", () => ({
     useProductName: () => "Chatterbox",
 }));
 vi.mock("@/components/almanac/almanac-tabs", () => ({
@@ -139,7 +139,6 @@ vi.mock("@/hooks/use-theme", () => ({
     useTheme: () => ({ theme: "system", setTheme: vi.fn() }),
 }));
 vi.mock("@/lib/auth-client", () => ({ signOut: mocks.signOut }));
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
 
 const config: AppChromeConfig = {
     initialSettings: {
@@ -147,10 +146,8 @@ const config: AppChromeConfig = {
         onboardingCompleted: true,
         autoSyncEnabled: false,
     },
-    isAdmin: false,
     isOrgAccount: false,
     userEmail: "alice@example.com",
-    isHosted: false,
     mailEnabled: false,
     accessManagement: false,
     onboardingCapabilities: {
@@ -444,10 +441,9 @@ describe.each(pages)("shared header on $pathname", ({
             screen.getByRole("dialog", { name: "Command palette" }),
         ).toBeTruthy();
     });
-    it("preserves applicable administrator and Organization settings", async () => {
-        renderPage(pathname, { isAdmin: true, accessManagement: true });
+    it("keeps the Organization access settings for who manages them", async () => {
+        renderPage(pathname, { accessManagement: true });
         openMenu();
-        expect(screen.getByText("Admin dashboard")).toBeTruthy();
         fireEvent.click(screen.getByText("Settings"));
         expect(await screen.findByText("Organization access")).toBeTruthy();
     });
@@ -834,12 +830,6 @@ describe("shared settings and mobile badges", () => {
             expect(badge).toBeTruthy();
             expect(badge?.className).not.toMatch(/hidden/);
         }
-    });
-    it("hides administrator items on the demo screenshot route", () => {
-        renderPage("/dev/demo-dashboard", { isAdmin: true });
-        openMenu();
-        expect(screen.getByText("Settings")).toBeTruthy();
-        expect(screen.queryByText("Admin dashboard")).toBeNull();
     });
     it("announces a scope switch to screen readers", () => {
         renderPage("/almanac/things");

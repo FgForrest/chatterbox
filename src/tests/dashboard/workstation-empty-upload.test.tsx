@@ -21,15 +21,18 @@ import type { FolderSettingsPanel as FolderSettingsPanelComponent } from "@/comp
 import type { LibraryLocationHeader as LibraryLocationHeaderComponent } from "@/components/dashboard/library-location-header";
 import type { RecordingListHandle } from "@/components/dashboard/recording-list";
 import type { Workstation as WorkstationComponent } from "@/components/dashboard/workstation";
+import { RecordingPartLoader } from "@/components/items/recording-part-loader";
 import { useDashboardRefresh } from "@/hooks/use-dashboard-refresh";
 import type { UploadCompletionAction } from "@/hooks/use-upload-queue";
 import { tabEventOrigin } from "@/lib/events/tab-origin";
 import type { OrgClientEvent } from "@/lib/events/types";
+import { onItemProcessingInvalidated } from "@/lib/pipeline/item-processing-events";
 import type { Recording } from "@/types/recording";
 
 const mocks = vi.hoisted(() => ({
     inFlightActions: new Map<string, "transcribing" | "summarizing">(),
     refresh: vi.fn(),
+    observeTranscription: vi.fn(),
     push: vi.fn(),
     replace: vi.fn(),
     orgEvent: null as ((event: OrgClientEvent) => void) | null,
@@ -85,8 +88,6 @@ vi.mock("sonner", () => ({
     },
 }));
 
-vi.mock("posthog-js", () => ({ default: { __loaded: false } }));
-
 vi.mock("@/components/app-chrome-provider", () => ({
     useAppChrome: () => ({
         settingsOpen: false,
@@ -136,7 +137,7 @@ vi.mock("@/hooks/use-theme", () => ({
 vi.mock("@/hooks/use-transcribe-queue", () => ({
     useTranscribeQueue: () => ({
         inFlightActions: mocks.inFlightActions,
-        observeTranscriptionById: vi.fn(),
+        observeTranscriptionById: mocks.observeTranscription,
         transcribeById: vi.fn(),
     }),
 }));
@@ -380,9 +381,6 @@ vi.mock("@/components/dashboard/command-palette", () => ({
 vi.mock("@/components/dashboard/shortcuts-dialog", () => ({
     ShortcutsDialog: () => null,
 }));
-vi.mock("@/components/dashboard/trial-banner", () => ({
-    TrialBanner: () => null,
-}));
 vi.mock("@/components/dashboard/plaud-reconnect-banner", () => ({
     PlaudReconnectBanner: () => null,
 }));
@@ -438,7 +436,6 @@ const baseProps: ComponentProps<typeof WorkstationComponent> = {
     recordings: [],
     initialSettings: settings,
     plaudNeedsReconnect: false,
-    isHosted: false,
     exportProviders: { filesystem: false, googleDrive: false, mail: false },
     initialFolderOrganization: {
         folders: [rootFolder],
@@ -1507,6 +1504,24 @@ describe("Workstation selection history", () => {
         expect(window.history.state.mobileView).toBe("list");
     });
 
+    it("asks for a running transcription once per selected recording, not after every refresh", () => {
+        const { rerender } = render(<Workstation {...props} />);
+        mocks.observeTranscription.mockClear();
+        rerender(
+            <Workstation
+                {...props}
+                recordings={[{ ...first, filename: "Renamed" }, { ...second }]}
+            />,
+        );
+        expect(screen.getByText("Selected: Renamed")).toBeTruthy();
+        expect(mocks.observeTranscription).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: second.filename }));
+        expect(mocks.observeTranscription).toHaveBeenCalledExactlyOnceWith(
+            second.id,
+            second.view,
+        );
+    });
+
     it("keeps the next refresh cheap after restoring only mobile metadata from a Next render", () => {
         mocks.replace.mockImplementation(() => {});
         const { rerender } = render(<Workstation {...props} />);
@@ -2306,6 +2321,80 @@ describe("Workstation folder locations", () => {
     });
 });
 
+describe("Workstation reactions to Organization changes", () => {
+    it.each([
+        ["private", true, "check", "check"],
+        ["org", true, "check", "check"],
+        ["org", false, "check", undefined],
+        ["received", false, "reload", "reload"],
+    ] as const)("asks an open %s item (own: %s) to %s after a folder change, and %s after its own", (view, isOwn, expected, changed) => {
+        const item = { ...recording("open-item", "Open item"), view, isOwn };
+        const suffix = view === "private" ? "" : `&view=${view}`;
+        window.history.replaceState(
+            {},
+            "",
+            `/dashboard?recording=${item.id}${suffix}`,
+        );
+        const forget = vi.spyOn(RecordingPartLoader.prototype, "invalidate");
+        render(
+            <Workstation
+                {...baseProps}
+                recordings={view === "org" ? [] : [item]}
+                organizationLibrary={{
+                    recordings: view === "org" ? [item] : [],
+                }}
+            />,
+        );
+        expect(screen.getByText("Selected: Open item")).toBeTruthy();
+        const changes: unknown[] = [];
+        const stop = onItemProcessingInvalidated(item.id, (_, change) =>
+            changes.push(change),
+        );
+        forget.mockClear();
+        act(() => mocks.orgEvent?.({ type: "tree" }));
+        expect(changes).toEqual([expected]);
+        if (view !== "received")
+            for (const [, , keepRetained] of forget.mock.calls)
+                expect(keepRetained).toBe(true);
+        act(() =>
+            mocks.orgEvent?.({ type: "recording", recordingId: item.id }),
+        );
+        expect(changes).toEqual([expected, changed]);
+        stop();
+        forget.mockRestore();
+    });
+
+    it("refreshes once on return when changes arrive in a hidden tab", () => {
+        vi.useFakeTimers();
+        const visibility = vi.spyOn(document, "visibilityState", "get");
+        try {
+            visibility.mockReturnValue("hidden");
+            render(
+                <Workstation
+                    {...baseProps}
+                    organizationLibrary={{ recordings: [] }}
+                />,
+            );
+            mocks.refresh.mockClear();
+            act(() => {
+                mocks.orgEvent?.({ type: "tree" });
+                mocks.orgEvent?.({ type: "tree" });
+                vi.advanceTimersByTime(60_000);
+            });
+            expect(mocks.refresh).not.toHaveBeenCalled();
+            visibility.mockReturnValue("visible");
+            act(() => {
+                document.dispatchEvent(new Event("visibilitychange"));
+                vi.advanceTimersByTime(300);
+            });
+            expect(mocks.refresh).toHaveBeenCalledOnce();
+        } finally {
+            visibility.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe("Workstation task event origins", () => {
     it.each([
         "private",
@@ -2355,8 +2444,9 @@ describe("Workstation task event origins", () => {
                         ...(origin ? { origin } : {}),
                     }),
                 );
+                // The second one waits for the gap between two event refreshes.
                 await act(async () => {
-                    vi.advanceTimersByTime(300);
+                    vi.advanceTimersByTime(5_000);
                 });
                 expect(mocks.refresh).toHaveBeenCalled();
                 expect(

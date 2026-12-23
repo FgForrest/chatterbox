@@ -48,7 +48,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -62,10 +61,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
@@ -73,7 +68,7 @@ vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 import { addAlias, aliasTextsVisibleTo } from "@/lib/knowledge/aliases";
 import { createEntity, listEntities } from "@/lib/knowledge/entities";
-import { confirmManualFact, listFacts } from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
     createPerson,
     findPersonByEmail,
@@ -82,6 +77,7 @@ import {
 } from "@/lib/knowledge/people";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
+import { shownFacts } from "@/tests/helpers/knowledge";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -219,17 +215,13 @@ describeWithDatabase(
                     object: { literal: role },
                 });
             }
-            const said = (facts: Awaited<ReturnType<typeof listFacts>>) =>
-                facts
-                    .map((fact) =>
-                        "literal" in fact.object ? fact.object.literal : "",
-                    )
-                    .sort();
+            const said = (facts: Awaited<ReturnType<typeof shownFacts>>) =>
+                facts.map((fact) => fact.other.text).sort();
             expect(
-                said(await listFacts(ALICE, { personId: orgPerson })),
+                said(await shownFacts(ALICE, { personId: orgPerson })),
             ).toEqual(["CTO", "ředitelka"]);
             expect(
-                said(await listFacts(orgUserId, { personId: orgPerson })),
+                said(await shownFacts(orgUserId, { personId: orgPerson })),
             ).toEqual(["CTO"]);
         });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
     outlineDrop,
     outlineReorder,
@@ -14,8 +14,6 @@ import {
     projectAgendaTaskGroupOrder,
 } from "@/lib/meetings/task-groups";
 import { detail, point, task } from "./ui-fixtures";
-
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 const invited = [{ name: "Jitka Dvořáková" }];
 const tasks = [

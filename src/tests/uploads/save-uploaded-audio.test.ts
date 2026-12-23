@@ -14,9 +14,6 @@ vi.mock("@/lib/encryption/fields", () => ({
 vi.mock("@/lib/env", () => ({
     env: { DEFAULT_STORAGE_TYPE: "local" },
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/pipeline/arrival-context", () => ({
     resolveArrivalOrganizationContext: async () => ({
@@ -89,8 +86,6 @@ describe("saveUploadedAudio", () => {
             extension: ".mp3",
             buffer,
             storage,
-            sourceExtension: ".mp3",
-            convertedFromVideo: false,
         });
 
         expect(generateIngestWaveform).toHaveBeenCalledWith(buffer);

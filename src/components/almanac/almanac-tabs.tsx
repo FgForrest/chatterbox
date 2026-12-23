@@ -19,7 +19,8 @@ function tabOf(pathname: string): Tab {
 
 /**
  * The Almanac's sections. Review counts what waits for the viewer (Learn's
- * reviews and proposed tasks), as the Almanac's badge in the app nav does.
+ * reviews, proposed tasks and changed facts), as the Almanac's badge in the
+ * app nav does.
  */
 export function AlmanacTabs({
     canCurate = false,

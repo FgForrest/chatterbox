@@ -2,26 +2,18 @@ import { eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { userSettings, users } from "@/db/schema";
-import { isValidTitlePromptConfig } from "@/lib/ai/prompt-presets";
-import {
-    isValidSummaryPromptConfig,
-    normalizeAiOutputLanguage,
-} from "@/lib/ai/summary-presets";
+import { normalizeAiOutputLanguage } from "@/lib/ai/summary-presets";
 import { requireApiSession, requireApiSessionActor } from "@/lib/auth-server";
 import {
     decryptJsonField,
     decryptText,
-    encryptJsonField,
     encryptText,
 } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { EXPORT_FORMATS } from "@/lib/export/formats";
 import { isSupportedLocale } from "@/lib/i18n/config";
 import { validTimeZone } from "@/lib/i18n/time-zone";
-import {
-    isAutoLearnOffered,
-    isLearnDeploymentAvailable,
-} from "@/lib/knowledge/availability";
+import { isAutoLearnOffered } from "@/lib/knowledge/availability";
 import { validateBarkPushUrl } from "@/lib/notifications/bark";
 import {
     readLegacySettingsFromProfiles,
@@ -32,7 +24,6 @@ import {
     clampRounds,
     MULTI_PASS_ROUNDS_DEFAULT,
 } from "@/lib/summary/multi-pass";
-import { isValidTopicPromptConfig } from "@/lib/topics/topic-presets";
 
 // Enum allowlists. DB columns are `varchar`, not pg enums, so validation
 // must happen here.
@@ -253,14 +244,12 @@ export const GET = apiHandler(async (request: Request) => {
 
     const [userRow] = await db
         .select({
-            marketingEmailConsent: users.marketingEmailConsent,
             uiLocale: users.uiLocale,
             timeZone: users.timeZone,
         })
         .from(users)
         .where(eq(users.id, session.user.id))
         .limit(1);
-    const marketingEmailConsent = userRow?.marketingEmailConsent ?? false;
     const uiLocale = userRow?.uiLocale ?? null;
     const timeZone = userRow?.timeZone ?? null;
 
@@ -274,11 +263,9 @@ export const GET = apiHandler(async (request: Request) => {
             titleGenerationPrompt: null,
             topicPrompt: null,
             autoLearnOffered: await isAutoLearnOffered(session.user.id),
-            learnDeploymentAvailable: isLearnDeploymentAvailable(),
             barkPushUrl: null,
             barkPushUrlSet: false,
             userEmail,
-            marketingEmailConsent,
             uiLocale,
             timeZone,
         });
@@ -287,7 +274,6 @@ export const GET = apiHandler(async (request: Request) => {
     const settingsData = extractSettings(settings);
     // The switch is shown only where automatic Learn is offered.
     settingsData.autoLearnOffered = await isAutoLearnOffered(session.user.id);
-    settingsData.learnDeploymentAvailable = isLearnDeploymentAvailable();
     if (settings.titleGenerationPrompt) {
         settingsData.titleGenerationPrompt = decryptJsonField(
             settings.titleGenerationPrompt,
@@ -309,7 +295,6 @@ export const GET = apiHandler(async (request: Request) => {
     return NextResponse.json({
         ...settingsData,
         userEmail,
-        marketingEmailConsent,
         uiLocale,
         timeZone,
     });
@@ -467,76 +452,10 @@ export const PUT = apiHandler(async (request: Request) => {
         }
     }
 
-    if (body.titleGenerationPrompt !== undefined) {
-        if (
-            body.titleGenerationPrompt !== null &&
-            !isValidTitlePromptConfig(body.titleGenerationPrompt)
-        ) {
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                "Invalid titleGenerationPrompt value",
-                400,
-                { field: "titleGenerationPrompt" },
-            );
-        }
-        const encrypted =
-            body.titleGenerationPrompt === null
-                ? null
-                : encryptJsonField(body.titleGenerationPrompt);
-        updateData.titleGenerationPrompt = encrypted;
-        insertData.titleGenerationPrompt = encrypted;
-    } else if (!existing) {
-        insertData.titleGenerationPrompt = null;
-    }
-
-    if (body.summaryPrompt !== undefined) {
-        if (
-            body.summaryPrompt !== null &&
-            !isValidSummaryPromptConfig(body.summaryPrompt)
-        ) {
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                "Invalid summaryPrompt value",
-                400,
-                { field: "summaryPrompt" },
-            );
-        }
-        const encrypted =
-            body.summaryPrompt === null
-                ? null
-                : encryptJsonField(body.summaryPrompt);
-        updateData.summaryPrompt = encrypted;
-        insertData.summaryPrompt = encrypted;
-    } else if (!existing) {
-        insertData.summaryPrompt = null;
-    }
-
-    if (body.topicPrompt !== undefined) {
-        if (
-            body.topicPrompt !== null &&
-            !isValidTopicPromptConfig(body.topicPrompt)
-        ) {
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                "Invalid topicPrompt value",
-                400,
-                { field: "topicPrompt" },
-            );
-        }
-        const encrypted =
-            body.topicPrompt === null
-                ? null
-                : encryptJsonField(body.topicPrompt);
-        updateData.topicPrompt = encrypted;
-        insertData.topicPrompt = encrypted;
-    } else if (!existing) {
-        insertData.topicPrompt = null;
-    }
-
     // User-authored prose that can name people, clients and projects, so it
-    // is encrypted at rest like the summary prompts. Blank means "use the
-    // built-in merge prompt" and is stored as NULL rather than an empty
-    // string, so there is one representation of "not set".
+    // is encrypted at rest. Blank means "use the built-in merge prompt" and is
+    // stored as NULL rather than an empty string, so there is one
+    // representation of "not set".
     if (body.summaryMergePrompt !== undefined) {
         const trimmed =
             typeof body.summaryMergePrompt === "string"
@@ -581,16 +500,6 @@ export const PUT = apiHandler(async (request: Request) => {
         stored: storedSettings,
         actor,
     });
-
-    if (typeof body.marketingEmailConsent === "boolean") {
-        await db
-            .update(users)
-            .set({
-                marketingEmailConsent: body.marketingEmailConsent,
-                updatedAt: new Date(),
-            })
-            .where(eq(users.id, session.user.id));
-    }
 
     if (body.uiLocale === null || isSupportedLocale(body.uiLocale)) {
         await db

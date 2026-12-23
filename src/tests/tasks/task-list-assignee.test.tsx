@@ -316,7 +316,9 @@ it("refreshes assignees on Organization events and retains the selected person",
     await act(async () => {
         orgEvent.current?.({ type: "tree" });
     });
-    expect(fetchMock).toHaveBeenCalledWith("/api/tasks/assignees");
+    await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith("/api/tasks/assignees"),
+    );
     expect(fetchMock).toHaveBeenCalledWith(
         expect.stringContaining("assignee=person-1"),
     );
@@ -563,7 +565,7 @@ it("lets the Tasks page retry an initial failure and keeps rows on a failed refr
 
     failTasks = true;
     await act(async () => orgEvent.current?.({ type: "tree" }));
-    expect(screen.getByRole("alert").textContent).toContain(
+    expect((await screen.findByRole("alert")).textContent).toContain(
         "Could not load your tasks",
     );
     expect(screen.getByText(task.text)).toBeTruthy();

@@ -13,7 +13,7 @@
  *   are adopted (`adoptTypesForShareInTx`). What cannot be shared stays
  *   private and is counted, and publishes nothing, not even whom it names:
  *   a relation the people or entities do not fit once promoted, a type
- *   whose name the deny list refuses now, or a single-valued fact the
+ *   whose name the deny list refuses now, a thing a curator rejected, or a single-valued fact the
  *   Organization already knows otherwise (the Organization's knowledge is
  *   not overwritten by a share).
  * - **Withdrawal** takes back everything the Organization derived from the
@@ -130,7 +130,8 @@ function evidenceOnItem(itemId: string, transcriptIds: readonly string[]): SQL {
 
 /**
  * The Organization's id for a person or entity, promoting a private one;
- * null when it cannot be shared (an entity of a private type not adopted).
+ * null when it cannot be shared (an entity of a private type not adopted, or
+ * one a curator rejected).
  */
 async function sharedTargetInTx(
     tx: Tx,
@@ -148,7 +149,8 @@ async function sharedTargetInTx(
     } catch (error) {
         if (
             error instanceof AppError &&
-            error.details?.reason === "entityTypePrivate"
+            (error.details?.reason === "entityTypePrivate" ||
+                error.details?.reason === "entityRejected")
         ) {
             return null;
         }

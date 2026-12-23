@@ -5,6 +5,7 @@ import {
     waitForReason,
 } from "@/lib/pipeline/outcome";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
+import { automaticTitleStepSettled } from "@/lib/pipeline/title-step";
 import type {
     PhaseName,
     PhaseRecord,
@@ -44,7 +45,13 @@ export interface ProcessingQueueJob {
 export type ProcessingInput = Omit<
     ItemProcessingPresentation,
     "steps" | "nextCheckAt" | "nextCheckInMs"
-> & { taskReviewSkipped?: boolean };
+> & {
+    savedSummaryReason?: "completed" | "content_changed" | "learn_changed";
+    onlyImportedSummary?: boolean;
+    taskReviewSkipped?: boolean;
+    /** Done steps made from a transcript being replaced that the planner runs again afterwards. */
+    rerunAfterTranscript?: { learn: boolean; summary: boolean };
+};
 
 export interface ProcessingPermissions {
     hasEligibleTranscript?: boolean;
@@ -171,23 +178,37 @@ function projectRecord(
     return result;
 }
 
-function outputExists(data: ProcessingInput, phase: PhaseName): boolean {
+function outputExists(
+    outputs: ProcessingInput["outputs"],
+    phase: PhaseName,
+): boolean {
     return phase === "transcribe"
-        ? data.outputs.transcript
+        ? outputs.transcript
         : phase === "learn"
-          ? data.outputs.learn
+          ? outputs.learn
           : phase === "summary"
-            ? data.outputs.summary
+            ? outputs.summary
             : false;
 }
 
 /** Project durable steps and authorized queue snapshots without inventing queued work. */
 export function projectProcessing(
-    { taskReviewSkipped, ...data }: ProcessingInput,
+    {
+        savedSummaryReason,
+        onlyImportedSummary,
+        taskReviewSkipped,
+        rerunAfterTranscript,
+        ...data
+    }: ProcessingInput,
     jobs: ProcessingQueueJob[],
     permissions: ProcessingPermissions,
     now = new Date(),
 ): ItemProcessingPresentation {
+    const outputs = {
+        ...data.outputs,
+        summary:
+            data.outputs.summary && !(data.manualOnly && onlyImportedSummary),
+    };
     const steps = Object.fromEntries(
         phaseOrder.map((phase) => [
             phase,
@@ -195,9 +216,17 @@ export function projectProcessing(
         ]),
     ) as Record<Exclude<PhaseName, "trim">, ProcessingStep>;
     const summary = data.phases.summary;
-    if (summary?.steps && Object.keys(summary.steps).length > 0) {
+    const summarySteps = Object.entries(summary?.steps ?? {});
+    if (
+        summary &&
+        summarySteps.length > 0 &&
+        !(
+            summarySteps.length === 1 &&
+            automaticTitleStepSettled(summary.steps?.title)
+        )
+    ) {
         const children = Object.fromEntries(
-            Object.entries(summary.steps).map(([step, record]) => [
+            summarySteps.map(([step, record]) => [
                 step,
                 projectRecord(
                     record,
@@ -263,12 +292,28 @@ export function projectProcessing(
                     data.profile.automatic[
                         phase as "transcribe" | "learn" | "summary"
                     ] === false));
-        if (
+        const useSavedSummary =
+            phase === "summary" &&
+            data.manualOnly &&
+            savedSummaryReason !== undefined &&
+            !isActive(step) &&
+            step.state !== "failed" &&
+            (!record ||
+                record.state === "outdated" ||
+                (record.state === "skipped" &&
+                    record.reason === "manual_only"));
+        if (useSavedSummary) {
+            step.state =
+                savedSummaryReason === "completed" ? "done" : "outdated";
+            step.reason = savedSummaryReason;
+            step.retryable = undefined;
+            step.waitingFor = null;
+        } else if (
             !isActive(step) &&
             (!record || step.state === "pending") &&
             (phase === "transcribe"
                 ? (permissions.hasEligibleTranscript ?? data.outputs.transcript)
-                : outputExists(data, phase))
+                : outputExists(outputs, phase))
         ) {
             step.state = "done";
             step.reason = "content-available";
@@ -321,7 +366,7 @@ export function projectProcessing(
         if (
             phase === "summary" &&
             !isActive(step) &&
-            !data.outputs.summary &&
+            !outputs.summary &&
             Object.values(step.steps ?? {}).some(
                 (child) =>
                     child.state === "skipped" && child.reason === "no_provider",
@@ -367,11 +412,20 @@ export function projectProcessing(
                 (permissions.canProcessAgain ?? permissions.canFile)
             )
                 actions.push("processAgain");
-            if (step.state === "manual" && !outputExists(data, phase)) {
+            if (step.state === "manual" && !outputExists(outputs, phase)) {
                 if (phase === "transcribe") actions.push("transcribe");
                 if (phase === "summary") actions.push("summarize");
                 if (phase === "learn") actions.push("learn");
             }
+            if (
+                phase === "learn" &&
+                step.state === "outdated" &&
+                (data.manualOnly ||
+                    (manual && step.reason === "content_changed"))
+            )
+                actions.push("learn");
+            if (useSavedSummary && step.state === "outdated")
+                actions.push("summarize");
         }
         step.actions = actions;
         for (const child of Object.values(step.steps ?? {}))
@@ -382,6 +436,12 @@ export function projectProcessing(
                     ? ["retry"]
                     : [];
     }
+    if (rerunAfterTranscript?.learn && steps.learn.state === "done")
+        steps.learn = projectRecord(undefined, [], "learn");
+    const summaryRerun =
+        rerunAfterTranscript?.summary === true &&
+        steps.summary.state === "done";
+    if (summaryRerun) steps.summary = projectRecord(undefined, [], "summary");
     if (trimHolds(data.phases.trim)) {
         const trim = projectRecord(data.phases.trim, jobs, "trim");
         const cutting = jobs.find(
@@ -421,7 +481,7 @@ export function projectProcessing(
         steps.taskReview.state === "done" &&
         data.taskReviewWaiting === 0 &&
         !taskReviewSkipped &&
-        isActive(summaryStep)
+        (isActive(summaryStep) || summaryRerun)
     ) {
         steps.taskReview = projectRecord(undefined, [], "taskReview");
     }

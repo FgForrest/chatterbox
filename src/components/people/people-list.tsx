@@ -10,11 +10,11 @@ import {
     PersonNameNotice,
     personNameIssueFromApi,
 } from "@/components/people/person-name-notice";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { InlineEditorTrigger } from "@/components/ui/inline-editor-trigger";
 import { Input } from "@/components/ui/input";
 import { useDateTimeFormatter } from "@/hooks/use-date-time-formatter";
+import { useProductName } from "@/hooks/use-product-name";
 import { parseApiError } from "@/lib/api-errors";
 import type {
     PersonNameIssue,

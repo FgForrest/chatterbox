@@ -17,11 +17,9 @@ import { parseProviderRates } from "@/lib/ai/provider-rate-input";
 import { validateAiBaseUrl } from "@/lib/ai/validate-base-url";
 import { requireApiSession } from "@/lib/auth-server";
 import { encrypt } from "@/lib/encryption";
-import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { nudge } from "@/lib/jobs/nudge";
 import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
-import { captureServerEvent } from "@/lib/posthog-server";
 import {
     organizationAccountProviderAuditContext,
     writeOrganizationProviderAudit,
@@ -141,9 +139,7 @@ export const POST = apiHandler(async (request: Request) => {
         );
     }
 
-    const baseUrlCheck = await validateAiBaseUrl(baseUrl, {
-        isHosted: env.IS_HOSTED,
-    });
+    const baseUrlCheck = await validateAiBaseUrl(baseUrl, provider);
     if (!baseUrlCheck.ok) {
         throw new AppError(ErrorCode.INVALID_INPUT, baseUrlCheck.message, 400, {
             field: "baseUrl",
@@ -221,19 +217,6 @@ export const POST = apiHandler(async (request: Request) => {
     });
 
     nudge();
-
-    // Provider label only -- never baseUrl, which can be a private
-    // hostname (homelab Ollama, internal LM Studio, etc.).
-    await captureServerEvent({
-        distinctId: session.user.id,
-        event: "ai_provider_added",
-        properties: {
-            provider,
-            has_custom_base_url: Boolean(baseUrl),
-            is_default_transcription: Boolean(isDefaultTranscription),
-            duplicated: copiedKey !== null,
-        },
-    });
 
     return NextResponse.json({ provider: newProvider });
 });

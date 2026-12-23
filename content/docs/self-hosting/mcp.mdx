@@ -16,18 +16,19 @@ The server reads content and manages tasks and meeting agendas through the same 
 
 ## What it exposes
 
-Six permissions open six areas. A caller sees only the tools its
+Seven permissions open seven areas. A caller sees only the tools its
 permissions allow; calling a known tool without its permission returns
 403 `insufficient_scope`. An unknown name returns "Unknown tool".
 
 | Permission         | Tools                                                                                              |
 | ------------------ | -------------------------------------------------------------------------------------------------- |
-| `knowledge:read`   | `list_types`, `list_knowledge`, `find_knowledge`, `get_entity`, `get_facts`, `list_mishearings`    |
-| `transcripts:read` | `get_transcript`, `search_transcripts`                                                             |
-| `summaries:read`   | `get_summary`, `search_summaries`, `list_meetings`, `get_meeting`                                                                  |
+| `knowledge:read`   | `list_types`, `list_knowledge`, `find_knowledge`, `get_entity`, `get_facts`, `get_relation_facts`, `list_mishearings` |
+| `transcripts:read` | `get_transcript`, `search_transcripts`, `get_screenshot`                                           |
+| `summaries:read`   | `get_summary`, `search_summaries`, `get_screenshot`, `list_meetings`, `get_meeting`                                           |
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
+| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (to a person who curates the Organization only) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -64,7 +65,11 @@ Permissions combine, and some fields need two of them:
 - A summary's action items, in `get_summary` and in what
   `search_summaries` searches, need `tasks:read`.
 - The `entity` filter of the recording tools and `search_mail` needs `knowledge:read`.
-- `tasks:write` includes `tasks:read`.
+- `list_knowledge` counts recordings only for a client that may list them
+  (`transcripts:read`, `summaries:read` or `tasks:read`), and mails only with
+  `mail:read`.
+- `tasks:write` includes `tasks:read`, and `knowledge:curate` includes
+  `knowledge:read`.
 
 A permission never widens what a caller already sees: Chatterbox's usual rules
 choose the rows (see [What callers see](#what-callers-see)). The exception is
@@ -72,6 +77,98 @@ choose the rows (see [What callers see](#what-callers-see)). The exception is
 of attended recordings, including ones the caller cannot read.
 
 `get_transcript.language` remains the provider’s detected language. `confirmed_language` is the recording’s user-confirmed ISO 639-1 code, or `null` in Automatic mode; `detected_language` repeats the original provider detection. `list_recordings` also includes `confirmed_language`. These fields do not change the transcript text.
+
+`get_transcript` includes attached screenshot metadata in `screenshots`. With
+the same filters and an unchanged recording, each screenshot appears on one
+page, alongside the paragraph it belongs to. An audio window includes
+screenshots at either boundary. An untimed or missing transcript, or a window
+without text, returns matching screenshots on its first page.
+
+Use `get_screenshot` with the recording ID or title and a screenshot ID or an
+exact token such as `#screenshot-3`. The response includes metadata and one
+original JPEG or WebP image. The recording must be visible to the caller.
+With `transcripts:read`, the tool can fetch any attached screenshot. With
+only `summaries:read`, it can fetch screenshots referenced by inline image
+links such as `![Diagram](#screenshot-3)` in the current summary text or
+key points. `get_summary` lists those screenshots in its `screenshots` field.
+
+## Looking after the Almanac
+
+An AI client can show where the Almanac repeats itself or keeps what nobody
+uses. These tools only read. A curator's client can also propose changes to
+the Organization's relations, which a curator then applies in Chatterbox
+(see [Proposing changes](#proposing-changes)).
+
+| Tool | What it says |
+| --- | --- |
+| `list_types` | For each type and relation: its `origin` (`built_in`; `curated`, made, kept or renamed by a curator; `from_share`, brought by a shared recording or mail and not decided about yet; `own`, the caller's private one), the number of `items` or `facts` using it, personal and Organization ones apart, and for relations the `cardinality` and whether Learn proposes them (`learn_proposes`). |
+| `get_relation_facts` | The facts stated with one `relation`, with the same evidence as `get_facts`. With `target`, another relation, also what stating them with that one instead would meet: whether it allows the same types (`target.takes_relation`), how many facts it would not take (`target.misfits`, each with the reason in `misfit`: `subject`, `object` or `object_kind`), and how many subjects would have several values where the target keeps one (`target.crowded_subjects`). A fact once stated with relations that were merged into this one names them in `earlier_wordings` (also in `get_facts`). |
+| `list_knowledge` | For each person and thing the number of `facts`, `other_names`, `recordings` and `mails` naming it, and when the newest of them took place (`last_used`). `sort: least_used` lists first what is named least, `most_used` the other way round. |
+
+The counts cover only what the caller can read, each recording or mail once.
+Another member's private types, facts and corrections are never counted or
+mentioned, so a low number does not mean that nobody uses the record.
+
+### Proposing changes
+
+A person who curates the Organization can let their AI client propose changes
+to the Organization's Almanac:
+
+- **Relations**: merge relations that say the same thing, delete one nothing
+  should state, keep one a share brought, or give one a better name.
+- **Types of things**: merge, keep or rename them. Deleting a type is not
+  offered.
+- **People and things**: merge duplicates, mark a pair as not duplicates,
+  correct the name of a person, or the name, description or type of a thing.
+- **Things that do not belong**: reject a thing for good, such as a misheard
+  word. People cannot be rejected.
+
+The client needs `knowledge:curate`. The tools appear only while
+the person holds `org.curate`, checked on every call, and never to a service
+account. With `AUTHZ_MODE=local` nobody has them: the organization account,
+the only curator there, does not connect over MCP.
+
+| Tool | What it does |
+| --- | --- |
+| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in Care and counts the Organization's facts each change is about (for types, its things). |
+| `list_almanac_proposals` | The proposals and what became of each change: waiting, applied, declined, or not applied because it went out of date. |
+
+A curator decides under **Almanac → Care → Agent proposals**, change by change,
+every change selected at first. Each change is checked again when applied: if
+what it names, or the Organization's facts a deletion would take, changed
+since the proposal, it is not applied and is marked out of date.
+
+- Merging relations loses nothing. The relation merged into must allow every subject and
+  object type of the merged ones, relate the same kind of object and keep many
+  values. Every account's facts move to it, combined where they then say the
+  same, and keep the old name as an earlier wording.
+- Deleting a relation deletes its facts, members' facts included, as deleting
+  it in Chatterbox does. A member whose own relation the Organization had
+  adopted gets that relation back with their facts.
+- Merging types of things moves every account's things to the type merged into
+  and joins an account's things of the same name.
+- Merging people or things works as **Merge…** in Care does, up to ten records
+  into one: other names, facts, recordings and notes move to the record that
+  stays. Where a relation keeps one value and the records state several, the
+  proposal has to say which fact stays. Tasks assigned to merged people move
+  too, and with them the access to tasks assigned directly; Care says so before
+  a curator applies the merge.
+- Rejecting a thing deletes it as **Delete** on its page does, with everyone's
+  facts, notes, nicknames and corrections about it. Its name, and the names of
+  records merged into it, are remembered whatever the type: Learn does not
+  suggest the thing for the Organization again and sharing does not add it.
+  Things members keep for themselves stay. Not applied if the thing gained a
+  fact since the proposal; one with over 500 facts is refused. A curator can
+  allow it again in Care.
+- Built-in relations and types do not change.
+- Members' private facts and things are never counted, and a record that is not
+  the Organization's is refused the same way whether or not it exists.
+
+What a proposal counts and shows is the Organization's own: members' private
+facts are never counted or named. At most 20 proposals wait at once. The
+Organization's full backup carries proposals with the other Care decisions; a
+restore brings them back as history, and a change nobody decided before the
+backup comes back out of date.
 
 ## Meeting agendas
 
@@ -140,7 +237,6 @@ MCP_AUDIENCE=chatterbox-mcp          # client id of the resource client below
   issuer setting: a second realm could issue a token whose `sub` equals a
   real user's.
 - With `MCP_AUDIENCE` unset, `/api/mcp` and its metadata answer 404.
-- Hosted Chatterbox ignores single sign-on, so the server stays off there.
 - `docker-compose.yml` passes all of them through.
 - With `MCP_ALLOWED_CLIENTS` empty, the server logs a warning at start:
   any client of the realm whose token carries the required permissions may call.
@@ -185,9 +281,9 @@ mode. Local mode retains the manual role-based setup below.
    `chatterbox-mcp` (the value of `MCP_AUDIENCE`).
 2. **Client authentication:** off. Turn off every authentication flow:
    nobody signs in to this client, it only holds the roles.
-3. **Roles → Create role**, six times: `knowledge:read`,
+3. **Roles → Create role**, seven times: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`.
+   `mail:read`, `knowledge:curate`.
 4. Assign the roles to the users or groups that may use each area
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -216,7 +312,7 @@ the access log.
 
 A token then holds the roles the user has **and** the client's scope
 allows. A notes app that should only search summaries gets
-`summaries:read` alone, even for a user who holds all six.
+`summaries:read` alone, even for a user who holds all seven.
 
 </details>
 
@@ -337,7 +433,7 @@ connector and the checks.
 
 Accounts are never created from a token: a person must sign in to
 Chatterbox once before their AI client can call it. A token without any of
-the six permissions gets 403 "This token carries no Chatterbox MCP permission". A
+the seven permissions gets 403 "This token carries no Chatterbox MCP permission". A
 suspended account, a client outside `MCP_ALLOWED_CLIENTS`, a service
 account while the Organization is off, a client the public entrance does
 not serve, and a client without its connector key get 403 "Forbidden".
@@ -442,10 +538,11 @@ In both modes:
 
 - Access tokens must say `typ: Bearer` (Keycloak's access tokens do); an
   ID token, a refresh token or a token without a type is refused (401).
-- `tasks:write` brings `tasks:read` with it.
+- `tasks:write` brings `tasks:read` with it, and `knowledge:curate` brings
+  `knowledge:read`.
 - A call to a tool the token's permissions do not cover answers 403 with
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  The resource metadata lists `openid` and the six permissions under
+  The resource metadata lists `openid` and the seven permissions under
   `scopes_supported`; configure a client scope for each
   permission's name, so a client that asks for them gets those it may
   have and the realm refuses the rest (`invalid_scope`).

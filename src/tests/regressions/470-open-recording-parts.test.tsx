@@ -267,6 +267,43 @@ it("retries a 503 when the first processing projection arrives", async () => {
     expect(contentReads).toBe(2);
 });
 
+it("stays ready through a repeated read and waits again after one that failed", async () => {
+    const answers: (Response | Promise<Response>)[] = [
+        Response.json(content()),
+    ];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+            if (url.includes("processing=1"))
+                return Response.json({ processing: projection() });
+            if (url.endsWith("/peaks")) return peakReply();
+            return answers.shift();
+        }),
+    );
+    const { result } = renderItemDetail({
+        ...options,
+        initialData: projection(),
+    });
+    await act(async () => {});
+    const status = () => result.current.recordingParts.contentStatus;
+    const readAgain = () => {
+        const answer = Promise.withResolvers<Response>();
+        answers.push(answer.promise);
+        act(() => invalidateItemProcessing(row.id, "screenshots"));
+        return (response: Response) =>
+            act(async () => answer.resolve(response));
+    };
+    expect(status()).toBe("ready");
+    const fail = readAgain();
+    expect(status()).toBe("ready");
+    await fail(new Response(null, { status: 503 }));
+    expect(status()).toBe("error");
+    const succeed = readAgain();
+    expect(status()).toBe("loading");
+    await succeed(Response.json(content()));
+    expect(status()).toBe("ready");
+});
+
 it("retries a 503 when the first projection arrives in the same update after switching items", async () => {
     const nextProjection = Promise.withResolvers<Response>();
     const nextContent = Promise.withResolvers<Response>();

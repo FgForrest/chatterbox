@@ -5,12 +5,14 @@ import { transcriptCorrections, transcriptions } from "@/db/schema";
 import { requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { revertCorrection } from "@/lib/knowledge/corrections";
 import { refreshSummaryAfterCorrections } from "@/lib/learn/summary-refresh";
 import {
     requestedRecordingView,
     requireRecordingView,
 } from "@/lib/sharing/access";
+import { notifyItemChanged } from "@/lib/sharing/notify";
 import { assertMayChange, sharingOrgUserId } from "@/lib/sharing/writer";
 
 type CorrectionContext = {
@@ -61,6 +63,7 @@ export const DELETE = apiHandler<CorrectionContext>(
             actsForOrganization: curates,
             correctionId,
         });
+        await notifyItemChanged(id, readEventOrigin(request.headers));
         await refreshSummaryAfterCorrections({
             ownerUserId: access.ownerUserId,
             recordingId: id,

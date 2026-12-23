@@ -1,24 +1,21 @@
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/env", () => ({ env: { ADMIN_HOSTNAME: undefined } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 import { config } from "@/proxy";
 
 /**
- * regression: the middleware matcher previously excluded all `.js`
- * paths from the extension-exclusion list, so /api/int/script.js and
- * /api/int/replay.js (the Rybbit analytics proxy paths) never reached
- * the middleware at all -- skipping both admin-host isolation
- * (decideHostnameGate) and the auth-header stripping for those routes.
+ * regression: the middleware matcher once skipped every `.js` path, so a
+ * route whose path ends in `.js` never reached the middleware and its
+ * security headers.
  */
 describe("proxy middleware matcher", () => {
     const matches = (url: string) =>
         unstable_doesMiddlewareMatch({ config, url });
 
-    it("still matches .js paths under /api/int/ (must stay gated)", () => {
-        expect(matches("/api/int/script.js")).toBe(true);
-        expect(matches("/api/int/replay.js")).toBe(true);
+    it("still matches API paths that end in .js", () => {
+        expect(matches("/api/example/script.js")).toBe(true);
     });
 
     it("still excludes real static assets", () => {
@@ -31,13 +28,13 @@ describe("proxy middleware matcher", () => {
     });
 
     it("still matches ordinary app/API routes", () => {
-        expect(matches("/admin/billing")).toBe(true);
-        expect(matches("/api/int/collect")).toBe(true);
+        expect(matches("/almanac/people")).toBe(true);
+        expect(matches("/api/recordings")).toBe(true);
         expect(matches("/dashboard")).toBe(true);
     });
 
     // Next buffers the whole body of any request the proxy runs on, so the
-    // upload route must stay outside it. The route gates admin hosts itself.
+    // upload route must stay outside it.
     it("skips the upload route, and only that route", () => {
         expect(matches("/api/recordings/upload")).toBe(false);
         expect(matches("/api/recordings/uploads")).toBe(true);

@@ -53,8 +53,6 @@ vi.mock("@/hooks/use-transcription-summary", () => ({
         },
         summaryLoaded: true,
         isSummarizing: false,
-        summaryExpanded: true,
-        setSummaryExpanded: vi.fn(),
         handleSummarize: vi.fn(),
         recheckSummary: vi.fn(),
     }),

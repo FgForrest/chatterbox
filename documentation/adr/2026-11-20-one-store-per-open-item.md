@@ -1,14 +1,14 @@
 ---
 title: Use one client store per open item
 date: 2026-11-20
-updated: 2026-11-29 15:23
+updated: 2026-12-17 11:58
 status: superseded
 kind: fix
 issues: [426]
 prs: [427, 430, 432, 435, 436]
 areas: [src/components/items, src/components/dashboard, src/components/mail, src/lib/pipeline/presentation.ts, src/lib/pipeline/processing-status.ts, src/db/queries/item-content-versions.ts]
 supersedes: [2026-10-19-processing-profiles-and-workflow, 2026-10-22-pipeline-steps-settle-their-jobs]
-superseded-by: [2026-11-29-read-dashboard-content-per-item]
+superseded-by: [2026-11-29-read-dashboard-content-per-item, 2026-12-17-open-page-asks-only-what-changed]
 relates: []
 ---
 
@@ -22,6 +22,11 @@ when to reload. Folder operations use a per-item queue that can finish after the
 Dashboard refresh still reconciles titles and summary availability. The store, workflow tab
 policy, dependent reads, and operation queue still apply.
 [Read dashboard content per item](2026-11-29-read-dashboard-content-per-item.md)
+
+**Superseded in part** by
+[an open page asks only what changed](2026-12-17-open-page-asks-only-what-changed.md). A folder change
+in the Organization makes a filed item read its projection once, without the retry series below.
+Local writes and events about the open item still start the series.
 
 ## Why
 

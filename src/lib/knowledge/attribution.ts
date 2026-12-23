@@ -52,12 +52,7 @@ export interface TranscriptSpeaker {
     confirmedByUserId: string | null;
 }
 
-export interface SetTranscriptSpeakerArgs {
-    userId: string;
-    transcriptionId: string;
-    /** The transcript revision the change was made on; see `lockForSpeakerChange`. */
-    revision: number;
-    label: string;
+export interface SpeakerAnswerArgs extends TranscriptLabelArgs {
     personId: string | null;
     source: AttributionSource;
     status: AttributionStatus;
@@ -78,8 +73,6 @@ export interface TranscriptVersion {
 export interface TranscriptLabelArgs {
     userId: string;
     transcriptionId: string;
-    /** The transcript revision the change was made on; see `lockForSpeakerChange`. */
-    revision: number;
     label: string;
 }
 
@@ -364,7 +357,8 @@ export function transcriptChanged(): AppError {
 
 /**
  * Record who a speaker label refers to, replacing any previous answer for
- * that label.
+ * that label. The caller holds `lockForSpeakerChange`, and has checked the
+ * revision with it.
  *
  * A correction is an ordinary update with nothing downstream to repair,
  * which is the whole benefit of attributing by name rather than by
@@ -372,19 +366,6 @@ export function transcriptChanged(): AppError {
  *
  * Naming a person a human once rejected for this label takes the rejection
  * back: the latest answer is the one that counts.
- */
-export async function setTranscriptSpeaker(
-    args: SetTranscriptSpeakerArgs,
-): Promise<void> {
-    await db.transaction(async (tx) => {
-        await lockForSpeakerChange(tx, args);
-        await writeSpeakerInTx(tx, args);
-    });
-}
-
-/**
- * The row write of `setTranscriptSpeaker`. The caller holds
- * `lockForSpeakerChange`, and has checked the revision with it.
  */
 export async function writeSpeakerInTx(
     tx: Tx,
@@ -399,7 +380,7 @@ export async function writeSpeakerInTx(
         evidenceStartMs = null,
         markedUnknown = false,
         confirmedByUserId = null,
-    }: Omit<SetTranscriptSpeakerArgs, "revision">,
+    }: SpeakerAnswerArgs,
 ): Promise<void> {
     await tx
         .insert(transcriptSpeakers)
@@ -447,20 +428,13 @@ export async function writeSpeakerInTx(
     }
 }
 
-/** Return a label to open: no name, no suggestion, no "unknown". */
-export async function clearTranscriptSpeaker(
-    args: TranscriptLabelArgs,
-): Promise<void> {
-    await db.transaction(async (tx) => {
-        await lockForSpeakerChange(tx, args);
-        await deleteSpeakerInTx(tx, args);
-    });
-}
-
-/** The delete of `clearTranscriptSpeaker`; the caller holds the lock. */
+/**
+ * Return a label to open: no name, no suggestion, no "unknown". The caller
+ * holds `lockForSpeakerChange`.
+ */
 export async function deleteSpeakerInTx(
     tx: Tx,
-    { userId, transcriptionId, label }: Omit<TranscriptLabelArgs, "revision">,
+    { userId, transcriptionId, label }: TranscriptLabelArgs,
 ): Promise<void> {
     await tx
         .delete(transcriptSpeakers)
@@ -474,20 +448,10 @@ export async function deleteSpeakerInTx(
 }
 
 /**
- * Say a suggested person is not this speaker. The pair is remembered, so
- * the same suggestion is never offered again for this label, even after
- * other suggestions came and went.
+ * Say a suggested person is not this speaker; the caller holds the lock.
+ * The pair is remembered, so the same suggestion is never offered again for
+ * this label, even after other suggestions came and went.
  */
-export async function rejectSuggestion(
-    args: TranscriptLabelArgs & { personId: string },
-): Promise<void> {
-    await db.transaction(async (tx) => {
-        await lockForSpeakerChange(tx, args);
-        await rejectInTx(tx, args);
-    });
-}
-
-/** The writes of `rejectSuggestion`; the caller holds the lock. */
 export async function rejectInTx(
     tx: Tx,
     {
@@ -495,7 +459,7 @@ export async function rejectInTx(
         transcriptionId,
         label,
         personId,
-    }: Omit<TranscriptLabelArgs, "revision"> & { personId: string },
+    }: TranscriptLabelArgs & { personId: string },
 ): Promise<void> {
     await tx
         .insert(transcriptSpeakerRejections)
@@ -811,9 +775,4 @@ export function namesFromRows(
         ]),
     );
     return (speaker: string) => names.get(speakerKey(speaker)) ?? null;
-}
-
-/** A resolver that names nobody, for transcripts with no attributions. */
-export function emptyNameResolver(): SpeakerNameResolver {
-    return () => null;
 }

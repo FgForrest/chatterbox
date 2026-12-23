@@ -8,15 +8,7 @@
  */
 
 import { APIError } from "openai";
-import { describe, expect, it, vi } from "vitest";
-
-// `errors.ts` pulls in PostHog for server-side capture, which reads the
-// validated env. Nothing here exercises capture.
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
-
+import { describe, expect, it } from "vitest";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
     appErrorFromJobFailure,
@@ -122,8 +114,7 @@ describe("describeJobError", () => {
 
         // The job row is read back by the browser. An upstream error message
         // can carry request details or key fragments, so it must not be what
-        // gets persisted -- the unredacted error goes to the console and
-        // PostHog instead.
+        // gets persisted -- the unredacted error goes to the console instead.
         expect(message).not.toContain("sk-abc");
         expect(message).not.toContain("req_12345");
         expect(code).toBe(ErrorCode.AI_PROVIDER_API_ERROR);

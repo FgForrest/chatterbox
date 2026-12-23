@@ -57,7 +57,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, enqueuePlans } = vi.hoisted(
             sqlRef,
             enqueuePlans: vi.fn(async () => {}),
             mockEnv: {
-                IS_HOSTED: false,
                 APP_URL: "https://riffado.example",
                 GOOGLE_CLIENT_ID: "client" as string | undefined,
                 GOOGLE_CLIENT_SECRET: "secret",
@@ -74,10 +73,6 @@ const { dbProxy, sqlProxy, dbRef, sqlRef, mockEnv, enqueuePlans } = vi.hoisted(
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: sqlProxy }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: enqueuePlans,
@@ -173,7 +168,6 @@ describeWithDatabase("Google connection (PostgreSQL)", () => {
         __resetGoogleAccessTokensForTests();
         enqueuePlans.mockClear();
         mockEnv.GOOGLE_CLIENT_ID = "client";
-        mockEnv.IS_HOSTED = false;
         mockEnv.GOOGLE_WORKSPACE_DOMAINS = [];
         await db().delete(users);
         await db()
@@ -269,11 +263,6 @@ describeWithDatabase("Google connection (PostgreSQL)", () => {
             await expect(
                 getGoogleAccessToken(USER, { expectedSubject: "sub-1" }),
             ).resolves.toBe("access-1");
-            mockEnv.IS_HOSTED = true;
-            await expect(getGoogleAccessToken(USER)).rejects.toMatchObject({
-                problem: "not_configured",
-            });
-            mockEnv.IS_HOSTED = false;
             mockEnv.GOOGLE_CLIENT_ID = undefined;
             await expect(getGoogleAccessToken(USER)).rejects.toMatchObject({
                 problem: "not_configured",

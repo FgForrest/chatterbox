@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import type { PhaseRecord } from "@/lib/pipeline/types";
-import { deriveWorkflowStatus } from "@/lib/pipeline/workflow-status";
+import {
+    deriveWorkflowStatus,
+    type WorkflowActionCode,
+} from "@/lib/pipeline/workflow-status";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
 
 const at = "2026-10-16T08:00:00.000Z";
@@ -185,6 +188,117 @@ describe("server-provided workflow states", () => {
             "retry",
         );
     });
+    describe("an outdated manual-only Summary", () => {
+        function outdatedSummary(
+            shareActions: WorkflowActionCode[],
+            taskReviewWaiting = 0,
+        ) {
+            const data = processing({
+                manualOnly: true,
+                taskReviewWaiting,
+                intents: [
+                    {
+                        folderId: "folder-2",
+                        name: "Team",
+                        path: "Organization › Team",
+                        confirmationRequired: true,
+                        confirmed: false,
+                    },
+                ],
+            });
+            data.steps.summary = {
+                state: "outdated",
+                reason: "content_changed",
+                waitingFor: null,
+                actions: ["summarize"],
+            };
+            if (taskReviewWaiting)
+                data.steps.taskReview = {
+                    state: "waiting",
+                    reason: "needs_review",
+                    waitingFor: { kind: "taskReview" },
+                    actions: ["reviewTasks"],
+                };
+            data.steps.share = {
+                state: "waiting",
+                reason: "confirmation_required",
+                waitingFor: { kind: "shareConfirmation" },
+                actions: shareActions,
+            };
+            return deriveWorkflowStatus(data, "audio");
+        }
+
+        it("leaves the status line to Share now and keeps Summarize on its step", () => {
+            const result = outdatedSummary(["shareNow"]);
+            expect(result.status).toMatchObject({
+                message: "shareConfirmation",
+                action: "shareNow",
+            });
+            expect(
+                result.steps.find((step) => step.id === "summary"),
+            ).toMatchObject({
+                state: "outdated",
+                current: false,
+                actions: ["summarize"],
+            });
+            expect(
+                result.steps.find((step) => step.id === "share")?.current,
+            ).toBe(true);
+        });
+
+        it("keeps Summarize in the status line when Share now is not offered", () => {
+            expect(outdatedSummary([]).status).toEqual({
+                actor: "yours",
+                message: "outdatedSummary",
+                action: "summarize",
+            });
+        });
+
+        it("keeps Task review before Share now", () => {
+            expect(outdatedSummary(["shareNow"], 1).status).toMatchObject({
+                message: "taskReview",
+                action: "reviewTasks",
+            });
+        });
+
+        it("shows Share now once no task change waits, before the review step settles", () => {
+            const data = processing({
+                manualOnly: true,
+                taskReviewWaiting: 0,
+                intents: [
+                    {
+                        folderId: "folder-2",
+                        name: "Team",
+                        path: "Organization › Team",
+                        confirmationRequired: true,
+                        confirmed: false,
+                    },
+                ],
+            });
+            data.steps.summary = {
+                state: "outdated",
+                reason: "content_changed",
+                waitingFor: null,
+                actions: ["summarize"],
+            };
+            data.steps.taskReview = {
+                state: "waiting",
+                reason: "needs_review",
+                waitingFor: { kind: "taskReview" },
+                actions: [],
+            };
+            data.steps.share = {
+                state: "waiting",
+                reason: "confirmation_required",
+                waitingFor: { kind: "shareConfirmation" },
+                actions: ["shareNow"],
+            };
+            expect(deriveWorkflowStatus(data, "audio").status).toMatchObject({
+                message: "shareConfirmation",
+                action: "shareNow",
+            });
+        });
+    });
     it.each([
         ["no_provider", "failureNoProvider"],
         ["NO_TRANSCRIPTION_PROVIDER", "failureNoProvider"],
@@ -193,7 +307,6 @@ describe("server-provided workflow states", () => {
         ["PROVIDER_FAILED", "failureProvider"],
         ["AI_PROVIDER_API_ERROR", "failureProvider"],
         ["PROVIDER_TIMEOUT", "failureTimeout"],
-        ["MYNAH_BUDGET_EXHAUSTED", "failureBudget"],
         ["AI_RATE_LIMITED", "failureRateLimited"],
         ["RATE_LIMITED", "failureRateLimited"],
         ["PLAUD_RATE_LIMITED", "failureRateLimited"],

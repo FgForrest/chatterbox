@@ -4,6 +4,7 @@ import {
     inArray,
     isNotNull,
     isNull,
+    ne,
     notExists,
     or,
     sql,
@@ -32,9 +33,12 @@ import {
     fieldProposalIsLater,
     plausibleQuotedStatementTime,
 } from "@/lib/tasks/chronology";
+import {
+    evidenceKey,
+    hasEvidence,
+    storedEvidenceKey,
+} from "@/lib/tasks/evidence-key";
 import { logTaskStatusInTx } from "@/lib/tasks/status-transitions";
-
-export { liveFollowUpCondition } from "@/db/queries/tasks";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -121,8 +125,6 @@ type ProposedEvidence = Pick<
     | "evidenceProvenance"
     | "quotedAt"
 >;
-
-type ProposedMatchEvidence = ProposedEvidence & { ticked: false };
 
 function statementAt(itemOccurredAt: Date, evidence: ProposedEvidence): Date {
     return evidence.evidenceProvenance === "quoted"
@@ -422,11 +424,41 @@ export async function writeTaskProposalsInTx(
             : [],
     );
 
+    // Mentions a reviewer already answered stay beside what is stored now.
+    const answeredKeys = (
+        await tx
+            .select({
+                quote: taskMentions.quote,
+                evidenceStartMs: taskMentions.evidenceStartMs,
+                segmentIndex: taskMentions.evidenceSegmentIndex,
+                charStart: taskMentions.evidenceCharStart,
+                charEnd: taskMentions.evidenceCharEnd,
+            })
+            .from(taskMentions)
+            .where(
+                and(
+                    eq(taskMentions.itemId, recordingId),
+                    eq(taskMentions.userId, ownerUserId),
+                    eq(taskMentions.matchDecision, "suggested"),
+                ),
+            )
+    ).map((row) =>
+        storedEvidenceKey({
+            quote: row.quote ? decryptText(row.quote) : null,
+            evidenceStartMs: row.evidenceStartMs,
+            evidenceSegmentIndex: row.segmentIndex,
+            evidenceCharStart: row.charStart,
+            evidenceCharEnd: row.charEnd,
+        }),
+    );
+
     const rows: (typeof recordingTasks.$inferInsert)[] = [];
     const rowStatements: Date[] = [];
+    const alternatives = new Set<number>();
     for (const task of newTaskProposals(proposals.tasks, known, rejected)) {
         position += 1;
         rowStatements.push(statementAt(item.occurredAt, task));
+        if (task.candidateTaskIds?.length) alternatives.add(rows.length);
         rows.push({
             itemId: recordingId,
             userId: ownerUserId,
@@ -484,12 +516,14 @@ export async function writeTaskProposalsInTx(
                     contentRevision,
                     statementAt: rowStatements[index] ?? item.occurredAt,
                     matchDecision: "home" as const,
+                    // On a home mention: the alternative to suggested matches.
+                    ticked: alternatives.has(index),
                 };
             }),
         );
     }
 
-    const mentionByTask = new Map<string, ProposedMatchEvidence>();
+    const mentionByTask = new Map<string, ProposedEvidence>();
     for (const match of proposedMatches) {
         if (
             openTasks.get(match.taskId)?.status !== "open" ||
@@ -498,10 +532,7 @@ export async function writeTaskProposalsInTx(
         ) {
             continue;
         }
-        mentionByTask.set(match.taskId, {
-            ...match,
-            ticked: false,
-        });
+        mentionByTask.set(match.taskId, match);
     }
     for (const update of proposals.updates) {
         const target = openTasks.get(update.taskId);
@@ -518,8 +549,34 @@ export async function writeTaskProposalsInTx(
         ) {
             continue;
         }
-        mentionByTask.set(update.taskId, { ...update, ticked: false });
+        mentionByTask.set(update.taskId, update);
     }
+    const keyOf = (evidence: ProposedEvidence) =>
+        evidenceKey({
+            quote: evidence.quote,
+            evidenceStartMs: evidence.evidenceStartMs,
+            evidenceText: evidence.evidenceText ?? null,
+        });
+    const updatedTasks = new Set(
+        proposals.updates.map((update) => update.taskId),
+    );
+    const heardFor = new Map<string, number>();
+    for (const key of [
+        ...[...mentionByTask.values(), ...proposals.tasks].map(keyOf),
+        ...answeredKeys,
+    ]) {
+        heardFor.set(key, (heardFor.get(key) ?? 0) + 1);
+    }
+    /** Only mentioned, clearly this task, in words nothing casts doubt on. */
+    const merelyMentioned = (taskId: string, evidence: ProposedEvidence) => {
+        const key = keyOf(evidence);
+        return (
+            !updatedTasks.has(taskId) &&
+            !evidence.evidenceProvenance &&
+            hasEvidence(key) &&
+            heardFor.get(key) === 1
+        );
+    };
     if (mentionByTask.size > 0) {
         await tx.insert(taskMentions).values(
             [...mentionByTask].map(([taskId, evidence]) => ({
@@ -538,7 +595,7 @@ export async function writeTaskProposalsInTx(
                 contentRevision,
                 statementAt: statementAt(item.occurredAt, evidence),
                 matchDecision: "suggested" as const,
-                ticked: evidence.ticked,
+                ticked: merelyMentioned(taskId, evidence),
             })),
         );
     }
@@ -627,25 +684,6 @@ export async function writeTaskProposalsInTx(
     }
 }
 
-/**
- * A recording's tasks, its remembered rejections, and the follow-ups heard
- * on it, gone: the recording itself is going.
- */
-export async function deleteRecordingTasksInTx(
-    tx: Tx,
-    recordingId: string,
-): Promise<void> {
-    await tx
-        .delete(taskUpdateProposals)
-        .where(eq(taskUpdateProposals.itemId, recordingId));
-    await tx
-        .delete(recordingTasks)
-        .where(eq(recordingTasks.itemId, recordingId));
-    await tx
-        .delete(recordingTaskRejections)
-        .where(eq(recordingTaskRejections.itemId, recordingId));
-}
-
 /** Removes only untouched AI review rows before replacing a transcript summary. */
 export async function dropReplaceableTaskReviewInTx(
     tx: Tx,
@@ -659,6 +697,7 @@ export async function dropReplaceableTaskReviewInTx(
                 eq(recordingTasks.userId, ownerUserId),
                 eq(recordingTasks.status, "proposed"),
                 eq(recordingTasks.version, 0),
+                ne(recordingTasks.source, "manual"),
             ),
         );
     await tx

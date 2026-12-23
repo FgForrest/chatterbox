@@ -10,7 +10,6 @@ vi.mock("@/lib/ai/usage-cost", () => ({
 
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         EMBEDDING_BASE_URL: undefined,
         EMBEDDING_MODEL: "bge-m3",
         EMBEDDING_API_KEY: undefined,

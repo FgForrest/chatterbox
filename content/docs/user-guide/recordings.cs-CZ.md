@@ -67,7 +67,7 @@ Nahoře naleznete:
 
 ![Změna profilu z řádku složek](images/cs-CZ/profile-chip-menu.png)
 
-Pod tím jsou přehrávač a prvky pracovního postupu. [Přepis](transcripts.md), kontrola Učení, [Shrnutí](summaries-and-tasks.md) a Kontrola úkolů se zobrazují v tomto pořadí, jak k nim postup dospěje. Hotový přepis a shrnutí se během další práce složí do jednoho řádku. Dokončené výsledky Učení najdete pod ikonou knihy **Znalosti** v záhlaví položky; **Zpět** vrátí detail.
+Pod tím jsou přehrávač a prvky pracovního postupu. [Přepis](transcripts.md), kontrola Učení, [Shrnutí](summaries-and-tasks.md) a Kontrola úkolů se zobrazují v tomto pořadí, jak k nim postup dospěje. Pokud při otevření nahrávky ještě zbývá práce, hotový přepis a shrnutí se ukážou každý jako jeden řádek. Dokud na nahrávce zůstanete, začátek ani konec dalšího kroku nesbalí, co právě čtete. Dokončené výsledky Učení najdete pod ikonou knihy **Znalosti** v záhlaví položky; **Zpět** vrátí detail.
 
 <span id="the-player" />
 

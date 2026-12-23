@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createCaptureHost } from "../../../extensions/recorder/lib/capture-host.js";
+import { screenshotCapability } from "../../../extensions/recorder/lib/screenshot-capability.js";
 import vectors from "../fixtures/recorder-sealed-vectors.json";
 
 const { readLocalMeta, writeCaptureSealing, writeCaptureStop, writeChunk } =
@@ -30,7 +31,12 @@ function setupCapture() {
         addEventListener: vi.fn(),
         stop: vi.fn(),
     };
-    const stream = { getAudioTracks: () => [track], getTracks: () => [track] };
+    const video = { stop: vi.fn() };
+    const stream = {
+        getAudioTracks: () => [track],
+        getVideoTracks: () => [video],
+        getTracks: () => [track],
+    };
     const close = vi.fn(async () => {});
     const sendMessage = vi.fn(async () => {});
     readLocalMeta.mockResolvedValue({});
@@ -41,15 +47,19 @@ function setupCapture() {
     const stopRecorder = vi.fn(function () {
         this.state = "inactive";
     });
-    class FakeMediaRecorder {
+    class FakeMediaRecorder extends EventTarget {
         state = "inactive";
         start = startRecorder;
         stop = stopRecorder;
 
         constructor() {
+            super();
             recorder = this;
         }
     }
+    const sources = [];
+    const analysers = [];
+    const mixes = [];
     const spectra = [
         [
             [4, -25],
@@ -66,17 +76,30 @@ function setupCapture() {
             [200, -5],
         ],
     ];
+    let audioContext;
     class FakeAudioContext {
         close = close;
         sampleRate = 48_000;
         analyserCount = 0;
+        state = "running";
+        currentTime = 10;
 
-        createMediaStreamSource() {
-            return { connect: vi.fn() };
+        constructor() {
+            audioContext = this;
+        }
+
+        createMediaStreamSource(source) {
+            const node = {
+                stream: source,
+                connect: vi.fn(),
+                disconnect: vi.fn(),
+            };
+            sources.push(node);
+            return node;
         }
         createAnalyser() {
             const channel = this.analyserCount++;
-            return {
+            const analyser = {
                 frequencyBinCount: 512,
                 getFloatTimeDomainData: (buffer) =>
                     buffer.fill(channel === 0 ? 0.5 : 0.25),
@@ -85,12 +108,19 @@ function setupCapture() {
                     for (const [bin, db] of spectra[channel]) buffer[bin] = db;
                 },
             };
+            analysers.push(analyser);
+            return analyser;
         }
         createMediaStreamDestination() {
             return { stream };
         }
+        createChannelMerger() {
+            const merger = { connect: vi.fn() };
+            mixes.push(merger);
+            return merger;
+        }
         createDynamicsCompressor() {
-            return {
+            const limiter = {
                 connect: vi.fn(),
                 threshold: {},
                 knee: {},
@@ -98,6 +128,8 @@ function setupCapture() {
                 attack: {},
                 release: {},
             };
+            mixes.push(limiter);
+            return limiter;
         }
     }
     vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
@@ -119,6 +151,9 @@ function setupCapture() {
         input,
         startRecorder,
         stopRecorder,
+        video,
+        audioContext: () => audioContext,
+        fireStart: () => recorder.dispatchEvent(new Event("start")),
         fireStop: () => recorder.onstop(),
         fireChunk: (data) => recorder.ondataavailable({ data }),
         getUserMedia,
@@ -126,8 +161,69 @@ function setupCapture() {
         spectra,
         track,
         close,
+        sources,
+        analysers,
+        mixes,
     };
 }
+
+it("releases the tab video track immediately and only marks a screenshot after the recorder starts", async () => {
+    const {
+        host,
+        input,
+        startRecorder,
+        fireStart,
+        fireStop,
+        fireChunk,
+        video,
+        audioContext,
+    } = setupCapture();
+    const captureId = "example-tab-capture";
+    readLocalMeta.mockResolvedValueOnce({ protocol: 2 });
+    await host.start({
+        ...input,
+        captureId,
+        recipient: { kid: vectors.kid, publicKey: vectors.recipient.publicKey },
+        captureMode: "tab",
+        streamId: "example-stream",
+        systemStream: undefined,
+        screenshotLimits: screenshotCapability(1),
+    });
+    expect(video.stop).toHaveBeenCalledOnce();
+    expect(video.stop.mock.invocationCallOrder[0]).toBeLessThan(
+        startRecorder.mock.invocationCallOrder[0],
+    );
+    const shots = host.screenshots(captureId);
+    const signal = new AbortController().signal;
+    expect(() => shots.mark(signal)).toThrow("screenshotTryAgain");
+    fireStart();
+    audioContext().currentTime = 10.75;
+    expect(shots.mark(signal).offsetMs).toBe(750);
+    fireChunk(new Blob(["example audio"]));
+    host.stop(captureId);
+    expect(host.screenshots(captureId)).toBeNull();
+    await fireStop();
+    expect(writeChunk).toHaveBeenCalledExactlyOnceWith(
+        captureId,
+        0,
+        expect.any(Blob),
+    );
+});
+
+function liveStream() {
+    const track = {
+        readyState: "live",
+        addEventListener: vi.fn(),
+        stop: vi.fn(),
+    };
+    return {
+        track,
+        stream: { getAudioTracks: () => [track], getTracks: () => [track] },
+    };
+}
+
+const endedListener = (track) =>
+    track.addEventListener.mock.calls.findLast(([type]) => type === "ended")[1];
 
 it("emits recording-stopped once when asked to stop twice before onstop", async () => {
     const { host, input, stopRecorder, fireStop, sendMessage, track, close } =
@@ -329,5 +425,76 @@ it("serializes writes and retains only the verified prefix after OPFS fails", as
     expect(writeChunk.mock.calls.map(([, index]) => index)).toEqual([0, 1]);
     expect(sendMessage).toHaveBeenLastCalledWith(
         expect.objectContaining({ chunkCount: 1, interrupted: true }),
+    );
+});
+
+it.each([
+    ["mixed", undefined, 0],
+    ["split", "split", 1],
+])("keeps the microphone recording after Stop sharing and feeds a new source into the %s graph", async (_mode, channelMode, channel) => {
+    const capture = setupCapture();
+    const {
+        host,
+        input,
+        sendMessage,
+        stopRecorder,
+        track,
+        sources,
+        analysers,
+        mixes,
+    } = capture;
+    const microphone = liveStream();
+    capture.getUserMedia.mockResolvedValueOnce(microphone.stream);
+    await host.start({ ...input, channelMode, withoutMicrophone: false });
+    const [systemSource] = sources;
+
+    endedListener(track)();
+    expect(sendMessage).toHaveBeenLastCalledWith({
+        type: "stream-ended",
+        sessionId: "session-1",
+    });
+    expect(stopRecorder).not.toHaveBeenCalled();
+    expect(microphone.track.stop).not.toHaveBeenCalled();
+
+    const next = liveStream();
+    expect(host.replaceSystemSource(next.stream)).toBe(true);
+    const nextSource = sources.at(-1);
+    expect(nextSource.stream).toBe(next.stream);
+    expect(nextSource.connect).toHaveBeenCalledWith(analysers[1]);
+    expect(nextSource.connect).toHaveBeenCalledWith(mixes[0], 0, channel);
+    expect(systemSource.disconnect).toHaveBeenCalledOnce();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(sendMessage).toHaveBeenLastCalledWith({
+        type: "source-resumed",
+        sessionId: "session-1",
+    });
+
+    sendMessage.mockClear();
+    endedListener(track)();
+    expect(sendMessage).not.toHaveBeenCalled();
+    endedListener(next.track)();
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+        type: "stream-ended",
+        sessionId: "session-1",
+    });
+
+    host.stop();
+    const late = liveStream();
+    expect(host.replaceSystemSource(late.stream)).toBe(false);
+    await capture.fireStop();
+    expect(next.track.stop).toHaveBeenCalledOnce();
+    expect(microphone.track.stop).toHaveBeenCalledOnce();
+    expect(late.track.stop).not.toHaveBeenCalled();
+});
+
+it("refuses a replacement source whose audio already ended", async () => {
+    const { host, input, sendMessage, track } = setupCapture();
+    await host.start(input);
+    const ended = liveStream();
+    ended.track.readyState = "ended";
+    expect(host.replaceSystemSource(ended.stream)).toBe(false);
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "source-resumed" }),
     );
 });

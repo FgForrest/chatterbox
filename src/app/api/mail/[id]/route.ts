@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
+import { readEventOrigin } from "@/lib/events/origin";
 import { localeFromAcceptLanguage } from "@/lib/i18n/config";
 import { loadMailDetail } from "@/lib/mail/detail";
 import { deleteMail } from "@/lib/mail/manage";
@@ -63,6 +64,6 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
 export const DELETE = apiHandler<IdContext>(async (request, context) => {
     const session = await requireApiSession(request);
     const { id } = await (context as IdContext).params;
-    await deleteMail(session.user.id, id);
+    await deleteMail(session.user.id, id, readEventOrigin(request.headers));
     return NextResponse.json({ success: true });
 });

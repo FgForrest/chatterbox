@@ -17,7 +17,6 @@ import { setDefaultTranscriptionProvider } from "@/lib/ai/set-default-transcript
 import { validateAiBaseUrl } from "@/lib/ai/validate-base-url";
 import { requireApiSession } from "@/lib/auth-server";
 import { encrypt } from "@/lib/encryption";
-import { env } from "@/lib/env";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { nudge } from "@/lib/jobs/nudge";
 import { requestProviderRecoveryInTx } from "@/lib/pipeline/provider-recovery";
@@ -131,9 +130,10 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         );
 
     if (baseUrl !== undefined) {
-        const baseUrlCheck = await validateAiBaseUrl(baseUrl, {
-            isHosted: env.IS_HOSTED,
-        });
+        const baseUrlCheck = await validateAiBaseUrl(
+            baseUrl,
+            existing.provider,
+        );
         if (!baseUrlCheck.ok) {
             throw new AppError(
                 ErrorCode.INVALID_INPUT,

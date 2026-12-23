@@ -69,7 +69,6 @@ vi.mock("@/lib/env", () => ({
         get ENCRYPTION_KEY() {
             return mocks.keys.encryption;
         },
-        IS_HOSTED: false,
         AUTHZ_MODE: "local",
         SELF_HOST_MODE: "personal",
         get AUTO_SUMMARY_RATE_LIMIT_PER_HOUR() {
@@ -104,10 +103,6 @@ vi.mock("@/lib/profiles/providers", () => ({
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: mocks.caller.id } }),
 }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn(),
-    captureServerException: vi.fn(),
-}));
 vi.mock("openai", () => ({
     APIError: mocks.APIError,
     OpenAI: class {
@@ -130,6 +125,7 @@ import { reconcilePipelineSteps } from "@/db/queries/pipeline-reconciler";
 import { reapAudioForRecording } from "@/db/queries/retention";
 import { readOwnerTrimProposal } from "@/db/queries/trim-proposal";
 import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
+import { ProviderHostNotAllowedError } from "@/lib/ai/validate-base-url";
 import {
     decryptJsonField,
     encryptJsonField,
@@ -140,7 +136,7 @@ import { collectTrimProposals } from "@/lib/export/trim-proposal";
 import { importTrimProposalInTx } from "@/lib/export/trim-proposal-import";
 import { nudge } from "@/lib/jobs/nudge";
 import * as learnInput from "@/lib/learn/llm-input";
-import { executeIntendedSharesWithOutcome } from "@/lib/pipeline/share-intent";
+import { executeIntendedShares } from "@/lib/pipeline/share-intent";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import { requestRecordingCut } from "@/lib/recordings/cut";
@@ -265,7 +261,6 @@ describe.skipIf(!admin)("durable private trim proposals", () => {
             profile: { id: "profile", ownerUserId: "owner" },
         });
         mocks.provider.mockResolvedValue({
-            kind: "credential",
             credential: {
                 id: "chat",
                 provider: "Custom",
@@ -427,7 +422,6 @@ ${reply}`,
             )
             .returning();
         mocks.provider.mockResolvedValueOnce({
-            kind: "credential",
             credential,
             payerUserId: "owner",
             reserveCall: vi.fn(),
@@ -559,6 +553,19 @@ ${reply}`,
         });
         expect(trimJobHandler.maxAttempts).toBe(2);
         expect(mocks.complete).toHaveBeenCalledOnce();
+    });
+    it("does not retry a provider host the operator does not allow", async () => {
+        mocks.complete.mockRejectedValue(
+            Object.assign(new mocks.APIError("Connection error."), {
+                cause: new ProviderHostNotAllowedError(
+                    new URL("https://api.example.com/v1"),
+                ),
+            }),
+        );
+        await expect(run()).rejects.toMatchObject({
+            message: "TRIM_PROVIDER_FAILED",
+            retryable: false,
+        });
     });
     it("accepts different Plaud sentence starts and cuts its text by sentence start", async () => {
         await db()
@@ -1738,10 +1745,7 @@ ${reply}`,
                     ),
                 );
         }
-        const result = await executeIntendedSharesWithOutcome(
-            "owner",
-            "recording",
-        );
+        const result = await executeIntendedShares("owner", "recording");
         expect(result).toMatchObject({
             waitingForTrim: true,
             shared: false,
@@ -1761,8 +1765,7 @@ ${reply}`,
             ),
         ).toBe(true);
         expect(
-            (await executeIntendedSharesWithOutcome("owner", "recording"))
-                .waitingForTrim,
+            (await executeIntendedShares("owner", "recording")).waitingForTrim,
         ).not.toBe(true);
         expect(
             await db()

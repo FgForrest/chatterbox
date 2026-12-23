@@ -87,6 +87,26 @@ Návrhy mluvčích ukazují původ a u odhadu také vysvětlení modelu v nápov
 
 Přednáška nebo dlouhý monolog se rozdělí do odstavců zhruba po půl minutě – na konci věty a vždy, když začíná nové téma. Každý odstavec ukazuje čas začátku.
 
+<span id="meeting-screenshots"></span>
+
+### Snímky obrazovky ze schůzky
+
+Pokud nahrávka obsahuje snímky obrazovky, zobrazí se v odpovídajících místech
+časovaného přepisu. U přepisu bez časových údajů nebo u nahrávky bez přepisu
+jsou snímky v samostatném pásu. Galerii otevřete kliknutím na náhled nebo na
+počet snímků. Mezi snímky se pohybujete šipkami, volbou **Stáhnout** uložíte
+originál a volbou **Přehrát odsud** spustíte zvuk od času snímku, pokud je dostupný.
+
+Snímky můžete prohlížet a stahovat u všech nahrávek, ke kterým máte přístup.
+Smazat snímek může pouze vlastník nahrávky. Po volbě **Smazat snímek** máte pět
+sekund na vrácení změny.
+
+Ve shrnutí nahrávky zápis `![Schéma](#screenshot-3)` zobrazí snímek 3, pokud
+je stále připojený. Stažený soubor Markdown odkazuje na snímek v Klepně, takže
+k jeho otevření potřebujete přístup k nahrávce.
+[Export složky](exports-backups-retention.md#folder-exports) ukládá samotný
+snímek vedle shrnutí. Po odebrání snímku zůstane čitelný jeho popis.
+
 <span id="playing-from-the-transcript" />
 
 ## Přehrávání z přepisu
@@ -105,7 +125,7 @@ Nahrávku může oříznout jen její vlastník. Nůžky vedle opětovného pře
 
 Vybledlé přeškrtnuté promluvy a vyšrafované okraje přehrávače ukazují, co se smaže. **×** vrátí příslušnou hranici, **Zrušit** ponechá vše beze změny. **Oříznout…** otevře potvrzení smazání. Sdílená nahrávka zůstane ve svých složkách Organizace. Kolegové uvidí oříznutou verzi a její shrnutí v Organizaci se vytvoří znovu. Plánované sdílení počká na dokončení oříznutí a nové shrnutí. Pokud se oříznutí odmítne nebo selže, lišta zachová vybraný rozsah a zobrazí důvod.
 
-Oříznutí je nevratné: smaže zvuk i promluvy přepisu a zbývající nahrávka začne v čase 0:00. Pokud už pravidla uchovávání odstranila zvuk, oříznou se jen přepisy. Shrnutí, vygenerovaný název, témata, návrhy úkolů a výsledky Učení se obnoví podle profilu zpracování, bez nového přepisu. Přijaté úkoly, potvrzené znalosti v Almanachu, připomínky ke shrnutí, ručně zadaný název a opravy zachovaných promluv zůstanou. Oříznutí není dostupné během přepisu ani jiného oříznutí a také tehdy, když některý přepis nemá časování promluv.
+Oříznutí je nevratné: smaže zvuk i promluvy přepisu a zbývající nahrávka začne v čase 0:00. Snímky mimo ponechaný úsek se smažou. Zachované snímky se posunou spolu s časovou osou a ponechají si původní čísla. Pokud už pravidla uchovávání odstranila zvuk, ořez se stále použije na přepisy a snímky. Shrnutí, vygenerovaný název, témata, návrhy úkolů a výsledky Učení se obnoví podle profilu zpracování, bez nového přepisu. Přijaté úkoly, potvrzené znalosti v Almanachu, připomínky ke shrnutí, ručně zadaný název a opravy zachovaných promluv zůstanou. Oříznutí není dostupné během přepisu ani jiného oříznutí a také tehdy, když některý přepis nemá časování promluv.
 
 Původní nahrávka zůstává v aplikaci Plaud a ve starších exportech a zálohách. Klepna po oříznutí už z Plaudu nepřevezme původní zvuk, přepis ani shrnutí, a to ani přes obnovení zvuku.
 
@@ -126,7 +146,7 @@ Pokud Učení opravilo špatně rozpoznané jméno, přepis jej zobrazuje již o
 | ![Opravený přepis](images/cs-CZ/transcript-corrected.png) | ![Původní přepis](images/cs-CZ/transcript-original.png) |
 
 - Přepínač **Původní znění** na konci lišty kapitol ukáže, co slyšel poskytovatel. Vypnutím se vrátíte k opravenému textu. Zobrazí se jen tehdy, když Učení něco opravilo, i bez témat. V úzké kartě se popisek zkrátí na **Původní** a záhlaví používá ikony. Stažení i kopírování zůstávají přímo dostupné jako ikony v záhlaví.
-- Klikněte na opravené slovo a zrušíte tuto jednu opravu.
+- Klikněte na opravené slovo a zrušíte tuto jednu opravu. Zrušenou automatickou opravu (podtrženou jantarově) už Klepna v této nahrávce znovu neudělá.
 - Shrnutí, témata, vyhledávání, exporty i API vždy využívají opravený text.
 
 Viz [Učení](learn.md), kde vznikají opravy.

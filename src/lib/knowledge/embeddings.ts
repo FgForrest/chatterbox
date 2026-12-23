@@ -335,14 +335,13 @@ let client: EmbeddingClient | null | undefined;
 /** The configured client, or null when embeddings are not set up here. */
 export function embeddingClient(): EmbeddingClient | null {
     if (client !== undefined) return client;
-    client =
-        !env.IS_HOSTED && env.EMBEDDING_BASE_URL
-            ? new EmbeddingClient({
-                  baseUrl: env.EMBEDDING_BASE_URL,
-                  model: env.EMBEDDING_MODEL,
-                  apiKey: env.EMBEDDING_API_KEY,
-                  timeoutMs: env.EMBEDDING_TIMEOUT_MS,
-              })
-            : null;
+    client = env.EMBEDDING_BASE_URL
+        ? new EmbeddingClient({
+              baseUrl: env.EMBEDDING_BASE_URL,
+              model: env.EMBEDDING_MODEL,
+              apiKey: env.EMBEDDING_API_KEY,
+              timeoutMs: env.EMBEDDING_TIMEOUT_MS,
+          })
+        : null;
     return client;
 }

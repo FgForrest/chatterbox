@@ -7,14 +7,10 @@ import {
 import { AppError, ErrorCode } from "@/lib/errors";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 
-vi.mock("@/lib/env", () => ({ env: { IS_HOSTED: false } }));
+vi.mock("@/lib/env", () => ({ env: {} }));
 
 vi.mock("@/lib/ai/usage-cost", () => ({
     recordChatCompletionUsage: vi.fn().mockResolvedValue(undefined),
-}));
-
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
 }));
 
 vi.mock("@/lib/profiles/providers", () => ({
@@ -50,7 +46,6 @@ function credential(defaultModel: string | null) {
 
 function resolved(defaultModel: string | null) {
     return {
-        kind: "credential" as const,
         credential: credential(defaultModel),
         payerUserId: "user-1",
         reserveCall: vi.fn().mockResolvedValue(undefined),

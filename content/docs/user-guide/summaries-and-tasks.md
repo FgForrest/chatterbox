@@ -5,7 +5,7 @@ description: Summaries, processing profiles, and tasks followed across recording
 
 ## Summaries
 
-Once a recording has a transcript and the workflow reaches **Summarize**, the **Summary** widget appears below it. Mail has the same widget. During the workflow it is inline; finished earlier widgets fold to one line. When the workflow is done, the transcript and summary remain available; completed Learn results are in the header's **Knowledge** panel.
+Once a recording has a transcript and the workflow reaches **Summarize**, the **Summary** widget appears below it. Mail has the same widget. When you open an item whose workflow still runs, a finished summary shows as one line; click its chevron to open it. While you stay on the item, the summary keeps the state you see. Completed Learn results are in the header's **Knowledge** panel.
 
 ![A summary card with its processing profile in the footer](images/summary.png)
 
@@ -73,20 +73,35 @@ When task changes are ready, the inline **Task review** widget opens after the s
 
 ![Reviewing proposed tasks](images/task-review.png)
 
-- **Suggested matches** shows earlier open tasks from the same folder scope. Each card compares the **Earlier task** with what was **Said now**, with quotes and links to the evidence. On cards for a new mention, deadline change or reassignment, **Same task: attach this mention** links the mention. Suggested matches and field changes start unselected.
-- When a recording or message suggests that an earlier task is done, the card says so and **Said now** shows why. **Is it the same task?** offers **Yes, and it is done**, **Yes, but it is not done yet** (this only links the mention) and **No, it is a different task**. Nothing is preselected; without an answer the task does not change. A task that is probably no longer needed gets the same question.
-- Under **Heard about earlier tasks**, the same question offers only **Yes, and it is done** and **No, it is a different task**, because there is no mention to link.
-- When several candidates are plausible, choose the right one or **Keep as new**. **Merge into an earlier task** searches open merge targets using the same picker as [Merging tasks](#merging-tasks). It includes Organization tasks in the recording’s intended folder before the recording is shared.
-- A deadline change shows the **Current deadline** and **Proposed deadline**. **Handed to someone else** shows the current and proposed assignees and flags unknown names for checking. An older statement than the task's latest edit appears as **Earlier mention** and needs no decision.
-- Untick a new task that is not real. Correct its text, assignee, or deadline before accepting it. Below the Tasks list, **Add task** adds and focuses a task the summary missed. In the sticky footer, **Apply selected changes** applies everything still ticked; **Save and continue later** preserves the review without applying it.
+**You spoke of tasks you already have** lists earlier open tasks from the same folder scope that came up again. Each one is a card with the task, its assignee and deadline, and the quote that mentions it. The card asks one question, always with the same choices:
 
-The Tasks heading has a checkbox to tick or untick the whole group and a selected count. With nothing selected the primary action reads **Finish without tasks**. Finish is final: all unticked proposals are rejected, including when none is selected.
+| Choice | What happens |
+|---|---|
+| **Keep open** | The quote is saved with the earlier task, which stays open. You can change its assignee and deadline on the card; a value the summary suggests is already filled in and marked **(new)**. |
+| **Mark as done** | The quote is saved with the earlier task and the task is marked as done. |
+| **Cancel task** | The quote is saved with the earlier task and the task is cancelled. |
+| **Create a new one** | The quote becomes a new task, listed under **New tasks**. The earlier task does not change. |
+| **Do nothing** | Nothing is created and nothing changes. |
 
-While you have changed nothing, **Skip** in the review header means “not now”. It records no rejections. After the first tick, edit, merge or added task, Skip disappears and stays hidden after a reload. Skipping hides the card and offers **Undo** for about eight seconds; leaving the page commits immediately. Finished and skipped reviews leave no extra line.
+- A task that was only mentioned starts as **Keep open**. When the summary suggests that a task is done, cancelled, moved or handed to someone else, the card says so and marks that choice, but nothing is selected for you. Without a choice, nothing changes.
+- When several earlier tasks are similar, first pick the one you spoke of. Until then only **Create a new one** and **Do nothing** are available. The tasks you did not pick do not change.
+- When the earlier task belongs to the Organization and this item is not shared yet, the task changes only once you share the item. The card says so, and a suggested value is marked **(proposal)**. The same mark appears when someone else [decides about the task](#routed-proposals).
+- An older statement than the task's latest edit appears under **Earlier mention** and needs no decision.
+
+**New tasks** lists what the summary found for the first time:
+
+- Untick a task that is not real. Correct its text, assignee, or deadline before accepting it. Below the list, **Add task** adds and focuses a task the summary missed.
+- **Merge into an earlier task** searches open merge targets using the same picker as [Merging tasks](#merging-tasks). It includes Organization tasks in the recording’s intended folder before the recording is shared.
+
+The sticky footer sums up what will happen. **Save** applies it; **Save and continue later** preserves the review without applying it.
+
+The New tasks heading has a checkbox to tick or untick the whole group and a selected count. When you create no task and change no earlier one, the primary action reads **Finish without tasks**. Finish is final: all unticked proposals are rejected, including when none is selected.
+
+While you have changed nothing, **Skip** in the review header means “not now”. It records no rejections. After the first choice, tick, edit, merge or added task, Skip disappears and stays hidden after a reload. Skipping hides the card and offers **Undo** for about eight seconds; leaving the page commits immediately. Finished and skipped reviews leave no extra line.
 
 The owner can reopen **Skipped proposals (n)** under the summary, next to **Add task** or in the task list header. Closing that window keeps them skipped; finishing there is final. Later summaries keep this item’s review skipped until you finish it. The owner can also choose **Speakers and summary only** in Learn to skip the subsequent task review.
 
-Additional changes appear below the comparison for the same task. Under a candidate in an ambiguous match, a completion change appears as **Mark done**. An audio evidence button shows its time and changes to pause while that passage is playing. Playback starts 15 seconds before the quote, so you hear what it refers to; the same applies in **Proposals for you**. The review flags quotes it cannot place in the transcript.
+An audio evidence button shows its time and changes to pause while that passage is playing. Playback starts 15 seconds before the quote, so you hear what it refers to; the same applies in **Proposals for you**. The review flags quotes it cannot place in the transcript.
 
 ![Task changes in the review](images/task-review-changes.png)
 

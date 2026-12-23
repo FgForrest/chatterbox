@@ -43,7 +43,6 @@ const { authState, dbProxy, dbRef, mockEnv, nudge } = vi.hoisted(() => {
             },
         ),
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared" as const,
             ORG_ACCOUNT_EMAIL: "intent-route-org@example.test",
             ORG_ACCOUNT_PASSWORD: "password",
@@ -67,10 +66,6 @@ vi.mock("@/lib/env", () => ({ env: mockEnv }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge }));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
 }));
 
 import { DELETE } from "@/app/api/recordings/[id]/intended-placements/[folderId]/route";

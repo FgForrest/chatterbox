@@ -42,10 +42,8 @@ import { SYNC_CONFIG } from "@/lib/sync-config";
 
 export interface AppChromeConfig {
     initialSettings: InitialSettings;
-    isAdmin: boolean;
     isOrgAccount: boolean;
     userEmail: string | null;
-    isHosted: boolean;
     mailEnabled: boolean;
     accessManagement: boolean;
     onboardingCapabilities: OnboardingCapabilities;
@@ -173,7 +171,6 @@ function useChromeState(config: AppChromeConfig) {
     }, [settingsOpen, onboardingOpen, shortcutsOpen, paletteOpen]);
     return {
         ...config,
-        isAdmin: !demo && config.isAdmin,
         ...sync,
         theme,
         setTheme,
@@ -262,7 +259,6 @@ export function AppChromeProvider({
                     ) : undefined
                 }
                 initialProviders={chrome.providers}
-                isHosted={config.isHosted}
                 isOrgAccount={config.isOrgAccount}
                 organizationBackupView={chrome.organizationBackupView}
                 mailEnabled={config.mailEnabled}

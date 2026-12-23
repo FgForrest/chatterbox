@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
 import { processingFixture } from "@/tests/pipeline/processing-fixture";
+import { SummaryWidgetWithSection } from "@/tests/summary/summary-widget-with-section";
 
 const followUps = vi.hoisted(() => ({ held: false, correcting: false }));
 
@@ -63,7 +64,6 @@ vi.mock("@/hooks/use-learn-follow-ups", () => ({
 }));
 
 import { TranscriptionPanel } from "@/components/dashboard/transcription-panel";
-import { SummaryWidget } from "@/components/summary/summary-widget";
 import * as SelectComponents from "@/components/ui/select";
 
 function processing(
@@ -394,7 +394,7 @@ describe("per-run summary profile picker", () => {
         });
         try {
             render(
-                <SummaryWidget
+                <SummaryWidgetWithSection
                     itemId="recording-1"
                     kind="audio"
                     canChange

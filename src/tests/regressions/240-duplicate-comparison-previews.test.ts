@@ -51,7 +51,6 @@ const { dbRef, dbProxy } = vi.hoisted(() => {
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({
     env: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ENCRYPTION_KEY:
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -63,10 +62,6 @@ vi.mock("@/lib/authz/curator", () => ({
     userCuratesOrganizationNow: vi.fn(async () => true),
 }));
 vi.mock("@/lib/org/config", () => ({ getOrgUserId: async () => "org" }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerException: vi.fn(),
-    captureServerEvent: vi.fn(),
-}));
 
 const testUrl = getTestDatabaseUrl();
 const withDatabase = testUrl ? describe : describe.skip;

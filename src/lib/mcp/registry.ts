@@ -3,6 +3,8 @@ import {
     CallToolRequestSchema,
     type CallToolResult,
     ErrorCode,
+    type ImageContent,
+    ImageContentSchema,
     ListToolsRequestSchema,
     McpError,
     type Tool,
@@ -13,13 +15,15 @@ import { type McpOutcome, recordMcpAccess } from "@/lib/mcp/audit";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { McpToolError } from "@/lib/mcp/errors";
 import type { McpRole } from "@/lib/mcp/roles";
-import { captureServerException } from "@/lib/posthog-server";
+import { MAX_SCREENSHOT_BYTES } from "@/lib/recording-sessions/screenshot-config";
 
 /** What a tool's `run` gets besides its arguments. */
 export interface ToolContext {
     caller: McpCaller;
     /** Ids this call read or changed, for the access log. */
     touched: string[];
+    signal?: AbortSignal;
+    image?: ImageContent;
 }
 
 /** One tool of the external MCP server. */
@@ -28,6 +32,8 @@ export interface McpToolDef {
     name: string;
     /** The tool exists for a caller holding any of these roles. */
     anyOf: readonly McpRole[];
+    /** And, when given, only for a caller it accepts (who they are now). */
+    available?: (caller: McpCaller) => boolean;
     title: string;
     description: string;
     annotations: ToolAnnotations;
@@ -35,6 +41,7 @@ export interface McpToolDef {
     input: (caller: McpCaller) => z.ZodRawShape;
     /** The structured result; undeclared fields are dropped. */
     output: z.ZodRawShape;
+    image?: true;
     /**
      * Runs one call with validated arguments. Throw {@link McpToolError}
      * for a failure the caller may see; any other error reaches the caller
@@ -90,19 +97,42 @@ export function allowedTools(
     tools: readonly McpToolDef[],
     caller: McpCaller,
 ): McpToolDef[] {
-    return tools.filter((tool) =>
-        tool.anyOf.some((role) => caller.roles.has(role)),
+    return tools.filter(
+        (tool) =>
+            tool.anyOf.some((role) => caller.roles.has(role)) &&
+            (tool.available?.(caller) ?? true),
     );
 }
 
 const UNKNOWN_TOOL = "Unknown tool";
 const INTERNAL_ERROR = "Internal error";
 
-function success(value: Record<string, unknown>): CallToolResult {
+function success(
+    value: Record<string, unknown>,
+    image?: ImageContent,
+): CallToolResult {
     return {
-        content: [{ type: "text", text: JSON.stringify(value) }],
+        content: [
+            { type: "text", text: JSON.stringify(value) },
+            ...(image ? [image] : []),
+        ],
         structuredContent: value,
     };
+}
+
+function validImage(image: ImageContent) {
+    if (
+        !ImageContentSchema.safeParse(image).success ||
+        (image.mimeType !== "image/jpeg" && image.mimeType !== "image/webp") ||
+        image.data.length > Math.ceil(MAX_SCREENSHOT_BYTES / 3) * 4
+    )
+        return false;
+    const bytes = Buffer.from(image.data, "base64");
+    return (
+        bytes.length > 0 &&
+        bytes.length <= MAX_SCREENSHOT_BYTES &&
+        bytes.toString("base64") === image.data
+    );
 }
 
 function failure(error: McpToolError): CallToolResult {
@@ -145,8 +175,9 @@ async function callTool(
     caller: McpCaller,
     ip: string | null,
     rawArgs: unknown,
+    signal: AbortSignal,
 ): Promise<CallToolResult> {
-    const context: ToolContext = { caller, touched: [] };
+    const context: ToolContext = { caller, touched: [], signal };
     const audit = (outcome: McpOutcome) =>
         recordMcpAccess({
             caller,
@@ -162,12 +193,6 @@ async function callTool(
             callerKind: caller.kind,
             clientId: caller.clientId,
             error: error instanceof Error ? error.message : String(error),
-        });
-        captureServerException(error, {
-            source: "mcp:tool",
-            tool: tool.name,
-            callerKind: caller.kind,
-            clientId: caller.clientId,
         });
         return failure(new McpToolError(INTERNAL_ERROR, "error"));
     };
@@ -203,8 +228,14 @@ async function callTool(
             ),
         );
     }
+    const { image } = context;
+    if (tool.image ? !image || !validImage(image) : image !== undefined)
+        return internal(new Error("Tool returned an invalid image attachment"));
     await audit("ok");
-    return success(output.data);
+    return success(
+        output.data,
+        image && { type: "image", data: image.data, mimeType: image.mimeType },
+    );
 }
 
 /**
@@ -216,6 +247,7 @@ export function buildMcpServer(
     tools: readonly McpToolDef[],
     caller: McpCaller,
     ip: string | null,
+    requestSignal?: AbortSignal,
 ): McpServer {
     const visible = allowedTools(tools, caller);
     const byName = new Map(visible.map((tool) => [tool.name, tool]));
@@ -229,7 +261,7 @@ export function buildMcpServer(
     }));
     server.server.setRequestHandler(
         CallToolRequestSchema,
-        async (request): Promise<CallToolResult> => {
+        async (request, { signal }): Promise<CallToolResult> => {
             const { name, arguments: args, task } = request.params;
             const tool = byName.get(name);
             if (!tool) {
@@ -253,7 +285,15 @@ export function buildMcpServer(
                     "Task-augmented calls are not supported",
                 );
             }
-            return callTool(tool, caller, ip, args);
+            return callTool(
+                tool,
+                caller,
+                ip,
+                args,
+                requestSignal
+                    ? AbortSignal.any([signal, requestSignal])
+                    : signal,
+            );
         },
     );
     return server;

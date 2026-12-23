@@ -42,8 +42,12 @@ function forward(key: "db" | "sql") {
 
 vi.mock("@/db", () => ({ db: forward("db"), sqlClient: forward("sql") }));
 
+vi.mock("@/lib/events/build-fingerprint", () => ({
+    buildFingerprint: () => null,
+}));
 vi.mock("@/lib/events/visibility", () => ({
     mayReceiveOrganizationEvent: async () => true,
+    mayReceivePersonalEvent: async () => true,
 }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async (request: Request) => ({
@@ -55,7 +59,6 @@ vi.mock("@/lib/org/config", () => ({
     isOrgScopeVisible: () => true,
 }));
 vi.mock("@/lib/mail/config", () => ({ isMailEnabled: () => false }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 
 import { GET } from "@/app/api/events/route";
 import {
@@ -137,6 +140,9 @@ describeWithDatabase("Organization events (PostgreSQL)", () => {
                 expect(
                     new TextDecoder().decode((await reader.read()).value),
                 ).toBe(": connected\n\n");
+                expect(
+                    new TextDecoder().decode((await reader.read()).value),
+                ).toBe('data: {"type":"hello"}\n\n');
             }
             await notifyOrgChange({
                 type: "tree",
@@ -152,6 +158,35 @@ describeWithDatabase("Organization events (PostgreSQL)", () => {
             for (const abort of aborts) abort.abort();
         }
     });
+
+    it("tells open streams that events were lost after the listening connection broke", async () => {
+        const abort = new AbortController();
+        try {
+            const response = await GET(
+                new Request("http://app/api/events", {
+                    signal: abort.signal,
+                    headers: { "test-user": "user-0" },
+                }),
+            );
+            const reader = response.body?.getReader();
+            if (!reader || !database) throw new Error("missing stream");
+            const frame = async () =>
+                new TextDecoder().decode((await reader.read()).value);
+            expect(await frame()).toBe(": connected\n\n");
+            expect(await frame()).toBe('data: {"type":"hello"}\n\n');
+            const broken = await database.sql`
+                select pg_terminate_backend(pid) from pg_stat_activity
+                where datname = current_database() and query ilike 'listen %'`;
+            expect(broken.length).toBeGreaterThan(0);
+            // One per channel, the browser merges them.
+            expect(await frame()).toBe('data: {"type":"resync"}\n\n');
+            expect(await frame()).toBe('data: {"type":"resync"}\n\n');
+            await notifyOrgChange({ type: "tree" });
+            expect(await frame()).toBe('data: {"type":"tree"}\n\n');
+        } finally {
+            abort.abort();
+        }
+    }, 30_000);
 
     it.each([
         false,
@@ -184,7 +219,10 @@ describeWithDatabase("Organization events (PostgreSQL)", () => {
                 if (!reader) throw new Error("missing stream");
                 return reader;
             });
-            for (const reader of readers) await reader.read();
+            for (const reader of readers) {
+                await reader.read();
+                await reader.read();
+            }
             const event: OrgEvent = {
                 type: "recording",
                 recordingId: "rec-origin",

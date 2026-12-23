@@ -75,7 +75,7 @@ import { ErrorCode } from "@/lib/errors";
 import { archivedItemCondition } from "@/lib/export/archive-scope";
 import { collectArchivedFolderShares } from "@/lib/export/folder-shares";
 import { collectArchivedMeetings } from "@/lib/export/meetings";
-import { folderCondition } from "@/lib/folders/condition";
+import { folderRecordingCondition } from "@/lib/folders/condition";
 import {
     addRecordingToFolder,
     assertCategorizableFolder,
@@ -170,7 +170,6 @@ const { ref, mockEnv, events, email } = vi.hoisted(() => ({
     events: vi.fn().mockResolvedValue(undefined),
     email: vi.fn().mockResolvedValue(undefined),
     mockEnv: {
-        IS_HOSTED: false,
         SELF_HOST_MODE: "shared",
         ORG_ACCOUNT_EMAIL: "organization@example.com",
         ORG_ACCOUNT_PASSWORD: "demo-password",
@@ -207,14 +206,16 @@ vi.mock("@/lib/recording-sessions/route-gate", () => ({
     }),
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/events/personal", () => ({ notifyPersonShareChanged: events }));
+vi.mock("@/lib/events/personal", () => ({
+    notifyLibraryChanged: vi.fn(),
+    notifyPersonShareChanged: events,
+}));
 vi.mock("@/lib/org/events", () => ({
     notifyOrgChange: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/notifications/person-share", () => ({
     sendPersonShareInvitation: email,
 }));
-vi.mock("@/lib/posthog-server", () => ({ captureServerException: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/folder-exports/jobs", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
@@ -258,7 +259,6 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         await database?.dispose();
     });
     beforeEach(async () => {
-        mockEnv.IS_HOSTED = false;
         mockEnv.SELF_HOST_MODE = "shared";
         mockEnv.AUTHZ_MODE = "local";
         events.mockClear();
@@ -379,6 +379,17 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
     const context = (id = "source") => ({ params: Promise.resolve({ id }) });
     const invite = async () =>
         (await inviteToFolder("owner", "source", ["receiver"]))[0];
+    /** SQL over items: those in a folder the receiver sees, or below it. */
+    const inReceiverFolder = async (folderId: string) => {
+        const condition = folderRecordingCondition(
+            await listFolderOrganization("receiver"),
+            "receiver",
+            folderId,
+            { id: chatterItems.id, userId: chatterItems.userId },
+        );
+        if (!condition) throw new Error("the receiver does not see the folder");
+        return condition;
+    };
     const accept = async () => {
         const share = await invite();
         await changeFolderShare("receiver", share.id, {
@@ -1887,10 +1898,7 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         const [node] = await database.db
             .select()
             .from(receivedFolderAttachments);
-        const where = await folderCondition("receiver", node.id, {
-            id: chatterItems.id,
-            userId: chatterItems.userId,
-        });
+        const where = await inReceiverFolder(node.id);
         expect(
             await database.db
                 .select({ id: chatterItems.id })
@@ -2593,12 +2601,8 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
             ).status,
         ).toBe(403);
     });
-    it.each([
-        "hosted",
-        "local",
-    ])("gates every folder sharing route on %s deployments", async (mode) => {
-        if (mode === "hosted") mockEnv.IS_HOSTED = true;
-        else mockEnv.SELF_HOST_MODE = "local";
+    it("gates every folder sharing route in local mode", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
         const results = [
             await inviteRoute(
                 request(
@@ -2649,10 +2653,7 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         const [node] = await database.db
             .select()
             .from(receivedFolderAttachments);
-        const where = await folderCondition("receiver", node.id, {
-            id: chatterItems.id,
-            userId: chatterItems.userId,
-        });
+        const where = await inReceiverFolder(node.id);
         expect(
             (
                 await database.db
@@ -3003,10 +3004,7 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         ).toEqual([{ recordingId: id, folderId: "source" }]);
         const [node] = (await listReceivedFolderOrganization("receiver"))
             .folders;
-        const condition = await folderCondition("receiver", node.id, {
-            id: chatterItems.id,
-            userId: chatterItems.userId,
-        });
+        const condition = await inReceiverFolder(node.id);
         expect(
             await database.db
                 .select({ id: chatterItems.id })
@@ -3655,32 +3653,5 @@ describe.skipIf(!url)("live folder sharing (PostgreSQL)", () => {
         await expect(
             getMeeting("owner", result.restored[0].id),
         ).rejects.toMatchObject({ statusCode: 404 });
-    });
-    it("preserves filing in the hosted legacy Public root", async () => {
-        mockEnv.IS_HOSTED = true;
-        await database.db.insert(recordingFolders).values({
-            id: "legacy-public",
-            userId: "owner",
-            name: encryptText("Public"),
-            nameHash: "public",
-            kind: "public",
-        });
-        await addRecordingToFolder({
-            userId: "owner",
-            recordingId: "later",
-            folderId: "legacy-public",
-        });
-        expect(
-            await database.db
-                .select()
-                .from(recordingFolderAssignments)
-                .where(eq(recordingFolderAssignments.itemId, "later")),
-        ).toEqual([
-            expect.objectContaining({
-                userId: "owner",
-                folderId: "legacy-public",
-            }),
-        ]);
-        expect(await isItemReceived("receiver", "later")).toBe(false);
     });
 });

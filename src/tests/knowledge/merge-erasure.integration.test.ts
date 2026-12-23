@@ -58,7 +58,6 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
         dbProxy: proxy,
         dbRef: ref,
         mockEnv: {
-            IS_HOSTED: false,
             SELF_HOST_MODE: "shared",
             ORG_ACCOUNT_EMAIL: "org@example.test",
             ORG_ACCOUNT_PASSWORD: "organization-password",
@@ -72,27 +71,18 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
-vi.mock("@/lib/posthog-server", () => ({
-    captureServerEvent: vi.fn().mockResolvedValue(undefined),
-    captureServerException: vi.fn(),
-}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { addAlias, listAliases } from "@/lib/knowledge/aliases";
-import { acceptCorrection } from "@/lib/knowledge/corrections";
 import {
     createEntity,
     deleteEntity,
     mergeEntities,
 } from "@/lib/knowledge/entities";
-import {
-    confirmFactFromRecording,
-    confirmManualFact,
-    listFacts,
-} from "@/lib/knowledge/facts";
+import { confirmManualFact } from "@/lib/knowledge/facts";
 import {
     addPersonNotes,
     deletePerson,
@@ -101,6 +91,11 @@ import {
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { ensureOrgAccount } from "@/lib/org/account";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
+import {
+    acceptCorrection,
+    confirmFactFromRecording,
+    shownFacts,
+} from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -273,10 +268,10 @@ describeWithDatabase("merge and erasure across knowledge (PostgreSQL)", () => {
                 .select()
                 .from(transcriptCorrections);
             expect(correction?.targetPersonId).toBe(jan);
-            expect(await listFacts(ALICE, { personId: jan })).toEqual([
-                expect.objectContaining({ supportedEvidence: 1 }),
+            expect(await shownFacts(ALICE, { personId: jan })).toEqual([
+                expect.objectContaining({ evidence: [expect.anything()] }),
             ]);
-            expect(await listFacts(ALICE, { personId: honza })).toEqual([]);
+            expect(await shownFacts(ALICE, { personId: honza })).toEqual([]);
         });
 
         it("combines two facts that then say the same, evidence and all", async () => {
@@ -316,7 +311,7 @@ describeWithDatabase("merge and erasure across knowledge (PostgreSQL)", () => {
 
             await mergePeople(ALICE, jan, honza);
 
-            const current = (await listFacts(ALICE, { personId: jan })).map(
+            const current = (await shownFacts(ALICE, { personId: jan })).map(
                 (fact) => fact.id,
             );
             expect(current).toHaveLength(1);
@@ -353,7 +348,7 @@ describeWithDatabase("merge and erasure across knowledge (PostgreSQL)", () => {
             expect(
                 (await listAliases(ALICE, { personId: c })).map((x) => x.text),
             ).toEqual(["Áčko"]);
-            expect(await listFacts(ALICE, { personId: c })).toHaveLength(1);
+            expect(await shownFacts(ALICE, { personId: c })).toHaveLength(1);
         });
     });
 
@@ -379,7 +374,9 @@ describeWithDatabase("merge and erasure across knowledge (PostgreSQL)", () => {
 
             await mergeEntities(ALICE, orion, orionCrm);
 
-            expect(await listFacts(ALICE, { entityId: orion })).toHaveLength(1);
+            expect(await shownFacts(ALICE, { entityId: orion })).toHaveLength(
+                1,
+            );
             expect(await db().select().from(knowledgeFacts)).toHaveLength(1);
         });
     });

@@ -3,13 +3,17 @@
 import { useExtracted } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { useProductName } from "@/components/product-name-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { useProductName } from "@/hooks/use-product-name";
 import { toastApiError } from "@/lib/api-errors";
 import { getPasswordManagerAttributes } from "@/lib/password-manager";
+import type {
+    PlaudConnectMethod,
+    PlaudPreviousSignIn,
+} from "@/lib/plaud/connect-method";
 import {
     DEFAULT_SERVER_KEY,
     PLAUD_SERVERS,
@@ -37,7 +41,6 @@ declare global {
     }
 }
 
-type Mode = "connector" | "email" | "token";
 type EmailStep = "email" | "code";
 
 const RESEND_COOLDOWN_MS = 30_000;
@@ -51,10 +54,15 @@ async function showConnectionWarning(response: Response): Promise<void> {
 }
 
 interface PlaudConnectTabsProps {
+    /** The sign-in being renewed: opens its method and fills in what is known. */
+    previousSignIn?: PlaudPreviousSignIn | null;
     onConnected: () => void;
 }
 
-export function PlaudConnectTabs({ onConnected }: PlaudConnectTabsProps) {
+export function PlaudConnectTabs({
+    previousSignIn = null,
+    onConnected,
+}: PlaudConnectTabsProps) {
     const i18n = useExtracted();
     const [hasConnector, setHasConnector] = useState<boolean>(false);
     useEffect(() => {
@@ -74,9 +82,11 @@ export function PlaudConnectTabs({ onConnected }: PlaudConnectTabsProps) {
         };
     }, []);
 
-    const [mode, setMode] = useState<Mode>("connector");
+    const [mode, setMode] = useState<PlaudConnectMethod>(
+        previousSignIn?.method ?? "connector",
+    );
 
-    const tabs: { key: Mode; label: string }[] = [
+    const tabs: { key: PlaudConnectMethod; label: string }[] = [
         { key: "connector", label: i18n("Sign in with Plaud") },
         { key: "email", label: i18n("Email code") },
         { key: "token", label: i18n("Paste token") },
@@ -117,12 +127,15 @@ export function PlaudConnectTabs({ onConnected }: PlaudConnectTabsProps) {
             )}
             {mode === "email" && (
                 <EmailCodePane
+                    initialEmail={previousSignIn?.email ?? ""}
                     onConnected={onConnected}
                     onSwitchToToken={() => setMode("token")}
                 />
             )}
             {mode === "token" && (
                 <PasteTokenPane
+                    initialServer={previousSignIn?.server ?? DEFAULT_SERVER_KEY}
+                    initialApiBase={previousSignIn?.apiBase ?? ""}
                     onConnected={onConnected}
                     onUseConnector={() => setMode("connector")}
                 />
@@ -164,7 +177,7 @@ function ConnectorPane({
                     accessToken: payload.accessToken,
                     refreshToken: payload.refreshToken,
                     apiBase: payload.apiBase,
-                    source: "connector",
+                    method: "connector",
                 }),
             });
             if (!res.ok) {
@@ -286,15 +299,20 @@ function ConnectorPane({
 // \u2500\u2500 Email code (OTP) pane \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
 interface EmailCodePaneProps {
+    initialEmail: string;
     onConnected: () => void;
     onSwitchToToken: () => void;
 }
 
-function EmailCodePane({ onConnected, onSwitchToToken }: EmailCodePaneProps) {
+function EmailCodePane({
+    initialEmail,
+    onConnected,
+    onSwitchToToken,
+}: EmailCodePaneProps) {
     const i18n = useExtracted();
     const name = useProductName();
     const [step, setStep] = useState<EmailStep>("email");
-    const [email, setEmail] = useState("");
+    const [email, setEmail] = useState(initialEmail);
     const [code, setCode] = useState("");
     const [otpToken, setOtpToken] = useState("");
     const [apiBase, setApiBase] = useState("");
@@ -446,7 +464,7 @@ function EmailCodePane({ onConnected, onSwitchToToken }: EmailCodePaneProps) {
                         rel="noopener noreferrer"
                         className="underline decoration-dotted underline-offset-2 hover:text-muted-foreground transition-colors"
                     >
-                        {i18n("#65&nbsp;→")}
+                        {i18n("#65\u00a0→")}
                     </a>
                 </p>
             </div>
@@ -526,17 +544,23 @@ function EmailCodePane({ onConnected, onSwitchToToken }: EmailCodePaneProps) {
 // \u2500\u2500 Paste token pane \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
 
 interface PasteTokenPaneProps {
+    initialServer: PlaudServerKey;
+    initialApiBase: string;
     onConnected: () => void;
     onUseConnector: () => void;
 }
 
-function PasteTokenPane({ onConnected, onUseConnector }: PasteTokenPaneProps) {
+function PasteTokenPane({
+    initialServer,
+    initialApiBase,
+    onConnected,
+    onUseConnector,
+}: PasteTokenPaneProps) {
     const i18n = useExtracted();
     const name = useProductName();
     const [token, setToken] = useState("");
-    const [serverKey, setServerKey] =
-        useState<PlaudServerKey>(DEFAULT_SERVER_KEY);
-    const [customApiBase, setCustomApiBase] = useState("");
+    const [serverKey, setServerKey] = useState<PlaudServerKey>(initialServer);
+    const [customApiBase, setCustomApiBase] = useState(initialApiBase);
     const [isLoading, setIsLoading] = useState(false);
 
     const apiBase =
@@ -562,7 +586,7 @@ function PasteTokenPane({ onConnected, onUseConnector }: PasteTokenPaneProps) {
                 body: JSON.stringify({
                     accessToken: trimmed,
                     apiBase,
-                    source: "paste",
+                    method: "token",
                 }),
             });
             if (!res.ok) {
@@ -602,7 +626,7 @@ function PasteTokenPane({ onConnected, onUseConnector }: PasteTokenPaneProps) {
                         onClick={onUseConnector}
                         className="underline decoration-dotted underline-offset-2 hover:text-foreground transition-colors"
                     >
-                        {i18n("Use the connector&nbsp;→")}
+                        {i18n("Use the connector\u00a0→")}
                     </button>
                 </p>
             </div>
@@ -616,7 +640,7 @@ function PasteTokenPane({ onConnected, onUseConnector }: PasteTokenPaneProps) {
                     rel="noopener noreferrer"
                     className="underline decoration-dotted underline-offset-2 hover:text-foreground transition-colors"
                 >
-                    {i18n("Why? · #65&nbsp;→")}
+                    {i18n("Why? · #65\u00a0→")}
                 </a>
             </p>
 

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
-import { enforceStorageCap } from "@/lib/hosted/billing/storage-cap";
 import {
     CHUNK_ENVELOPE_OVERHEAD,
     decryptRecorderChunk,
@@ -18,9 +17,8 @@ import {
     getRecordingSessionChunk,
     getRecordingSessionForUser,
     insertRecordingSessionChunk,
-    touchRecordingSession,
 } from "@/lib/recording-sessions/store";
-import { createUserStorageProvider } from "@/lib/storage/factory";
+import { createMediaStorage } from "@/lib/storage/factory";
 
 type ChunkContext = { params: Promise<{ id: string; index: string }> };
 
@@ -125,7 +123,11 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
         throw new AppError(ErrorCode.FILE_TOO_LARGE, "Chunk too large", 413);
     }
     const plaintextSha = createHash("sha256").update(plaintext).digest("hex");
-    const prior = await getRecordingSessionChunk(session.id, index);
+    const prior = await getRecordingSessionChunk(
+        session.id,
+        index,
+        authn.user.id,
+    );
     if (prior) {
         if (prior.sha256 !== plaintextSha) {
             throw new AppError(
@@ -134,27 +136,17 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
                 409,
             );
         }
-        await touchRecordingSession(
-            session.id,
-            authn.user.id,
-            session.captureKeyId,
-        );
+        await insertRecordingSessionChunk({
+            sessionId: session.id,
+            userId: authn.user.id,
+            index,
+            size: prior.size,
+            sha256: plaintextSha,
+            storageKey: prior.storageKey,
+        });
         return NextResponse.json(
             { index, size: prior.size, sha256: prior.sha256, duplicate: true },
             { status: 200 },
-        );
-    }
-
-    // Hosted storage cap, same gate as the whole-file upload route.
-    const cap = await enforceStorageCap({
-        userId: authn.user.id,
-        additionalBytes: plaintext.length,
-    });
-    if (!cap.allowed) {
-        throw new AppError(
-            ErrorCode.STORAGE_QUOTA_EXCEEDED,
-            "This recording would exceed your plan's storage limit. Upgrade or free up space to continue.",
-            413,
         );
     }
 
@@ -164,7 +156,7 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
         index,
         plaintextSha,
     );
-    const storage = await createUserStorageProvider(authn.user.id);
+    const storage = createMediaStorage();
     await storage.uploadFile(storageKey, plaintext, session.mimeType);
 
     let committed: Awaited<ReturnType<typeof insertRecordingSessionChunk>>;
@@ -178,7 +170,11 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
             storageKey,
         });
     } catch (error) {
-        const existing = await getRecordingSessionChunk(session.id, index);
+        const existing = await getRecordingSessionChunk(
+            session.id,
+            index,
+            authn.user.id,
+        );
         if (existing?.storageKey !== storageKey) {
             await storage
                 .deleteFile(storageKey)
@@ -216,12 +212,6 @@ export const PUT = apiHandler<ChunkContext>(async (request, context) => {
         // just wrote has the same key as the committed one, so nothing to
         // clean up.
     }
-
-    await touchRecordingSession(
-        session.id,
-        authn.user.id,
-        session.captureKeyId,
-    );
 
     return NextResponse.json(
         {

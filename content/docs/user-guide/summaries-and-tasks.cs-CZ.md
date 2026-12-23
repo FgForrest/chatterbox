@@ -5,7 +5,7 @@ description: Shrnutí, profily zpracování a úkoly sledované napříč nahrá
 
 ## Shrnutí
 
-Jakmile má nahrávka přepis a pracovní postup dospěje ke kroku **Shrnout**, objeví se pod přepisem prvek **Shrnutí**. Stejný prvek má i pošta. Během pracovního postupu je vložený v položce a hotové předchozí prvky se skládají do jednoho řádku. Po dokončení zůstávají přepis a shrnutí dostupné; dokončené výsledky Učení najdete v panelu **Znalosti** otevřeném ze záhlaví.
+Jakmile má nahrávka přepis a pracovní postup dospěje ke kroku **Shrnout**, objeví se pod přepisem prvek **Shrnutí**. Stejný prvek má i pošta. Když otevřete položku, jejíž pracovní postup ještě běží, ukáže se hotové shrnutí jako jeden řádek; rozbalíte ho šipkou. Dokud na položce zůstanete, shrnutí se samo nesbalí ani nerozbalí. Dokončené výsledky Učení najdete v panelu **Znalosti** otevřeném ze záhlaví.
 
 ![Karta shrnutí s profilem zpracování v zápatí](images/cs-CZ/summary.png)
 
@@ -77,20 +77,35 @@ Jakmile jsou změny úkolů připravené, otevře se za shrnutím vložený prve
 
 ![Kontrola navržených úkolů](images/cs-CZ/task-review.png)
 
-- Část **Navržené shody** ukazuje dřívější otevřené úkoly ze stejného rozsahu složek. Každá karta porovnává **Dřívější úkol** s tím, co **Zaznělo teď**, včetně citací a odkazů na jejich zdroj. Na kartách s novou zmínkou, změnou termínu nebo řešitele volba **Tentýž úkol: připojit tuto zmínku** připojí zmínku. Shody ani změny polí nejsou předem vybrané.
-- Když z nahrávky nebo zprávy vyplývá, že je dřívější úkol nejspíš hotový, karta to napíše a **Zaznělo teď** ukáže proč. Otázka **Je to tentýž úkol?** nabízí **Ano, a je hotový**, **Ano, ale ještě není hotový** (jen připojí zmínku) a **Ne, jde o jiný úkol**. Nic není předvybrané; bez odpovědi se úkol nezmění. Stejně se karta ptá u úkolu, který už nejspíš není potřeba.
-- V části **Zaznělo o dřívějších úkolech** nabízí stejná otázka jen **Ano, a je hotový** a **Ne, jde o jiný úkol**, protože není co připojit.
-- Pokud je možných kandidátů více, vyberte správný, nebo zvolte **Ponechat jako nový**. **Sloučit do dřívějšího úkolu** otevře stejný výběr jako při [slučování úkolů](#merging-tasks). Nabídne i úkoly Organizace v cílové složce nahrávky, která ještě nebyla sdílena.
-- Změna termínu zobrazuje **Současný termín** i **Navržený termín**. U volby **Předáno někomu jinému** je vidět současný i navržený řešitel a neznámé jméno se označí ke kontrole. Výrok starší než poslední úprava úkolu se zobrazí jako **Dřívější zmínka** a nevyžaduje rozhodnutí.
-- Odškrtněte nový úkol, který není skutečný. Před přijetím opravte jeho text, řešitele nebo termín. Pod seznamem Úkoly **Přidat úkol** doplní a zaměří úkol, který shrnutí opomenulo. V přichyceném zápatí **Použít vybrané změny** použije vše, co zůstalo zaškrtnuté; **Uložit a pokračovat později** zachová kontrolu bez použití změn.
+Část **Mluvili jste o úkolech, které už máte** ukazuje dřívější otevřené úkoly ze stejného rozsahu složek, o kterých byla znovu řeč. Každý má kartu s názvem úkolu, řešitelem, termínem a citátem, ve kterém zazněl. Karta se ptá vždy na totéž a nabízí stejné volby:
 
-Nadpis Úkoly obsahuje zaškrtávátko celé skupiny a počet vybraných položek. Při nulovém výběru hlavní akce uvádí **Dokončit bez úkolů**. Dokončení je konečné: všechny nezaškrtnuté návrhy se zamítnou, i když není vybraný žádný.
+| Volba | Co se stane |
+|---|---|
+| **Nechat otevřený** | Citát se uloží k dřívějšímu úkolu a ten zůstane otevřený. Na kartě můžete změnit řešitele i termín; hodnota navržená shrnutím je už vyplněná a označená **(nově)**. |
+| **Dokončit** | Citát se uloží k dřívějšímu úkolu a ten se označí jako hotový. |
+| **Zrušit úkol** | Citát se uloží k dřívějšímu úkolu a ten se zruší. |
+| **Založit nový** | Z citátu vznikne nový úkol v části **Nové úkoly**. Dřívější úkol se nezmění. |
+| **Nic nedělat** | Nic nevznikne a nic se nezmění. |
 
-Dokud jste nic nezměnili, **Přeskočit** v záhlaví kontroly znamená „teď ne“ a nic nezamítá. Po prvním zaškrtnutí, úpravě, sloučení nebo přidání úkolu tlačítko zmizí a nevrátí se ani po obnovení stránky. Přeskočení skryje kartu a přibližně osm sekund nabídne **Vrátit**; opuštění stránky akci potvrdí ihned. Po dokončené ani přeskočené kontrole nezůstává další řádek.
+- U úkolu, který byl jen zmíněn, je předvybráno **Nechat otevřený**. Pokud shrnutí navrhuje úkol dokončit, zrušit, posunout nebo předat někomu jinému, karta to napíše a příslušnou volbu zvýrazní, nic ale nevybere za vás. Bez volby se nic nezmění.
+- Když je podobných dřívějších úkolů více, nejdřív vyberte ten, o kterém byla řeč. Do té doby jsou dostupné jen volby **Založit nový** a **Nic nedělat**. Úkoly, které nevyberete, se nezmění.
+- Pokud dřívější úkol patří Organizaci a tato položka ještě není sdílená, změní se úkol až po jejím sdílení. Karta to napíše a navržená hodnota je označená **(návrh)**. Stejná značka se objeví, když o úkolu [rozhoduje někdo jiný](#routed-proposals).
+- Výrok starší než poslední úprava úkolu se zobrazí v části **Dřívější zmínka** a nevyžaduje rozhodnutí.
+
+Část **Nové úkoly** ukazuje, co shrnutí našlo poprvé:
+
+- Odškrtněte úkol, který není skutečný. Před přijetím opravte jeho text, řešitele nebo termín. Pod seznamem **Přidat úkol** doplní a zaměří úkol, který shrnutí opomenulo.
+- **Sloučit do dřívějšího úkolu** otevře stejný výběr jako při [slučování úkolů](#merging-tasks). Nabídne i úkoly Organizace v cílové složce nahrávky, která ještě nebyla sdílena.
+
+Přichycené zápatí shrnuje, co se stane. **Uložit** to použije; **Uložit a pokračovat později** zachová kontrolu bez použití změn.
+
+Nadpis Nové úkoly obsahuje zaškrtávátko celé skupiny a počet vybraných položek. Když nezakládáte žádný úkol ani neměníte dřívější, hlavní akce uvádí **Dokončit bez úkolů**. Dokončení je konečné: všechny nezaškrtnuté návrhy se zamítnou, i když není vybraný žádný.
+
+Dokud jste nic nezměnili, **Přeskočit** v záhlaví kontroly znamená „teď ne“ a nic nezamítá. Po první volbě, zaškrtnutí, úpravě, sloučení nebo přidání úkolu tlačítko zmizí a nevrátí se ani po obnovení stránky. Přeskočení skryje kartu a přibližně osm sekund nabídne **Vrátit**; opuštění stránky akci potvrdí ihned. Po dokončené ani přeskočené kontrole nezůstává další řádek.
 
 Vlastník může znovu otevřít **Přeskočené návrhy (n)** pod shrnutím vedle **Přidat úkol** nebo v záhlaví seznamu úkolů. Zavření okna je ponechá přeskočené; dokončení v něm je konečné. I pozdější shrnutí ponechají kontrolu této položky přeskočenou, dokud ji nedokončíte. Vlastník může následnou kontrolu úkolů přeskočit také volbou **Jen mluvčí a shrnutí** v Učení.
 
-Další změny téhož úkolu se zobrazují pod porovnáním. Pokud je možných kandidátů více, návrh na dokončení se u příslušného kandidáta zobrazí jako **Označit jako hotové**. Tlačítko **Kde to zaznělo** ukazuje čas a během přehrávání pasáže se změní na pozastavení. Přehrávání začne 15 sekund před citací, abyste slyšeli, k čemu se vztahuje; stejně je tomu v části **Návrhy pro vás**. Kontrola označí citace, které se v přepisu nepodařilo najít.
+Tlačítko **Kde to zaznělo** ukazuje čas a během přehrávání pasáže se změní na pozastavení. Přehrávání začne 15 sekund před citací, abyste slyšeli, k čemu se vztahuje; stejně je tomu v části **Návrhy pro vás**. Kontrola označí citace, které se v přepisu nepodařilo najít.
 
 ![Změny úkolu v kontrole](images/cs-CZ/task-review-changes.png)
 

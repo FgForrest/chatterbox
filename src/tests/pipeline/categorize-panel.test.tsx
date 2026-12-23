@@ -14,6 +14,8 @@ import {
     type CategorizePanelData,
     type CategorizeSubmission,
 } from "@/components/pipeline/categorize-panel";
+import { RestrictedFolderProvider } from "@/components/sharing/restricted-folder-context";
+import { unsavedWork } from "@/lib/work-in-progress";
 
 vi.mock("next-intl", () => ({
     useLocale: () => "en",
@@ -298,8 +300,10 @@ describe("CategorizePanel", () => {
 
     it("offers Nothing automatic last and updates the automation panel", () => {
         renderPanel();
+        expect(unsavedWork()).toBe(false);
         fireEvent.click(screen.getByRole("combobox", { name: "Profile" }));
         fireEvent.click(screen.getByText("Nothing automatic"));
+        expect(unsavedWork()).toBe(true);
         expect(
             screen.getByText(
                 "Nothing runs automatically. You start each step yourself.",
@@ -392,6 +396,154 @@ describe("CategorizePanel", () => {
         expect(
             screen.getByRole("textbox", { name: "Folder name" }),
         ).toHaveProperty("value", "Velnora");
+    });
+
+    it("counts people chosen for a new folder as work only while its form is open", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () =>
+                Response.json({
+                    people: [
+                        {
+                            id: "colleague",
+                            name: "Robin Fields",
+                            email: "robin@example.com",
+                        },
+                    ],
+                }),
+            ),
+        );
+        render(
+            <RestrictedFolderProvider writable userId="owner">
+                <CategorizePanel
+                    data={{
+                        ...base,
+                        folders: base.folders.filter(
+                            ({ scope }) => scope === "org",
+                        ),
+                        selectedFolderIds: [],
+                    }}
+                    kind="audio"
+                    mode="folder"
+                    profileDetails={details}
+                    onCategorized={vi.fn()}
+                />
+            </RestrictedFolderProvider>,
+        );
+        fireEvent.click(screen.getByRole("combobox", { name: "Folder" }));
+        fireEvent.click(screen.getByRole("option", { name: "New folder…" }));
+        fireEvent.click(
+            screen.getByRole("switch", { name: "Restricted folder" }),
+        );
+        expect(unsavedWork()).toBe(false);
+        fireEvent.change(
+            screen.getByRole("combobox", { name: "Colleague's name or email" }),
+            { target: { value: "Robin" } },
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Robin Fields/ }),
+        );
+        expect(unsavedWork()).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(unsavedWork()).toBe(false);
+    });
+
+    it.each([
+        "cancelled",
+        "created",
+    ] as const)("starts an empty new folder form after the previous one was %s", async (end) => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url === "/api/folders")
+                    return Response.json(
+                        {
+                            folder: {
+                                id: "new-folder",
+                                parentId: "org-root",
+                                name: "Board",
+                                kind: "custom",
+                                sortOrder: 0,
+                                scope: "org",
+                                version: 0,
+                                restricted: true,
+                            },
+                        },
+                        { status: 201 },
+                    );
+                if (url.endsWith("/categorize/preview"))
+                    return Response.json({ resolution: base.resolution });
+                return Response.json({
+                    people: [
+                        {
+                            id: "colleague",
+                            name: "Robin Fields",
+                            email: "robin@example.com",
+                        },
+                    ],
+                });
+            }),
+        );
+        render(
+            <RestrictedFolderProvider writable userId="owner">
+                <CategorizePanel
+                    data={base}
+                    kind="audio"
+                    mode="folder"
+                    profileDetails={details}
+                    onCategorized={vi.fn()}
+                />
+            </RestrictedFolderProvider>,
+        );
+        const openForm = () => {
+            fireEvent.click(screen.getByRole("combobox", { name: "Folder" }));
+            fireEvent.click(
+                screen.getByRole("option", { name: "New folder…" }),
+            );
+        };
+        const area = () =>
+            screen.getByRole("combobox", { name: "Folder area" });
+        const chooseOrganization = () => {
+            fireEvent.click(area());
+            fireEvent.click(
+                screen.getByRole("option", { name: "Organization" }),
+            );
+        };
+        const restrictedSwitch = () =>
+            screen.getByRole("switch", { name: "Restricted folder" });
+
+        openForm();
+        fireEvent.change(screen.getByRole("textbox", { name: "Folder name" }), {
+            target: { value: "Board" },
+        });
+        chooseOrganization();
+        fireEvent.click(restrictedSwitch());
+        fireEvent.change(
+            screen.getByRole("combobox", { name: "Colleague's name or email" }),
+            { target: { value: "Robin" } },
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: /Robin Fields/ }),
+        );
+        expect(screen.getByText("Robin Fields")).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole("button", {
+                name: end === "created" ? "Create" : "Cancel",
+            }),
+        );
+        await screen.findByRole("combobox", { name: "Folder" });
+
+        openForm();
+        expect(
+            screen.getByRole("textbox", { name: "Folder name" }),
+        ).toHaveProperty("value", "");
+        expect(area().textContent).toBe("Private");
+        expect(unsavedWork()).toBe(end === "created");
+        chooseOrganization();
+        expect(restrictedSwitch().getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(restrictedSwitch());
+        expect(screen.queryByText("Robin Fields")).toBeNull();
     });
 
     it("creates a first-level folder without a parent picker", async () => {

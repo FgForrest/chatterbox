@@ -11,6 +11,7 @@ import { and, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { readActiveCutJob } from "@/db/queries/active-cut-job";
 import { isActive } from "@/db/queries/async-job-status";
+import { publishProcessingInTx } from "@/db/queries/events";
 import {
     bindAvailableCorrectionInTx,
     bindPipelineJobInTx,
@@ -297,6 +298,9 @@ export async function enqueueJob(
             input.pipeline,
             input.payload?.trigger !== "manual",
         );
+        // A manual run has no generation whose end would announce it.
+        if (target && result.created)
+            await publishProcessingInTx(executor, target.userId, target.itemId);
         return result;
     };
     const values = {
@@ -510,33 +514,6 @@ export async function getActiveJob(
                 isActive(),
             ),
         )
-        .limit(1);
-    return (row as AsyncJobRow) ?? null;
-}
-
-/**
- * Most recent job for a subject regardless of status, scoped to its owner.
- *
- * Used when a client reattaches: a page reloaded after the work finished
- * needs to learn that it finished (and how), not just that nothing is
- * running.
- */
-export async function getLatestJobForSubject(
-    kind: string,
-    subjectId: string,
-    userId: string,
-): Promise<AsyncJobRow | null> {
-    const [row] = await db
-        .select()
-        .from(asyncJobs)
-        .where(
-            and(
-                eq(asyncJobs.kind, kind),
-                eq(asyncJobs.subjectId, subjectId),
-                eq(asyncJobs.userId, userId),
-            ),
-        )
-        .orderBy(desc(asyncJobs.createdAt))
         .limit(1);
     return (row as AsyncJobRow) ?? null;
 }
@@ -1006,6 +983,34 @@ export async function lockClaimedPipelineJobInTx(
         ),
         skipLocked,
     );
+}
+
+/** Lock the current worker claim for one owned recorder session. */
+export async function lockClaimedRecordingFinalizeInTx(
+    tx: EnqueueExecutor,
+    claim: {
+        jobId: string;
+        userId: string;
+        sessionId: string;
+        kind: string;
+        claimToken: string;
+    },
+): Promise<boolean> {
+    const [job] = await tx
+        .select({ id: asyncJobs.id })
+        .from(asyncJobs)
+        .where(
+            and(
+                eq(asyncJobs.id, claim.jobId),
+                eq(asyncJobs.userId, claim.userId),
+                eq(asyncJobs.kind, claim.kind),
+                eq(asyncJobs.subjectId, claim.sessionId),
+                eq(asyncJobs.status, "processing"),
+                eq(asyncJobs.claimToken, claim.claimToken),
+            ),
+        )
+        .for("update");
+    return Boolean(job);
 }
 
 function readCorrectionJobPass(

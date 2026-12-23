@@ -12,7 +12,6 @@ import {
 } from "@/db/schema";
 import { requireAuth } from "@/lib/auth-server";
 import { aliasTextsVisibleTo } from "@/lib/knowledge/aliases";
-import { isLearnDeploymentAvailable } from "@/lib/knowledge/availability";
 import { listPeople } from "@/lib/knowledge/people";
 import { pendingReviewCount } from "@/lib/learn/pending";
 import { getOrgUserId } from "@/lib/org/config";
@@ -62,7 +61,7 @@ export default async function PeoplePage() {
                 ),
             )
             .groupBy(transcriptSpeakers.personId),
-        isLearnDeploymentAvailable() ? pendingReviewCount(userId) : 0,
+        pendingReviewCount(userId),
     ]);
     const i18n = await getExtracted();
 
