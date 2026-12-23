@@ -131,10 +131,12 @@ the only curator there, does not connect over MCP.
 | Tool | What it does |
 | --- | --- |
 | `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in Care and counts the Organization's facts each change is about (for types, its things). |
-| `list_almanac_proposals` | The proposals and what became of each change: waiting, applied, declined, or not applied because it went out of date. |
+| `list_almanac_proposals` | The curator's own proposals, and other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
 
-A curator decides under **Almanac → Care → Agent proposals**, change by change,
-every change selected at first. Each change is checked again when applied: if
+The curator whose client sent a proposal decides it under **Almanac → Care →
+Agent proposals**, change by change. Nobody else sees it until then; other
+curators see each change once it is applied. Merges and deletions are not
+selected at first. Each change is checked again when applied: if
 what it names, or the Organization's facts a deletion would take, changed
 since the proposal, it is not applied and is marked out of date.
 

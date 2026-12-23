@@ -34,7 +34,18 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
     "reject_relation",
     "rename_relation",
     "keep_relation",
+    "unknown",
 ];
+
+/** Changes that lose nothing and are easy to put right by hand; the rest a curator picks. */
+const PRESELECTED: ReadonlySet<ChangeView["op"]> = new Set<ChangeView["op"]>([
+    "not_duplicates",
+    "update_record",
+    "rename_type",
+    "keep_type",
+    "rename_relation",
+    "keep_relation",
+]);
 
 /** Proposals a curator's agent sent, for a curator to apply or decline change by change. */
 export function ChangeProposalList({
@@ -72,7 +83,12 @@ function ProposalCard({
     useEffect(() => setProposal(initial), [initial]);
     const open = proposal.changes.filter((change) => change.state === "open");
     const [selected, setSelected] = useState<Set<number>>(
-        () => new Set(open.map((change) => change.index)),
+        () =>
+            new Set(
+                open
+                    .filter((change) => PRESELECTED.has(change.op))
+                    .map((change) => change.index),
+            ),
     );
     const [busy, setBusy] = useState(false);
     const card = useRef<HTMLElement>(null);
@@ -81,6 +97,7 @@ function ProposalCard({
     }, [focused]);
 
     const chosen = open.filter((change) => selected.has(change.index));
+    const applicable = chosen.filter((change) => change.op !== "unknown");
     function toggle(index: number) {
         setSelected((current) => {
             const next = new Set(current);
@@ -90,7 +107,8 @@ function ProposalCard({
     }
 
     async function decide(decision: "apply" | "decline") {
-        if (chosen.length === 0 || busy) return;
+        const changes = decision === "apply" ? applicable : chosen;
+        if (changes.length === 0 || busy) return;
         const deletions = [
             chosen.some((change) => change.op === "reject_relation") &&
                 i18n(
@@ -107,7 +125,7 @@ function ProposalCard({
             !(await confirm({
                 title: i18n(
                     "Apply {count, plural, one {# change} other {# changes}}?",
-                    { count: chosen.length },
+                    { count: changes.length },
                 ),
                 description: [
                     ...deletions,
@@ -128,7 +146,7 @@ function ProposalCard({
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                         decision,
-                        changes: chosen.map((change) => change.index),
+                        changes: changes.map((change) => change.index),
                     }),
                 },
             );
@@ -247,6 +265,8 @@ function ProposalCard({
                 return i18n("Edit people and things");
             case "reject_record":
                 return i18n("Reject things for good");
+            case "unknown":
+                return i18n("Changes this version does not know");
         }
     }
     return (
@@ -258,6 +278,13 @@ function ProposalCard({
             <header className="space-y-1">
                 <h2 className="text-sm font-semibold">{proposal.title}</h2>
                 <p className="text-xs text-muted-foreground">{byline()}</p>
+                {open.length > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                        {i18n(
+                            "Only you see this proposal. Other curators see its changes once you apply them.",
+                        )}
+                    </p>
+                )}
             </header>
             {GROUP_ORDER.map((op) => {
                 const changes = proposal.changes.filter(
@@ -287,11 +314,11 @@ function ProposalCard({
                 <footer className="flex flex-wrap gap-2 border-t pt-3">
                     <Button
                         size="sm"
-                        disabled={busy || chosen.length === 0}
+                        disabled={busy || applicable.length === 0}
                         onClick={() => void decide("apply")}
                     >
                         {i18n("Apply selected ({count, number})", {
-                            count: chosen.length,
+                            count: applicable.length,
                         })}
                     </Button>
                     <Button
@@ -304,6 +331,22 @@ function ProposalCard({
                             count: chosen.length,
                         })}
                     </Button>
+                    {chosen.length < open.length && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() =>
+                                setSelected(
+                                    new Set(open.map((change) => change.index)),
+                                )
+                            }
+                        >
+                            {i18n("Select all ({count, number})", {
+                                count: open.length,
+                            })}
+                        </Button>
+                    )}
                 </footer>
             )}
         </article>
@@ -621,6 +664,10 @@ function ChangeRow({
                     { count: orgFacts },
                 )}
             </p>
+        );
+    } else if (change.op === "unknown") {
+        summary = i18n(
+            "A newer version stored this change. Here you can only decline it.",
         );
     } else if (change.op === "rename_relation") {
         const relation = change.subjects[0];

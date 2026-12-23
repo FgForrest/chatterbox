@@ -10,6 +10,10 @@
  * vocabulary, records and facts. Members' private facts are never counted or
  * named, so a curator learns nothing of them from a proposal; the page
  * says in a constant sentence that a change reaches them too.
+ *
+ * An agent may carry what it read in its curator's private recordings into a
+ * title, a reason or a name. Only that curator reads and decides the
+ * proposal; other curators see the changes once they are applied.
  */
 
 import { createHash } from "node:crypto";
@@ -20,6 +24,7 @@ import {
     eq,
     gt,
     inArray,
+    isNotNull,
     isNull,
     or,
     type SQL,
@@ -90,7 +95,7 @@ type Executor = Pick<typeof db, "select">;
 
 /** Most changes one proposal carries. */
 export const MAX_PROPOSAL_CHANGES = 50;
-/** Most proposals with undecided changes an Organization keeps at once. */
+/** Most proposals with undecided changes a curator keeps at once. */
 export const MAX_OPEN_PROPOSALS = 20;
 /** Longest title of a proposal. */
 export const MAX_PROPOSAL_TITLE = 120;
@@ -314,9 +319,26 @@ const outcomeSchema = z.object({
 /** The format of `changes`. A new operation keeps it: what is stored stays readable. */
 const FORMAT_VERSION = 1;
 
+function isKnownOp(op: string): boolean {
+    return (CHANGE_OPS as readonly string[]).includes(op);
+}
+
+/**
+ * A change of an operation this version does not know, stored by a newer one
+ * before the instance went back. Kept exactly as it is; it can only be
+ * declined.
+ */
+const unknownChangeSchema = z.looseObject({
+    change: z.looseObject({
+        op: z.string().refine((op) => !isKnownOp(op)),
+    }),
+});
+
+const readChangeSchema = z.union([storedChangeSchema, unknownChangeSchema]);
+
 const storedChangesSchema = z.object({
     version: z.literal(FORMAT_VERSION),
-    changes: z.array(storedChangeSchema).min(1).max(MAX_PROPOSAL_CHANGES),
+    changes: z.array(readChangeSchema).min(1).max(MAX_PROPOSAL_CHANGES),
 });
 
 const storedOutcomesSchema = z.object({
@@ -325,13 +347,19 @@ const storedOutcomesSchema = z.object({
 });
 
 type StoredChange = z.infer<typeof storedChangeSchema>;
+type UnknownChange = z.infer<typeof unknownChangeSchema>;
+type ReadChange = StoredChange | UnknownChange;
 
-function readChanges(value: unknown): StoredChange[] {
+function isKnown(stored: ReadChange): stored is StoredChange {
+    return isKnownOp(stored.change.op);
+}
+
+function readChanges(value: unknown): ReadChange[] {
     const parsed = storedChangesSchema.safeParse(decryptJsonField(value));
     if (!parsed.success) {
         throw new Error("An Almanac change proposal could not be read");
     }
-    return parsed.data.changes as StoredChange[];
+    return parsed.data.changes;
 }
 
 function readOutcomes(
@@ -350,7 +378,7 @@ function readOutcomes(
 }
 
 /** `changes` as stored, checked against the format it is read back with. */
-function storedChanges(changes: readonly StoredChange[]) {
+function storedChanges(changes: readonly ReadChange[]) {
     return encryptJsonField(
         storedChangesSchema.parse({ version: FORMAT_VERSION, changes }),
     );
@@ -1375,7 +1403,7 @@ export interface ProposalReceipt {
 /**
  * Store a proposal from a curator's agent. Nothing in the Almanac changes.
  * The author must curate the Organization now; refused with every problem
- * found (400, `details.issues`), or while the Organization already has
+ * found (400, `details.issues`), or while the author already has
  * {@link MAX_OPEN_PROPOSALS} proposals waiting.
  */
 export async function proposeAlmanacChanges({
@@ -1413,19 +1441,20 @@ export async function proposeAlmanacChanges({
         .where(
             and(
                 eq(almanacChangeProposals.userId, orgUserId),
+                eq(almanacChangeProposals.authorUserId, authorUserId),
                 gt(almanacChangeProposals.openChanges, 0),
             ),
         );
     if (open >= MAX_OPEN_PROPOSALS) {
         throw new AppError(
             ErrorCode.CONFLICT,
-            "The Organization has too many proposals waiting",
+            "You have too many proposals waiting",
             409,
             {
                 issues: [
                     {
                         reason: "too_many_open",
-                        message: `At most ${MAX_OPEN_PROPOSALS} proposals wait in Care at once; ask a curator to decide some first`,
+                        message: `At most ${MAX_OPEN_PROPOSALS} of your proposals wait in Care at once; decide some first`,
                     },
                 ],
             },
@@ -1487,7 +1516,8 @@ export interface KeptFact {
 /** One change of a proposal, for Care and for the agent. */
 export interface ChangeView {
     index: number;
-    op: ProposedChange["op"];
+    /** `unknown`: a newer version stored it, and it can only be declined. */
+    op: ProposedChange["op"] | "unknown";
     /** What is merged, kept apart, or the one rejected, kept, renamed or updated. */
     subjects: ChangeSubjectView[];
     /** Of a change to records. */
@@ -1648,11 +1678,12 @@ async function viewsOf(
         return {
             row,
             changes,
+            known: changes.filter(isKnown),
             outcomes: readOutcomes(row.outcomes, changes.length),
         };
     });
-    const keys = parsed.flatMap(({ changes, outcomes }) => [
-        ...changes.flatMap(({ change }) => relationKeysOf(change)),
+    const keys = parsed.flatMap(({ known, outcomes }) => [
+        ...known.flatMap(({ change }) => relationKeysOf(change)),
         ...outcomes.flatMap((outcome) => (outcome?.into ? [outcome.into] : [])),
     ]);
     const people = [
@@ -1665,8 +1696,8 @@ async function viewsOf(
             ]),
         ),
     ];
-    const allChanges = parsed.flatMap(({ changes }) =>
-        changes.map(({ change }) => change),
+    const allChanges = parsed.flatMap(({ known }) =>
+        known.map(({ change }) => change),
     );
     const recordIds = allChanges
         .filter(isRecordChange)
@@ -1675,6 +1706,7 @@ async function viewsOf(
     const openChanges = parsed.flatMap(({ changes, outcomes }) =>
         changes
             .filter((_, index) => !outcomes[index])
+            .filter(isKnown)
             .map(({ change }) => change),
     );
     const rejectedThings = thingsRejectedBy(openChanges);
@@ -1729,9 +1761,7 @@ async function viewsOf(
                 ...relation.subjectTypes,
                 ...relation.objectTypes,
             ]),
-            ...parsed.flatMap(({ changes }) =>
-                changes.flatMap(({ change }) => newTargetTypesOf(change)),
-            ),
+            ...allChanges.flatMap(newTargetTypesOf),
         ]),
     ];
     const types = await orgEntityTypesOf(db, orgUserId, [
@@ -1756,9 +1786,27 @@ async function viewsOf(
         clientId: row.clientId,
         createdAt: row.createdAt.toISOString(),
         openChanges: row.openChanges,
-        changes: changes.map(({ change, labels, orgFacts }, index) => {
+        changes: changes.map((stored, index): ChangeView => {
             const outcome = outcomes[index] ?? null;
             const open = outcome === null;
+            const standing = {
+                state: outcome?.state ?? ("open" as const),
+                staleReason: outcome?.reason ?? null,
+                decidedAt: outcome?.at ?? null,
+                decidedBy: outcome?.by
+                    ? (nameOf.get(outcome.by) ?? null)
+                    : null,
+            };
+            if (!isKnown(stored)) {
+                return {
+                    index,
+                    op: "unknown",
+                    subjects: [],
+                    reason: null,
+                    ...standing,
+                };
+            }
+            const { change, labels, orgFacts } = stored;
             // A rejection deletes replaced facts too.
             const openFacts = (id: string) =>
                 change.op === "reject_record"
@@ -1897,29 +1945,40 @@ async function viewsOf(
                       }
                     : {}),
                 reason: change.reason,
-                state: outcome?.state ?? "open",
-                staleReason: outcome?.reason ?? null,
-                decidedAt: outcome?.at ?? null,
-                decidedBy: outcome?.by
-                    ? (nameOf.get(outcome.by) ?? null)
-                    : null,
+                ...standing,
             };
         }),
     }));
 }
 
-const openFirst = [
-    desc(sql`${almanacChangeProposals.openChanges} > 0`),
-    desc(almanacChangeProposals.createdAt),
-    asc(almanacChangeProposals.id),
-];
+/** The proposals an actor may see anything of: their own, and others' with a decided change. */
+function visibleTo(actorId: string): SQL | undefined {
+    return or(
+        eq(almanacChangeProposals.authorUserId, actorId),
+        isNotNull(almanacChangeProposals.outcomes),
+    );
+}
+
+/** What `actorId` may see of proposals: all of their own, of others' the applied changes only. */
+function asSeenBy(
+    actorId: string,
+    views: readonly ProposalView[],
+): ProposalView[] {
+    return views.flatMap((view) => {
+        if (view.authorUserId === actorId) return [view];
+        const changes = view.changes.filter(
+            (change) => change.state === "applied",
+        );
+        return changes.length > 0 ? [{ ...view, openChanges: 0, changes }] : [];
+    });
+}
 
 /** Most decided proposals Care lists as history. */
 const CARE_HISTORY = 30;
 
 /**
- * The proposals Care shows a curator: every one with undecided changes,
- * then the latest decided ones, as history.
+ * The proposals Care shows a curator: their own with undecided changes, then
+ * the latest others as history, of other curators' only what was applied.
  */
 export async function listChangeProposals(
     actorId: string,
@@ -1928,14 +1987,28 @@ export async function listChangeProposals(
     const rows = await db
         .select()
         .from(almanacChangeProposals)
-        .where(eq(almanacChangeProposals.userId, orgUserId))
-        .orderBy(...openFirst)
+        .where(
+            and(
+                eq(almanacChangeProposals.userId, orgUserId),
+                visibleTo(actorId),
+            ),
+        )
+        .orderBy(
+            desc(
+                sql`${almanacChangeProposals.openChanges} > 0 and ${almanacChangeProposals.authorUserId} is not distinct from ${actorId}`,
+            ),
+            desc(almanacChangeProposals.createdAt),
+            asc(almanacChangeProposals.id),
+        )
         .limit(MAX_OPEN_PROPOSALS + CARE_HISTORY);
-    return viewsOf(actorId, orgUserId, rows);
+    return asSeenBy(actorId, await viewsOf(actorId, orgUserId, rows));
 }
 
-/** How many changes wait for a curator: what the Care badge adds. */
-export async function openChangeCount(orgUserId: string): Promise<number> {
+/** How many changes of their agent's wait for this curator: what the Care badge adds. */
+export async function openChangeCount(
+    actorId: string,
+    orgUserId: string,
+): Promise<number> {
     const [row] = await db
         .select({
             open: sql<number>`coalesce(sum(${almanacChangeProposals.openChanges}), 0)::int`,
@@ -1944,6 +2017,7 @@ export async function openChangeCount(orgUserId: string): Promise<number> {
         .where(
             and(
                 eq(almanacChangeProposals.userId, orgUserId),
+                eq(almanacChangeProposals.authorUserId, actorId),
                 gt(almanacChangeProposals.openChanges, 0),
             ),
         );
@@ -1952,7 +2026,9 @@ export async function openChangeCount(orgUserId: string): Promise<number> {
 
 /**
  * A page of the Organization's proposals for a curator's agent, newest
- * first: `open` those with undecided changes, `decided` the rest.
+ * first: `open` their own with undecided changes, `decided` the rest. Of
+ * other curators' only applied changes, so a page may hold fewer than
+ * `limit`.
  */
 export async function listProposalsPage(
     actorId: string,
@@ -1963,10 +2039,17 @@ export async function listProposalsPage(
     }: { state: "open" | "decided" | "all"; offset: number; limit: number },
 ): Promise<{ proposals: ProposalView[]; more: boolean }> {
     const orgUserId = await requireCareCurator(actorId);
+    const own = eq(almanacChangeProposals.authorUserId, actorId);
     const filters: Record<typeof state, SQL | undefined> = {
-        open: gt(almanacChangeProposals.openChanges, 0),
-        decided: eq(almanacChangeProposals.openChanges, 0),
-        all: undefined,
+        open: and(own, gt(almanacChangeProposals.openChanges, 0)),
+        decided: and(
+            visibleTo(actorId),
+            or(
+                eq(almanacChangeProposals.openChanges, 0),
+                sql`${almanacChangeProposals.authorUserId} is distinct from ${actorId}`,
+            ),
+        ),
+        all: visibleTo(actorId),
     };
     const rows = await db
         .select()
@@ -1981,15 +2064,18 @@ export async function listProposalsPage(
         .offset(offset)
         .limit(limit + 1);
     return {
-        proposals: await viewsOf(actorId, orgUserId, rows.slice(0, limit)),
+        proposals: asSeenBy(
+            actorId,
+            await viewsOf(actorId, orgUserId, rows.slice(0, limit)),
+        ),
         more: rows.length > limit,
     };
 }
 
 /**
- * The Organization whose proposal names a relation or a record, for a
- * curator reading its facts under it (`proposalFacts`). 404 for a proposal
- * or subject it does not name.
+ * The Organization whose proposal names a relation or a record, for the
+ * curator deciding it, reading its facts under it (`proposalFacts`). 404 for
+ * another curator's proposal or a subject it does not name.
  */
 export async function requireProposalSubject(
     actorId: string,
@@ -2004,11 +2090,13 @@ export async function requireProposalSubject(
             and(
                 eq(almanacChangeProposals.id, proposalId),
                 eq(almanacChangeProposals.userId, orgUserId),
+                eq(almanacChangeProposals.authorUserId, actorId),
             ),
         )
         .limit(1);
-    for (const { change: stored } of row ? readChanges(row.changes) : []) {
-        const change = stored as ProposedChange;
+    for (const { change } of row
+        ? readChanges(row.changes).filter(isKnown)
+        : []) {
         if ("record" in subject) {
             if (
                 isRecordChange(change) &&
@@ -2215,7 +2303,8 @@ async function applyStoredChangeInTx(
 }
 
 /**
- * Apply or decline changes of a proposal as a curator, each in its own
+ * Apply or decline changes of a proposal as the curator whose agent sent it
+ * (404 for anyone else's), each in its own
  * transaction: the Organization-people lock, the curator checked again,
  * the proposal's row, then the relations or types the change names (records
  * change only under the first lock), checked against
@@ -2243,6 +2332,7 @@ export async function decideProposalChanges(
                     and(
                         eq(almanacChangeProposals.id, proposalId),
                         eq(almanacChangeProposals.userId, orgUserId),
+                        eq(almanacChangeProposals.authorUserId, actorId),
                     ),
                 )
                 .for("update")
@@ -2267,6 +2357,13 @@ export async function decideProposalChanges(
             let rejectedName: string | undefined;
             if (decision === "decline") {
                 outcome = { state: "declined", at, by: actorId };
+            } else if (!isKnown(stored)) {
+                throw new AppError(
+                    ErrorCode.INVALID_INPUT,
+                    "This version does not know the change; it can only be declined",
+                    400,
+                    { index },
+                );
             } else {
                 if (stored.change.op === "reject_record") {
                     const { record } = stored.change;
@@ -2286,7 +2383,8 @@ export async function decideProposalChanges(
                 .update(almanacChangeProposals)
                 .set({
                     // The thing is gone and its name remembered: history says it.
-                    ...(stored.change.op === "reject_record" &&
+                    ...(isKnown(stored) &&
+                    stored.change.op === "reject_record" &&
                     outcome.state === "applied" &&
                     rejectedName
                         ? {
@@ -2321,7 +2419,7 @@ export const proposalArchiveSchema = z.object({
     title: z.string().min(1).max(MAX_PROPOSAL_TITLE),
     createdAt: timeSchema,
     updatedAt: timeSchema,
-    changes: z.array(storedChangeSchema).min(1).max(MAX_PROPOSAL_CHANGES),
+    changes: z.array(readChangeSchema).min(1).max(MAX_PROPOSAL_CHANGES),
     outcomes: z.array(outcomeSchema.nullable()).max(MAX_PROPOSAL_CHANGES),
 });
 
@@ -2449,22 +2547,26 @@ export async function restoreProposalsInTx(
         title: encryptText(proposal.title),
         changes: storedChanges(
             // Nothing restored is applied, so the facts seen are not needed.
-            proposal.changes.map(({ factIds: _factIds, ...stored }) => ({
-                ...stored,
-                change: mapChange(stored.change as ProposedChange),
-                labels: Object.fromEntries(
-                    Object.entries(stored.labels).map(([key, label]) => [
-                        mapId(key),
-                        label,
-                    ]),
-                ),
-                orgFacts: Object.fromEntries(
-                    Object.entries(stored.orgFacts).map(([key, count]) => [
-                        mapId(key),
-                        count,
-                    ]),
-                ),
-            })),
+            proposal.changes.map((change) => {
+                if (!isKnown(change)) return change;
+                const { factIds: _factIds, ...stored } = change;
+                return {
+                    ...stored,
+                    change: mapChange(stored.change as ProposedChange),
+                    labels: Object.fromEntries(
+                        Object.entries(stored.labels).map(([key, label]) => [
+                            mapId(key),
+                            label,
+                        ]),
+                    ),
+                    orgFacts: Object.fromEntries(
+                        Object.entries(stored.orgFacts).map(([key, count]) => [
+                            mapId(key),
+                            count,
+                        ]),
+                    ),
+                };
+            }),
         ),
         outcomes: storedOutcomes(
             proposal.changes.map((_, index): ChangeOutcome => {

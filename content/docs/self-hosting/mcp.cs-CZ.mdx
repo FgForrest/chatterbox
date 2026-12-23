@@ -137,10 +137,12 @@ servisnímu účtu. V režimu `AUTHZ_MODE=local` je nemá nikdo: jediný kuráto
 | Nástroj | Co dělá |
 | --- | --- |
 | `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v Péči a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
-| `list_almanac_proposals` | Návrhy a co se stalo s jednotlivými změnami: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
+| `list_almanac_proposals` | Vlastní návrhy kurátora a provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
 
-Kurátor rozhoduje v **Almanach → Péče → Návrhy od agenta**, změnu po změně;
-na začátku jsou vybrané všechny. Každá změna se při provedení znovu ověří:
+O návrhu rozhoduje kurátor, jehož klient ho poslal, v **Almanach → Péče →
+Návrhy od agenta**, změnu po změně. Nikdo jiný ho do té doby nevidí; ostatní
+kurátoři uvidí každou změnu, až se provede. Sloučení a smazání nejsou na
+začátku vybraná. Každá změna se při provedení znovu ověří:
 pokud se od návrhu změnilo to, co změna jmenuje, nebo fakta Organizace, která by
 smazání vzalo, změna se neprovede a označí se jako zastaralá.
 

@@ -36,7 +36,12 @@ import {
     userAccessStates,
     users,
 } from "@/db/schema";
-import { decryptText, encryptText } from "@/lib/encryption/fields";
+import {
+    decryptJsonField,
+    decryptText,
+    encryptJsonField,
+    encryptText,
+} from "@/lib/encryption/fields";
 import { enqueueExportPlansForUser } from "@/lib/folder-exports/jobs";
 import { insertRecordings } from "@/tests/integration/items";
 import {
@@ -116,6 +121,7 @@ import { proposalFacts } from "@/lib/knowledge/change-proposal-facts";
 import {
     decideProposalChanges,
     listChangeProposals,
+    listProposalsPage,
     MAX_OPEN_PROPOSALS,
     MAX_REJECTED_FACTS,
     openChangeCount,
@@ -401,7 +407,7 @@ describeWithDatabase(
             ]);
             // Only the Organization's facts are counted: the member's are not.
             expect(receipt.changes).toEqual([{ index: 0, orgFacts: 2 }]);
-            expect(await openChangeCount(ORG)).toBe(1);
+            expect(await openChangeCount(CURATOR, ORG)).toBe(1);
 
             const [decided] = await decideProposalChanges(
                 CURATOR,
@@ -445,7 +451,7 @@ describeWithDatabase(
                 .from(knowledgeVocabularyProposals);
             expect(suggestion?.adoptedAsKey).toBe(into);
 
-            expect(await openChangeCount(ORG)).toBe(0);
+            expect(await openChangeCount(CURATOR, ORG)).toBe(0);
             const [view] = await listChangeProposals(CURATOR);
             expect(view?.changes[0]).toMatchObject({
                 state: "applied",
@@ -545,13 +551,151 @@ describeWithDatabase(
             expect(
                 (await refusal(listChangeProposals(MEMBER)))?.statusCode,
             ).toBe(403);
+            await db()
+                .update(userAccessStates)
+                .set({ capabilities: ["use", "org.curate"] })
+                .where(eq(userAccessStates.userId, CURATOR));
             const [decided] = await decideProposalChanges(
-                SECOND,
+                CURATOR,
                 receipt.id,
                 "apply",
                 [0],
             );
             expect(decided?.outcome.state).toBe("applied");
+        });
+
+        it("shows another curator nothing of a proposal but what was applied", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const coaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "coaches",
+            });
+            const teaches = await createOrgType(CURATOR, {
+                ...mentorsSpec,
+                label: "teaches",
+            });
+            const receipt = await propose(
+                [mentors, coaches, teaches].map((relation, index) => ({
+                    op: "keep_relation" as const,
+                    relation,
+                    reason: `Reason ${index}`,
+                })),
+            );
+            const pages = async (actor: string) =>
+                Promise.all(
+                    (["open", "decided", "all"] as const).map(
+                        async (state) =>
+                            (
+                                await listProposalsPage(actor, {
+                                    state,
+                                    offset: 0,
+                                    limit: 10,
+                                })
+                            ).proposals.length,
+                    ),
+                );
+            expect(await listChangeProposals(SECOND)).toEqual([]);
+            expect(await pages(SECOND)).toEqual([0, 0, 0]);
+            expect(await pages(CURATOR)).toEqual([1, 0, 1]);
+            expect(await openChangeCount(SECOND, ORG)).toBe(0);
+            expect(await openChangeCount(CURATOR, ORG)).toBe(3);
+            for (const attempt of [
+                () => decideProposalChanges(SECOND, receipt.id, "apply", [0]),
+                () => decideProposalChanges(SECOND, receipt.id, "decline", [0]),
+                () =>
+                    proposalFacts(
+                        SECOND,
+                        receipt.id,
+                        { relation: mentors },
+                        10,
+                    ),
+            ]) {
+                expect((await refusal(attempt()))?.statusCode).toBe(404);
+            }
+
+            await decideProposalChanges(CURATOR, receipt.id, "decline", [1]);
+            expect(await listChangeProposals(SECOND)).toEqual([]);
+            await decideProposalChanges(CURATOR, receipt.id, "apply", [0]);
+            const seen = await listChangeProposals(SECOND);
+            expect(seen).toMatchObject([
+                {
+                    id: receipt.id,
+                    openChanges: 0,
+                    changes: [{ index: 0, state: "applied" }],
+                },
+            ]);
+            expect(seen[0]?.changes).toHaveLength(1);
+            expect(await pages(SECOND)).toEqual([0, 1, 1]);
+            expect(
+                (await listChangeProposals(CURATOR))[0]?.changes,
+            ).toHaveLength(3);
+        });
+
+        it("keeps a change a newer version stored, which can only be declined", async () => {
+            const mentors = await createOrgType(CURATOR, mentorsSpec);
+            const receipt = await propose([
+                { op: "keep_relation", relation: mentors, reason: null },
+            ]);
+            const newer = {
+                change: { op: "split_record", record: "p1", parts: [1, 2] },
+                extra: "kept",
+            };
+            const [row] = await db()
+                .select({ changes: almanacChangeProposals.changes })
+                .from(almanacChangeProposals);
+            const stored = decryptJsonField(row?.changes) as {
+                version: number;
+                changes: unknown[];
+            };
+            stored.changes.push(newer);
+            await db()
+                .update(almanacChangeProposals)
+                .set({ changes: encryptJsonField(stored), openChanges: 2 });
+
+            const [view] = await listChangeProposals(CURATOR);
+            expect(view?.changes).toMatchObject([
+                { op: "keep_relation", state: "open" },
+                { op: "unknown", state: "open", subjects: [] },
+            ]);
+            expect(
+                (
+                    await refusal(
+                        decideProposalChanges(
+                            CURATOR,
+                            receipt.id,
+                            "apply",
+                            [1],
+                        ),
+                    )
+                )?.statusCode,
+            ).toBe(400);
+            const [applied] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "apply",
+                [0],
+            );
+            expect(applied?.outcome.state).toBe("applied");
+            const [declined] = await decideProposalChanges(
+                CURATOR,
+                receipt.id,
+                "decline",
+                [1],
+            );
+            expect(declined?.outcome.state).toBe("declined");
+
+            const archive = careArchiveSchema.parse(
+                await collectCareArchive({
+                    kind: "organization",
+                    orgUserId: ORG,
+                }),
+            );
+            expect(archive.proposals?.[0]?.changes[1]).toEqual(newer);
+            await db().delete(almanacChangeProposals);
+            await restoreCareArchive(CURATOR, archive);
+            expect(
+                (await listChangeProposals(CURATOR))[0]?.changes[1],
+            ).toMatchObject({ op: "unknown", state: "declined" });
         });
 
         it("does not delete facts added since a rejection was proposed, even when as many went", async () => {
@@ -634,7 +778,7 @@ describeWithDatabase(
             expect(row).toBeDefined();
         });
 
-        it("decides each change once: a second submit, or a second curator, gets the first outcome", async () => {
+        it("decides each change once: a second submit gets the first outcome", async () => {
             const mentors = await createOrgType(CURATOR, mentorsSpec);
             const coaches = await createOrgType(CURATOR, {
                 ...mentorsSpec,
@@ -655,7 +799,7 @@ describeWithDatabase(
             ]);
             const [first, second] = await Promise.all([
                 decideProposalChanges(CURATOR, receipt.id, "apply", [0]),
-                decideProposalChanges(SECOND, receipt.id, "decline", [0]),
+                decideProposalChanges(CURATOR, receipt.id, "decline", [0]),
             ]);
             expect(first?.[0]?.outcome).toEqual(second?.[0]?.outcome);
             const again = await decideProposalChanges(
@@ -665,10 +809,10 @@ describeWithDatabase(
                 [0],
             );
             expect(again[0]?.outcome).toEqual(first?.[0]?.outcome);
-            expect(await openChangeCount(ORG)).toBe(1);
+            expect(await openChangeCount(CURATOR, ORG)).toBe(1);
 
-            await decideProposalChanges(SECOND, receipt.id, "decline", [1]);
-            expect(await openChangeCount(ORG)).toBe(0);
+            await decideProposalChanges(CURATOR, receipt.id, "decline", [1]);
+            expect(await openChangeCount(CURATOR, ORG)).toBe(0);
             const [view] = await listChangeProposals(CURATOR);
             expect(view?.changes.map((change) => change.state)).toEqual([
                 first?.[0]?.outcome.state,
@@ -708,6 +852,11 @@ describeWithDatabase(
             );
             expect(refused?.statusCode).toBe(409);
             expect(refused?.details?.issues?.[0]?.reason).toBe("too_many_open");
+            // Another curator's agent is not held up by them.
+            await propose(
+                [{ op: "keep_relation", relation: mentors, reason: null }],
+                SECOND,
+            );
         });
 
         it("lists the facts a change moves as the curator may read them, for a relation the proposal names only", async () => {
@@ -799,7 +948,7 @@ describeWithDatabase(
                 { [coaches]: renamed },
             );
             expect(restored.proposals).toBe(1);
-            expect(await openChangeCount(ORG)).toBe(0);
+            expect(await openChangeCount(CURATOR, ORG)).toBe(0);
             const [row] = await db()
                 .select({ id: almanacChangeProposals.id })
                 .from(almanacChangeProposals);
