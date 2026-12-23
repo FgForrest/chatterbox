@@ -1,235 +1,245 @@
 /**
- * A member's own records the Organization has too: a person with the same
- * primary email, or a thing of the same type and name. Sharing a recording
- * folds the member's record into the Organization's on these terms;
- * for records nobody shares, the member is offered the same. Only the owner
- * is ever told: a private record is never shown to a curator.
+ * A member's own records that may be the Organization's under another form
+ * of the name: inflected, a nickname, a typo. The same ones are merged by
+ * themselves (`organization-twin-sweep.ts`); these need their owner, who
+ * alone is asked: a private record is never shown to a curator.
  *
  * "Not the same" is kept in the member's own scope of
  * `almanac_duplicate_dismissals`.
  */
 
-import {
-    and,
-    desc,
-    eq,
-    isNull,
-    notExists,
-    or,
-    type SQL,
-    sql,
-} from "drizzle-orm";
-import { alias, type PgColumn } from "drizzle-orm/pg-core";
+import { setImmediate } from "node:timers/promises";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import {
-    almanacDuplicateDismissals,
-    knowledgeEntities,
-    knowledgeEntityTypes,
-    people,
-} from "@/db/schema";
-import { decryptText } from "@/lib/encryption/fields";
+import { duplicateDismissals } from "@/db/queries/almanac-duplicates";
+import { knowledgeEntities, people } from "@/db/schema";
 import { AppError, ErrorCode } from "@/lib/errors";
-import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
-import { dismissPairInTx } from "@/lib/knowledge/duplicates";
+import { locales } from "@/lib/i18n/config";
+import {
+    type DuplicateKind,
+    type DuplicateRecord,
+    type DuplicateSignal,
+    duplicateNameForms,
+    duplicateNameIndex,
+    scoreDuplicate,
+} from "@/lib/knowledge/duplicate-score";
+import { dismissPairInTx, duplicatePairKey } from "@/lib/knowledge/duplicates";
+import {
+    type KnowledgeView,
+    knowledgeView,
+} from "@/lib/knowledge/knowledge-loader";
+import { normalizeLabelForLookup } from "@/lib/knowledge/lookup-hash";
+import { type NameIndex, normalizeName } from "@/lib/knowledge/name-match";
 import { lockOrgPeople } from "@/lib/knowledge/org-people";
+import { stemmingLanguage, stemVariants } from "@/lib/knowledge/stemming";
+import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
+import { sameInflectedThingName } from "@/lib/learn/validate-new-records";
 import { getOrgUserId } from "@/lib/org/config";
 
 type Executor = Pick<typeof db, "select">;
+type KnownRecord = KnowledgeView["items"][number];
 
-/** How many pairs of each kind are listed at once. */
+/** How many pairs are listed at once. */
 const MAX_LISTED = 50;
+
+/** The languages the app speaks, in which names are inflected. */
+const LANGUAGES = [
+    ...new Set(locales.flatMap((locale) => stemmingLanguage(locale) ?? [])),
+];
+
+/** What makes two names worth asking about; weaker likeness is not. */
+const TELLING: ReadonlySet<DuplicateSignal> = new Set([
+    "equal_name",
+    "nickname",
+    "typo",
+    "adjacent_swap",
+    "alias",
+    "heard_as",
+    "legal_form",
+]);
 
 export interface OrganizationTwin {
     kind: DuplicateKind;
     /** The viewer's own record, which merging folds into the other. */
     own: { id: string; name: string };
     organization: { id: string; name: string };
-    /** The address both people have; null for things. */
-    email: string | null;
-    /** The type both things have; null for people. */
-    type: { key: string; label: string | null } | null;
+    /** The type both have; `person` for people. */
+    type: { key: string; label: string };
 }
 
-const orgPeople = alias(people, "org_people");
-const orgEntities = alias(knowledgeEntities, "org_entities");
+function scored(item: KnownRecord): DuplicateRecord {
+    const named = (kind: "alias" | "heard_as") =>
+        item.names.flatMap((name) => (name.kind === kind ? [name.text] : []));
+    return {
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        typeKey: item.typeKey,
+        primaryEmail: null,
+        emails: [],
+        aliases: named("alias"),
+        heardAs: named("heard_as"),
+        evidenceCount: 0,
+    };
+}
 
-/** The viewer has not said that this pair is not the same. */
-function notDismissed(
-    viewerUserId: string,
-    kind: DuplicateKind,
-    [left, right]: readonly [PgColumn, PgColumn],
-    own: PgColumn,
-    organization: PgColumn,
-): SQL {
-    return notExists(
-        db
-            .select({ id: almanacDuplicateDismissals.id })
-            .from(almanacDuplicateDismissals)
-            .where(
-                and(
-                    eq(almanacDuplicateDismissals.userId, viewerUserId),
-                    eq(almanacDuplicateDismissals.kind, kind),
-                    // A pair is stored in the order of its ids.
-                    or(
-                        and(eq(left, own), eq(right, organization)),
-                        and(eq(left, organization), eq(right, own)),
-                    ),
-                ),
+/** A person named by one word could be anyone of that name. */
+function tooShort(item: KnownRecord): boolean {
+    return item.kind === "person" && !normalizeName(item.name).includes(" ");
+}
+
+function mayBeOne(own: KnownRecord, other: KnownRecord): boolean {
+    // The merge refuses two types.
+    if (own.kind !== other.kind || own.typeKey !== other.typeKey) return false;
+    if (tooShort(other)) return false;
+    // Merged by itself.
+    if (
+        own.kind === "entity" &&
+        normalizeLabelForLookup(own.name) ===
+            normalizeLabelForLookup(other.name)
+    ) {
+        return false;
+    }
+    return (
+        LANGUAGES.some((language) =>
+            sameInflectedThingName(own.name, other.name, language),
+        ) ||
+        Boolean(
+            scoreDuplicate(scored(own), scored(other))?.for.some((signal) =>
+                TELLING.has(signal),
             ),
+        )
     );
 }
 
-function peopleTwins(viewerUserId: string, orgUserId: string) {
-    return {
-        join: and(
-            eq(orgPeople.userId, orgUserId),
-            eq(orgPeople.primaryEmailHash, people.primaryEmailHash),
-            isNull(orgPeople.mergedIntoId),
-        ),
-        where: and(
-            eq(people.userId, viewerUserId),
-            isNull(people.mergedIntoId),
-            notDismissed(
-                viewerUserId,
-                "person",
-                [
-                    almanacDuplicateDismissals.leftPersonId,
-                    almanacDuplicateDismissals.rightPersonId,
-                ],
-                people.id,
-                orgPeople.id,
-            ),
-        ),
-    };
-}
-
-function entityTwins(viewerUserId: string, orgUserId: string) {
-    return {
-        join: and(
-            eq(orgEntities.userId, orgUserId),
-            eq(orgEntities.typeKey, knowledgeEntities.typeKey),
-            eq(orgEntities.nameHmac, knowledgeEntities.nameHmac),
-            isNull(orgEntities.mergedIntoId),
-        ),
-        where: and(
-            eq(knowledgeEntities.userId, viewerUserId),
-            isNull(knowledgeEntities.mergedIntoId),
-            notDismissed(
-                viewerUserId,
-                "entity",
-                [
-                    almanacDuplicateDismissals.leftEntityId,
-                    almanacDuplicateDismissals.rightEntityId,
-                ],
-                knowledgeEntities.id,
-                orgEntities.id,
-            ),
-        ),
-    };
-}
-
-/** The Organization's scope, when the viewer has one beside their own. */
-async function organizationBeside(
-    viewerUserId: string,
-): Promise<string | null> {
-    const orgUserId = await getOrgUserId();
-    return orgUserId === viewerUserId ? null : orgUserId;
-}
-
-/** How many of the viewer's own records the Organization has too. */
-export async function organizationTwinCount(
-    viewerUserId: string,
-): Promise<number> {
-    const orgUserId = await organizationBeside(viewerUserId);
-    if (!orgUserId) return 0;
-    const ofPeople = peopleTwins(viewerUserId, orgUserId);
-    const ofEntities = entityTwins(viewerUserId, orgUserId);
-    const [[persons], [things]] = await Promise.all([
-        db
-            .select({ count: sql<number>`count(*)::int` })
-            .from(people)
-            .innerJoin(orgPeople, ofPeople.join)
-            .where(ofPeople.where),
-        db
-            .select({ count: sql<number>`count(*)::int` })
-            .from(knowledgeEntities)
-            .innerJoin(orgEntities, ofEntities.join)
-            .where(ofEntities.where),
-    ]);
-    return (persons?.count ?? 0) + (things?.count ?? 0);
+/**
+ * The viewer's own people that have a primary email. One is merged by that
+ * address, never by name: the Organization's record would not keep it.
+ */
+async function peopleWithEmail(viewerUserId: string): Promise<Set<string>> {
+    const rows = await db
+        .select({ id: people.id, hash: people.primaryEmailHash })
+        .from(people)
+        .where(
+            and(eq(people.userId, viewerUserId), isNull(people.mergedIntoId)),
+        );
+    return new Set(rows.flatMap((row) => (row.hash ? [row.id] : [])));
 }
 
 /**
- * The viewer's own records the Organization has too, people first and the
- * newest of each first. `more` counts those beyond the ones listed.
+ * The viewer's own records that may be the Organization's, by name, each
+ * with the nearest one. `more` counts those beyond the ones listed.
  */
 export async function organizationTwins(
     viewerUserId: string,
 ): Promise<{ twins: OrganizationTwin[]; more: number }> {
-    const orgUserId = await organizationBeside(viewerUserId);
-    if (!orgUserId) return { twins: [], more: 0 };
-    const ofPeople = peopleTwins(viewerUserId, orgUserId);
-    const ofEntities = entityTwins(viewerUserId, orgUserId);
-    const [persons, things, total] = await Promise.all([
-        db
-            .select({
-                id: people.id,
-                name: people.displayName,
-                email: people.primaryEmail,
-                orgId: orgPeople.id,
-                orgName: orgPeople.displayName,
-            })
-            .from(people)
-            .innerJoin(orgPeople, ofPeople.join)
-            .where(ofPeople.where)
-            .orderBy(desc(people.createdAt), people.id)
-            .limit(MAX_LISTED),
-        db
-            .select({
-                id: knowledgeEntities.id,
-                name: knowledgeEntities.name,
-                typeKey: knowledgeEntities.typeKey,
-                typeLabel: knowledgeEntityTypes.label,
-                orgId: orgEntities.id,
-                orgName: orgEntities.name,
-            })
-            .from(knowledgeEntities)
-            .innerJoin(orgEntities, ofEntities.join)
-            .leftJoin(
-                knowledgeEntityTypes,
-                and(
-                    eq(knowledgeEntityTypes.key, orgEntities.typeKey),
-                    or(
-                        isNull(knowledgeEntityTypes.userId),
-                        eq(knowledgeEntityTypes.userId, orgUserId),
-                    ),
-                ),
-            )
-            .where(ofEntities.where)
-            .orderBy(desc(knowledgeEntities.createdAt), knowledgeEntities.id)
-            .limit(MAX_LISTED),
-        organizationTwinCount(viewerUserId),
+    const orgUserId = await getOrgUserId();
+    if (!orgUserId || orgUserId === viewerUserId) return { twins: [], more: 0 };
+    const [view, withEmail, ofPeople, ofThings] = await Promise.all([
+        knowledgeView({ kind: "pages", viewerUserId }),
+        peopleWithEmail(viewerUserId),
+        duplicateDismissals(viewerUserId, "person"),
+        duplicateDismissals(viewerUserId, "entity"),
     ]);
-    const twins: OrganizationTwin[] = [
-        ...persons.map((row) => ({
-            kind: "person" as const,
-            own: { id: row.id, name: decryptText(row.name) },
-            organization: { id: row.orgId, name: decryptText(row.orgName) },
-            email: row.email ? decryptText(row.email) : null,
-            type: null,
-        })),
-        ...things.map((row) => ({
-            kind: "entity" as const,
-            own: { id: row.id, name: decryptText(row.name) },
-            organization: { id: row.orgId, name: decryptText(row.orgName) },
-            email: null,
-            type: {
-                key: row.typeKey,
-                label: row.typeLabel ? decryptText(row.typeLabel) : null,
-            },
-        })),
-    ];
-    return { twins, more: Math.max(0, total - twins.length) };
+    const dismissed = new Set(
+        [...ofPeople, ...ofThings].map((pair) =>
+            duplicatePairKey(pair.left, pair.right),
+        ),
+    );
+    const mine = view.items.filter(
+        (item) =>
+            item.scope === "personal" &&
+            !withEmail.has(item.id) &&
+            !tooShort(item),
+    );
+    if (mine.length === 0) return { twins: [], more: 0 };
+    const organization = new NearRecords(
+        view.items.filter((item) => item.scope === "org"),
+    );
+    const twins: OrganizationTwin[] = [];
+    for (const [index, own] of mine.entries()) {
+        // Other requests get their turn in between.
+        if (index % 25 === 24) await setImmediate();
+        for (const other of organization.of(own)) {
+            if (
+                dismissed.has(duplicatePairKey(own.id, other.id)) ||
+                !mayBeOne(own, other)
+            ) {
+                continue;
+            }
+            twins.push({
+                kind: own.kind,
+                own: { id: own.id, name: own.name },
+                organization: { id: other.id, name: other.name },
+                type: { key: own.typeKey, label: own.typeKey },
+            });
+            break;
+        }
+    }
+    const listed = twins.slice(0, MAX_LISTED);
+    if (listed.length > 0) {
+        const { entityTypes } = await vocabularyVisibleTo(viewerUserId);
+        const labels = new Map(
+            entityTypes.map(({ key, label }) => [key, label]),
+        );
+        for (const { type } of listed) {
+            type.label = labels.get(type.key) ?? type.key;
+        }
+    }
+    return { twins: listed, more: twins.length - listed.length };
+}
+
+/**
+ * The Organization's records a name may mean: those alike by letters, as
+ * Care looks for duplicates, and those sharing the stem of the name's rarest
+ * word, for the inflected forms letters do not reach.
+ */
+class NearRecords {
+    private readonly byLetters: NameIndex;
+    private readonly byStem = new Map<string, KnownRecord[]>();
+    private readonly byId: ReadonlyMap<string, KnownRecord>;
+
+    constructor(records: readonly KnownRecord[]) {
+        this.byId = new Map(records.map((record) => [record.id, record]));
+        this.byLetters = duplicateNameIndex(records.map(scored));
+        for (const record of records) {
+            for (const stem of new Set(stemsByWord(record.name).flat())) {
+                const held = this.byStem.get(stem);
+                if (held) held.push(record);
+                else this.byStem.set(stem, [record]);
+            }
+        }
+    }
+
+    /** Nearest first. */
+    of(own: KnownRecord): Set<KnownRecord> {
+        const found = new Set<KnownRecord>();
+        const matches = duplicateNameForms(scored(own))
+            .flatMap((form) => this.byLetters.match(form))
+            .sort((a, b) => b.score - a.score);
+        for (const { id } of matches) {
+            const record = this.byId.get(id);
+            if (record) found.add(record);
+        }
+        const [rarest = []] = stemsByWord(own.name)
+            .map((stems) =>
+                stems.flatMap((stem) => this.byStem.get(stem) ?? []),
+            )
+            .sort((a, b) => a.length - b.length);
+        for (const record of rarest) found.add(record);
+        return found;
+    }
+}
+
+/** The stems of each word of a name, in every language the app speaks. */
+function stemsByWord(name: string): string[][] {
+    return name
+        .normalize("NFC")
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean)
+        .map((word) =>
+            LANGUAGES.flatMap((language) => stemVariants(word, language)),
+        );
 }
 
 /**
@@ -243,15 +253,13 @@ export async function dismissOrganizationTwin(
     ownId: string,
     organizationId: string,
 ): Promise<void> {
-    const orgUserId = await organizationBeside(viewerUserId);
-    if (!orgUserId) throw twinNotFound();
+    const orgUserId = await getOrgUserId();
+    if (!orgUserId || orgUserId === viewerUserId) throw twinNotFound();
     await db.transaction(async (tx) => {
         await lockOrgPeople(tx);
-        const both = await Promise.all([
-            isLiveRecordOf(tx, kind, ownId, viewerUserId),
-            isLiveRecordOf(tx, kind, organizationId, orgUserId),
-        ]);
-        if (both.includes(false)) throw twinNotFound();
+        const own = await liveRecordOf(tx, kind, ownId, viewerUserId);
+        const other = await liveRecordOf(tx, kind, organizationId, orgUserId);
+        if (!own || !other) throw twinNotFound();
         await dismissPairInTx(tx, {
             scope: viewerUserId,
             actorId: viewerUserId,
@@ -262,7 +270,7 @@ export async function dismissOrganizationTwin(
     });
 }
 
-async function isLiveRecordOf(
+async function liveRecordOf(
     executor: Executor,
     kind: DuplicateKind,
     id: string,

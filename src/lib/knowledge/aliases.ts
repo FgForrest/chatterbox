@@ -26,7 +26,10 @@ import {
     assertAlmanacOwner,
 } from "@/lib/knowledge/almanac-access";
 import { entitiesVisibleTo } from "@/lib/knowledge/entities";
-import { domainLookupHash } from "@/lib/knowledge/lookup-hash";
+import {
+    domainLookupHash,
+    normalizeLabelForLookup,
+} from "@/lib/knowledge/lookup-hash";
 import { matchNames } from "@/lib/knowledge/name-match";
 import {
     lockOrgPeopleShared,
@@ -214,6 +217,27 @@ export async function addAliasInTx(
         .onConflictDoNothing()
         .returning({ id: knowledgeAliases.id });
     return row?.id ?? null;
+}
+
+/**
+ * Keep the name a private record had as its owner's nickname for the
+ * Organization's record it was folded into, so what is heard under it is
+ * still known. Both names are ciphertext. Nothing when they are one name.
+ */
+export async function addFormerNameInTx(
+    tx: Tx,
+    ownerUserId: string,
+    target: KnowledgeTarget,
+    { former, current }: { former: string; current: string },
+): Promise<void> {
+    const name = decryptText(former);
+    if (
+        normalizeLabelForLookup(name) ===
+        normalizeLabelForLookup(decryptText(current))
+    ) {
+        return;
+    }
+    await addAliasInTx(tx, ownerUserId, target, name);
 }
 
 /**

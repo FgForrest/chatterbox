@@ -57,15 +57,13 @@ const THING: OrganizationTwin = {
     kind: "entity",
     own: { id: "e-own", name: "Kestrel" },
     organization: { id: "e-org", name: "Kestrel" },
-    email: null,
     type: { key: "product", label: "Product" },
 };
 const PERSON: OrganizationTwin = {
     kind: "person",
     own: { id: "p-own", name: "Jitka" },
     organization: { id: "p-org", name: "Jitka Dvořáková" },
-    email: "jitka@kestrel.example",
-    type: null,
+    type: { key: "person", label: "Person" },
 };
 
 function show(twins: OrganizationTwin[], more = 0) {
@@ -117,7 +115,7 @@ describe("OrganizationTwins", () => {
                 .getByRole("link", { name: "Jitka Dvořáková" })
                 .getAttribute("href"),
         ).toBe("/almanac/p-org");
-        expect(screen.getByText("jitka@kestrel.example")).toBeTruthy();
+        expect(screen.getByText("Person")).toBeTruthy();
         expect(screen.getByText(/3 more follow/)).toBeTruthy();
     });
 

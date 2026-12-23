@@ -20,8 +20,8 @@ export function onLearnReviewsChanged(listener: () => void): () => void {
 }
 
 /**
- * How many Learn reviews, task reviews, changed facts and records to merge
- * into the Organization's wait for the viewer.
+ * How many Learn reviews, task reviews and changed facts wait for the viewer
+ * on their own items.
  */
 export function usePendingReviews(): number {
     const [pending, setPending] = useState(0);

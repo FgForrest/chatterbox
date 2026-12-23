@@ -98,7 +98,7 @@ describe("Waiting for review links", () => {
         vi.clearAllMocks();
     });
 
-    it("offers the viewer's own records the Organization has too", async () => {
+    it("offers the viewer's own records that may be the Organization's", async () => {
         vi.mocked(organizationTwins).mockResolvedValue({
             twins: [{ own: { id: "e-own" } } as OrganizationTwin],
             more: 2,
@@ -107,7 +107,9 @@ describe("Waiting for review links", () => {
         render(await ReviewQueuePage());
 
         expect(
-            screen.getByRole("heading", { name: "Also in the Organization" }),
+            screen.getByRole("heading", {
+                name: "Perhaps the same in the Organization",
+            }),
         ).toBeTruthy();
         expect(screen.getByText("e-own +2")).toBeTruthy();
         expect(screen.queryByText("Nothing waits for your review.")).toBeNull();

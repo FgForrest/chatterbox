@@ -182,11 +182,11 @@ export default async function ReviewQueuePage() {
             {twins.twins.length > 0 && (
                 <section className="space-y-3">
                     <h2 className="text-lg font-semibold">
-                        {i18n("Also in the Organization")}
+                        {i18n("Perhaps the same in the Organization")}
                     </h2>
                     <p className="text-sm text-muted-foreground">
                         {i18n(
-                            "You keep your own record of these, so what the Organization knows may be offered to you again. Merging moves your nicknames, facts and transcript links to the Organization's record. Your facts and notes stay visible only to you. It cannot be undone.",
+                            "Your own records whose name looks like another form of a name the Organization has. Merging moves your nicknames, facts and transcript links to the Organization's record, and your name for it stays as your nickname. Your facts and notes stay visible only to you. It cannot be undone.",
                         )}
                     </p>
                     <OrganizationTwins {...twins} />

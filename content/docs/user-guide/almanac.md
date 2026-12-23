@@ -73,7 +73,7 @@ When you merge one relation into another, each fact moved keeps the old relation
 
 ![What waits for review](images/almanac-review.png)
 
-**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews, the facts to check and the records to merge below. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
+**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews and the facts to check below. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
 
 **Facts to check** lists facts whose source changed after someone confirmed them: the recording was transcribed again and other words stand there now, or another person was named as the speaker. Such a fact is not shown or used anywhere until you decide. A fact that another recording still supports, or that someone entered by hand, stays as it is and does not appear here.
 
@@ -84,12 +84,16 @@ Each fact shows the words it was confirmed from, the words there now, and a link
 
 When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings in a separate list, which the badge does not count.
 
-**Also in the Organization** lists your own records the Organization has too: a person with the same primary email, or a thing with the same name and type. While both exist, Learn may offer you a fact the Organization already knows. Only you see this list.
+### Your own records the Organization has too
 
-- **Merge** moves your nicknames, facts and transcript links to the Organization's record. Your facts stay private, and your notes or description become your private notes there. It cannot be undone.
+Once the Organization has the same person or thing as you, your own record is merged into the Organization's by itself, within a few minutes. The same means a person with the same primary email, or a thing with the same name and type. Your nicknames, facts and transcript links move to the Organization's record. Your facts stay private, and your notes or description become your private notes there. This cannot be undone.
+
+**Perhaps the same in the Organization** under **Review** lists your own records whose name only looks like one the Organization has: an inflected form, a nickname or a typo. Only you see this list, and the badge does not count it.
+
+- **Merge** does the same as above, and your name for the record stays as your nickname for it.
 - **Not the same** keeps both records and does not offer the pair again. A personal backup holds this decision in `knowledge/duplicate-dismissals.json`; no importer restores it yet.
 
-Records whose names or types differ are not listed. Merge those from your record's page with **Merge into…**; two things must have the same type.
+People named by one word and your own people with an email are not listed, and neither are things of different types. You can merge a record yourself from its page with **Merge into…**; two things must have the same type.
 
 ## Care: agent proposals
 

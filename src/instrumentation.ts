@@ -71,6 +71,7 @@ type EnvModule = {
 type McpConfigModule = { mcpConfigWarnings: () => string[] };
 
 type AutoLearnModule = { startAutoLearnSweeper: () => void };
+type OrganizationTwinModule = { startOrganizationTwinSweeper: () => void };
 type PipelineModule = { startPipelineSweeper: () => void };
 
 let databaseLogRedactionInstalled = false;
@@ -191,6 +192,11 @@ export async function register() {
     const { startAutoLearnSweeper } =
         require("./lib/learn/auto-learn") as AutoLearnModule;
     startAutoLearnSweeper();
+
+    // Folds members' own records into the Organization's of the same thing.
+    const { startOrganizationTwinSweeper } =
+        require("./lib/knowledge/organization-twin-sweep") as OrganizationTwinModule;
+    startOrganizationTwinSweeper();
 
     const { startPipelineSweeper } =
         require("./lib/pipeline/sweep") as PipelineModule;

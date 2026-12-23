@@ -12,8 +12,8 @@ import type { OrganizationTwin } from "@/lib/knowledge/organization-twins";
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 
 /**
- * The viewer's own records the Organization has too, each to merge into the
- * Organization's or to keep apart.
+ * The viewer's own records that may be the Organization's, each to merge into
+ * the Organization's or to keep apart.
  */
 export function OrganizationTwins({
     twins,
@@ -94,12 +94,10 @@ export function OrganizationTwins({
                                     </Link>
                                 </p>
                                 <p className="break-words text-xs text-muted-foreground">
-                                    {twin.type
-                                        ? labels.entityType(
-                                              twin.type.key,
-                                              twin.type.label ?? undefined,
-                                          )
-                                        : twin.email}
+                                    {labels.entityType(
+                                        twin.type.key,
+                                        twin.type.label,
+                                    )}
                                 </p>
                                 <p className="break-words text-xs text-muted-foreground">
                                     {i18n("In the Organization:")}{" "}

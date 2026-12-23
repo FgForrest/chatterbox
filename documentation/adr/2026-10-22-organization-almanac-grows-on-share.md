@@ -1,7 +1,7 @@
 ---
 title: A finished private Learn review becomes Organization knowledge on share, without asking; curators clean up
 date: 2026-10-22
-updated: 2026-11-18 21:03
+updated: 2026-12-23 09:00
 status: superseded
 kind: feature
 issues: [240]
@@ -9,7 +9,7 @@ prs: [248]
 areas: [src/lib/knowledge/share-knowledge.ts, src/lib/sharing/share-names.ts, src/lib/learn/sharing.ts, src/components/learn/learn-widget.tsx, src/app/(app)/almanac]
 supersedes: []
 superseded-by: [2026-10-28-item-knowledge-uses-folder-panel, 2026-11-18-owner-review-before-share]
-relates: [2026-10-21-curators-manage-organization-almanac, 2026-10-22-owner-edits-shared-recording, 2026-10-22-almanac-curator-desk]
+relates: [2026-10-21-curators-manage-organization-almanac, 2026-10-22-owner-edits-shared-recording, 2026-10-22-almanac-curator-desk, 2026-12-23-own-record-goes-when-the-organization-has-it]
 ---
 
 # A finished private Learn review becomes Organization knowledge on share, without asking; curators clean up
@@ -142,6 +142,8 @@ The curator tooling decided the same day (issue #240) is its own record:
   provenance recorded at share time (see the curator desk record).
 - Withdrawal removes the recording's facts from the Organization and hands its corrections back to
   the owner, but promoted people stay in the Organization.
+- Other members' own records of what a share brought in are merged into it later
+  ([the member's own record goes](2026-12-23-own-record-goes-when-the-organization-has-it.md)).
 
 ## Related work
 

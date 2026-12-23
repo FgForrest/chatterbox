@@ -1,7 +1,7 @@
 ---
 title: Compare proposed facts with the Almanac when the review is read, not only when Learn runs
 date: 2026-12-22
-updated: 2026-12-23 08:30
+updated: 2026-12-23 09:00
 status: accepted
 kind: fix
 issues: []
@@ -9,7 +9,7 @@ prs: [602]
 areas: [src/lib/learn/known-review-facts.ts, src/lib/learn/review-policy.ts, src/lib/learn/review.ts, src/lib/pipeline/presentation.ts, src/components/learn/learn-widget.tsx]
 supersedes: [2026-11-08-optional-speaker-review-and-speech-samples]
 superseded-by: []
-relates: []
+relates: [2026-12-23-own-record-goes-when-the-organization-has-it]
 ---
 
 # Compare proposed facts with the Almanac when the review is read, not only when Learn runs
@@ -84,10 +84,8 @@ reviewer's choice against that list.
 ## Consequences & open follow-ups
 
 - A private record and an Organization record of the same thing are two objects, so a fact known for one
-  is still offered for the other. Merging the private record into the Organization's ends that. The
-  owner is offered it under **Review**, not in Care: a curator never sees a member's private records. A
-  pair counts only on the terms sharing already merges by (a person's primary email, a thing's name and
-  type), so a similar name alone suggests nothing.
+  is still offered for the other until they are merged. That now happens by itself
+  ([the member's own record goes](2026-12-23-own-record-goes-when-the-organization-has-it.md)).
 - Until its actor opens it, a review that lost its last question keeps its pending mark and its hold.
 
 ## Related work
