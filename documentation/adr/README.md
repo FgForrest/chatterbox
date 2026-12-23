@@ -40,7 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-23 | [An agent's Almanac proposal is seen and decided only by the curator it works for, until it is applied](2026-12-23-almanac-proposals-belong-to-their-curator.md) | feature | accepted |  |
+| 2026-12-23 | [An agent's Almanac proposal is seen and decided only by the curator it works for, until it is applied](2026-12-23-almanac-proposals-belong-to-their-curator.md) | feature | accepted | [PR #612](https://github.com/FgForrest/chatterbox/pull/612) |
 | 2026-12-23 | [Learn corrects misheard names of known things without asking](2026-12-23-learn-corrects-known-things-itself.md) | feature | accepted | [PR #603](https://github.com/FgForrest/chatterbox/pull/603) |
 | 2026-12-23 | [The task review asks one question about each earlier task, and a mere mention starts as "Keep open"](2026-12-23-one-question-per-earlier-task.md) | feature | accepted | [PR #606](https://github.com/FgForrest/chatterbox/pull/606) |
 | 2026-12-23 | [Merge a member's own record into the Organization's by itself when they are the same](2026-12-23-own-record-goes-when-the-organization-has-it.md) | feature | accepted | [PR #605](https://github.com/FgForrest/chatterbox/pull/605) |
