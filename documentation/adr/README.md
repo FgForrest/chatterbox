@@ -41,7 +41,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
 | 2026-12-23 | [Learn corrects misheard names of known things without asking](2026-12-23-learn-corrects-known-things-itself.md) | feature | accepted | [PR #603](https://github.com/FgForrest/chatterbox/pull/603) |
-| 2026-12-23 | [The task review asks one question about each earlier task, and a mere mention starts as "Keep open"](2026-12-23-one-question-per-earlier-task.md) | feature | accepted |  |
+| 2026-12-23 | [The task review asks one question about each earlier task, and a mere mention starts as "Keep open"](2026-12-23-one-question-per-earlier-task.md) | feature | accepted | [PR #606](https://github.com/FgForrest/chatterbox/pull/606) |
 | 2026-12-23 | [Merge a member's own record into the Organization's by itself when they are the same](2026-12-23-own-record-goes-when-the-organization-has-it.md) | feature | accepted | [PR #605](https://github.com/FgForrest/chatterbox/pull/605) |
 | 2026-12-22 | [Compare proposed facts with the Almanac when the review is read, not only when Learn runs](2026-12-22-known-facts-leave-the-review.md) | fix | accepted | [PR #602](https://github.com/FgForrest/chatterbox/pull/602) |
 | 2026-12-21 | [A curator's agent proposes Almanac changes over MCP, and a curator applies them in the app](2026-12-21-almanac-changes-proposed-over-mcp.md) | feature | accepted | [PR #592](https://github.com/FgForrest/chatterbox/pull/592), [PR #596](https://github.com/FgForrest/chatterbox/pull/596), [PR #597](https://github.com/FgForrest/chatterbox/pull/597), [PR #598](https://github.com/FgForrest/chatterbox/pull/598) |

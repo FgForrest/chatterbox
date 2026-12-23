@@ -5,7 +5,7 @@ updated: 2026-12-23 09:20
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [606]
 areas: [src/lib/tasks/review-answers.ts, src/lib/tasks/store.ts, src/components/tasks/earlier-task-card.tsx, src/components/tasks/earlier-task-cards.ts]
 supersedes: [2026-10-19-processing-profiles-and-workflow, 2026-10-22-owner-reviews-tasks-sharing-ungated]
 superseded-by: []
