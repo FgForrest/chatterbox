@@ -223,7 +223,8 @@ export function StatementImpact({ change }: { change: ChangeView }) {
     );
 }
 
-function FactLines({ facts }: { facts: (RelationPageFact | null)[] }) {
+/** Facts a change touches; those the viewer cannot open are only counted. */
+export function FactLines({ facts }: { facts: (RelationPageFact | null)[] }) {
     const i18n = useExtracted();
     const labels = useVocabularyLabels();
     const hidden = facts.filter((fact) => fact === null).length;

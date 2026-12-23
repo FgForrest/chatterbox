@@ -23,6 +23,7 @@ import {
 } from "@/db/schema";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
+import type { PersonChange } from "@/lib/knowledge/change-proposal-people";
 import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
 import { dismissDuplicateInTx } from "@/lib/knowledge/duplicates";
 import {
@@ -78,11 +79,15 @@ export type RecordChange =
       }
     | {
           op: "reject_record";
-          /** People are erased on their own page, never rejected. */
+          /** People are deleted with `delete_person`, which remembers no name. */
           kind: "entity";
           record: string;
           reason: string;
-      };
+      }
+    | PersonChange;
+
+/** Those read and applied here; the others in `change-proposal-people.ts`. */
+type OwnRecordChange = Exclude<RecordChange, PersonChange>;
 
 /** One of the owner's people or things, merged-away ones included. */
 export interface AlmanacRecord {
@@ -192,37 +197,41 @@ export async function factCountsOfRecords(
 }
 
 /**
- * Every fact of the owner's naming one of these things, replaced ones
- * included: what rejecting the things deletes.
+ * Every fact of the owner's naming one of these people or things, replaced
+ * ones included: what deleting them deletes.
  */
-export async function factsNamingThings(
+export async function factsNamingRecords(
     executor: Executor,
     ownerId: string,
     ids: readonly string[],
-): Promise<{ id: string; relationKey: string; things: string[] }[]> {
+): Promise<{ id: string; relationKey: string; records: string[] }[]> {
     if (ids.length === 0) return [];
     const wanted = [...new Set(ids)];
+    const keys = wanted.flatMap((id) => [`p:${id}`, `e:${id}`]);
     const rows = await executor
         .select({
             id: knowledgeFacts.id,
             relationKey: knowledgeFacts.relationKey,
-            subject: knowledgeFacts.subjectEntityId,
-            object: knowledgeFacts.objectEntityId,
+            subject: knowledgeFacts.subjectKey,
+            object: knowledgeFacts.objectKey,
         })
         .from(knowledgeFacts)
         .where(
             and(
                 eq(knowledgeFacts.userId, ownerId),
                 or(
-                    inArray(knowledgeFacts.subjectEntityId, wanted),
-                    inArray(knowledgeFacts.objectEntityId, wanted),
+                    inArray(knowledgeFacts.subjectKey, keys),
+                    inArray(knowledgeFacts.objectKey, keys),
                 ),
             ),
         );
     return rows.map(({ id, relationKey, subject, object }) => ({
         id,
         relationKey,
-        things: wanted.filter((thing) => thing === subject || thing === object),
+        records: wanted.filter(
+            (record) =>
+                record === subject.slice(2) || record === object.slice(2),
+        ),
     }));
 }
 
@@ -335,8 +344,7 @@ export function recordIdsOf(change: RecordChange): string[] {
             return [...change.from, change.into];
         case "not_duplicates":
             return change.records;
-        case "update_record":
-        case "reject_record":
+        default:
             return [change.record];
     }
 }
@@ -451,7 +459,7 @@ export async function relationsOfFacts(
 export async function recordChangeState(
     executor: Executor,
     ownerId: string,
-    change: RecordChange,
+    change: OwnRecordChange,
 ): Promise<unknown> {
     const ids = [...new Set(recordIdsOf(change))].sort();
     const records = await recordsOf(executor, ownerId, ids);
@@ -496,7 +504,7 @@ export async function applyRecordChangeInTx(
     tx: Tx,
     ownerId: string,
     actorId: string,
-    change: RecordChange,
+    change: OwnRecordChange,
 ): Promise<Iterable<string>> {
     // Before a merge moves the rows that name them.
     const named = await (change.kind === "person"

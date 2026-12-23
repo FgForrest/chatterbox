@@ -916,6 +916,7 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                     language: "en",
                     provider: "openai",
                     sources: ["heard_as", "correction"],
+                    corrections: [{ id: expect.any(String), scope: "org" }],
                 },
                 {
                     heard: "Novák",
@@ -929,6 +930,9 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                     language: "cs",
                     provider: "openai",
                     sources: ["heard_as", "correction"],
+                    corrections: [
+                        { id: expect.any(String), scope: "personal" },
+                    ],
                 },
                 {
                     heard: "Orijon",
@@ -942,6 +946,9 @@ describeWithDatabase("MCP knowledge tools (PostgreSQL)", () => {
                     language: "cs",
                     provider: "openai",
                     sources: ["correction"],
+                    corrections: [
+                        { id: expect.any(String), scope: "personal" },
+                    ],
                 },
             ]);
         });

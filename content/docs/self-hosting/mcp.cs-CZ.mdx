@@ -127,7 +127,11 @@ Organizace:
 - **Lidé a věci**: sloučit duplicity, označit dvojici, že nejde o duplicity,
   opravit jméno osoby nebo název, popis či typ věci.
 - **Věci, které do Almanachu nepatří**: odmítnout věc natrvalo, například
-  přeslechnuté slovo. Osoby odmítnout nejde.
+  přeslechnuté slovo. Osoby se místo toho mažou a jejich jméno se nezapamatuje.
+- **Osoby**: smazat, změnit záznam, který nikdy osobou nebyl (tým, firma), na
+  věc, nebo nastavit e-mail.
+- **Další jména**: přidat přezdívku, odebrat přezdívku nebo přeslechnutou podobu,
+  nebo vrátit opravu v přepisu.
 - **Fakta**: přidat chybějící, opravit chybný, nebo smazat až 50 najednou.
 - **Rozpory**: určit, která z více hodnot vztahu s jedinou hodnotou platí, nebo
   koho znamená přeslechnutá podoba.
@@ -191,6 +195,26 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
 - Fakt z nahrávky nebo e-mailu, který daný člověk nemůže otevřít, nejde návrhem
   opravit ani smazat. Opravit nejde ani fakt, jehož vztah převzala Organizace:
   přidejte ho se vztahem Organizace a starý smažte.
+- Smazání osoby funguje jako **Smazat** na její stránce, s fakty, poznámkami,
+  přezdívkami a opravami všech, které se jí týkají. Nahrávky přijdou o jméno
+  mluvčího a úkoly o řešitele. Z ostatních návrhů zmizí, co o osobě říkaly,
+  včetně důvodů od agenta, a z návrhů o jiných i texty, které ji uvádějí celým
+  jménem. Neprovede se, pokud osobě od návrhu přibyl fakt nebo první nahrávka,
+  úkol či oprava; osobu s více než 500 fakty takto smazat nelze.
+- Osoba změněná na věc si ponechá jméno. Fakta, přezdívky, poznámky a opravy
+  přejdou, i ty od členů; role mluvčího, úkoly a e-maily ne. Fakta, jejichž vztah
+  takovou věc nepřipouští (`does_not_fit`), je třeba vyjmenovat v `drop_facts`, a
+  tím se smažou. Pokud věc toho typu a názvu už existuje nebo platí víc hodnot
+  vztahu, který drží jednu, změna se odmítne.
+- Osoba, která má v Klepně účet pod kterýmkoli e-mailem známým Almanachu, se
+  takto nikdy nesmaže, nezmění na věc ani nedostane jiný e-mail.
+- Nový e-mail, který patří členovi, mu dá úkoly přiřazené dané osobě a přístup k
+  těm zadaným přímo. Návrh to uvádí.
+- Přezdívka se odebírá podle textu. Opravy už provedené v přepisech zůstanou.
+  Vrácení opravy obnoví na daném místě to, co bylo slyšet, a zapomene
+  přeslechnutou podobu, kterou oprava naučila; ID a čí Almanach to je vrací
+  `list_mishearings` (`corrections`). U Organizace jen v nahrávkách, které jsou
+  právě sdílené, ve vlastním Almanachu v těch, které sdílené nejsou.
 - Vyřešení rozporu ponechá ostatní hodnoty jako dřívější. Opravy, které ukazují
   na někoho nebo něco jiného, se smažou. Pokud se rozpor od návrhu změnil,
   nestane se nic.
@@ -199,6 +223,9 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
 - V jednom návrhu nemohou být dvě změny o témž faktu ani změna záznamu nebo
   vztahu, který jiná jeho změna slučuje nebo maže.
 - Vestavěné vztahy a typy se nemění.
+- Co si členové vedou o lidech a věcech Organizace, se řídí změnou kurátora:
+  přejde tam, kam se hodí, a zmizí, kam ne. Návrh říká, že se to může stát,
+  nikdy ne co a komu.
 - Soukromá fakta a věci členů se nikdy nepočítají. Záznam, který nepatří
   Organizaci, je odmítnut stejně, ať existuje, nebo ne.
 
@@ -219,7 +246,10 @@ jen danému člověku, ať je kurátorem, nebo ne:
   věc smazat;
 - přejmenovat nebo smazat vztah a přejmenovat typ věci;
 - přidat, opravit nebo smazat vlastní fakta, i když se týkají lidí nebo věcí
-  Organizace.
+  Organizace;
+- smazat osobu, změnit záznam, který osobou není, na věc, nebo nastavit e-mail;
+- přidat nebo odebrat vlastní přezdívky, i pro lidi a věci Organizace, a vrátit
+  vlastní opravy v přepisech.
 
 Rozpory a duplicity se hledají jen v Almanachu Organizace.
 

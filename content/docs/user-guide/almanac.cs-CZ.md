@@ -98,7 +98,7 @@ Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte n
 
 ### Změny, které navrhl Váš agent
 
-Svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac) můžete požádat, aby uklidil Váš vlastní Almanach: sloučil dvakrát zapsané lidi nebo věci, opravil jména, popisy a typy, smazal věci, přejmenoval nebo smazal Vaše vlastní vztahy a přidal, opravil nebo smazal Vaše vlastní fakta. Kurátorem být nemusíte. Klient jen navrhuje. Změny čekají v **Kontrola → Navrhl Váš agent** a vidíte je jen Vy. Vyberte ty, které chcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Sloučení, smazání a změny faktů nejsou na začátku vybrané a uvádějí, co přesunou, nahradí nebo smažou. Sloučené ani smazané nejde vrátit.
+Svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac) můžete požádat, aby uklidil Váš vlastní Almanach: sloučil dvakrát zapsané lidi nebo věci, opravil jména, popisy a typy, smazal věci, přejmenoval nebo smazal Vaše vlastní vztahy přidal, opravil nebo smazal Vaše vlastní fakta, smazal osoby nebo změnil záznamy, které osobami nejsou, na věci, nastavil e-maily, přidal nebo odebral Vaše vlastní přezdívky a vrátil Vaše opravy v přepisech. Kurátorem být nemusíte. Klient jen navrhuje. Změny čekají v **Kontrola → Navrhl Váš agent** a vidíte je jen Vy. Vyberte ty, které chcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Sloučení, smazání a změny faktů nejsou na začátku vybrané a uvádějí, co přesunou, nahradí nebo smažou. Sloučené ani smazané nejde vrátit.
 
 Fakt, který agent přidá nebo opraví, platí jako zapsaný ručně: neopírá se o žádnou nahrávku ani e-mail, takže ho vyberte, jen když víte, že je pravdivý.
 
@@ -119,7 +119,7 @@ Osoby pojmenované jediným slovem, Vaše vlastní osoby s e-mailem a věci růz
 
 Změny ve vlastním Almanachu popisuje část [Změny, které navrhl Váš agent](#changes-your-agent-proposed).
 
-Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil Almanach Organizace. Může navrhnout sloučení, smazání, ponechání nebo přejmenování vztahů, sloučení, ponechání nebo přejmenování typů věcí, sloučení dvakrát zapsaných lidí nebo věcí, označení dvojice, že nejde o duplicity, opravu jména osoby nebo názvu, popisu či typu věci a odmítnutí věcí, které do Almanachu nepatří. Umí také přidat, opravit nebo smazat fakta, vyřešit rozporná fakta a opravy a rozhodnout o vztazích navržených členy. Zeptejte se ho, co je potřeba uklidit: čte stejné seznamy, jaké vidíte v Péči a Kontrole. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají. Co navrhl váš klient, vidíte jen vy, protože může opakovat, co si přečetl ve vašich soukromých nahrávkách. Ostatní kurátoři uvidí změnu, její důvod a název návrhu, až ji provedete; zbytek nevidí a nemohou o něm rozhodnout.
+Kurátor může požádat svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes), aby uklidil Almanach Organizace. Může navrhnout sloučení, smazání, ponechání nebo přejmenování vztahů, sloučení, ponechání nebo přejmenování typů věcí, sloučení dvakrát zapsaných lidí nebo věcí, označení dvojice, že nejde o duplicity, opravu jména osoby nebo názvu, popisu či typu věci a odmítnutí věcí, které do Almanachu nepatří. Umí také přidat, opravit nebo smazat fakta, vyřešit rozporná fakta a opravy, rozhodnout o vztazích navržených členy, smazat osoby, změnit záznam, který nikdy osobou nebyl, na věc, nastavit e-maily, přidat a odebrat další jména a vrátit opravy v přepisech. Zeptejte se ho, co je potřeba uklidit: čte stejné seznamy, jaké vidíte v Péči a Kontrole. Klient změny jen navrhuje. Návrhy čekají pod **Almanach → Péče → Návrhy od agenta**; sekce se objeví s prvním návrhem a otevře se jako první, dokud nějaké změny čekají. Co navrhl váš klient, vidíte jen vy, protože může opakovat, co si přečetl ve vašich soukromých nahrávkách. Ostatní kurátoři uvidí změnu, její důvod a název návrhu, až ji provedete; zbytek nevidí a nemohou o něm rozhodnout.
 
 Každý návrh vypisuje změny podle druhu, s důvodem agenta a s tím, co změna udělá s fakty Organizace. **Zobrazit fakta** je ukáže i s nahrávkami a e-maily, ze kterých pocházejí, pokud je smíte otevřít. Drobné opravy (nová jména, popisy, co zůstává) jsou na začátku vybrané. Sloučení, smazání a změny faktů, rozporů a navržených vztahů ne: vyberte ty, které chcete, nebo zvolte **Vybrat vše**, a pak **Provést vybrané** nebo **Zamítnout vybrané**. Smazání vztahu smaže i jeho fakta, včetně faktů členů, proto se Klepna před provedením zeptá.
 
@@ -137,7 +137,15 @@ Sloučení lidí nebo věcí dělá totéž co **Sloučit…** níže, a to až 
 
 Odmítnutí je pro věci, které v Almanachu nemají být vůbec, například přeslechnuté slovo. Smaže věc se všemi fakty, poznámkami, přezdívkami a opravami, které se jí týkají, včetně těch od členů, proto se Klepna před provedením zeptá. Její název si pak zapamatuje: Učení ji pro Organizaci znovu nenavrhne a sdílení nahrávky nebo e-mailu ji nepřidá. Věci, které si členové vedou jen pro sebe, zůstanou, a co o odmítnuté věci říká sdílená položka, zůstane soukromé.
 
-**Almanach → Péče → Odmítnuté věci** je vypisuje. **Znovu povolit** dovolí Učení a sdílení věc vrátit; co se smazalo, tím neobnovíte. Věc povolíte i tím, že ručně přejmenujete na tento název jinou věc Organizace; agent takový název navrhnout nemůže.
+Smazání osoby vezme všechno, co se jí týká, včetně faktů, poznámek a přezdívek od členů. Změna uvádí, kolika faktů, nahrávek, úkolů, dalších jmen a oprav Organizace se dotkne. Jméno si Klepna nezapamatuje. Z ostatních návrhů zmizí, co o osobě říkaly.
+
+Záznam, který nikdy osobou nebyl, například tým nebo firma, se může stát věcí stejného jména. Fakta, přezdívky, poznámky a opravy na ni přejdou, i ty od členů. Fakta, která taková věc mít nemůže, změna vypíše a smaže. Záznam přestane být mluvčím a nemá úkoly ani e-mail.
+
+Osobu, která má v Klepně účet, návrh agenta nesmaže, nezmění na věc ani jí nedá jiný e-mail. Udělejte to na její stránce. Pokud nový e-mail patří členovi, změna uvede, že úkoly přiřazené dané osobě budou jeho.
+
+Rozhodnutí kurátora platí i pro to, co si o lidech a věcech Organizace vedou členové pro sebe: přejde to, kam se to hodí, a smaže se, kam ne. Změna říká, že se to může stát, ale nikdy ne co a komu.
+
+**Almanach → Péče → Odmítnuté věci** vypisuje odmítnuté věci. **Znovu povolit** dovolí Učení a sdílení věc vrátit; co se smazalo, tím neobnovíte. Věc povolíte i tím, že ručně přejmenujete na tento název jinou věc Organizace; agent takový název navrhnout nemůže.
 
 <span id="care-possible-duplicates" />
 

@@ -6,6 +6,11 @@ import { useExtracted, useFormatter } from "next-intl";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+    PERSON_CHANGE_OPS,
+    PersonChangeImpact,
+    PersonChangeSummary,
+} from "@/components/almanac/person-change";
+import {
     StatementImpact,
     StatementSummary,
 } from "@/components/almanac/statement-change";
@@ -35,6 +40,12 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
     "merge_records",
     "not_duplicates",
     "update_record",
+    "set_email",
+    "add_name",
+    "remove_name",
+    "revert_correction",
+    "person_to_thing",
+    "delete_person",
     "reject_record",
     "merge_types",
     "rename_type",
@@ -51,6 +62,7 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
 const PRESELECTED: ReadonlySet<ChangeView["op"]> = new Set<ChangeView["op"]>([
     "not_duplicates",
     "update_record",
+    "add_name",
     "rename_type",
     "keep_type",
     "rename_relation",
@@ -143,6 +155,24 @@ function ProposalCard({
                     : i18n(
                           "Rejecting a thing deletes it with all facts, notes, nicknames and corrections about it, members' included.",
                       )),
+            chosen.some((change) => change.op === "delete_person") &&
+                (personal
+                    ? i18n(
+                          "Deleting a person deletes all facts, notes, nicknames and corrections about them.",
+                      )
+                    : i18n(
+                          "Deleting a person deletes all facts, notes, nicknames and corrections about them, members' included.",
+                      )),
+            chosen.some((change) => change.op === "person_to_thing") &&
+                i18n(
+                    "What becomes a thing is no longer a speaker and has no tasks or e-mail.",
+                ),
+            chosen.some((change) => change.email?.account && !personal) &&
+                i18n(
+                    "Whoever signs in with a new e-mail gets the tasks assigned to that person.",
+                ),
+            chosen.some((change) => change.op === "revert_correction") &&
+                i18n("Corrections taken back are deleted."),
             chosen.some(
                 (change) =>
                     change.op === "delete_facts" ||
@@ -317,6 +347,18 @@ function ProposalCard({
                 return personal
                     ? i18n("Delete things")
                     : i18n("Reject things for good");
+            case "delete_person":
+                return i18n("Delete people");
+            case "person_to_thing":
+                return i18n("Not people but things");
+            case "set_email":
+                return i18n("Change e-mails");
+            case "add_name":
+                return i18n("Add nicknames");
+            case "remove_name":
+                return i18n("Remove other names");
+            case "revert_correction":
+                return i18n("Take back corrections in transcripts");
             case "add_fact":
                 return i18n("Add facts");
             case "replace_fact":
@@ -511,6 +553,9 @@ function ChangeRow({
     ) {
         summary = <StatementSummary change={change} />;
         impact = <StatementImpact change={change} />;
+    } else if (PERSON_CHANGE_OPS.has(change.op)) {
+        summary = <PersonChangeSummary change={change} />;
+        impact = <PersonChangeImpact change={change} personal={personal} />;
     } else if (change.op === "merge_records" && change.into) {
         summary = mergeLine(
             recordName,
@@ -802,6 +847,8 @@ function ChangeRow({
         change.op === "merge_relations" ||
         change.op === "reject_relation" ||
         change.op === "reject_record" ||
+        change.op === "delete_person" ||
+        change.op === "person_to_thing" ||
         change.op === "merge_records"
             ? change.subjects.filter(
                   (subject) => subject.layer !== "gone" && subject.orgFacts > 0,

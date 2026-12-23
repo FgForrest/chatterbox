@@ -29,6 +29,16 @@ import {
 } from "@/lib/knowledge/aliases";
 import { settleCareConflictInTx } from "@/lib/knowledge/care";
 import type { CareProblem } from "@/lib/knowledge/care-types";
+import {
+    applyNameChangeInTx,
+    type CorrectedRecording,
+    isNameChange,
+    mapNameChange,
+    NAME_OPS,
+    type NameChange,
+    nameChangeState,
+    prepareNameChange,
+} from "@/lib/knowledge/change-proposal-names";
 import type { DuplicateKind } from "@/lib/knowledge/duplicate-score";
 import { entitiesVisibleTo } from "@/lib/knowledge/entities";
 import { factsCurrentAfterDeleting } from "@/lib/knowledge/fact-chains";
@@ -76,8 +86,9 @@ export type SuggestionDecision =
           cardinality: "one" | "many";
       };
 
-/** A change to what an Almanac states. */
+/** A change to what an Almanac states or calls something. */
 export type StatementChange =
+    | NameChange
     | {
           op: "add_fact";
           subject: RecordRef;
@@ -121,6 +132,7 @@ export const STATEMENT_OPS = [
     "delete_facts",
     "settle_conflict",
     "decide_suggestion",
+    ...NAME_OPS,
 ] as const satisfies readonly StatementChange["op"][];
 
 /** Whether `change` changes what the Almanac states. */
@@ -135,6 +147,7 @@ export function mapStatement(
     change: StatementChange,
     mapId: (id: string) => string,
 ): StatementChange {
+    if (isNameChange(change)) return mapNameChange(change, mapId);
     const mapRef = (ref: RecordRef): RecordRef => ({
         ...ref,
         id: mapId(ref.id),
@@ -225,6 +238,10 @@ export function refsOf(change: StatementChange): RecordRef[] {
             ];
         case "settle_conflict":
             return change.records ?? [];
+        case "add_name":
+        case "remove_name":
+        case "revert_correction":
+            return change.target ? [change.target] : [];
         default:
             return [];
     }
@@ -412,7 +429,15 @@ export async function assertRefsLiveInTx(
     ownerId: string,
     changes: readonly StatementChange[],
 ): Promise<void> {
+    // Of facts to delete only their ids are stored; whoever erases the person they are about deletes them.
+    const facts = new Set(
+        changes.flatMap((change) =>
+            change.op === "delete_facts" ? change.facts : [],
+        ),
+    );
+    const found = await factRows(tx, ownerId, [...facts]);
     if (
+        found.length < facts.size ||
         (await livingRefs(tx, ownerId, changes.flatMap(refsOf))).includes(false)
     ) {
         throw new AppError(
@@ -439,6 +464,12 @@ export async function statementState(
     ownerId: string,
     change: StatementChange,
 ): Promise<unknown> {
+    if (isNameChange(change)) {
+        return {
+            living: await livingRefs(executor, ownerId, refsOf(change)),
+            ...((await nameChangeState(executor, ownerId, change)) as object),
+        };
+    }
     switch (change.op) {
         case "add_fact": {
             const relation = await findUsableRelationInTx(
@@ -505,12 +536,30 @@ export async function statementState(
     }
 }
 
-/** Apply a change inside the caller's transaction, which holds the Organization-people lock and compared its fingerprint. */
+/**
+ * Apply a change inside the caller's transaction, which holds the
+ * Organization-people lock and compared its fingerprint. Returns the
+ * recording whose transcript reads differently, if any, for the caller to
+ * tell its readers once committed.
+ */
 export async function applyStatementInTx(
     tx: Tx,
     ownerId: string,
     actorUserId: string,
     change: StatementChange,
+): Promise<CorrectedRecording | null> {
+    if (isNameChange(change)) {
+        return applyNameChangeInTx(tx, ownerId, actorUserId, change);
+    }
+    await applyFactChangeInTx(tx, ownerId, actorUserId, change);
+    return null;
+}
+
+async function applyFactChangeInTx(
+    tx: Tx,
+    ownerId: string,
+    actorUserId: string,
+    change: Exclude<StatementChange, NameChange>,
 ): Promise<void> {
     switch (change.op) {
         case "add_fact": {
@@ -579,6 +628,8 @@ export interface StatementReach {
     types?: string[];
     /** The facts, conflict or suggestion it claims: one change each. */
     claims: string[];
+    /** Claims it makes pointless without making them: several changes may. */
+    voids?: string[];
 }
 
 /** Why a change to statements cannot be stored. */
@@ -589,6 +640,8 @@ export interface StatementIssue {
         | "unknown_fact"
         | "unknown_problem"
         | "unknown_suggestion"
+        | "unknown_name"
+        | "unknown_correction"
         | "nothing_changes"
         | "refused";
     relation?: string;
@@ -848,12 +901,24 @@ export async function prepareStatement(
         readable,
         problems,
         phrases,
+        actorId,
     }: {
+        actorId: string;
         readable: ReadonlySet<string>;
         problems: readonly CareProblem[];
         phrases: ReadonlySet<string>;
     },
 ): Promise<PreparedStatement> {
+    if (isNameChange(change)) {
+        return prepareNameChange(
+            executor,
+            ownerId,
+            actorId,
+            change,
+            async (ref) =>
+                (await refNames(executor, ownerId, [ref])).get(ref.id) ?? null,
+        );
+    }
     switch (change.op) {
         case "add_fact":
             return prepareAddition(executor, ownerId, change);
@@ -941,6 +1006,53 @@ export async function prepareStatement(
                 counts: {},
             };
     }
+}
+
+/**
+ * The owner's current facts of which there are several where the relation
+ * keeps one, among those naming the person `personId` and without
+ * `dropped`: deleting or moving the person's facts would settle for one of
+ * them.
+ */
+export async function severalCurrentNaming(
+    executor: Executor,
+    ownerId: string,
+    personId: string,
+    dropped: readonly string[],
+): Promise<string[]> {
+    const key = nodeKey({ personId });
+    const naming = await executor
+        .select({
+            subjectKey: knowledgeFacts.subjectKey,
+            relationKey: knowledgeFacts.relationKey,
+        })
+        .from(knowledgeFacts)
+        .where(
+            and(
+                eq(knowledgeFacts.userId, ownerId),
+                or(
+                    eq(knowledgeFacts.subjectKey, key),
+                    eq(knowledgeFacts.objectKey, key),
+                ),
+            ),
+        );
+    const groups = [
+        ...new Map(naming.map((row) => [groupOf(row), row])).values(),
+    ];
+    const single = await singleValued(
+        executor,
+        groups.map((group) => group.relationKey),
+    );
+    const rows = await groupRows(
+        executor,
+        ownerId,
+        groups.filter((group) => single.has(group.relationKey)),
+    );
+    const without = new Set(dropped);
+    return [...Map.groupBy(rows, groupOf).values()]
+        .map((group) => currentOf(group).filter(({ id }) => !without.has(id)))
+        .filter((current) => current.length > 1)
+        .flatMap((current) => current.map(({ id }) => id));
 }
 
 /** What applying an open change does to facts there now. */

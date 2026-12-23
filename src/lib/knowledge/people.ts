@@ -339,7 +339,8 @@ export async function getPerson(
     return toPerson(row, notes);
 }
 
-function assertPersonEmail(email: string | null | undefined): void {
+/** Refuse (400) an address that takes mail in for the app, which is nobody's. */
+export function assertPersonEmail(email: string | null | undefined): void {
     if (email && isInternalMailAddress(email)) {
         throw new AppError(
             ErrorCode.INVALID_INPUT,
@@ -999,11 +1000,16 @@ export async function deletePerson(
     });
 }
 
-/** Existing erasure path inside a caller's transaction; returns scopes to bump last. */
+/**
+ * Existing erasure path inside a caller's transaction; returns scopes to bump
+ * last. `becameThing`: the record never was a person and lives on as a thing,
+ * so proposals keep what they say of it.
+ */
 export async function deletePersonInTx(
     tx: Tx,
     actorId: string,
     personId: string,
+    { becameThing = false }: { becameThing?: boolean } = {},
 ): Promise<Set<string>> {
     // Before anything is read: a share may be promoting this person,
     // and the private record it read would be the Organization's by
@@ -1018,11 +1024,13 @@ export async function deletePersonInTx(
         .where(or(eq(people.id, personId), eq(people.mergedIntoId, personId)));
     // A member's proposal may still name someone a share has since made the
     // Organization's.
-    await forgetProposedNamesInTx(
-        tx,
-        row.ownerRole === "org" ? null : row.userId,
-        doomed.map((person) => person.id),
-    );
+    if (!becameThing) {
+        await forgetProposedNamesInTx(
+            tx,
+            row.ownerRole === "org" ? null : row.userId,
+            doomed.map((person) => person.id),
+        );
+    }
     await lockRecordingsNaming(tx, {
         personIds: doomed.map((person) => person.id),
     });
