@@ -443,7 +443,7 @@
   "mrmOua": "se změní na",
   "QHHiB0": "Vlastní fakta členů, která se nehodí, se smažou také, a kde vztah nově drží jednu hodnotu, stanou se z jejich starších hodnot dřívější.",
   "mWAkZH": "Smaže fakta, pro která nemá místo:",
-  "nGmANE": "Sdílení: {name}, {date}",
+  "nGmANE": "Kdo sdílel: {name}, {date}",
   "JfG49w": "Otevřít",
   "wxVhp8": "Z Almanachu Organizace odebere:",
   "Kj5nOZ": "{count, plural, one {a # další} few {a # další} other {a # dalších}}",

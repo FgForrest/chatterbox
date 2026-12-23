@@ -24,6 +24,8 @@ import {
     almanacChangeProposals,
     almanacShareChanges,
     almanacShareEvents,
+    chatterItems,
+    knowledgeAliases,
     knowledgeEntities,
     knowledgeFacts,
     knowledgeRelationTypes,
@@ -1079,10 +1081,12 @@ describeWithDatabase(
                         })) as { items: Record<string, unknown>[] }
                     ).items;
                 expect(await list(roles)).toMatchObject([
-                    { share: id, recording: null, total: 2 },
+                    { share: id, item: null, total: 2 },
                 ]);
                 const [item] = await list([...roles, "transcripts:read"]);
-                expect(item).toMatchObject({ recording: { id: "audio" } });
+                expect(item).toMatchObject({
+                    item: { id: "audio", kind: "recording" },
+                });
                 expect(
                     (item?.additions as { record: string; label: string }[])
                         .map(({ record, label }) => [record, label])
@@ -1110,6 +1114,64 @@ describeWithDatabase(
                 expect((await issuesOf(propose([undo(id)])))[0]?.reason).toBe(
                     "nothing_changes",
                 );
+            });
+
+            it("names a shared mail and what it taught to a reader of mail only", async () => {
+                const { share: id, persons } = await share();
+                await addAlias(CURATOR, { personId: persons[0] }, "Hvězdička");
+                const [alias] = await db().select().from(knowledgeAliases);
+                await db()
+                    .insert(almanacShareChanges)
+                    .values({
+                        userId: ORG,
+                        eventId: id,
+                        kind: "alias",
+                        targetId: alias?.id ?? "",
+                        recordPersonId: persons[0],
+                        fingerprint: "f",
+                        added: true,
+                    });
+                await db()
+                    .insert(chatterItems)
+                    .values({
+                        id: "mail",
+                        userId: CURATOR,
+                        kind: "mail",
+                        title: encryptText("Invented subject"),
+                        occurredAt: new Date(),
+                    });
+                await db().update(almanacShareEvents).set({ itemId: "mail" });
+                const read = async (role: McpRole) => {
+                    const { items } = (await callTool(
+                        CURATOR,
+                        ["knowledge:curate", role],
+                        "list_almanac_care",
+                        { scope: "org", kind: "share_additions" },
+                    )) as {
+                        items: {
+                            item: unknown;
+                            additions: { kind: string; label: string | null }[];
+                        }[];
+                    };
+                    return {
+                        item: items[0]?.item,
+                        alias: items[0]?.additions.find(
+                            ({ kind }) => kind === "alias",
+                        )?.label,
+                    };
+                };
+                expect(await read("transcripts:read")).toEqual({
+                    item: null,
+                    alias: null,
+                });
+                expect(await read("mail:read")).toMatchObject({
+                    item: {
+                        id: "mail",
+                        kind: "mail",
+                        title: "Invented subject",
+                    },
+                    alias: "Hvězdička",
+                });
             });
 
             it("keeps what was edited since, and goes stale when that happens after proposing", async () => {
