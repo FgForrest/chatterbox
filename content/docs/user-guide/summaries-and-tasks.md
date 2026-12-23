@@ -85,6 +85,7 @@ When task changes are ready, the inline **Task review** widget opens after the s
 
 - A task that was only mentioned starts as **Keep open**. When the summary suggests that a task is done, cancelled, moved or handed to someone else, the card says so and marks that choice, but nothing is selected for you. Without a choice, nothing changes.
 - When several earlier tasks are similar, first pick the one you spoke of. Until then only **Create a new one** and **Do nothing** are available. The tasks you did not pick do not change.
+- When the earlier task belongs to the Organization and this item is not shared yet, the task changes only once you share the item. The card says so, and a suggested value is marked **(proposal)**. The same mark appears when someone else [decides about the task](#routed-proposals).
 - An older statement than the task's latest edit appears under **Earlier mention** and needs no decision.
 
 **New tasks** lists what the summary found for the first time:
