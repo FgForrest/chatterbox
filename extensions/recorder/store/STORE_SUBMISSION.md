@@ -4,7 +4,7 @@ Use the public [extension privacy policy](../PRIVACY.md) in the Store's **Privac
 
 ## Single purpose
 
-Record meeting audio and user-requested screenshots of the recorded tab, and upload them to the self-hosted instance of the open-source Chatterbox server they pair with the extension.
+Record meeting audio, and screenshots of the recorded tab that the user takes, and upload them to the self-hosted instance of the open-source Chatterbox server they pair with the extension.
 
 ## Prominent data disclosure
 
@@ -47,14 +47,14 @@ how to finish there. Manual address-and-key pairing stays available.
 | --- | --- |
 | `offscreen` | Runs Chrome's audio capture and encoder while the extension popup is closed. |
 | `desktopCapture` | Opens Chrome's picker when the user records audio from a desktop meeting app or another screen. The extension keeps the selected system audio, not screen video. |
-| `activeTab` | Temporarily allows Chrome to capture the recorded tab’s visible area. The extension calls capture only after a click on its camera control or the screenshot shortcut, during a supported tab recording. No continuous image capture or desktop screenshots. |
+| `activeTab` | Lets the user take a screenshot of the visible area of the tab being recorded and save it with the recording. The extension captures one image only when the user clicks the camera button or presses the screenshot shortcut during a tab recording. It never captures images in the background and never records video. The image is encrypted and sent only to the Chatterbox server the user paired. The camera appears only when that server supports screenshots. Code: lib/screenshot-capture.js (chrome.tabs.captureVisibleTab). |
 | `tabCapture` | Captures audio from the current tab when the user clicks Record this tab. |
-| `tabs` | Reads tab URLs and audible status to recognize supported meeting sites, show the recording prompt, and stop a recording when its meeting tab closes. Finds marked recorder setup tabs and shows their host and title for the user's connection choice. Tab URLs and titles are not uploaded. With agenda support, only the Meet room code from the URL and current time go to the paired server for matching. |
+| `tabs` | Reads tab URLs and audible status to recognize supported meeting sites, show the recording prompt, and stop a recording when its meeting tab closes. Finds marked recorder setup tabs and shows their host and title for the user's connection choice. Full tab URLs and titles are not uploaded. On supporting servers, only the meeting room identifier derived from the URL goes to the paired server, to find the meeting's agenda and to show who is already recording the meeting. |
 | `notifications` | Tells the user when a meeting is detected, when recording stops, and when an upload completes or needs attention. |
-| `storage` | Keeps the paired server URL, encrypted recorder token (creates recordings and looks up folder names for filing, and reads and edits visible agendas on supporting servers, but cannot read recordings), random installation identifier, preferences, and recording state on the user's device. Encrypted audio segments use Chrome's separate private file system so interrupted uploads can resume. |
-| `scripting` | Installs a narrow pairing relay on the Chatterbox site the user authorizes. After the user turns on In-meeting prompt and grants meeting-site access, registers and injects a top-frame isolated recording banner on supported meeting sites. The banner reads no page content and makes no network requests. For an explicitly requested screenshot, the extension checks that the recorded tab is visible and temporarily hides its own controls before capturing the frame. |
-| `sidePanel` | Shows the user-selected meeting agenda alongside browser tabs, with discussion ticks, notes and task review while recording. Opened only by a user click; if Chrome refuses, the same packaged page opens in a small extension window. |
-| `alarms` | Schedules optional Calendar reminders with the user’s chosen lead time (legacy agenda reminders on older servers) and refreshes server recording preferences, retries interrupted uploads, polls completion, and stops Auto recordings after the configured quiet period. |
+| `storage` | Keeps the paired server URL, encrypted recorder token (creates recordings, looks up folder names for filing, and reads and edits visible agendas on supporting servers, but cannot read recordings), random installation identifier, preferences, and recording state on the user's device. Encrypted audio segments and screenshots use Chrome's separate private file system so interrupted uploads can resume. |
+| `scripting` | Installs a narrow pairing relay on the Chatterbox site the user authorizes, so that site's Setup recorder button can connect the extension. If the user turns on the In-meeting prompt and grants access to meeting sites, shows an isolated recording banner with recording controls there. The banner reads no page content and makes no network requests. When the user takes a screenshot, a short script checks that the recorded tab is visible and hides the extension's own banner while the image is captured. |
+| `sidePanel` | Shows the recording controls and the agenda of the user's meeting next to the meeting tab, so the user can tick off discussed points, add notes, review tasks, and view or delete the screenshots they took while recording. The panel opens only when the user clicks the extension icon or a button in its popup, notification or in-meeting banner. It exchanges data only with the Chatterbox server the user paired. |
+| `alarms` | Schedules reminders before the user's meetings with the lead time the user chooses, refreshes meetings, agendas and server recording preferences, retries interrupted uploads, polls completion, and stops a recording after the configured quiet period or when a shared audio source is not restored. |
 | Optional `https://*/*` host access | Allows pairing and uploads to the Chatterbox HTTPS server origin chosen by the user. Separately, when the user turns on In-meeting prompt, requests Google Meet, Zoom web, Microsoft Teams, Webex and Whereby together to show recording instructions and controls inside supported meetings. The isolated banner reads no page content, makes no network requests and sends no page content anywhere. Turning the switch off removes that meeting-site access. Version 0.8.0 adds only the required sidePanel permission. |
 | Optional `http://localhost/*` host access | Allows pairing a Chatterbox instance on the user's own computer for local development. Remote HTTP is not supported. |
 | `externally_connectable` for `localhost` | Allows a local Chatterbox page to message the extension for setup without a pairing relay. Other origins use the relay after the user grants access. |
@@ -78,6 +78,24 @@ The privacy policy, store listing, permission explanations, and in-extension con
 3. Take another picture with the camera. Open the strip from the pill’s count, open a preview, delete a tile and undo the deletion. The meeting pill shows a count and confirmation without displaying the captured image.
 4. Stop and save. The recording waits until its screenshots are sent. If some are still sending, choose **Save without these screenshots**. Verify that the recording is saved and that remaining pictures can be discarded separately from the completion screen or Options.
 5. Check a desktop recording and a pairing with a server that lacks screenshot support. Both retain audio recording and have no camera.
+
+## What changed in 0.12.0
+
+**English**
+
+- Stopping asks first while the meeting is still running.
+- If you end sharing in Chrome by mistake, the microphone keeps recording and you can share the source again. Without a new source, the recording is saved within five minutes.
+- The agenda in the side panel is shorter and no longer blinks when you tick a point. The time, levels, Stop and the agenda's progress stay visible while you scroll.
+- The REC badge shows on every tab while recording.
+- Screenshots of the recorded tab, once your server turns them on.
+
+**Česky**
+
+- Zastavení nahrávání se zeptá, když schůzka ještě běží.
+- Když v Chromu omylem ukončíte sdílení, mikrofon nahrává dál a zdroj zvuku můžete nasdílet znovu. Bez nového zdroje se nahrávka do pěti minut uloží.
+- Agenda v bočním panelu je kratší a při odškrtnutí bodu nebliká. Čas, úrovně zvuku a tlačítko Zastavit zůstávají při posouvání vidět, stejně jako průběh agendy.
+- Odznak REC je při nahrávání vidět na všech kartách.
+- Snímky nahrávané karty, jakmile je server zapne.
 
 ## What changed in 0.9.11
 

@@ -121,14 +121,20 @@ settled proposals as pending and accepting one can apply an obsolete change.
 
 ### Meeting screenshots
 
-The screenshot lifecycle and backup update adds two storage measurement
-columns on normal startup. It requires no settings changes and leaves receipt
-of new screenshots off. Before enabling screenshot intake in a later release,
-upgrade all app and background worker processes to a version with screenshot
-lifecycle and backup support. Once a screenshot upload or cleanup record
-exists, keep the screenshot migrations and roll back only to a version that
-supports screenshot lifecycle and backup. A custom `RECORDER_NOTICE_TEXT`
-stays in effect, so review it when enabling screenshot intake.
+Releases after 2026.45 receive screenshots taken with the Meeting Recorder
+extension 0.12.0 or later. There is nothing to turn on and no new setting. The extension
+reads what the server supports once a day and when the browser starts, so the
+camera can appear up to a day after the upgrade.
+
+- When you upgrade from a release older than 2026.45, stop all app processes
+  before you start the new version. The older version does not know screenshots
+  and could finish a recording without them.
+- A screenshot has up to 3 MB. If a reverse proxy in front of Chatterbox limits
+  the size of a request, allow at least 4 MB (`client_max_body_size` in nginx).
+- A custom `RECORDER_NOTICE_TEXT` stays in effect. Review whether it mentions
+  screenshots; the default text does.
+- Once the server has received a screenshot, roll back only to 2026.45 or later,
+  which can store, back up and delete screenshots.
 
 ## Backing up before an upgrade
 
